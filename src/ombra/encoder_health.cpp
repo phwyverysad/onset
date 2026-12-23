@@ -20,8 +20,9 @@ namespace {
 
 // The child's deadlines and the parent's, longer so the child's own report of a hang wins. A healthy
 // run (device, open, 30 frames, close) takes well under a second; opening an encoder right after a
-// driver reset was seen taking seconds, hence the stall budget per step.
-constexpr DWORD    kChildStallMs    = 4000;
+// driver reset was seen taking seconds, hence the stall budget per step. It outlasts the encoders' own
+// wait for a frame (kLateFrameBudgetMs plus one blocking ask), so their fault is what gets reported.
+constexpr DWORD    kChildStallMs    = 6000;
 constexpr DWORD    kChildCapMs      = 15000;
 constexpr DWORD    kParentTimeoutMs = 17000;
 constexpr uint32_t kProbeFrames     = 30;

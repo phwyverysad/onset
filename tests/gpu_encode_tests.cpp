@@ -1073,6 +1073,59 @@ ProcessUsage SampleProcessUsage() {
 }
 }  // namespace
 
+// A frame 3 s late still lands (a fault would cut the ring); one that never comes faults at 4 s, and
+// Close then asks once more instead of waiting its own 2 s.
+TEST_CASE("gpu: AMF waits for a late frame, and Close doesn't wait twice for a lost one" *
+          doctest::test_suite("gpu")) {
+    const auto amd = AmdAdapter();
+    if (!amd) {
+        MESSAGE("no AMD adapter: skipped");
+        return;
+    }
+    constexpr uint32_t kW = 1280, kH = 720;
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(amd->luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = kW;
+    td.Height = kH;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage            = D3D11_USAGE_DEFAULT;
+    td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    winrt::com_ptr<ID3D11Texture2D> texture;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+    AmfEncoder encoder;
+    REQUIRE_MESSAGE(encoder.TryOpen(device.get(), kW, kH, 60, 8000, 1), encoder.FaultReason());
+    REQUIRE(encoder.RegisterSlot(texture.get(), kW, kH));
+    auto ms_since = [](int64_t qpc) { return (QpcNow() - qpc) * 1000 / QpcFrequency(); };
+
+    encoder.TestHoldOutput(3000);
+    int64_t started = QpcNow();
+    REQUIRE_MESSAGE(encoder.EncodeSlot(0, kW, kH, 0).ok, encoder.FaultReason());
+    encoder.UnlockLast();
+    CHECK(ms_since(started) >= 2900);
+    CHECK(encoder.LateFrames() == 1);
+    REQUIRE_MESSAGE(encoder.EncodeSlot(0, kW, kH, 1).ok, encoder.FaultReason());  // the next is on time
+    encoder.UnlockLast();
+    CHECK(encoder.LateFrames() == 1);
+
+    encoder.TestHoldOutput(60000);
+    const uint32_t leaked = EncodersLeaked();
+    started               = QpcNow();
+    CHECK_FALSE(encoder.EncodeSlot(0, kW, kH, 2).ok);
+    const int64_t fault_ms = ms_since(started);
+    CHECK(fault_ms >= 4000);
+    CHECK(fault_ms < 5000);
+    started = QpcNow();
+    encoder.Close();
+    CHECK(ms_since(started) < 1500);
+    CHECK(EncodersLeaked() == leaked + 1);
+}
+
 // A stuck encode leaves a frame in flight, and Terminate on a stuck engine has crashed in AMD's
 // driver: Close waits for the frame (bounded), then leaks the encoder instead. The frame here is
 // counted, never submitted, so it can't come back. Also reports what one leaked 1080p session
