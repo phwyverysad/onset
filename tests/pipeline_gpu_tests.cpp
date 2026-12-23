@@ -128,11 +128,13 @@ public:
         });
     }
 
-    SaveOutcome Save(int64_t t_end) {
+    ReplaySaveResult SaveFiles(int64_t t_end) {
         ctx.save_in_flight.store(true);
         StdoutSilencer quiet;
         return DoSave(&ctx, t_end);
     }
+
+    SaveOutcome Save(int64_t t_end) { return SaveFiles(t_end).outcome; }
 
     std::wstring SavedPath() {
         std::lock_guard<std::mutex> lock(ctx.last_save_mutex);
@@ -1450,28 +1452,39 @@ TEST_CASE("gpu: a real frame-pool recreate failure rebuilds once and saves keep 
     CHECK(rig.supervisor.RebuildCount() == 1);
 }
 
-TEST_CASE("gpu: a device fault rebuilds the pipeline and saves keep working" * doctest::test_suite("gpu")) {
+TEST_CASE("gpu: a device fault rebuilds the pipeline and a save writes both sides" * doctest::test_suite("gpu")) {
     PipelineRig rig(L"fault");
+    rig.ctx.buffer_seconds = 20.0;
+    rig.scene->window_id   = 1;
+    size_t files = 2;
+    SUBCASE("the same window comes back") {}
+    SUBCASE("the window went with the GPU: only the new source's side") { files = 1; }
     rig.Start();
     std::this_thread::sleep_for(1500ms);
 
+    if (files == 1) rig.scene->window_id = 0;
     rig.supervisor.TestInjectDeviceRemoved();
     REQUIRE(WaitFor([&] { return rig.supervisor.RebuildCount() >= 1; }, 10000ms));
     CHECK(rig.supervisor.FaultCount() == 1);
     std::this_thread::sleep_for(2000ms);
 
-    REQUIRE(rig.Save(QpcNow()) == SaveOutcome::kSaved);
-    CheckCleanH264(rig.SavedPath(), 320, 180);
-    CHECK(ProbeVideoFrames(rig.SavedPath()).first_is_key);
+    const ReplaySaveResult r = rig.SaveFiles(QpcNow());
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == files);
+    for (const std::wstring& path : r.paths) {
+        CheckCleanH264(path, 320, 180);
+        CHECK(ProbeVideoFrames(path).first_is_key);
+    }
     CHECK(rig.scene->opens.load() == 2);
-    CHECK(rig.ring.BarrierCount() >= 1);
+    CHECK(rig.ring.BarrierCount() == 1);
 }
 
 // The capture item closing (window gone, display detached) takes the same rebuild path as a device
-// fault, and each rebuild drops exactly one barrier.
+// fault, and each rebuild drops exactly one barrier. A save reaches back over the fault only.
 TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds again" *
           doctest::test_suite("gpu")) {
     PipelineRig rig(L"item-closed");
+    rig.ctx.buffer_seconds = 20.0;
     rig.Start();
     std::this_thread::sleep_for(1500ms);
 
@@ -1480,7 +1493,7 @@ TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds aga
     CHECK(rig.ring.BarrierCount() == 1);
     CHECK(rig.supervisor.FaultCount() == 0);  // a closed item is expected, not a fault
     const uint64_t ticks = rig.supervisor.CurrentTicksSubmitted();
-    std::this_thread::sleep_for(800ms);
+    std::this_thread::sleep_for(1500ms);
     CHECK(rig.supervisor.CurrentTicksSubmitted() > ticks);
 
     rig.supervisor.TestInjectDeviceRemoved();
@@ -1489,8 +1502,10 @@ TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds aga
     CHECK(rig.supervisor.FaultCount() == 1);
     std::this_thread::sleep_for(2000ms);
 
-    REQUIRE(rig.Save(QpcNow()) == SaveOutcome::kSaved);
-    CheckCleanH264(rig.SavedPath(), 320, 180);
+    const ReplaySaveResult r = rig.SaveFiles(QpcNow());
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == 2);
+    for (const std::wstring& path : r.paths) CheckCleanH264(path, 320, 180);
     CHECK(rig.scene->opens.load() == 3);
 }
 

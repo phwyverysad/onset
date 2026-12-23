@@ -514,7 +514,10 @@ TEST_CASE("replay reach: a recording's footage with the switch off is its own; s
     {
         StdoutSilencer quiet;
         rig.ctx.save_in_flight.store(true);
-        REQUIRE(DoSave(&rig.ctx, rig.At(15), nullptr, &path, nullptr, &seconds) == SaveOutcome::kSaved);
+        const ReplaySaveResult r = DoSave(&rig.ctx, rig.At(15));
+        REQUIRE(r.outcome == SaveOutcome::kSaved);
+        path    = r.path;
+        seconds = r.seconds;
     }
     CHECK(seconds <= 5.0 + 1e-6);
     CHECK(seconds >= 4.0);  // from the first keyframe at or after the floor

@@ -779,12 +779,13 @@ bool Capture::IsHealthy() const {
 }
 
 const char* Capture::HealthIssue() const {
-    if (item_closed_.load(std::memory_order_acquire))
-        return "WGC capture item closed (monitor unplugged, topology/resolution change)";
+    // The device first: a GPU reset can close the item too, and is then the cause of both.
     if (forced_device_removed_.load(std::memory_order_acquire))
         return "device-removed injected by faulttest (synthetic, not a real TDR)";
     if (device_ && device_->GetDeviceRemovedReason() != S_OK)
         return "DXGI_ERROR_DEVICE_REMOVED/RESET";
+    if (item_closed_.load(std::memory_order_acquire))
+        return "WGC capture item closed (monitor unplugged, topology/resolution change)";
     return "healthy";
 }
 

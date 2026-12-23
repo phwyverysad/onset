@@ -368,7 +368,8 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
         std::thread([op, finish, session = group->sessions_[k], i = opened[k]] {
             Log::SetThreadName("clip");
             const ClipSession::Result r = session->Run(QpcNow, [] { Sleep(kClipPollMs); });
-            op->result.monitors[i] = {r.outcome, r.path, r.fell_back, r.seconds, r.last_resort};
+            op->result.monitors[i] = {r.outcome, r.path, r.fell_back, r.seconds, r.last_resort, {}};
+            if (r.outcome == SaveOutcome::kSaved) op->result.monitors[i].paths.push_back(r.path);
             if (op->remaining.fetch_sub(1) == 1) finish();
             session->Close();  // last: the engine's exit waits for it before tearing the context down
         }).detach();

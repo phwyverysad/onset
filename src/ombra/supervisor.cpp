@@ -221,6 +221,11 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
     return settled && PassHangGate(*picked, /*recording=*/true);
 }
 
+void PipelineSupervisor::CutSegment(BarrierKind kind) {
+    if (pending_barrier_qpc_ == 0 || kind == BarrierKind::kHard) pending_barrier_kind_ = kind;
+    pending_barrier_qpc_ = QpcNow();
+}
+
 bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
     if (!return_for_game_) {
         Log::Info("encode adapter    the GPU encode.adapter wants is back -- rebuilding on it");
@@ -241,7 +246,7 @@ bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
     }
     rebuilding_.store(true, std::memory_order_release);
     TeardownGeneration();
-    pending_barrier_qpc_ = QpcNow();  // another codec or GPU can't share a segment
+    CutSegment(BarrierKind::kInterruption);  // another codec or GPU can't share a segment
 
     const auto try_build = [this] {
         try {
@@ -629,14 +634,20 @@ void PipelineSupervisor::StartSegment(ICaptureSource& capture, IVideoEncoder& en
         crash::SetContext(crash::Context::Pipeline, line);
     }
 
+    // A game that crashed with the GPU: the rebuild may have found another window, or the display.
+    const uint64_t window = capture.TargetWindowId();
+    if (window != segment_window_) pending_barrier_kind_ = BarrierKind::kHard;
+    segment_window_ = window;
+
     if (pending_barrier_qpc_ != 0) {
         // Latched at teardown (when the last AU of the previous segment had already been appended,
         // since the pacer was joined first) and dropped here, before this generation's pacer
         // produces its first AU.
-        if (ring_) ring_->Barrier(pending_barrier_qpc_, seg);
-        Log::Info("segment barrier  qpc=%lld  %ux%u  ring_barriers=%zu",
+        if (ring_) ring_->Barrier(pending_barrier_qpc_, seg, pending_barrier_kind_);
+        Log::Info("segment barrier  qpc=%lld  %ux%u  ring_barriers=%zu%s",
                   static_cast<long long>(pending_barrier_qpc_), seg->width, seg->height,
-                  ring_ ? ring_->BarrierCount() : size_t{0});
+                  ring_ ? ring_->BarrierCount() : size_t{0},
+                  pending_barrier_kind_ == BarrierKind::kInterruption ? "  (a save writes both sides)" : "");
         pending_barrier_qpc_ = 0;
     } else if (ring_) {
         // First generation of the process: no cut to mark, but the ring still needs to know what
@@ -690,7 +701,7 @@ bool PipelineSupervisor::ReopenEncodeStage(const char* context, uint32_t w, uint
     // Latched between the last AU of the old segment (the pacer is joined) and the first of the
     // new one (this generation's pacer has not started yet) -- the cut is genuinely empty. Before
     // Recreate, so the fallback rebuild after a failed one still drops it.
-    pending_barrier_qpc_ = QpcNow();
+    CutSegment(BarrierKind::kHard);
     if (w && h && !capture->Recreate(w, h)) return false;
 
     // Same adapter as the capture device that survives this reopen (CurrentEncodeAdapter), and a
@@ -1109,7 +1120,9 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             // Disarmed mid-retry (BufferController: the One window program stayed closed, the game
             // is gone, or the switch went off). Stop chasing the target; the watchdog's disarmed
             // branch takes over, so the ring can be released and the audio hub can sleep. The cut
-            // stays latched in pending_barrier_qpc_ for the next arm.
+            // stays latched in pending_barrier_qpc_ for the next arm, and is now a stop like any
+            // other disarm: saves don't reach past it.
+            pending_barrier_kind_ = BarrierKind::kHard;
             rebuilding_.store(false, std::memory_order_release);
             return false;
         }
@@ -1209,7 +1222,7 @@ bool PipelineSupervisor::MaybeSwitchWindow(ICaptureSource& capture, int& backoff
     }
     rebuilding_.store(true, std::memory_order_release);
     TeardownGeneration();
-    pending_barrier_qpc_     = QpcNow();
+    CutSegment(BarrierKind::kHard);
     target_.preferred_window = want;
     bool built = false;
     try {
@@ -1260,7 +1273,7 @@ void PipelineSupervisor::WatchdogLoop() {
                 Log::Info("pipeline disarm  tearing down, buffer left intact, no rebuild until rearmed");
                 rebuilding_.store(true, std::memory_order_release);
                 TeardownGeneration();
-                pending_barrier_qpc_ = QpcNow();
+                CutSegment(BarrierKind::kHard);
                 rebuilding_.store(false, std::memory_order_release);
             }
             judged_pacer_ = nullptr;  // no encoder: no preset running, nothing overloaded
@@ -1483,8 +1496,9 @@ void PipelineSupervisor::WatchdogLoop() {
         // it on the far side, once the new generation's SPS/PPS exist to attach to it (rather than
         // dropping a bare, params-less barrier at this point). Latched once
         // per fault, not once per retry: a barrier just marks "don't read past here," and retrying
-        // BuildGeneration() does not create a second cut to mark.
-        pending_barrier_qpc_ = QpcNow();
+        // BuildGeneration() does not create a second cut to mark. A closed capture item is no fault:
+        // the window closed or the display changed.
+        CutSegment(fault.code == "item_closed" ? BarrierKind::kHard : BarrierKind::kInterruption);
 
         if (!RebuildWithBackoff(attempt, backoff_index)) {
             if (!running_.load(std::memory_order_acquire)) return;
@@ -1563,7 +1577,7 @@ bool PipelineSupervisor::RequestReconfigure(const SupervisorReconfigParams& req)
         }
         pending_barrier_qpc_ = 0;
     } else {
-        pending_barrier_qpc_ = QpcNow();
+        CutSegment(BarrierKind::kHard);
     }
 
     fps_ = req.fps;

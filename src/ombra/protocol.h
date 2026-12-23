@@ -261,9 +261,11 @@
 //   save_now        -> {}
 //                   <- {"saved":bool, "path":string|null, "error":string|null,
 //                       "reason":"saved"|"nothing_new"|"failed"|"busy"}
-//                      Also returns monitors:[{monitor,reason,path}] for every configured monitor.
-//                      saved means at least one file was saved; reason is failed if any monitor
-//                      failed or was busy. path is the first saved file, or null. Uses the same
+//                      Also returns monitors:[{monitor,reason,path,paths,fell_back}] for every
+//                      configured monitor. paths: every file it wrote, oldest first, more than one
+//                      when recording broke off in between (a hung encoder, a move to another GPU).
+//                      saved means at least one file was saved; reason is failed if any file or
+//                      monitor failed or was busy. path is the first saved file, or null. Uses the same
 //                      grouped save and optional toast as the hotkey. Never automatically retry:
 //                      a lost response does not mean the files were not written.
 //                      nothing_new: under 1 s of footage since the last truncate save or engine

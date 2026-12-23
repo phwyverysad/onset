@@ -534,6 +534,10 @@ private:
     // pending. Touched only by the watchdog thread after Start() returns (and by Start() itself
     // before that thread exists), so it needs no lock — do not read it from a save.
     int64_t               pending_barrier_qpc_ = 0;
+    BarrierKind           pending_barrier_kind_ = BarrierKind::kHard;
+    uint64_t              segment_window_ = 0;  // the window the newest segment records; 0: a display
+    // Latches a cut now. One still pending keeps a hard kind: both fall in the same gap.
+    void CutSegment(BarrierKind kind);
 
     // Debounce for the resolution-reopen reaction in WatchdogLoop. A
     // window drag-resize delivers a new ContentSize many times a second; reopening on every one of

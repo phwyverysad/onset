@@ -24,8 +24,8 @@ inline constexpr size_t kToastAppUnits = 64;
 inline constexpr size_t kToastReasonUnits = 120;
 
 struct SaveToastInfo {
-    uint32_t clips = 0;     // clips written (one per monitor saved)
-    float    seconds = 0;   // the longest clip's length; 0 = unknown
+    uint32_t clips = 0;     // clips written (one per monitor saved, or its parts)
+    float    seconds = 0;   // the longest monitor's footage, its parts together; 0 = unknown
     // An app's clip still taking footage (its `after`): the QPC its footage ends at, 0 when it's
     // all in already. QPC is one clock across processes. An extension moves it on.
     int64_t  end_qpc = 0;

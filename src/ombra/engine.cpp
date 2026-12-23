@@ -494,8 +494,8 @@ struct SaveToastSignal {
         bool fell_back = false;
         for (const auto& m : r.monitors) {
             fell_back |= m.fell_back;
-            if (m.outcome != SaveOutcome::kSaved) continue;
-            ++summary.clips;
+            if (m.paths.empty()) continue;
+            summary.clips += static_cast<uint32_t>(m.paths.size());
             summary.seconds = (std::max)(summary.seconds, static_cast<float>(m.seconds));
         }
         if (void* view = MapViewOfFile(info, FILE_MAP_WRITE, 0, 0, sizeof(SaveToastInfo))) {

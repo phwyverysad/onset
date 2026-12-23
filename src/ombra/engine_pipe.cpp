@@ -1621,8 +1621,11 @@ JsonValue PipeRequest::OnSaveNow() {
         entry.Set("monitor", JsonValue::MakeStr(contexts[i]->monitor_device));
         entry.Set("reason", JsonValue::MakeStr(SaveOutcomeName(monitor.outcome)));
         entry.Set("path", monitor.path.empty() ? JsonValue{} : JsonValue::MakeStr(NarrowUtf8(monitor.path)));
+        JsonValue paths = JsonValue::MakeArray();
+        for (const std::wstring& path : monitor.paths) paths.arr.push_back(JsonValue::MakeStr(NarrowUtf8(path)));
+        entry.Set("paths", std::move(paths));
         entry.Set("fell_back", JsonValue::MakeBool(monitor.fell_back));
-        if (monitor.outcome == SaveOutcome::kSaved) {
+        if (!monitor.paths.empty()) {
             any_saved = true;
             if (first_path.empty()) first_path = monitor.path;
         }

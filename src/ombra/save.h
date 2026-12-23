@@ -77,22 +77,23 @@ std::shared_ptr<void> ReserveClipName(std::wstring& full, const std::wstring& ex
 ClipDestination PickClipPath(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
                              const std::wstring& title, uint64_t room_needed, const char* log_tag);
 
-// `group_folder_name`, when non-null, names the subfolder a multi-monitor SaveReplay action
-// writes each monitor's file into. Clears ctx->save_in_flight on every
-// return path and records a telemetry event. Never dies on I/O. `fell_back`: the clip was written to
-// ctx->fallback_root or a last-resort folder because output_root couldn't take it (still kSaved).
-// `clip_seconds`: the saved clip's length (first to last video tick), 0 unless kSaved.
-SaveOutcome DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name = nullptr,
-                   std::wstring* saved_path = nullptr, bool* fell_back = nullptr,
-                   double* clip_seconds = nullptr, LastResort* last_resort = nullptr);
-
+// One monitor's save.
 struct ReplaySaveResult {
     SaveOutcome outcome = SaveOutcome::kBusy;
-    std::wstring path;
-    bool fell_back = false;
-    double seconds = 0;  // the clip's length when kSaved: shorter than the buffer after a recent save
+    std::wstring path;       // the first of `paths`
+    bool fell_back = false;  // written to ctx->fallback_root or a last-resort folder: output_root couldn't take it
+    double seconds = 0;      // the files' length together: shorter than the buffer after a recent save
     LastResort last_resort;
+    // Every file written, oldest first: "... part 1.mp4", "... part 2.mp4" when an encoder fault or a
+    // move to another GPU cut the footage. kFailed can still have some, if only one of them failed.
+    std::vector<std::wstring> paths;
 };
+
+// `group_folder_name`, when non-null, names the subfolder a multi-monitor SaveReplay action
+// writes each monitor's files into. Clears ctx->save_in_flight on every
+// return path and records a telemetry event. Never dies on I/O.
+ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name = nullptr);
+
 struct ReplaySaveResults {
     SaveOutcome outcome;
     std::vector<ReplaySaveResult> monitors;  // input order, including busy monitors

@@ -1163,4 +1163,53 @@ TEST_CASE("ring: a failed page-in on a real mapped file doesn't kill the process
     DeleteFileW(path.c_str());
 }
 
+TEST_CASE("ring: PinSegments gives one pin per segment back to the last hard barrier") {
+    Ring ring;
+    ring.Init(1u << 20, 1u << 18);
+    const auto params = [](uint32_t fps) {
+        auto p = std::make_shared<SegmentParams>();
+        p->fps = fps;
+        return p;
+    };
+    const auto feed = [&](int64_t from) {  // ten frames 10 apart, a keyframe every fifth
+        for (int i = 0; i < 10; ++i) {
+            const std::vector<uint8_t> payload(100, static_cast<uint8_t>(i));
+            ring.Append(payload.data(), payload.size(), from + i * 10, static_cast<uint64_t>(i), i % 5 == 0);
+        }
+    };
+    ring.SetBaseSegmentParams(params(1));
+    feed(0);
+    ring.Barrier(100, params(2));
+    feed(100);
+    ring.Barrier(250, params(3), BarrierKind::kInterruption);  // latched after the last frame, at 190
+    feed(300);
+    ring.Barrier(400, params(4), BarrierKind::kInterruption);
+    feed(400);
+
+    const int64_t all = (std::numeric_limits<int64_t>::max)();
+    auto pins = ring.PinSegments(0, all, /*covering=*/true);
+    REQUIRE(pins.size() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(pins[i].Params()->fps == i + 2);
+        CHECK(pins[i].size() == 10);
+        CHECK(pins[i].front().index == 0);
+    }
+    CHECK(pins[0].front().qpc == 100);
+    CHECK(pins[1].front().qpc == 300);
+    CHECK(pins[2].front().qpc == 400);
+    pins.clear();
+    CHECK(!ring.IsPinned());
+
+    // Covering applies where the window starts; a window that starts in a gap skips the older side.
+    pins = ring.PinSegments(170, 430, /*covering=*/true);
+    REQUIRE(pins.size() == 3);
+    CHECK(pins[0].front().qpc == 150);
+    CHECK(pins[2].back().qpc == 420);
+    CHECK(ring.PinSegments(200, all, true).size() == 2);
+    CHECK(ring.PinSegments(0, 260, true).size() == 1);
+
+    // One pin still stays in the newest segment.
+    CHECK(ring.Pin(0).front().qpc == 400);
+}
+
 }  // namespace ombra::test

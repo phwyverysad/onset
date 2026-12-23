@@ -303,7 +303,7 @@ TEST_CASE("clip: the user's hotkey save during an open clip is its own file, nei
         rig.ctx.out_path = hotkey;
         rig.ctx.save_in_flight.store(true);
         StdoutSilencer quiet;
-        CHECK(DoSave(&rig.ctx, rig.At(now)) == SaveOutcome::kSaved);  // not busy
+        CHECK(DoSave(&rig.ctx, rig.At(now)).outcome == SaveOutcome::kSaved);  // not busy
         rig.ctx.out_path = clip_path;
         fed_at_save = rig.fed;
         saved = true;

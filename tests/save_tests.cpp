@@ -127,11 +127,32 @@ public:
         }
     }
 
-    SaveOutcome SaveAt(double t_end_s, const std::wstring* group_folder = nullptr) {
+    // Starts a segment at `cut_s` whose footage runs from `from_s` at `fps` on its own tick count,
+    // as a rebuilt encoder's does.
+    void FeedSegment(BarrierKind kind, double cut_s, double from_s, uint64_t count, uint32_t fps) {
+        const H264Fixture& fx = StandardFixture();
+        auto params          = std::make_shared<SegmentParams>();
+        params->codec_header = fx.sps_pps;
+        params->width        = fx.width;
+        params->height       = fx.height;
+        params->fps          = fps;
+        ring.Barrier(timeline.At(cut_s), params, kind);
+        for (uint64_t t = 0; t < count; ++t) {
+            const auto& au = fx.aus[t % fx.aus.size()];
+            ring.Append(au.annexb.data(), au.annexb.size(),
+                        timeline.At(from_s) + static_cast<int64_t>(t) * QpcFrequency() / fps, t, au.idr);
+        }
+    }
+
+    ReplaySaveResult SaveFiles(double t_end_s, const std::wstring* group_folder = nullptr) {
         if (!sources_.empty()) Hub();
         ctx.save_in_flight.store(true);
         StdoutSilencer quiet;
         return DoSave(&ctx, timeline.At(t_end_s), group_folder);
+    }
+
+    SaveOutcome SaveAt(double t_end_s, const std::wstring* group_folder = nullptr) {
+        return SaveFiles(t_end_s, group_folder).outcome;
     }
 
     bool Save(double t_end_s, const std::wstring* group_folder = nullptr) {
@@ -1434,6 +1455,194 @@ TEST_CASE("save: only a trailing .mp4 on the file name is replaced") {
 TEST_CASE("save: a typed file name loses only the characters Windows rejects") {
     CHECK(SanitizeFileName(L"a:b/c\\d|e?f*g<h>i\"j") == L"a_b_c_d_e_f_g_h_i_j");
     CHECK(SanitizeFileName(L"Valorant 2026-09-25 (1)") == L"Valorant 2026-09-25 (1)");
+}
+
+TEST_CASE("save: footage from both sides of an interruption becomes two files") {
+    SaveRig rig(L"parts");
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 180);  // 0..3 s
+    // Encoded as it goes, like the engine's: the hub keeps only kStageSeconds of raw sound.
+    for (double t = 0.0; t < 8.0; t += 2.0) {
+        rig.FeedTone(tone, t, t + 2.0, {});
+        rig.Hub().EncodeThrough(rig.timeline.At(t + 2.0 - AudioTrackHub::kLagSeconds));
+    }
+    // The fault was noticed at 5 s, 2 s after the last frame; recording is back at 5.5 s, at 30 fps.
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.5, 60, 30);  // 5.5..7.5 s
+
+    const ReplaySaveResult r = rig.SaveFiles(7.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 2);
+    CHECK(r.paths[0] == TestOutputPath(L"save\\parts part 1.mp4"));
+    CHECK(r.paths[1] == TestOutputPath(L"save\\parts part 2.mp4"));
+    CHECK(r.path == r.paths[0]);
+    CHECK(rig.SavedPath() == r.paths[1]);
+    CHECK(r.seconds == doctest::Approx(5.0));
+    CHECK(rig.ctx.save_count.load() == 1);
+
+    const double lengths[] = {3.0, 2.0};
+    const size_t frames[]  = {180, 60};
+    for (size_t i = 0; i < 2; ++i) {
+        CAPTURE(i);
+        CheckDecodesCleanly(r.paths[i]);
+        const VideoFrames video = ProbeVideoFrames(r.paths[i]);
+        CHECK(video.count == frames[i]);
+        CHECK(video.first_is_key);
+        CHECK(Probe(r.paths[i]).duration_s == doctest::Approx(lengths[i]).epsilon(0.03));
+        // Its own sound, ending with its picture: not the 2 s until the fault was noticed.
+        const Pcm pcm = DecodeAudio(r.paths[i], 0);
+        CHECK(ToneAt(pcm, 440.0, 0.5) == doctest::Approx(0.5).epsilon(kToneTolerance));
+        CHECK(pcm.Seconds() == doctest::Approx(lengths[i]).epsilon(0.05));
+    }
+}
+
+TEST_CASE("save: a part under a second is left out and the other keeps the plain name") {
+    SaveRig rig(L"short-part");
+    rig.ctx.buffer_seconds = 10.0;
+    double t_end = 0, seconds = 0;
+    SUBCASE("before the interruption") {
+        rig.FeedVideo(0, 30);
+        rig.FeedSegment(BarrierKind::kInterruption, 2.0, 2.0, 120, 60);
+        t_end   = 4.0;
+        seconds = 2.0;
+    }
+    SUBCASE("after it") {
+        rig.FeedVideo(0, 180);
+        rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 30, 60);
+        t_end   = 5.5;
+        seconds = 3.0;
+    }
+    const ReplaySaveResult r = rig.SaveFiles(t_end);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == rig.ctx.out_path);
+    CHECK(r.seconds == doctest::Approx(seconds));
+}
+
+TEST_CASE("save: before the rebuilt encoder's first frame, the sound still ends with the picture") {
+    SaveRig rig(L"part-pending");
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 120);  // 0..2 s
+    rig.FeedTone(tone, 0.0, 3.5, {});
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 0, 60);
+    const ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(2.0).epsilon(0.05));
+}
+
+TEST_CASE("save: truncate leaves a newest part too short to write for the next save") {
+    SaveRig rig(L"part-truncate");
+    rig.ctx.buffer_seconds      = 10.0;
+    rig.ctx.save_overlap_policy = "truncate";
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60);  // 3..3.5 s
+    ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.seconds == doctest::Approx(2.0));
+
+    const H264Fixture& fx = StandardFixture();
+    for (uint64_t t = 30; t < 120; ++t) {  // on to 5 s
+        const auto& au = fx.aus[t % fx.aus.size()];
+        rig.ring.Append(au.annexb.data(), au.annexb.size(),
+                        rig.timeline.At(3.0) + static_cast<int64_t>(t) * QpcFrequency() / 60, t, au.idr);
+    }
+    r = rig.SaveFiles(5.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == 1);
+    CHECK(r.seconds == doctest::Approx(2.0));  // from 3 s, not from the save at 3.5 s
+}
+
+TEST_CASE("save: only footage the save may reach becomes a part") {
+    SaveRig rig(L"part-reach");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 240);  // 0..4 s
+    size_t      files   = 1;
+    double      seconds = 2.0;
+    BarrierKind kind    = BarrierKind::kInterruption;
+    SUBCASE("a stop hides what came before") { kind = BarrierKind::kHard; }
+    SUBCASE("the window opens in the gap") { rig.ctx.buffer_seconds = 3.5; }  // from 4.5 s
+    SUBCASE("the last truncate save ended in the first part") {
+        rig.ring.Truncate(rig.timeline.At(2.0));
+        files   = 2;
+        seconds = 4.0;
+    }
+    SUBCASE("Instant Replay came on in the first part") {
+        rig.ctx.replay_floor_qpc.store(rig.timeline.At(2.0));
+        files   = 2;
+        seconds = 4.0;
+    }
+    rig.FeedSegment(kind, 6.0, 6.0, 120, 60);
+    const ReplaySaveResult r = rig.SaveFiles(8.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == files);
+    CHECK(r.seconds == doctest::Approx(seconds));
+}
+
+TEST_CASE("save: two interruptions give three parts, and a stop ends the reach") {
+    SaveRig rig(L"three-parts");
+    rig.ctx.buffer_seconds = 20.0;
+    BarrierKind first = BarrierKind::kInterruption;
+    size_t      files = 3;
+    SUBCASE("a hang, then the return to its GPU") {}
+    SUBCASE("a stop, then a hang") {
+        first = BarrierKind::kHard;
+        files = 2;
+    }
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(first, 3.0, 3.0, 120, 60);
+    rig.FeedSegment(BarrierKind::kInterruption, 6.0, 6.0, 120, 60);
+    const ReplaySaveResult r = rig.SaveFiles(8.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == files);
+    CHECK(r.seconds == doctest::Approx(2.0 * static_cast<double>(files)));
+}
+
+TEST_CASE("save: a part that can't be written keeps the other and cuts nothing") {
+    SaveRig rig(L"part-fails");
+    rig.ctx.buffer_seconds      = 10.0;
+    rig.ctx.save_overlap_policy = "truncate";
+    size_t blocked = 0;
+    SUBCASE("the first") { blocked = 1; }
+    SUBCASE("the second") { blocked = 2; }
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 120, 60);
+    // A folder by that name: the file can't be created.
+    const auto part = [](size_t n) { return TestOutputPath(L"save\\part-fails part " + std::to_wstring(n) + L".mp4"); };
+    std::filesystem::remove(part(blocked));
+    std::filesystem::create_directories(part(blocked));
+
+    ReplaySaveResult r = rig.SaveFiles(5.0);
+    CHECK(r.outcome == SaveOutcome::kFailed);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == part(3 - blocked));
+    CheckDecodesCleanly(r.path);
+
+    std::filesystem::remove(part(blocked));
+    r = rig.SaveFiles(5.0);  // the footage is still all there
+    CHECK(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == 2);
+    CHECK(rig.SaveAt(5.0) == SaveOutcome::kNothingNew);  // and now it's cut
+}
+
+TEST_CASE("save: parts named by the template don't overwrite an earlier save's") {
+    SaveRig rig(L"unused");
+    const std::wstring root = TestOutputPath(L"save\\part-names");
+    std::filesystem::remove_all(root);
+    rig.ctx.out_path       = L"out\\ombra.mp4";
+    rig.ctx.output_root    = NarrowUtf8(root);
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 120, 60);
+    const ReplaySaveResult a = rig.SaveFiles(5.0), b = rig.SaveFiles(5.0);
+    REQUIRE(a.paths.size() == 2);
+    REQUIRE(b.paths.size() == 2);
+    CHECK(a.paths[0].ends_with(L" part 1.mp4"));
+    CHECK(a.paths[1].ends_with(L" part 2.mp4"));
+    CHECK(a.paths[0] != b.paths[0]);
+    CHECK(a.paths[1] != b.paths[1]);
+    for (const auto& path : {a.paths[0], a.paths[1], b.paths[0], b.paths[1]}) CHECK(ProbeVideoFrames(path).count == 120);
 }
 
 }  // namespace ombra::test
