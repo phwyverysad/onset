@@ -317,8 +317,13 @@ TrimResult ReencodeClip(const std::wstring& src, const std::wstring& dst, double
     EncoderOptions opts = options.encoder;
     opts.codec = plan.codec;
     opts.rate_control = "vbr";  // the source's bitrate, so the trim is about the size a copy would be
-    const uint32_t source_kbps = static_cast<uint32_t>(
-        (std::max)(1000.0, static_cast<double>(info.video_bytes) * 8.0 / info.duration_s / 1000.0));
+    // Per frame, not per second: a frame held for seconds would make the rest look cheap. No more than
+    // a bit per pixel that way, or a clip of little but one held keyframe asks for hundreds of Mbps.
+    const double kbits     = static_cast<double>(info.video_bytes) * 8.0 / 1000.0;
+    const double per_frame = kbits * fps / static_cast<double>(info.video_frames);
+    const double most      = static_cast<double>(info.picture_width) * info.picture_height * fps / 1000.0;
+    const uint32_t source_kbps =
+        static_cast<uint32_t>((std::max)({1000.0, kbits / info.duration_s, (std::min)(per_frame, most)}));
     const uint32_t out_w = plan.size.width, out_h = plan.size.height;
 
     D3D11_TEXTURE2D_DESC td{};
@@ -412,9 +417,9 @@ TrimResult ReencodeClip(const std::wstring& src, const std::wstring& dst, double
     std::vector<MuxVideoSample> samples;
     double first_s = -1.0, last_s = 0.0;
     double pass_first_s = 0.0;  // with a pass: the time of the frame its first output answered
-    bool hit_end = false;
+    double out_end = 0.0;       // where the last frame stops showing
     uint64_t last_tick = 0;
-    uint32_t decoded = 0;
+    uint32_t pass_frames = 0;   // frames the pass was given
     // Encodes what the slot holds as the sample at `tick`.
     const auto encode = [&](uint64_t tick) {
         const IVideoEncoder::AccessUnit au = encoder->EncodeSlot(0, out_w, out_h, tick);
@@ -431,68 +436,100 @@ TrimResult ReencodeClip(const std::wstring& src, const std::wstring& dst, double
         last_tick = tick;
         return true;
     };
+    // A decoded frame, with the layout it was decoded in (the next one's may differ).
+    struct Decoded {
+        com_ptr<IMFSample> sample;
+        double             t = 0.0;
+        uint32_t           w = 0, h = 0;
+        int32_t            stride = 0;
+    };
+    // Encodes a frame on screen from `t` until `until`; `last`: nothing after it is wanted. False
+    // with r.error set.
+    const auto take = [&](const Decoded& frame, double t, double until, bool last) {
+        com_ptr<IMFMediaBuffer> buffer;
+        frame.sample->GetBufferByIndex(0, buffer.put());
+        com_ptr<IMFDXGIBuffer> dxgi = buffer ? buffer.try_as<IMFDXGIBuffer>() : nullptr;
+        com_ptr<ID3D11Texture2D> tex;
+        UINT sub = 0;
+        const bool on_gpu =
+            dxgi && SUCCEEDED(dxgi->GetResource(IID_PPV_ARGS(tex.put()))) && SUCCEEDED(dxgi->GetSubresourceIndex(&sub));
+        if (!on_gpu && !buffer) { r.error = "the decoder returned an empty frame"; return false; }
+        if (first_s < 0.0) {
+            first_s = t;
+            if (!on_gpu) Log::Info("reencode: the decoder returns system memory; uploading %ux%u frames", frame.w, frame.h);
+        }
+        // Not all of a held last frame: up to the first tick at or after the end.
+        if (last) out_end = until = (std::min)(until, first_s + std::ceil((end_s - eps - first_s) * fps) / fps);
+        uint64_t tick = static_cast<uint64_t>((std::max)(0LL, std::llround((t - first_s) * fps)));
+        if (!pass && !samples.empty() && tick <= last_tick) tick = last_tick + 1;
+        const uint64_t next_tick =
+            (std::max)(tick + 1, static_cast<uint64_t>((std::max)(0LL, std::llround((until - first_s) * fps))));
+        const auto fill_slot = [&] {
+            mt->Enter();
+            bool converted = true;
+            if (!on_gpu) {
+                converted = upload.Upload(device.get(), context.get(), buffer.get(), frame.w, frame.h, frame.stride, r.error);
+                tex.copy_from(upload.Texture());
+                sub = 0;
+            }
+            if (converted) converted = convert.Convert(tex.get(), sub, info.picture_width, info.picture_height, r.error);
+            mt->Leave();
+            return converted;
+        };
+        const auto report = [&](uint64_t ticks_done) {
+            uint32_t done = static_cast<uint32_t>(ticks_done);
+            if (last && ticks_done == next_tick) done = (std::max)(done, total);
+            if (!progress || progress(done, (std::max)(total, done))) return true;
+            r.error = "cancelled";
+            return false;
+        };
+        if (!pass) return fill_slot() && encode(tick) && report(next_tick);
+        // A pass's frames are its own: one tick each at its rate, in the order it hands them back,
+        // from the time of the frame its first one answered (one that holds frames back starts
+        // later, and the audio and markers with it). So it gets a held frame once per tick, or the
+        // output would skip the hold and run ahead of its sound.
+        for (; tick < next_tick; ++tick) {
+            if (!fill_slot()) return false;
+            last_s = first_s + static_cast<double>(tick) / fps;
+            bool out = true;
+            if (!pass->Frame(slot.get(), pass_frames, last_s, out, r.error)) return false;
+            ++pass_frames;
+            if (out && samples.empty()) pass_first_s = last_s;
+            if (out && !encode(samples.size())) return false;
+            if (!report(tick + 1)) return false;
+        }
+        return true;
+    };
+    // The newest frame decoded: how long it shows is known only from the next one.
+    Decoded shown;
     for (;;) {
         DWORD flags = 0;
         LONGLONG ts = 0;
         com_ptr<IMFSample> sample;
         hr = reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, sample.put());
         if (FAILED(hr)) { r.error = Hr("ReadSample", hr); return r; }
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
-        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)
+        const bool ended = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0;
+        if (!ended && (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))
             ReadOutputType(reader.get(), kVideo, frame_w, frame_h, frame_stride);
-        if (!sample) continue;
-        const double t = static_cast<double>(ts) / 1e7 + info.video_offset_s;
-        if (t < start_s - eps) continue;
-        if (t >= end_s - eps) { hit_end = true; last_s = t; break; }
-
-        com_ptr<IMFMediaBuffer> buffer;
-        sample->GetBufferByIndex(0, buffer.put());
-        com_ptr<IMFDXGIBuffer> dxgi = buffer ? buffer.try_as<IMFDXGIBuffer>() : nullptr;
-        com_ptr<ID3D11Texture2D> tex;
-        UINT sub = 0;
-        const bool on_gpu =
-            dxgi && SUCCEEDED(dxgi->GetResource(IID_PPV_ARGS(tex.put()))) && SUCCEEDED(dxgi->GetSubresourceIndex(&sub));
-        if (!on_gpu && !buffer) { r.error = "the decoder returned an empty frame"; return r; }
-        if (first_s < 0.0) {
-            first_s = t;
-            if (!on_gpu) Log::Info("reencode: the decoder returns system memory; uploading %ux%u frames", frame_w, frame_h);
+        if (!ended && !sample) continue;
+        const double t    = ended ? clip_end : static_cast<double>(ts) / 1e7 + info.video_offset_s;
+        const bool   last = ended || t >= end_s - eps;
+        if (shown.sample && shown.t >= start_s - eps) {
+            if (!take(shown, shown.t, t, last)) return r;
+        } else if (shown.sample && t > start_s + eps) {
+            // Held from before the start (over a GPU hang): it opens the output, from the start.
+            if (!take(shown, shown.t + std::round((start_s - shown.t) * fps) / fps, t, last)) return r;
         }
-        uint64_t tick = static_cast<uint64_t>((std::max)(0LL, std::llround((t - first_s) * fps)));
-        if (!samples.empty() && tick <= last_tick) tick = last_tick + 1;
-        mt->Enter();
-        bool converted = true;
-        if (!on_gpu) {
-            converted = upload.Upload(device.get(), context.get(), buffer.get(), frame_w, frame_h, frame_stride, r.error);
-            tex.copy_from(upload.Texture());
-            sub = 0;
-        }
-        if (converted) converted = convert.Convert(tex.get(), sub, info.picture_width, info.picture_height, r.error);
-        mt->Leave();
-        if (!converted) return r;
-        // A pass's frames are its own: one tick each at its rate, in the order it hands them back,
-        // from the time of the frame its first one answered (one that holds frames back starts
-        // later, and the audio and markers with it).
-        bool out = true;
-        if (pass && !pass->Frame(slot.get(), decoded, t, out, r.error)) return r;
-        if (pass) tick = samples.size();
-        if (pass && out && samples.empty()) pass_first_s = t;
-        if (out && !encode(tick)) return r;
-        ++decoded;
-        last_s = t;
-        if (progress && !progress(decoded, (std::max)(total, decoded))) {
-            r.error = "cancelled";
-            return r;
-        }
+        if (last) break;
+        shown = {std::move(sample), t, frame_w, frame_h, frame_stride};
     }
     for (bool out = pass != nullptr; out;) {
         if (!pass->Flush(slot.get(), out, r.error)) return r;
         if (out && samples.empty()) pass_first_s = last_s;
         if (out && !encode(samples.size())) return r;
     }
-    if (samples.empty()) { r.error = decoded ? "the frame pass handed no frames back" : "no frames decoded in the range"; return r; }
+    if (samples.empty()) { r.error = pass_frames ? "the frame pass handed no frames back" : "no frames decoded in the range"; return r; }
     if (pass) first_s = pass_first_s;
-    // The last frame holds until the first frame past the range, or the clip's end.
-    double out_end = hit_end ? last_s : clip_end;
     // A pass's frames last 1 / its rate each: the audio follows them.
     if (pass) out_end = (std::min)(out_end, first_s + static_cast<double>(samples.size()) / out_fps);
     r.start_s = first_s;

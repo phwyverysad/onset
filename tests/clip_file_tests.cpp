@@ -18,6 +18,7 @@
 #include "ombra/clip_ops.h"
 #include "ombra/clip_reencode.h"
 #include "ombra/encode_target.h"
+#include "ombra/frame_pass.h"
 #include "ombra/json.h"
 #include "ombra/marker.h"
 #include "ombra/mux.h"
@@ -296,23 +297,160 @@ TEST_CASE("clip file: a first frame held for two ticks keeps the clip's frame ra
     CHECK_MESSAGE(errors.empty(), "ffmpeg decode errors: " << errors);
 }
 
-TEST_CASE("clip file: a trim ending at a gap keeps the gap's length on its last frame") {
-    // Ticks 0..59, then a stall: the next frame is at tick 120, on a keyframe at 2.0 s.
+// How far apart two decoded frames are: mean absolute difference over the area both have (an AMF
+// AV1 encode pads the picture past the source's size).
+double FrameDistance(const VideoBgra& a, size_t ia, const VideoBgra& b, size_t ib) {
+    const uint32_t w = (std::min)(a.width, b.width), h = (std::min)(a.height, b.height);
+    double sum = 0;
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w * 4; ++x)
+            sum += std::abs(int(a.Frame(ia)[(size_t(y) * a.width) * 4 + x]) - int(b.Frame(ib)[(size_t(y) * b.width) * 4 + x]));
+    return sum / (double(w) * h * 4);
+}
+
+// 3 s: ticks 0..59, then a stall: the next frame is at tick 120, on a keyframe at 2.0 s.
+std::wstring MakeGapSource(const std::wstring& name) {
     const H264Fixture& fx = StandardFixture();
     std::vector<MuxAu> aus;
     for (size_t i = 0; i < 120; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i < 60 ? i : i + 60});
     CreateDirectoryW(TestOutputPath(L"clip_file").c_str(), nullptr);
-    const std::wstring src = TestOutputPath(L"clip_file\\gap.mp4");
+    const std::wstring src = TestOutputPath(L"clip_file\\" + name);
     REQUIRE(MuxWriteMp4(src, fx.sps_pps, fx.width, fx.height, fx.fps, aus, {}, VideoCodec::H264));
+    return src;
+}
 
+TEST_CASE("clip file: a trim ending at or in a gap holds its last frame up to that end") {
+    const std::wstring src = MakeGapSource(L"gap.mp4");
     const std::wstring dst = TestOutputPath(L"clip_file\\gap_trim.mp4");
-    const TrimResult r = TrimClip(src, dst, 0.0, 2.0);
+    double end = 0;
+    SUBCASE("at the next frame") { end = 2.0; }
+    SUBCASE("inside the gap") { end = 1.5; }
+    SUBCASE("where the gap starts") { end = 1.0; }
+    const TrimResult r = TrimClip(src, dst, 0.0, end);
     REQUIRE_MESSAGE(r.ok, r.error);
-    CHECK(r.end_s == doctest::Approx(2.0));
+    CHECK(r.end_s == doctest::Approx(end));
     ClipInfo out;
     REQUIRE(ReadClipInfo(dst, out));
-    CHECK(out.duration_s == doctest::Approx(2.0));
+    CHECK(out.duration_s == doctest::Approx(end));
     CHECK(ProbeVideoFrames(dst).count == 60);
+}
+
+TEST_CASE("clip file: the frame rate comes from the samples, or from the timescale when they are one held frame") {
+    const H264Fixture& fx = StandardFixture();
+    CreateDirectoryW(TestOutputPath(L"clip_file").c_str(), nullptr);
+    const std::wstring src = TestOutputPath(L"clip_file\\rate.mp4");
+    std::vector<MuxAu> aus;
+    uint32_t           timescale = 0;
+    SUBCASE("two ticks a frame, as another tool may write") {
+        timescale = 120;
+        for (size_t i = 0; i < 60; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i * 2});
+    }
+    SUBCASE("two frames, the first held") {
+        timescale = 60;
+        for (size_t i = 0; i < 2; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i * 48});
+    }
+    REQUIRE(MuxWriteMp4(src, fx.sps_pps, fx.width, fx.height, timescale, aus, {}, VideoCodec::H264));
+    ClipInfo info;
+    REQUIRE(ReadClipInfo(src, info));
+    CHECK(info.fps == doctest::Approx(60.0));
+}
+
+TEST_CASE("gpu: a re-encoded trim starts and ends inside a gap" * doctest::test_suite("gpu")) {
+    SeedAmfCapsInProcess();
+    const std::wstring src = MakeGapSource(L"re_gap.mp4");
+    const VideoBgra    in  = DecodeVideoBgra(src);
+    REQUIRE(in.FrameCount() == 180);
+    for (const char* gpu : {"nvidia", "amd"}) {
+        if (std::string(gpu) == "amd" && !AmfUsable()) continue;
+        // `first`, `after`: the frame it opens on and a later one, in `in`, where ffmpeg fills the gap
+        // with copies of frame 59.
+        struct Range { double start, end; size_t frames, first, after; };
+        for (const Range& c : {Range{0.5, 1.5, 30, 30, 32}, Range{1.2, 2.5, 31, 59, 120}, Range{1.2, 1.7, 1, 59, 120}}) {
+            const std::string gpu_name = gpu;
+            CAPTURE(gpu_name);
+            CAPTURE(c.start);
+            CAPTURE(c.end);
+            const std::wstring dst = TestOutputPath(L"clip_file\\re_gap_out.mp4");
+            ReencodeOptions opts;
+            opts.adapter = gpu;
+            uint32_t last_done = 0, last_total = 0;
+            const TrimResult r = ReencodeClip(src, dst, c.start, c.end, nullptr, opts, [&](uint32_t done, uint32_t total) {
+                last_done  = done;
+                last_total = total;
+                return true;
+            });
+            REQUIRE_MESSAGE(r.ok, r.error);
+            CHECK(last_done == last_total);  // the hold counts, or the export never says it's finishing
+            CHECK(r.start_s == doctest::Approx(c.start));
+            CHECK(r.end_s == doctest::Approx(c.end));
+            ClipInfo info;
+            REQUIRE(ReadClipInfo(dst, info));
+            CHECK(info.fps == doctest::Approx(60.0));  // even with a single long frame
+            CHECK(info.duration_s == doctest::Approx(c.end - c.start));
+            CHECK(ProbeVideoFrames(dst).count == c.frames);
+            const VideoBgra out = DecodeVideoBgra(dst, 1);
+            REQUIRE(out.FrameCount() == 1);
+            CHECK(FrameDistance(out, 0, in, c.first) < FrameDistance(out, 0, in, c.after));
+            CHECK(FrameDistance(out, 0, in, c.first) < FrameDistance(out, 0, in, c.first - 2));
+        }
+    }
+    SetAmfAdapterCaps({});
+}
+
+TEST_CASE("gpu: a re-encode of a clip that ends on a held frame stops inside it" * doctest::test_suite("gpu")) {
+    const std::wstring gap = MakeGapSource(L"re_tail_gap.mp4");
+    const std::wstring src = TestOutputPath(L"clip_file\\re_tail.mp4");
+    TrimResult r = TrimClip(gap, src, 0.0, 1.8);  // frame 59 held from 0.98 to 1.8 s
+    REQUIRE_MESSAGE(r.ok, r.error);
+    const std::wstring dst = TestOutputPath(L"clip_file\\re_tail_out.mp4");
+    ReencodeOptions opts;
+    opts.adapter = "nvidia";
+    r = ReencodeClip(src, dst, 0.2, 1.2, nullptr, opts);
+    REQUIRE_MESSAGE(r.ok, r.error);
+    CHECK(r.end_s == doctest::Approx(1.2));
+    ClipInfo info;
+    REQUIRE(ReadClipInfo(dst, info));
+    CHECK(info.duration_s == doctest::Approx(1.0));
+}
+
+// Hands every frame straight back, and keeps the times it was given.
+struct EchoPass final : FramePass {
+    std::vector<double> times;
+    uint32_t            frames = 0;
+    uint32_t OutFps() const override { return 60; }
+    bool Open(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t count, std::string&) override {
+        frames = count;
+        return true;
+    }
+    bool Frame(ID3D11Texture2D*, uint32_t index, double time_s, bool& out, std::string&) override {
+        CHECK(index == times.size());
+        times.push_back(time_s);
+        out = true;
+        return true;
+    }
+    bool Flush(ID3D11Texture2D*, bool& out, std::string&) override {
+        out = false;
+        return true;
+    }
+    void Done(bool, const std::string&) override {}
+};
+
+TEST_CASE("gpu: a frame pass is given a held frame once per tick, so the hold stays" * doctest::test_suite("gpu")) {
+    const std::wstring src = MakeGapSource(L"re_pass_gap.mp4");
+    const std::wstring dst = TestOutputPath(L"clip_file\\re_pass_gap_out.mp4");
+    EchoPass pass;
+    ReencodeOptions opts;
+    opts.adapter = "nvidia";
+    opts.pass = &pass;
+    const TrimResult r = ReencodeClip(src, dst, 0.5, 2.5, nullptr, opts);
+    REQUIRE_MESSAGE(r.ok, r.error);
+    CHECK(pass.frames == 120);
+    REQUIRE(pass.times.size() == 120);
+    CHECK(pass.times.front() == doctest::Approx(0.5));
+    CHECK(pass.times[60] == doctest::Approx(1.5));  // inside the hold
+    CHECK(pass.times[90] == doctest::Approx(2.0));
+    CHECK(r.end_s == doctest::Approx(2.5));
+    CHECK(ProbeVideoFrames(dst).count == 120);
 }
 
 TEST_CASE("clip file: a corrupt constant-size sample count fails instead of asking for 100 GB") {
@@ -380,17 +518,6 @@ TEST_CASE("clip file: a truncated or foreign file fails cleanly") {
     std::string error;
     CHECK_FALSE(ReadClipInfo(TestOutputPath(L"clip_file\\missing.mp4"), info, &error));
     CHECK(!error.empty());
-}
-
-// How far apart two decoded frames are: mean absolute difference over the area both have (an AMF
-// AV1 encode pads the picture past the source's size).
-double FrameDistance(const VideoBgra& a, size_t ia, const VideoBgra& b, size_t ib) {
-    const uint32_t w = (std::min)(a.width, b.width), h = (std::min)(a.height, b.height);
-    double sum = 0;
-    for (uint32_t y = 0; y < h; ++y)
-        for (uint32_t x = 0; x < w * 4; ++x)
-            sum += std::abs(int(a.Frame(ia)[(size_t(y) * a.width) * 4 + x]) - int(b.Frame(ib)[(size_t(y) * b.width) * 4 + x]));
-    return sum / (double(w) * h * 4);
 }
 
 // The frame-exact trim: decoded on the GPU, encoded again on the same one. Also decoded into system

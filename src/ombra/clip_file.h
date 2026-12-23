@@ -20,6 +20,7 @@ struct ClipInfo {
     double              fps = 0.0;
     double              duration_s = 0.0;        // the video track's
     uint64_t            video_bytes = 0;         // every video sample's size, summed
+    size_t              video_frames = 0;        // fewer than duration_s * fps where a frame is held
     std::vector<double> keyframes_s;             // presentation time of every sync sample
     std::vector<std::string> audio_track_names;  // hdlr names ("Desktop", "Mic")
     // Presentation time of video media time 0 (the video edit list; 0 in every save). Media
@@ -42,7 +43,7 @@ struct TrimResult {
 };
 
 // Writes [start_s, end_s) of `src` to `dst` without re-encoding: video from the last keyframe at
-// or before start_s up to the first frame at or after end_s, every audio track cut to match (its
+// or before start_s up to the first tick at or after end_s, every audio track cut to match (its
 // first frame's lead-in trimmed by an edit list, as a save does). Holds the kept samples in memory.
 // The source's markers come along, shifted to the output's start (CutFileMarkers).
 // `keep_audio`, if given, says per audio track (file order, as ClipInfo::audio_track_names) whether
