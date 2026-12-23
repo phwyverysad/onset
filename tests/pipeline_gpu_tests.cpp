@@ -532,8 +532,9 @@ TEST_CASE("gpu: auto moves to the NVIDIA GPU a game renders on at once, and back
     CHECK(rig.Save(QpcNow()) == SaveOutcome::kSaved);  // the game's footage is still there
     REQUIRE(WaitFor([&] { return rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::Amf; }, 6000ms));
     CHECK(std::chrono::steady_clock::now() - cleared_at >= 2500ms);
+    CHECK(WaitFor([&] { return rig.scene->opens.load() == 3; }, 5000ms));  // the adapter shows before the open
     std::this_thread::sleep_for(500ms);
-    CHECK(rig.scene->opens.load() == 3);
+    CHECK(rig.scene->opens.load() == 3);  // and it stays there
 }
 
 // encode.adapter=amd end to end: the supervisor resolves the AMD adapter, opens the synthetic
