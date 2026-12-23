@@ -1549,13 +1549,27 @@ void UseBuiltExporter(HostRig& rig) {
     rig.host.SetExporter(exe);
 }
 
-// Processes this one started that still run.
+// When the process started, in FILETIME units; 0 if it can't be read.
+uint64_t StartTime(HANDLE process) {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
+    return (uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime;
+}
+
+// Processes this one started that still run. An older process naming this id as its parent was
+// started by an earlier owner of the id: Windows reuses them.
 size_t ChildProcesses() {
     size_t         n    = 0;
+    const uint64_t self = StartTime(GetCurrentProcess());
     const HANDLE   snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe{sizeof(pe)};
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-        if (pe.th32ParentProcessID == GetCurrentProcessId()) ++n;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ParentProcessID != GetCurrentProcessId()) continue;
+        const HANDLE   child   = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        const uint64_t started = child ? StartTime(child) : 0;
+        if (child) CloseHandle(child);
+        if (started == 0 || started >= self) ++n;  // unreadable counts: a leak must not hide
+    }
     CloseHandle(snap);
     return n;
 }
