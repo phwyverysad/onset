@@ -192,6 +192,49 @@ TEST_CASE("hang gate: an encoder that keeps refusing to open opens the gate; a s
     CHECK_FALSE(restart.TakeRestart());  // once
 }
 
+TEST_CASE("hang gate: follows a GPU that came back as a new adapter, on the same schedule") {
+    const EncoderHealthRequest req = AmfRequest();
+    const LUID                 back{0x5678, 0x1};
+    const Clock::time_point    t0{std::chrono::hours(1)};
+    HangGate gate;
+    gate.Close(req, t0);
+    for (int i = 1; i < HangGate::kOpenFailuresBeforeOpening; ++i) gate.Record(HealthVerdict::kOpenFailed, t0);
+    const auto next = gate.NextProbe();
+    gate.Follow(back);
+    CHECK(gate.Blocks(back, req.backend));
+    CHECK_FALSE(gate.Blocks(req.luid, req.backend));
+    CHECK(gate.Request().width == req.width);
+    CHECK(gate.NextProbe() == next);
+    gate.Record(HealthVerdict::kOpenFailed, t0);  // the missing adapter's refusals don't count for it
+    CHECK(gate.IsClosed());
+}
+
+TEST_CASE("hang gate: a missing GPU is waited for a fixed time, however long the schedule has grown") {
+    const Clock::time_point t0{std::chrono::hours(1)};
+    HangGate gate;
+    gate.Inherit(6, t0);
+    gate.Close(AmfRequest(), t0);
+    CHECK(gate.NextProbe() - t0 > HangGate::kMissingWait);
+    CHECK(gate.AwaitMissing(t0));
+    gate.Present();  // back for a moment: the wait starts over
+    // Polled each second from `from`: how long until the CPU may record.
+    const auto waited = [&](Clock::time_point from) {
+        auto t = from;
+        while (gate.AwaitMissing(t) && t - from < std::chrono::minutes(2)) t += std::chrono::seconds(1);
+        return t - from;
+    };
+    CHECK(gate.AwaitMissing(t0 + std::chrono::seconds(3)));
+    CHECK(gate.AwaitMissing(t0 + std::chrono::minutes(5)));  // nobody asked in between: starts over
+    CHECK(waited(t0 + std::chrono::minutes(10)) == HangGate::kMissingWait);
+    CHECK(gate.IsClosed());  // the GPU still needs its test
+    CHECK(gate.Blocks(AmfRequest().luid, AmfRequest().backend));
+    gate.Present();
+    CHECK_FALSE(gate.AwaitMissing(t0 + std::chrono::minutes(20)));  // the CPU isn't held twice
+    gate.Record(HealthVerdict::kPassed, t0 + std::chrono::minutes(21));
+    gate.Close(AmfRequest(), t0 + std::chrono::minutes(22));
+    CHECK(waited(t0 + std::chrono::minutes(22)) == HangGate::kMissingWait);  // a new hang waits again
+}
+
 // The real child, on each hardware encoder here: a healthy GPU passes.
 TEST_CASE("gpu: the encprobe child passes on a healthy GPU" * doctest::test_suite("gpu")) {
     const auto adapters = EnumerateAdapters(nullptr);

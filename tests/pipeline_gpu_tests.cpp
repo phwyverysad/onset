@@ -1827,4 +1827,96 @@ TEST_CASE("gpu: after a leak, nothing opens until a test encode passes; the rest
     CHECK(calls.load() == 1);  // Stop's teardown (which leaks the healthy one) never asks
 }
 
+// A hung GPU can leave the system while its driver resets, so the build resolves to the CPU. The gate
+// holds that build: a GPU that returns records again without x264 in between, one that stays away
+// falls back after kMissingWait. Back later still, it is tested while the CPU goes on recording.
+TEST_CASE("gpu: a GPU that disappears after a leak is waited for before the CPU takes over" *
+          doctest::test_suite("gpu")) {
+    bool returns = false;
+    SUBCASE("it comes back") { returns = true; }
+    SUBCASE("it comes back after the CPU took over") {}
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     gone{false}, probe_ends{false};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0};
+    PipelineRig rig(L"encoder-leak-gone");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return gone.load() ? *cpu : *gpu; }, 500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        const bool first = ++hw_made == 1;
+        if (first) gone = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        if (++probes == 1 && !returns) {  // hangs until the test lets it end
+            r.verdict = HealthVerdict::kHung;
+            while (!probe_ends.load())
+                if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                    r.verdict = HealthVerdict::kStopped;
+                    break;
+                }
+        }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return rig.supervisor.HangGated(); }, 10000ms));
+    Sleep(3000);  // several polls of a system without the GPU
+    CHECK(cpu_made.load() == 0);
+    CHECK(probes.load() == 0);
+    if (returns) {
+        gone = false;
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+        CHECK(probes.load() == 1);
+        CHECK(cpu_made.load() == 0);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == gpu->backend);
+    } else {
+        REQUIRE(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 40000ms));
+        CHECK(probes.load() == 0);
+        CHECK(hw_made.load() == 1);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::X264);
+        CHECK(rig.supervisor.HangGated());
+        gone = false;
+        REQUIRE(WaitFor([&] { return probes.load() == 1; }, 10000ms));
+        Sleep(1000);
+        CHECK(cpu_made.load() == 1);  // never torn down for the test
+        // The recording is still looked after while the test hangs.
+        rig.supervisor.TestForceContentSize(1024, 576);
+        CHECK(WaitFor([&] { return cpu_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 5000ms));
+        CHECK(probes.load() == 1);
+        probe_ends = true;
+        Sleep(1500);  // it failed: several rechecks pass before the next one is due
+        CHECK_FALSE(rig.supervisor.Rebuilding());
+        CHECK(hw_made.load() == 1);
+        CHECK(cpu_made.load() == 2);
+        // A rebuild for another reason, the GPU listed but untested: the CPU goes on.
+        PipelineSupervisor::SupervisorReconfigParams req;
+        req.tier         = ApplyTier::Rebuild;
+        req.fps          = kFps;
+        req.bitrate_kbps = kBitrateKbps;
+        req.keyframe_sec = kKeyframeSec;
+        REQUIRE(rig.supervisor.RequestReconfigure(req));
+        REQUIRE(WaitFor([&] { return cpu_made.load() == 3 && !rig.supervisor.Rebuilding(); }, 2500ms));
+        CHECK(probes.load() == 1);
+        CHECK(hw_made.load() == 1);
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+        CHECK(probes.load() == 2);
+        CHECK(cpu_made.load() == 3);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == gpu->backend);
+    }
+    CHECK_FALSE(rig.supervisor.HangGated());
+}
+
 }  // namespace ombra::test

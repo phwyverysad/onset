@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -483,6 +484,8 @@ private:
     bool                     reported_lingering_ = false;
     // What the last encoder opened with: the probe's request when it leaks. Watchdog thread only.
     EncoderHealthRequest     last_open_;
+    std::vector<LUID>        adapters_at_open_;  // the GPUs in the system then
+    std::vector<LUID>        adapters_at_hang_;  // the same for the encoder that closed the gate
     // Manual-reset; set by Stop, SetArmed(false) and RequestReconfigure so a running probe ends.
     HANDLE                   probe_interrupt_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     // Why the last BuildGeneration failed when the hang gate held it: RebuildWithBackoff polls each
@@ -491,9 +494,18 @@ private:
     // This pipeline's encoder leaked in a teardown: closes the gate (and asks for the restart at
     // the threshold).
     void NoteLeak();
-    // BuildGeneration's gate check for `adapter`: true when it may open an encoder there. Runs the
-    // probe when one is due. False also when the leak restart began.
-    bool PassHangGate(const EncodeAdapter& adapter);
+    // The gate check for `adapter`: true when it may open an encoder there. Runs the probe when one
+    // is due: here when nothing records, on its own thread while something does, or a fault there
+    // would wait for it. False also when the leak restart began, and while a hung GPU that left the
+    // system may still come back (instead of dropping to the CPU at once).
+    bool PassHangGate(const EncodeAdapter& adapter, bool recording = false);
+    // Is `adapter` the hung GPU, under its old LUID or a new one (which the gate then follows)?
+    bool IsHungGpu(const EncodeAdapter& adapter);
+    // Takes a probe's outcome: true when the gate is open and no restart began.
+    bool SettleProbe(const EncoderHealthRequest& req, const EncoderHealthResult& r);
+    // The probe running beside a recording, and what it asks. Under reconfig_mutex_.
+    std::future<EncoderHealthResult> probe_task_;
+    EncoderHealthRequest             probe_request_;
     int                      hw_open_failures_ = 0;  // watchdog thread only; see kHwOpenFailuresBeforeCpu
     bool                     on_cpu_fallback_  = false;  // watchdog thread only
 

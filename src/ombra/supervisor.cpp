@@ -119,6 +119,7 @@ void PipelineSupervisor::Stop() {
     running_.store(false, std::memory_order_release);
     SetEvent(probe_interrupt_);  // a running test encode ends (PassHangGate)
     if (watchdog_.joinable()) watchdog_.join();
+    if (probe_task_.valid()) probe_task_.wait();
     TeardownGeneration();
 }
 
@@ -182,6 +183,9 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
         std::lock_guard<std::mutex> lock(game_gpu_mutex_);
         if (!game_gpu_) game_gpu_held_.reset();  // the hold is over; a later longer buffer can't revive it
     }
+    if (probe_task_.valid() && probe_task_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (SettleProbe(probe_request_, probe_task_.get())) next_adapter_check_ = now;
+    }
     if (!game_changed && now < next_adapter_check_) return false;
     // After a failed return, the backoff still decides when to try again.
     if (game_changed && adapter_return_failures_ > 0 && now < next_adapter_check_) return false;
@@ -212,7 +216,9 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
     const bool settled = differs && (adapter_differed_ || game_changed);
     return_for_game_ = settled && game_changed;
     adapter_differed_ = differs;
-    return settled;
+    // A gated GPU is tested while this one goes on recording: a return that then waits at the gate
+    // would cut the ring for nothing.
+    return settled && PassHangGate(*picked, /*recording=*/true);
 }
 
 bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
@@ -278,8 +284,17 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     // Auto and the CPU target follow the monitor being recorded (ResolveAdapter).
     const CaptureTarget target = EffectiveTarget();
     const LUID* skip = refused_gpu_ && encoder_opts_.adapter == "auto" ? &*refused_gpu_ : nullptr;
-    const std::optional<EncodeAdapter> adapter =
+    std::optional<EncodeAdapter> adapter =
         next_build_adapter_ ? next_build_adapter_ : ResolveAdapter(target, skip);
+    // The CPU took over from a hung GPU that was away, and the GPU is back but not tested yet: a
+    // rebuild for another reason stays on the CPU. ShouldReturnToPickedAdapter tests the GPU.
+    bool stay_on_cpu = false;
+    if (const EncodeAdapter current = CurrentEncodeAdapter();
+        adapter && !restarting_ && current.backend == EncoderBackend::X264 && IsHungGpu(*adapter)) {
+        for (const AdapterFacts& a : EnumerateAdapters(nullptr))
+            if (SameLuid(a.luid, current.luid)) stay_on_cpu = true;
+        if (stay_on_cpu) adapter = current;
+    }
     if (!adapter) {
         // Not even a software adapter: nothing can capture, so the CPU encoder can't help either.
         // Retried like any failed build.
@@ -288,7 +303,7 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     }
     // After a leak, nothing opens on that GPU and backend until a test encode passes (PassHangGate).
     // Before capture opens: a gated build holds nothing.
-    if (!PassHangGate(*adapter)) {
+    if (!stay_on_cpu && !PassHangGate(*adapter)) {
         last_build_gated_ = true;
         return false;
     }
@@ -562,6 +577,8 @@ bool PipelineSupervisor::OpenEncodeStage(ICaptureSource& capture, bool fatal_ope
         last_open_ = EncoderHealthRequest{now_on.backend, now_on.luid, encoder->Codec(), out.width, out.height, fps_,
                                           kbps, keyframe_sec_, opts.preset, opts.rate_control, opts.cq,
                                           opts.max_bitrate_kbps};
+        adapters_at_open_.clear();
+        for (const AdapterFacts& a : EnumerateAdapters(nullptr)) adapters_at_open_.push_back(a.luid);
     }
     // What actually records (after any fallback), for telemetry.py's per-run summary.
     Telemetry::Event("encoder_open", "backend=%s codec=%s size=%ux%u fps=%u",
@@ -770,6 +787,7 @@ void PipelineSupervisor::TeardownGeneration(FaultInfo* out_fault,
 void PipelineSupervisor::NoteLeak() {
     const uint32_t leaked = EncodersLeaked();
     const bool was_closed = hang_gate_.IsClosed();
+    if (!was_closed) adapters_at_hang_ = adapters_at_open_;
     hang_gate_.Close(last_open_, std::chrono::steady_clock::now());
     hang_gated_.store(true, std::memory_order_release);
     if (!was_closed)
@@ -781,28 +799,72 @@ void PipelineSupervisor::NoteLeak() {
     if (leaked >= kLeakedEncodersBeforeRestart && encoder_leak_cb_) hang_gate_.RequestRestart();
 }
 
-bool PipelineSupervisor::PassHangGate(const EncodeAdapter& adapter) {
+bool PipelineSupervisor::IsHungGpu(const EncodeAdapter& adapter) {
+    if (!hang_gate_.IsClosed()) return false;
+    if (hang_gate_.Blocks(adapter.luid, adapter.backend)) return true;
+    if (adapter.backend != hang_gate_.Request().backend) return false;
+    // Another GPU of the same make may open; the hung one back under a new LUID may not yet. It is
+    // the hung one when that is gone and this one wasn't here when the encoder opened.
+    const LUID hung = hang_gate_.Request().luid;
+    for (const LUID& l : adapters_at_hang_)
+        if (SameLuid(l, adapter.luid)) return false;
+    for (const AdapterFacts& a : EnumerateAdapters(nullptr))
+        if (SameLuid(a.luid, hung)) return false;
+    Log::Info("pipeline  the GPU whose encoder hung is gone, a new %s one is here: testing it first",
+              BackendName(adapter.backend));
+    hang_gate_.Follow(adapter.luid);
+    return true;
+}
+
+bool PipelineSupervisor::PassHangGate(const EncodeAdapter& adapter, bool recording) {
     if (restarting_) return false;
-    if (!hang_gate_.Blocks(adapter.luid, adapter.backend)) return true;
-    const auto now = std::chrono::steady_clock::now();
-    if (!hang_gate_.ProbeDue(now)) return false;
+    if (!hang_gate_.IsClosed()) return true;
+    if (!IsHungGpu(adapter)) {
+        if (adapter.backend != EncoderBackend::X264 || encoder_opts_.adapter == "cpu") return true;
+        // The hung GPU left the system (a driver reset can do that) and only the CPU is left. The gate
+        // stays closed for the GPU, and a leak restart waits for its passing test.
+        if (hang_gate_.AwaitMissing(std::chrono::steady_clock::now())) return false;
+        Log::Warn("pipeline  the GPU whose encoder hung hasn't come back: recording on the CPU");
+        return true;
+    }
+    hang_gate_.Present();
+    if (probe_task_.valid()) {
+        if (recording) return false;  // ShouldReturnToPickedAdapter takes the outcome
+        SetEvent(probe_interrupt_);   // the recording it ran beside is gone
+        const EncoderHealthResult r = probe_task_.get();
+        if (r.verdict != HealthVerdict::kStopped) return SettleProbe(probe_request_, r);
+    }
+    if (!hang_gate_.ProbeDue(std::chrono::steady_clock::now())) return false;
     ResetEvent(probe_interrupt_);
     // Set before the reset is seen: a Stop, disarm or reconfigure that already happened.
     if (!running_.load(std::memory_order_acquire) || reconfig_requested_.load(std::memory_order_acquire) ||
         !armed_.load(std::memory_order_acquire))
         return false;
     const EncoderHealthRequest req = hang_gate_.Request();
-    const EncoderHealthResult  r =
-        health_probe_ ? health_probe_(req, probe_interrupt_) : CheckEncoderHealth(req, probe_interrupt_);
-    if (r.verdict == HealthVerdict::kStopped) return false;
-    hang_gate_.Record(r.verdict, std::chrono::steady_clock::now());
+    const auto run = [probe = health_probe_, stop = probe_interrupt_, req] {
+        return probe ? probe(req, stop) : CheckEncoderHealth(req, stop);
+    };
+    if (!recording) return SettleProbe(req, run());
+    probe_request_ = req;
+    probe_task_    = std::async(std::launch::async, run);
+    return false;
+}
+
+bool PipelineSupervisor::SettleProbe(const EncoderHealthRequest& req, const EncoderHealthResult& r) {
+    // The gate may have moved on to the GPU's new LUID while the test ran: it says nothing about that.
+    if (r.verdict == HealthVerdict::kStopped || !hang_gate_.Blocks(req.luid, req.backend)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    hang_gate_.Record(r.verdict, now);
     const bool passed = !hang_gate_.IsClosed();
     hang_gated_.store(!passed, std::memory_order_release);
     Telemetry::Event("encoder_health", "backend=%s verdict=%s ms=%lu strikes=%d failed=%d", BackendName(req.backend),
                      HealthVerdictName(r.verdict), r.elapsed_ms, hang_gate_.Strikes(), hang_gate_.FailedProbes());
-    if (passed) {
-        Log::Info("pipeline  test encode %s (%lldms): the %s encoder may open again", HealthVerdictName(r.verdict),
+    if (r.verdict == HealthVerdict::kPassed) {
+        Log::Info("pipeline  test encode passed (%lldms): the %s encoder may open again",
                   static_cast<long long>(r.elapsed_ms), BackendName(req.backend));
+    } else if (passed) {
+        Log::Warn("pipeline  test encode refused %d times in a row (%s): the usual fallback decides",
+                  HangGate::kOpenFailuresBeforeOpening, r.detail.c_str());
     } else {
         const auto wait = std::chrono::duration_cast<std::chrono::seconds>(hang_gate_.NextProbe() - now).count();
         Log::Warn("pipeline  test encode failed: %s%s%s (%lldms, %d failed so far) -- next in %llds",

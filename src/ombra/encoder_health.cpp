@@ -250,11 +250,27 @@ void HangGate::Close(const EncoderHealthRequest& req, Clock::time_point now) {
     request_   = req;
     failed_probes_ = 0;
     open_failures_ = 0;
+    missing_since_.reset();
+    cpu_allowed_   = false;
     next_probe_    = now + DelayAfter(strikes_);
 }
 
 bool HangGate::Blocks(const LUID& luid, EncoderBackend backend) const {
     return closed_ && SameLuid(luid, request_.luid) && backend == request_.backend;
+}
+
+void HangGate::Follow(const LUID& luid) {
+    request_.luid  = luid;
+    open_failures_ = 0;  // those were the old adapter's
+    missing_since_.reset();
+}
+
+bool HangGate::AwaitMissing(Clock::time_point now) {
+    if (!closed_ || cpu_allowed_) return false;
+    if (!missing_since_ || now - missing_asked_ > kMissingGap) missing_since_ = now;
+    missing_asked_ = now;
+    cpu_allowed_   = now - *missing_since_ >= kMissingWait;
+    return !cpu_allowed_;
 }
 
 void HangGate::Record(HealthVerdict verdict, Clock::time_point now) {

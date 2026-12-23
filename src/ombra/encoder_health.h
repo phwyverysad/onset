@@ -93,6 +93,17 @@ public:
     int  Strikes() const { return strikes_; }
     int  FailedProbes() const { return failed_probes_; }
 
+    // The GPU came back from a driver restart as a new adapter: gate and probe that one instead.
+    void Follow(const LUID& luid);
+
+    // The gated GPU isn't in the system and only the CPU is left: true while it is worth waiting for.
+    // After kMissingWait of asking, whatever the schedule, the CPU may record for the rest of this
+    // closure; the GPU stays gated. A gap of kMissingGap between two asks starts the wait over.
+    static constexpr auto kMissingWait = std::chrono::seconds(20);
+    static constexpr auto kMissingGap  = std::chrono::seconds(5);
+    bool AwaitMissing(Clock::time_point now);
+    void Present() { missing_since_.reset(); }  // it is in the system
+
     // A restarted engine continues its predecessor's schedule: `strikes` as if it had passed at `now`.
     void Inherit(int strikes, Clock::time_point now);
 
@@ -107,6 +118,9 @@ private:
     EncoderHealthRequest request_;
     Clock::time_point    next_probe_{};
     std::optional<Clock::time_point> last_pass_;
+    std::optional<Clock::time_point> missing_since_;
+    Clock::time_point    missing_asked_{};
+    bool                 cpu_allowed_ = false;  // the missing GPU was waited for once this closure
     int                  strikes_ = 0;
     int                  failed_probes_ = 0;  // this closure's
     int                  open_failures_ = 0;  // kOpenFailed in a row
