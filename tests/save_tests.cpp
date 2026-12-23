@@ -128,11 +128,19 @@ public:
     }
 
     // Starts a segment at `cut_s` whose footage runs from `from_s` at `fps` on its own tick count,
-    // as a rebuilt encoder's does.
-    void FeedSegment(BarrierKind kind, double cut_s, double from_s, uint64_t count, uint32_t fps) {
+    // as a rebuilt encoder's does. On another GPU its header differs from every earlier one; the
+    // level is the byte a decoder doesn't mind.
+    enum class Encoder { kAnotherGpu, kSameGpu, kFirstGpu };
+    void FeedSegment(BarrierKind kind, double cut_s, double from_s, uint64_t count, uint32_t fps,
+                     Encoder encoder = Encoder::kAnotherGpu) {
         const H264Fixture& fx = StandardFixture();
+        if (encoder == Encoder::kAnotherGpu) {
+            const size_t start = header_[2] == 1 ? 3 : 4;  // the start code; then NAL, profile, constraints, level
+            header_[start + 3] = ++level_;
+        }
+        if (encoder == Encoder::kFirstGpu) header_ = fx.sps_pps;
         auto params          = std::make_shared<SegmentParams>();
-        params->codec_header = fx.sps_pps;
+        params->codec_header = header_;
         params->width        = fx.width;
         params->height       = fx.height;
         params->fps          = fps;
@@ -170,6 +178,8 @@ public:
     bool        full_mix = false;  // audio.full_mix_track; set before feeding
 
 private:
+    std::vector<uint8_t>           header_ = StandardFixture().sps_pps;  // the newest segment's
+    uint8_t                        level_  = 50;
     std::vector<AudioTrackSource>  sources_;
     std::unique_ptr<AudioTrackHub> hub_;
 };
@@ -1457,7 +1467,88 @@ TEST_CASE("save: a typed file name loses only the characters Windows rejects") {
     CHECK(SanitizeFileName(L"Valorant 2026-09-25 (1)") == L"Valorant 2026-09-25 (1)");
 }
 
-TEST_CASE("save: footage from both sides of an interruption becomes two files") {
+TEST_CASE("save: a hang on the same GPU gives one file that holds the last frame, sound in step") {
+    MarkerTimeline markers;
+    SaveRig rig(L"held");
+    rig.ctx.markers = &markers;
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 180);  // 0..3 s
+    // 440 Hz until recording is back at 5.5 s, then 880 Hz.
+    for (double t = 0.0; t < 8.0; t += 0.5) {
+        rig.FeedTone(tone, t, t + 0.5, {.freq_hz = t < 5.5 ? 440.0 : 880.0});
+        rig.Hub().EncodeThrough(rig.timeline.At(t + 0.5 - AudioTrackHub::kLagSeconds));
+    }
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.5, 120, 60, SaveRig::Encoder::kSameGpu);  // 5.5..7.5 s
+    for (const double at_s : {4.0, 6.5}) {
+        Marker m;
+        m.qpc = rig.timeline.At(at_s);
+        REQUIRE(markers.Add(m, "command line", rig.timeline.At(0)) == MarkerTimeline::AddResult::kAdded);
+    }
+
+    const ReplaySaveResult r = rig.SaveFiles(7.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == rig.ctx.out_path);  // no "part"
+    CHECK(r.seconds == doctest::Approx(7.5));
+    CheckDecodesCleanly(r.path);
+    const VideoFrames video = ProbeVideoFrames(r.path);
+    CHECK(video.count == 300);
+    CHECK(video.last_pts_s - video.first_pts_s == doctest::Approx(7.5 - 1.0 / 60).epsilon(0.002));
+    const ProbeInfo info = Probe(r.path);
+    CHECK(info.duration_s == doctest::Approx(7.5).epsilon(0.01));
+    REQUIRE(info.chapters.size() == 3);  // Start, then one in the break and one after it
+    CHECK(info.chapters[1].start_s == doctest::Approx(4.0).epsilon(0.005));
+    CHECK(info.chapters[2].start_s == doctest::Approx(6.5).epsilon(0.005));
+
+    const Pcm pcm = DecodeAudio(r.path, 0);
+    CHECK(pcm.Seconds() == doctest::Approx(7.5).epsilon(0.02));
+    CHECK(ToneAt(pcm, 440.0, 3.5) == doctest::Approx(0.5).epsilon(kToneTolerance));  // over the held frame
+    CHECK(ToneAt(pcm, 440.0, 4.95) == doctest::Approx(0.5).epsilon(kToneTolerance));
+    CHECK(ToneAt(pcm, 880.0, 5.55) == doctest::Approx(0.5).epsilon(kToneTolerance));
+    CHECK(ToneAt(pcm, 440.0, 5.55) < 0.02);
+}
+
+TEST_CASE("save: a held break doesn't count towards the second of footage a file needs") {
+    SaveRig rig(L"held-short");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 24);                                                                       // 0..0.4 s
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 24, 60, SaveRig::Encoder::kSameGpu);  // 5..5.4 s
+    CHECK(rig.SaveAt(5.4) == SaveOutcome::kNothingNew);
+}
+
+TEST_CASE("save: a short stay on another GPU doesn't split the file around it") {
+    SaveRig rig(L"held-around");
+    rig.ctx.buffer_seconds = 20.0;
+    using enum SaveRig::Encoder;
+    rig.FeedVideo(0, 120);                                                          // 0..2 s
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60, kAnotherGpu);     // 3..3.5 s
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 120, 60, kFirstGpu);      // 5..7 s
+    const ReplaySaveResult r = rig.SaveFiles(7.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.seconds == doctest::Approx(7.0));
+    CHECK(ProbeVideoFrames(r.path).count == 240);
+}
+
+TEST_CASE("save: a file runs on over every hang until the format changes") {
+    SaveRig rig(L"held-twice");
+    rig.ctx.buffer_seconds = 20.0;
+    using enum SaveRig::Encoder;
+    rig.FeedVideo(0, 120);                                                          // 0..2 s
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60, kSameGpu);        // 3..3.5 s: short, still in
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 120, 60, kSameGpu);       // 5..7 s
+    rig.FeedSegment(BarrierKind::kInterruption, 8.0, 8.0, 120, 60, kAnotherGpu);    // 8..10 s
+    const ReplaySaveResult r = rig.SaveFiles(10.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 2);
+    CHECK(r.seconds == doctest::Approx(9.0));
+    CHECK(ProbeVideoFrames(r.paths[0]).count == 270);
+    CHECK(ProbeVideoFrames(r.paths[1]).count == 120);
+    for (const std::wstring& path : r.paths) CheckDecodesCleanly(path);
+}
+
+TEST_CASE("save: footage from another GPU after an interruption goes in a second file") {
     SaveRig rig(L"parts");
     const size_t tone = rig.AddSource("Game", "game");
     rig.ctx.buffer_seconds = 10.0;

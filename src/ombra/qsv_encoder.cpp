@@ -589,7 +589,7 @@ IVideoEncoder::AccessUnit QsvEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
     s.pending = sync;
 
     // Other work on the same GPU can hold a frame past one wait. Waiting for it costs a stall the
-    // pacer resyncs over; a fault costs a rebuild, and a save afterwards loses everything before it.
+    // pacer resyncs over; a fault costs a rebuild, and seconds of still picture in a save.
     const int64_t submitted = QpcNow();
     sts = MFXVideoCORE_SyncOperation(s.session, sync, kSyncWaitMs);
     if (sts == MFX_WRN_IN_EXECUTION) {

@@ -1453,17 +1453,17 @@ TEST_CASE("gpu: a real frame-pool recreate failure rebuilds once and saves keep 
     CHECK(rig.supervisor.RebuildCount() == 1);
 }
 
-TEST_CASE("gpu: a device fault rebuilds the pipeline and a save writes both sides" * doctest::test_suite("gpu")) {
+TEST_CASE("gpu: a device fault rebuilds the pipeline and a save runs on over it" * doctest::test_suite("gpu")) {
     PipelineRig rig(L"fault");
     rig.ctx.buffer_seconds = 20.0;
     rig.scene->window_id   = 1;
-    size_t files = 2;
+    bool same_window       = true;
     SUBCASE("the same window comes back") {}
-    SUBCASE("the window went with the GPU: only the new source's side") { files = 1; }
+    SUBCASE("the window went with the GPU: only the new source's side") { same_window = false; }
     rig.Start();
     std::this_thread::sleep_for(1500ms);
 
-    if (files == 1) rig.scene->window_id = 0;
+    if (!same_window) rig.scene->window_id = 0;
     rig.supervisor.TestInjectDeviceRemoved();
     REQUIRE(WaitFor([&] { return rig.supervisor.RebuildCount() >= 1; }, 10000ms));
     CHECK(rig.supervisor.FaultCount() == 1);
@@ -1471,11 +1471,13 @@ TEST_CASE("gpu: a device fault rebuilds the pipeline and a save writes both side
 
     const ReplaySaveResult r = rig.SaveFiles(QpcNow());
     REQUIRE(r.outcome == SaveOutcome::kSaved);
-    CHECK(r.paths.size() == files);
-    for (const std::wstring& path : r.paths) {
-        CheckCleanH264(path, 320, 180);
-        CHECK(ProbeVideoFrames(path).first_is_key);
-    }
+    REQUIRE(r.paths.size() == 1);
+    CheckCleanH264(r.path, 320, 180);
+    const VideoFrames frames = ProbeVideoFrames(r.path);
+    CHECK(frames.first_is_key);
+    // 1.5 s before the fault, 2 s after it, and the break between.
+    CHECK((r.seconds > 3.0) == same_window);
+    CHECK(frames.last_pts_s - frames.first_pts_s == doctest::Approx(r.seconds).epsilon(0.02));
     CHECK(rig.scene->opens.load() == 2);
     CHECK(rig.ring.BarrierCount() == 1);
 }
@@ -1505,8 +1507,9 @@ TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds aga
 
     const ReplaySaveResult r = rig.SaveFiles(QpcNow());
     REQUIRE(r.outcome == SaveOutcome::kSaved);
-    CHECK(r.paths.size() == 2);
-    for (const std::wstring& path : r.paths) CheckCleanH264(path, 320, 180);
+    REQUIRE(r.paths.size() == 1);
+    CheckCleanH264(r.path, 320, 180);
+    CHECK(r.seconds > 3.0);
     CHECK(rig.scene->opens.load() == 3);
 }
 

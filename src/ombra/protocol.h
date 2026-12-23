@@ -263,7 +263,7 @@
 //                       "reason":"saved"|"nothing_new"|"failed"|"busy"}
 //                      Also returns monitors:[{monitor,reason,path,paths,fell_back}] for every
 //                      configured monitor. paths: every file it wrote, oldest first, more than one
-//                      when recording broke off in between (a hung encoder, a move to another GPU).
+//                      when the video format changed in between (another GPU, codec or size).
 //                      saved means at least one file was saved; reason is failed if any file or
 //                      monitor failed or was busy. path is the first saved file, or null. Uses the same
 //                      grouped save and optional toast as the hotkey. Never automatically retry:

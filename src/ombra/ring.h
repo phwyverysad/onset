@@ -181,7 +181,7 @@ class Ring;
 
 // What a barrier means to a save. kHard: the footage before it is out of reach (a disarm, another
 // window, a changed setting or size). kInterruption: recording broke off by itself (an encoder or
-// GPU fault, a move to another GPU), so Ring::PinSegments also gives what came before, apart.
+// GPU fault, a move to another GPU), so Ring::PinSegments also gives what came before.
 enum class BarrierKind { kHard, kInterruption };
 
 // Whether a pin stops at the save.overlap_policy=truncate cut (Ring::Truncate). Only the user's

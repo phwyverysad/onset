@@ -84,8 +84,8 @@ struct ReplaySaveResult {
     bool fell_back = false;  // written to ctx->fallback_root or a last-resort folder: output_root couldn't take it
     double seconds = 0;      // the files' length together: shorter than the buffer after a recent save
     LastResort last_resort;
-    // Every file written, oldest first: "... part 1.mp4", "... part 2.mp4" when an encoder fault or a
-    // move to another GPU cut the footage. kFailed can still have some, if only one of them failed.
+    // Every file written, oldest first: "... part 1.mp4", "... part 2.mp4" when the
+    // video format changed on the way (another GPU, codec or size). kFailed can still have some, if only one of them failed.
     std::vector<std::wstring> paths;
 };
 

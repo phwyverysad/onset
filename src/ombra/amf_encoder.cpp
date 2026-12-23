@@ -684,8 +684,7 @@ IVideoEncoder::AccessUnit AmfEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
     const int64_t   asked = QpcNow();
     res = QueryOutput(&data);  // blocks up to kQueryTimeoutMs
     // Other work on the same GPU can hold a frame past one timeout. Waiting for it costs a stall
-    // the pacer resyncs over; a fault costs a rebuild and a barrier, so a save afterwards loses
-    // everything before it.
+    // the pacer resyncs over; a fault costs a rebuild, and seconds of still picture in a save.
     int64_t waited_ms = 0;
     while (!data && res == AMF_REPEAT) {
         waited_ms = (QpcNow() - asked) * 1000 / QpcFrequency();

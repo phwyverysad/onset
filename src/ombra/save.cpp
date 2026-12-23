@@ -61,20 +61,36 @@ struct SaveTiming {
     const char* codec            = "";  // the newest part's, i.e. what the file holds
 };
 
-// One stretch of footage a save writes as its own file: a segment of the ring, its rate and its audio.
+// Footage without a break: one segment of the ring.
+struct Stretch {
+    RingPin  pin;             // Aus() stays readable after it lets go
+    uint64_t first_tick = 0;  // its first frame's tick in the file (each segment counts from its own start)
+    uint64_t TickOf(const AuDescriptor& d) const { return first_tick + (d.index - pin.front().index); }
+};
+
+// What a save writes as its own file: one stretch, or several of the same format, with the last
+// frame held over the break between two.
 struct SavePiece {
-    RingPin                              pin;  // Aus() stays readable after it lets go
+    std::vector<Stretch>                 stretches;
     std::shared_ptr<const SegmentParams> segment;
     uint32_t                             fps     = 0;
     int64_t                              end_qpc = 0;  // where its audio and markers stop
     size_t                               bytes   = 0;
-    double                               seconds = 0;
+    double                               seconds = 0;  // the file's length
+    double                               footage = 0;  // seconds of it recorded, without the breaks
     std::vector<MuxAudioTrack>           audio;
+    int64_t StartQpc() const { return stretches.front().pin.front().qpc; }
 };
 
-// The footage of [t_start_min, t_end) still in the ring, oldest first: one piece, or several when
-// an encoder fault or a move to another GPU cut it (BarrierKind::kInterruption). A piece under
-// kMinClipSeconds is left out.
+// One video track has one set of decoder parameters, so only equal ones share a file.
+bool SameFormat(const SegmentParams& a, const SegmentParams& b) {
+    return a.codec == b.codec && a.codec_header == b.codec_header && a.width == b.width && a.height == b.height &&
+           a.picture_width == b.picture_width && a.picture_height == b.picture_height;
+}
+
+// The footage of [t_start_min, t_end) still in the ring, oldest first: one piece, or several when an
+// interruption (BarrierKind::kInterruption) changed the stream's format, as another GPU's encoder
+// does. A piece with under kMinClipSeconds of footage is left out.
 std::vector<SavePiece> TakePieces(SaveContext* ctx, int64_t t_start_min, int64_t t_end) {
     // Nothing before Instant Replay's floor (ApplyReplayReach): from the first keyframe after it.
     const int64_t replay_floor = ctx->replay_floor_qpc.load(std::memory_order_acquire);
@@ -82,36 +98,50 @@ std::vector<SavePiece> TakePieces(SaveContext* ctx, int64_t t_start_min, int64_t
     std::vector<RingPin> pins = ctx->ring->PinSegments(floored ? replay_floor : t_start_min, t_end,
                                                        /*covering=*/!floored, TruncateFloor::kRespect);
     std::vector<SavePiece> pieces;
-    for (size_t i = 0; i < pins.size(); ++i) {
-        SavePiece piece;
-        piece.segment = pins[i].Params();
-        if (!piece.segment) {
+    for (RingPin& pin : pins) {
+        std::shared_ptr<const SegmentParams> segment = pin.Params();
+        if (!segment) {
             auto live = ctx->supervisor->CurrentParams();
             auto fallback = std::make_shared<SegmentParams>();
             fallback->codec_header = std::move(live.codec_header);
             fallback->codec        = live.codec;
             fallback->width   = live.width;
             fallback->height  = live.height;
-            piece.segment = fallback;
+            segment = fallback;
         }
         // The pinned footage's rate, not the live one: a frame-rate change with Instant Replay off keeps
         // the old footage, which at the new rate would play at the wrong speed and lose its audio sync.
-        piece.fps = piece.segment->fps ? piece.segment->fps : ctx->fps.load();
+        const uint32_t fps = segment->fps ? segment->fps : ctx->fps.load();
+        // A short stay in another format is left out, so what's on either side of it can share a file.
+        while (!pieces.empty() && pieces.back().footage < kMinClipSeconds &&
+               !(pieces.back().fps == fps && SameFormat(*pieces.back().segment, *segment)))
+            pieces.pop_back();
+        uint64_t first_tick = 0;
+        if (!pieces.empty() && pieces.back().fps == fps && SameFormat(*pieces.back().segment, *segment)) {
+            // As many ticks on as the break lasted: the picture holds, the sound goes on in time.
+            const Stretch&      before = pieces.back().stretches.back();
+            const AuDescriptor& last   = before.pin.back();
+            const int64_t       gap    = (pin.front().qpc - last.qpc) * fps + QpcFrequency() / 2;
+            first_tick = before.TickOf(last) + static_cast<uint64_t>((std::max)(gap / QpcFrequency(), int64_t{1}));
+        } else {
+            pieces.emplace_back();
+            pieces.back().segment = segment;
+            pieces.back().fps     = fps;
+        }
+        SavePiece& piece = pieces.back();
+        // Footage that recording left behind: its sound stops with its picture, not at the cut, which
+        // is when the fault was noticed, seconds after the last frame.
+        piece.end_qpc = pin.InNewestSegment() ? t_end : pin.back().qpc + QpcFrequency() / fps;
+        for (const AuDescriptor& d : pin) piece.bytes += d.length;
+        piece.stretches.push_back({std::move(pin), first_tick});
         // By ticks, not samples: an overloaded encoder's skipped ticks are held frames, so 40 samples can
         // span 2 s at 60 fps.
-        const uint64_t ticks = pins[i].back().index - pins[i].front().index + 1;
-        if (ticks < static_cast<uint64_t>(std::ceil(kMinClipSeconds * piece.fps))) {
-            pins[i].Unpin();
-            continue;
-        }
-        piece.seconds = static_cast<double>(ticks) / piece.fps;
-        // An earlier piece's sound stops with its picture, not at the cut: that is when the fault was
-        // noticed, seconds after the last frame.
-        piece.end_qpc = pins[i].InNewestSegment() ? t_end : pins[i].back().qpc + QpcFrequency() / piece.fps;
-        for (const AuDescriptor& d : pins[i]) piece.bytes += d.length;
-        piece.pin = std::move(pins[i]);
-        pieces.push_back(std::move(piece));
+        const Stretch& newest = piece.stretches.back();
+        const uint64_t end_tick = newest.TickOf(newest.pin.back()) + 1;
+        piece.seconds = static_cast<double>(end_tick) / fps;
+        piece.footage += static_cast<double>(end_tick - newest.first_tick) / fps;
     }
+    std::erase_if(pieces, [](const SavePiece& p) { return p.footage < kMinClipSeconds; });
     return pieces;
 }
 
@@ -125,34 +155,46 @@ std::wstring PartPath(const std::wstring& path, size_t part) {
 
 // Muxes one piece to `path` and lets go of its footage. Adds to `timing`.
 bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, SaveTiming& timing) {
-    const std::vector<AuDescriptor>& descriptors = piece.pin.Aus();
-    const SegmentParams&             segment     = *piece.segment;
+    const SegmentParams& segment = *piece.segment;
+    size_t count = 0;
+    for (const Stretch& s : piece.stretches) count += s.pin.size();
 
     // Each AU is read out of the pinned ring and written before the next one is read, and the pin
     // is released behind the writer (RingPin::ReleaseThrough), so a save holds one AU in memory and
     // holds back eviction only by as much as the disk lags the encoder. A disk that stalls past
     // the ring's headroom breaks the pin and fails this save, never the engine (Ring::Append).
     uint32_t keyframes = 0;
-    std::vector<MuxVideoSample> samples(descriptors.size());
+    std::vector<MuxVideoSample> samples;
+    samples.reserve(count);
     FileClock clock(QpcFrequency(), piece.fps);
-    for (size_t i = 0; i < descriptors.size(); ++i) {
-        samples[i] = {descriptors[i].is_keyframe, descriptors[i].index};
-        clock.Add(descriptors[i].qpc, descriptors[i].index);
-        if (descriptors[i].is_keyframe) ++keyframes;
+    for (const Stretch& s : piece.stretches) {
+        for (const AuDescriptor& d : s.pin) {
+            samples.push_back({d.is_keyframe, s.TickOf(d)});
+            clock.Add(d.qpc, s.TickOf(d));
+            if (d.is_keyframe) ++keyframes;
+        }
     }
 
     double private_mb_before_mux = 0, private_mb_mid_mux = 0, ws_mb_unused = 0;
     GetProcessRssMb(ws_mb_unused, private_mb_before_mux);
     bool pin_broken = false;
+    size_t stretch = 0, stretch_start = 0;  // where sample `i` is; the mux reads them in order
     auto read = [&](size_t i, std::vector<uint8_t>& out) {
-        if (i > 0) piece.pin.ReleaseThrough(descriptors[i - 1]);
-        if (!piece.pin.ReadInto(descriptors[i], out)) {
+        if (i - stretch_start == piece.stretches[stretch].pin.size()) {
+            piece.stretches[stretch].pin.Unpin();
+            stretch_start = i;
+            ++stretch;
+        }
+        RingPin&     pin = piece.stretches[stretch].pin;
+        const size_t k   = i - stretch_start;
+        if (k > 0) pin.ReleaseThrough(pin[k - 1]);
+        if (!pin.ReadInto(pin[k], out)) {
             pin_broken = true;
             return false;
         }
         // The last AU is copied out: the mux's finalize must not hold back eviction.
-        if (i + 1 == descriptors.size()) piece.pin.ReleaseThrough(descriptors[i]);
-        if (i == descriptors.size() / 2) GetProcessRssMb(ws_mb_unused, private_mb_mid_mux);
+        if (i + 1 == count) pin.ReleaseThrough(pin[k]);
+        if (i == count / 2) GetProcessRssMb(ws_mb_unused, private_mb_mid_mux);
         return true;
     };
 
@@ -160,13 +202,13 @@ bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, Sa
     timing.codec = VideoCodecName(segment.codec);
     // Still in the timeline: DoSaveImpl holds the window's. A replay save is the user's: every app's.
     const MuxMarkers markers =
-        ctx->markers ? MarkersForFile(ctx->markers->ForFile(descriptors.front().qpc, piece.end_qpc), clock) : MuxMarkers{};
+        ctx->markers ? MarkersForFile(ctx->markers->ForFile(piece.StartQpc(), piece.end_qpc), clock) : MuxMarkers{};
     const bool ok = MuxWriteMp4(path, segment.codec_header, segment.width, segment.height, piece.fps,
                                 samples, read, piece.audio, segment.codec, 1,
                                 {segment.picture_width, segment.picture_height}, markers);
     const auto mux_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - mux_started).count();
-    piece.pin.Unpin();
+    for (Stretch& s : piece.stretches) s.pin.Unpin();
     if (pin_broken)
         Log::Error("save: the footage this save was writing is gone: the disk fell behind the encoder by more "
                    "than the ring's headroom, or the buffer's drive was removed (after writing for %lld ms)",
@@ -179,7 +221,7 @@ bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, Sa
               (1024.0 * 1024.0)
         : 0.0;
 
-    std::printf("  access units     %zu  (target ~%.0f for a %.1fs buffer)\n", descriptors.size(),
+    std::printf("  access units     %zu  (target ~%.0f for a %.1fs buffer)\n", count,
                 ctx->buffer_seconds * piece.fps, ctx->buffer_seconds);
     std::printf("  bytes            %.2f MB (Annex-B, pre-mux)\n",
                 static_cast<double>(piece.bytes) / (1024.0 * 1024.0));
@@ -225,12 +267,15 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
         result.outcome = SaveOutcome::kNothingNew;
         return result;
     }
-    if (pieces.size() > 1) Log::Info("save: recording was interrupted, writing %zu parts", pieces.size());
+    size_t breaks = 0;
+    for (const SavePiece& piece : pieces) breaks += piece.stretches.size() - 1;
+    if (breaks || pieces.size() > 1)
+        Log::Info("save: recording was interrupted: files=%zu breaks_held=%zu", pieces.size(), breaks);
 
     // The pins keep the ring's reach, not the timeline's: a marker added during the disk checks
     // below prunes by the reach of every ring, so hold ours until they're collected.
     MarkerTimeline::Hold marker_hold =
-        ctx->markers ? ctx->markers->HoldFrom(pieces.front().pin.front().qpc) : MarkerTimeline::Hold{};
+        ctx->markers ? ctx->markers->HoldFrom(pieces.front().StartQpc()) : MarkerTimeline::Hold{};
 
     // Finished AAC frames from the hub (audio_tracks.h), trimmed to each piece. Starts at its first
     // video frame so audio and video share time zero. All of it before the first mux: the hub
@@ -238,7 +283,7 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
     const auto audio_started = std::chrono::steady_clock::now();
     size_t     total_bytes   = 0;
     for (SavePiece& piece : pieces) {
-        if (ctx->audio) piece.audio = ctx->audio->Collect(piece.pin.front().qpc, piece.end_qpc);
+        if (ctx->audio) piece.audio = ctx->audio->Collect(piece.StartQpc(), piece.end_qpc);
         total_bytes += piece.bytes;
     }
     timing.audio_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
