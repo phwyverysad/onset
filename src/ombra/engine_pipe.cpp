@@ -1047,6 +1047,7 @@ JsonValue PipeRequest::OnApiClip() {
     request.after_seconds  = *after;
     if (title_v) request.title = WideFromUtf8(title_v->str);
     request.app = caller->app;
+    request.from_saved_run = caller->addon_on_save;
     const std::vector<SaveContext*> contexts = Contexts();
     // A tool's clip is never silent: its toast doesn't follow the user's save-toast setting. Every
     // script using the command line is one app ("--as" only names it), so they share one open clip.
@@ -1991,6 +1992,7 @@ JsonValue PipeRequest::OnAddonList() {
             for (const AddonClipAction& c : m.clip_actions) actions.arr.push_back(JsonValue::MakeStr(c.title));
             entry.Set("clip_actions", std::move(actions));
             entry.Set("games", GameTitles(m));
+            entry.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
             entry.Set("scopes", ScopeNames(m.scopes));
             JsonValue settings = JsonValue::MakeArray();
             for (const AddonSetting& s : m.settings) settings.arr.push_back(AddonSettingJson(s));
@@ -2100,11 +2102,13 @@ JsonValue AddonOfferJson(const AddonInstallOffer& offer) {
         resp.Set("replaces", JsonValue::MakeStr(AddonVersionText(*offer.replaces)));
         resp.Set("new_scopes", ScopeNames(offer.new_scopes));
         resp.Set("new_full_access", JsonValue::MakeBool(offer.new_full_access));
+        resp.Set("new_on_save", JsonValue::MakeBool(offer.new_on_save));
     }
     JsonValue actions = JsonValue::MakeArray();
     for (const AddonClipAction& c : m.clip_actions) actions.arr.push_back(JsonValue::MakeStr(c.title));
     resp.Set("clip_actions", std::move(actions));
     resp.Set("games", GameTitles(m));
+    resp.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
     resp.Set("settings", JsonValue::MakeNum(static_cast<double>(m.settings.size())));
     return resp;
 }

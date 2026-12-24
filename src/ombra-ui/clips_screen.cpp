@@ -842,9 +842,9 @@ bool ClipsScreen::QueryHoverTooltip(std::wstring* text, D2D1_POINT_2F* anchor) {
 void ClipsScreen::OpenClip(int index) {
     if (index < 0 || index >= static_cast<int>(clips_.size())) return;
     // An export started from an earlier overlay is still working on it: opening it would hold the
-    // file the export may be about to replace.
+    // file the export may be about to replace. Or an add-on that started since runs_ was asked for.
     if (ombra::ClipBusy(clips_[index].path) && !(export_.active && export_.src == clips_[index].path)) {
-        if (host_) host_->ShowModal(Tr(L"This clip is being trimmed"), Tr(L"It opens again when the trim is saved."), false,
+        if (host_) host_->ShowModal(Tr(L"This clip is in use"), Tr(L"A trim or an add-on is working on it. It opens again when that's done."), false,
                                     nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
         return;
     }

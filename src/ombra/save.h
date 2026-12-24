@@ -154,8 +154,10 @@ inline constexpr const char* kBookmarkLabel = "Bookmark";
 BookmarkResult PlaceBookmark(const std::vector<SaveContext*>& contexts, int64_t qpc);
 
 // The clip_saved event (protocol.h) for an action that saved at least one file: `app` asked for it
-// (empty: the user), `clip_id` is its AppClips id (0: none).
+// (empty: the user), `clip_id` is its AppClips id (0: none). Its files also go to
+// SaveContext::on_clip_saved, unless a run a saved clip started asked for them
+// (`from_saved_run`): that would start such runs without end.
 void PublishClipSaved(const std::vector<SaveContext*>& contexts, const ReplaySaveResults& results,
-                      const std::string& app, uint64_t clip_id);
+                      const std::string& app, uint64_t clip_id, bool from_saved_run = false);
 
 }  // namespace ombra

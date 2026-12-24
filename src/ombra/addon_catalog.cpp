@@ -946,6 +946,7 @@ const char* AddonAutoUpdateOfferRefusal(const AddonInstallOffer& offer) {
     if (offer.new_full_access || offer.manifest.access != AddonAccess::kConfined) return "it asks for full access";
     if (offer.new_scopes) return "it asks for more access";
     if (offer.new_games) return "it runs with more games";
+    if (offer.new_on_save) return "it now runs for every saved clip";
     return nullptr;
 }
 

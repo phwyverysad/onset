@@ -88,7 +88,7 @@ enum class AddonAccess {
 // What starts the add-on. Nothing else ever does.
 enum class AddonTrigger : uint32_t {
     kClipAction = 1u << 0,  // the user picked one of its clip actions
-    kClipSaved  = 1u << 1,  // a clip was saved
+    kClipSaved  = 1u << 1,  // a clip was saved: one run per file; never with kGame
     kGame       = 1u << 2,  // one of its games is running
 };
 using AddonTriggers = uint32_t;

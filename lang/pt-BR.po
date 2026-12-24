@@ -356,6 +356,30 @@ msgstr "Desligado"
 msgid "In a clip's menu: {0}"
 msgstr "No menu do clipe: {0}"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs on every saved clip"
+msgstr "Funciona em cada clipe salvo"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves, and any clip you use it on"
+msgstr "Ler cada clipe que o Ombra salva e qualquer clipe em que você o usa"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves"
+msgstr "Ler cada clipe que o Ombra salva"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "Funciona sempre que um clipe é salvo"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "Funcionar sempre que um clipe é salvo"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every time a clip is saved"
+msgstr "Sempre que um clipe é salvo"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs while you play {0}"
@@ -790,12 +814,12 @@ msgid "Couldn't start the add-on"
 msgstr "Não foi possível iniciar o complemento"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "This clip is being trimmed"
-msgstr "Este clipe está sendo cortado"
+msgid "This clip is in use"
+msgstr "Este clipe está em uso"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "It opens again when the trim is saved."
-msgstr "Ele abre de novo quando o corte for salvo."
+msgid "A trim or an add-on is working on it. It opens again when that's done."
+msgstr "Um corte ou um complemento está trabalhando nele. Ele abre de novo quando terminar."
 
 #: src/ombra-ui/clips_screen.cpp
 #: src/ombra-ui/screens.cpp

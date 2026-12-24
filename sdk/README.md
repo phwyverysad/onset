@@ -65,7 +65,7 @@ itself.
 | `icon` | Optional: the add-on's picture, as a path inside the folder to a square PNG of at most 1024 x 1024 pixels and 512 KB (256 x 256 is plenty). Fill the square, or leave it see-through around a logo: Ombra rounds the corners, and puts a tile behind a see-through logo that would be hard to see. One that doesn't fit is left out with a warning in Ombra's log. |
 | `scopes` | What it may ask Ombra for (below). |
 | `access` | `"confined"` (default) or `"full"` (below). |
-| `triggers` | What starts it: `"clip_action"` (the user picks its item on a clip) or `"game"` (a game starts, [below](#a-game-run)). |
+| `triggers` | What starts it: `"clip_action"` (the user picks its item on a clip), `"clip_saved"` (Ombra saved a clip, [below](#a-saved-clips-run)) or `"game"` (a game starts, [below](#a-game-run)). `"clip_saved"` and `"game"` can't be used together yet. |
 | `clip_actions` | With the `clip_action` trigger: the clip menu items, each an `id` and a `title`. |
 | `games` | With the `game` trigger: 1-32 games by their exe's name, like `"cs2.exe"`, or `"*"` for every game in the user's Games list. |
 | `settings` | Optional: what the user can set for it (below). |
@@ -198,6 +198,23 @@ text, at most 120 bytes; a later call replaces it. Exiting 0, a cancel or a cras
 
 A run that crashes fails and isn't retried. Three crashes within a few minutes disable the
 add-on until the user turns it back on.
+
+### A saved clip's run
+
+With the `clip_saved` trigger, Ombra starts your add-on each time it saves a clip: the user's
+hotkey, an app or another add-on asked for it. Each file is a run of its own, so a save on two
+displays is two runs. It is a run on a clip like a clip action's, without an `action`: read the clip,
+write one from it, exit.
+
+- Your add-on has one run at a time. Clips saved meanwhile wait their turn, up to 32 of them; past
+  that Ombra leaves the new ones out and says so in its log.
+- A clip the user is trimming, or another add-on is working on, waits until it is free.
+- Clips your run makes start nothing, neither this add-on nor another: the one from `WriteClip`, and
+  one it asks for with `SaveClip`. Recordings and screenshots start nothing either. Don't run
+  `ombra clip` from it: Ombra takes that for the user's own save, and it starts your add-on again.
+- When the user cancels a run, the clips that waited for this add-on are dropped too.
+- Clips saved while your add-on is off, or while Ombra was closed, aren't made up for.
+- The user sees no message when it is done, only when it fails.
 
 ### A game run
 
@@ -357,7 +374,8 @@ lines with `"type":"event"` while you wait for a reply.
     "settings":{"amount":1,"weighting":"equal"},"language":"en"}
 ```
 
-For a game run, `run` is `{"trigger":"game","game":"cs2.exe","name":"Counter-Strike 2"}`, and
+For a saved clip's run, `run` is `{"trigger":"clip_saved","path":"C:\\...\\clip.mp4"}`. For a game
+run it is `{"trigger":"game","game":"cs2.exe","name":"Counter-Strike 2"}`, and
 `{"type":"event","event":"stopping"}` arrives when it should end.
 
 `settings` has every setting your manifest declares except `info`: the user's value or the
@@ -425,7 +443,8 @@ the command line:
    on a clip in Ombra's clips folder. Your `Log` lines print as they come, then the path of the
    clip you made. Ctrl+C cancels the run. The exit code is 0 when your add-on exited 0.
    `ombra addon run <id> --game <exe>` starts a game run without the game, until you cancel it.
-   A linked add-on also starts with its games.
+   A linked add-on also starts with its games and for each saved clip. One with the `clip_saved`
+   trigger and no clip actions runs here as if the clip had just been saved.
 
 Each run starts from a fresh copy of the folder, so rebuild freely between runs, even while one
 runs: there's no need to link again. Linking again is needed only when `addon.json` asks for

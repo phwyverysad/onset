@@ -90,6 +90,9 @@ struct SaveContext {
     MarkerTimeline*      markers = nullptr;
     // The engine's pipe events (events.h), shared likewise; null: none raised.
     EventHub*            events = nullptr;
+    // Given the files of each saved clip (PublishClipSaved), for the add-ons that run on them. Called
+    // on the save's own thread, so it only queues; null: nobody is told.
+    std::function<void(const std::vector<std::wstring>&)> on_clip_saved;
     // Where a recording keeps its crash record (open_recording.h); empty: none kept.
     std::wstring         open_records_dir;
 

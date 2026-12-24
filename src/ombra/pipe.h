@@ -74,6 +74,7 @@ struct PipeCaller {
     JsonValue addon_run;
     // The run its requests act on (AddonHost::ClipRead...); 0 for an app.
     uint64_t  addon_run_id = 0;
+    bool      addon_on_save = false;  // a saved clip started that run
 };
 
 // True when `exe` is the file `name` beside this process's own image (compared by file identity).

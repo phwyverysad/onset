@@ -378,6 +378,7 @@ struct AddonHost::Run {
     uint64_t                  run_id = 0;
     std::shared_ptr<RunState> state;
     bool                      cancelled = false;  // under the host's mutex
+    AddonTrigger              trigger = AddonTrigger::kClipAction;
     uint64_t                  game_session = 0;   // a game run: Game::session
     ULONGLONG                 stop_at = 0;        // asked to end: when it is made to (under the host's mutex)
     AddonProcess              process;
@@ -389,6 +390,7 @@ namespace {
 constexpr uint64_t kNoGameSession = UINT64_MAX;  // RunForGame's: no game's end ends it
 
 constexpr char kNoClipError[] = "this run wasn't started for a clip";
+constexpr char kNotOnSaveError[] = "that add-on doesn't run for saved clips";
 
 bool SameText(const std::wstring& a, const std::wstring& b) {
     return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) ==
@@ -413,6 +415,12 @@ bool RunsWithMoreGames(const AddonManifest& m, const AddonManifest* before) {
     if (!HasTrigger(m.triggers, AddonTrigger::kGame)) return false;
     return std::any_of(m.games.begin(), m.games.end(),
                        [&](const std::string& g) { return !before || !CoversGame(*before, WideFromUtf8(g)); });
+}
+
+// Whether `m` runs for every saved clip and `before` (null: nothing) doesn't.
+bool NewlyRunsOnSave(const AddonManifest& m, const AddonManifest* before) {
+    return HasTrigger(m.triggers, AddonTrigger::kClipSaved) &&
+           (!before || !HasTrigger(before->triggers, AddonTrigger::kClipSaved));
 }
 
 constexpr char kTooManyRunningError[] = "too many add-ons are running; try again when one finishes";
@@ -456,6 +464,7 @@ AddonHost::AddonHost(Serve serve, ClipsRoot clips_root, OnEnd on_end)
 AddonHost::~AddonHost() {
     Stop();
     if (sync_work_) CloseThreadpoolWork(sync_work_);
+    if (saved_work_) CloseThreadpoolWork(saved_work_);
     if (game_wait_) CloseThreadpoolWait(game_wait_);
     if (timer_) CloseThreadpoolTimer(timer_);
 }
@@ -922,7 +931,8 @@ bool AddonHost::BusyLocked(const std::string& id) const {
 
 const char* AddonHost::BusyErrorLocked(const std::string& id) const {
     const bool game =
-        std::any_of(starting_.begin(), starting_.end(), [&](const auto& s) { return s.first == id && s.second; }) ||
+        std::any_of(starting_.begin(), starting_.end(),
+                    [&](const auto& s) { return s.first == id && s.second == AddonTrigger::kGame; }) ||
         std::any_of(runs_.begin(), runs_.end(), [&](const std::unique_ptr<Run>& r) {
             return r->id == id && r->game_session && r->game_session != kNoGameSession;
         });
@@ -1019,6 +1029,7 @@ std::optional<AddonInstallOffer> AddonHost::OfferInstall(const std::wstring& fol
     out.new_scopes      = m->scopes;
     out.new_full_access = m->access == AddonAccess::kFull;
     out.new_games       = RunsWithMoreGames(*m, installed ? &*installed : nullptr);
+    out.new_on_save     = NewlyRunsOnSave(*m, installed ? &*installed : nullptr);
     if (out.replaces) {
         for (const AddonApproval& a : LoadAddonApprovals()) {
             if (a.id != m->id || a.Kind() != AddonKind::kInstalled) continue;
@@ -1220,7 +1231,11 @@ bool AddonHost::Cancel(const std::string& id) {
         if (run->id != id) continue;
         run->cancelled = true;
         run->process.Terminate(kAddonCancelledExit);
-        Log::Info("addons: %s cancelled", id.c_str());
+        // Or the next saved clip would start it again at once, up to kAddonSavedClipsMax times.
+        const size_t dropped = run->trigger == AddonTrigger::kClipSaved
+                                   ? std::erase_if(saved_waiting_, [&](const SavedClip& s) { return s.id == id; })
+                                   : 0;
+        Log::Info("addons: %s cancelled, with %zu saved clips that waited for it", id.c_str(), dropped);
         return true;
     }
     return false;
@@ -1549,7 +1564,7 @@ JsonValue AddonHost::FramePass(uint64_t run_id, const JsonValue& req) {
 
 bool AddonHost::RunClipAction(const std::string& id, const std::string& action, const std::wstring& clip,
                               std::string& error) {
-    return Start(id, {action, clip, std::nullopt}, error);
+    return Start(id, {AddonTrigger::kClipAction, action, clip, std::nullopt}, error);
 }
 
 bool AddonHost::RunForGame(const std::string& id, const std::string& exe, std::string& error) {
@@ -1558,11 +1573,16 @@ bool AddonHost::RunForGame(const std::string& id, const std::string& exe, std::s
         std::lock_guard<std::mutex> sync(sync_mutex_);  // the port it may ask for, if just linked
         SyncCs2();
     }
-    return Start(id, {{}, {}, Game{name, NarrowUtf8(name.substr(0, name.find_last_of(L'.'))), 0, kNoGameSession}}, error);
+    const Game game{name, NarrowUtf8(name.substr(0, name.find_last_of(L'.'))), 0, kNoGameSession};
+    return Start(id, {AddonTrigger::kGame, {}, {}, game}, error);
 }
 
-bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& error, bool* may_retry) {
-    const bool          for_game = what.game.has_value();
+bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& error, StartProblem* problem_out) {
+    StartProblem  unasked;
+    StartProblem& why_not = problem_out ? *problem_out : unasked;
+    why_not               = StartProblem::kFinal;
+    AddonTrigger        trigger  = what.trigger;  // a developer's add-on with no clip action: kClipSaved
+    const bool          for_game = trigger == AddonTrigger::kGame;
     const std::wstring& clip     = what.clip;
     std::string         action   = what.action;  // a developer's add-on: empty picks its first
     // The id is reserved in starting_ under the lock; the launch (a hash, a CreateProcess, a clip
@@ -1588,25 +1608,32 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
             error = AddonTooNew(addon->manifest.api, addon->manifest.min_ombra, platform_);
             if (!error.empty()) return false;
         }
-        if (addon && !for_game && !ClipActionOf(addon->manifest, action)) {
+        if (addon && trigger == AddonTrigger::kClipAction && !ClipActionOf(addon->manifest, action)) {
             error = "that add-on has no such clip action";
             return false;
         }
-        if (BusyLocked(id)) {
-            error = "this add-on is already running";
+        if (addon && trigger == AddonTrigger::kClipSaved && !HasTrigger(addon->manifest.triggers, trigger)) {
+            error = kNotOnSaveError;
             return false;
         }
-        // Counted apart, so add-ons that run for hours with a game never keep a clip action waiting.
-        // Those of the game before, still ending, leave their places to this game's.
+        if (BusyLocked(id)) {
+            why_not = StartProblem::kNoPlace;
+            error   = "this add-on is already running";
+            return false;
+        }
+        // Counted apart, so add-ons that run for hours with a game, or for each saved clip, never
+        // keep a clip action waiting. Those of the game before, still ending, leave their places to
+        // this game's.
         const size_t running =
             std::count_if(runs_.begin(), runs_.end(),
-                          [&](const std::unique_ptr<Run>& r) { return (r->game_session != 0) == for_game && !r->stop_at; }) +
-            std::count_if(starting_.begin(), starting_.end(), [&](const auto& s) { return s.second == for_game; });
+                          [&](const std::unique_ptr<Run>& r) { return r->trigger == trigger && !r->stop_at; }) +
+            std::count_if(starting_.begin(), starting_.end(), [&](const auto& s) { return s.second == trigger; });
         if (running >= kMaxRunningAddons) {
-            error = kTooManyRunningError;
+            why_not = StartProblem::kNoPlace;
+            error   = kTooManyRunningError;
             return false;
         }
-        starting_.emplace_back(id, for_game);
+        starting_.emplace_back(id, trigger);
     }
     // Every return below drops the reservation; a started run is in runs_ by then (Stop waits for
     // starting_ to empty, so it sees the run).
@@ -1616,6 +1643,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         ~Reserved() {
             std::lock_guard<std::mutex> lock(host->mutex_);
             std::erase_if(host->starting_, [&](const auto& s) { return s.first == id; });  // one per id
+            host->QueueSavedLocked();  // a start that failed leaves its place to a saved clip's
             host->ended_.notify_all();
         }
     } reserved{this, id};
@@ -1623,13 +1651,14 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     // A developer's add-on: this run's record (its card shows why one didn't start), and its
     // manifest as the folder holds it now.
     std::shared_ptr<DevLog> dev;
+    const auto show_dev = [&] {  // in place of the last run's
+        std::lock_guard<std::mutex> lock(mutex_);
+        dev_logs_[id] = dev;
+    };
     if (!dev_folder.empty()) {
         dev = std::make_shared<DevLog>();
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            dev_logs_[id] = dev;
-        }
         const auto refuse = [&](std::string why) {
+            show_dev();
             error = std::move(why);
             std::lock_guard<std::mutex> lock(dev->mutex);
             dev->record.error = error;
@@ -1640,9 +1669,14 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         std::optional<AddonManifest> manifest = ReadDevManifest(dev_folder, error, platform_);
         if (!manifest) return refuse(error);
         if (manifest->id != id) return refuse("its addon.json now says it is \"" + manifest->id + "\": link the folder again");
-        if (!for_game) {
-            if (action.empty() && !manifest->clip_actions.empty()) action = manifest->clip_actions.front().id;
+        if (trigger == AddonTrigger::kClipAction && action.empty()) {
+            if (!manifest->clip_actions.empty()) action = manifest->clip_actions.front().id;
+            else if (HasTrigger(manifest->triggers, AddonTrigger::kClipSaved)) trigger = AddonTrigger::kClipSaved;
+        }
+        if (trigger == AddonTrigger::kClipAction) {
             if (!ClipActionOf(*manifest, action)) return refuse("that add-on has no such clip action");
+        } else if (trigger == AddonTrigger::kClipSaved) {
+            if (!HasTrigger(manifest->triggers, trigger)) return refuse(kNotOnSaveError);
         } else if (!CoversGame(*manifest, what.game->exe)) {
             return refuse("that add-on isn't for that game");
         }
@@ -1659,7 +1693,9 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     const AddonManifest& m = addon->manifest;
     // Every return from here on that a developer's add-on should see on its card.
     const auto failed = [&] {
-        if (dev) {
+        // A saved clip that waits for its turn is tried again: the last run's record stays.
+        if (dev && !(trigger == AddonTrigger::kClipSaved && why_not == StartProblem::kClipBusy)) {
+            show_dev();
             std::lock_guard<std::mutex> lock(dev->mutex);
             dev->record.error = error;
         }
@@ -1678,8 +1714,12 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
             error = "that clip can't be found";
             return failed();
         }
-        // Only the user's clips: the overlay asks for a path, and an add-on reads and writes beside it.
-        state->clip  = ClipInsideRoot(clip, clips_root_ ? clips_root_() : std::wstring());
+        // Only the user's clips: the overlay asks for a path, and an add-on reads and writes beside
+        // it. One Ombra just saved is wherever Ombra put it, maybe in a fallback folder.
+        const std::wstring root = what.trigger == AddonTrigger::kClipSaved ? fs::path(clip).parent_path().wstring()
+                                  : clips_root_                            ? clips_root_()
+                                                                           : std::wstring();
+        state->clip  = ClipInsideRoot(clip, root);
         state->asked = clip;
         if (state->clip.empty()) {
             error = "that file isn't in Ombra's clips folder";
@@ -1687,16 +1727,19 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         }
         if (std::string why; !ReadClipInfo(state->clip, state->info, &why)) {
             Log::Info("addons: %ls isn't a clip (%s)", state->clip.c_str(), why.c_str());
-            error = "that file isn't a clip Ombra can read";
+            error   = "that file isn't a clip Ombra can read";
+            why_not = StartProblem::kMayPass;  // a virus scanner may hold a new file open
             return failed();
         }
         // Checked and claimed in one step: two add-ons started at once can't both have it.
         state->busy.emplace(state->clip);
         if (!state->busy->Alone()) {
-            error = "that clip is being edited";
+            error   = "that clip is being edited";
+            why_not = StartProblem::kClipBusy;
             return failed();
         }
     }
+    if (dev) show_dev();
     state->id       = id;
     state->name     = m.name;
     state->action   = action;
@@ -1722,7 +1765,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         return failed();
     }
     // What fails from here on is no answer of the user's, except a changed entry below.
-    if (may_retry) *may_retry = !dev;
+    if (!dev) why_not = StartProblem::kMayPass;
     // A developer's add-on runs from a fresh copy of its folder, its entry unhashed.
     if (dev && !CopyAddonFolder(addon->dev_source, addon->dir, AddonFolderSource::kDeveloper, error)) return failed();
     // One that comes with Ombra sits wherever Ombra was put, where its sandbox may not be let in.
@@ -1741,7 +1784,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     bool                        changed = false;
     std::optional<AddonProcess> process = LaunchAddon(*addon, approval->entry_sha256, error, &changed);
     if (!process) {
-        if (may_retry && changed) *may_retry = false;
+        if (changed) why_not = StartProblem::kFinal;
         return failed();
     }
 
@@ -1749,6 +1792,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     run->host    = this;
     run->id      = id;
     run->state   = state;
+    run->trigger = trigger;
     run->game_session = for_game ? what.game->session : 0;
     run->process = std::move(*process);
     run->wait    = CreateThreadpoolWait(&AddonHost::OnProcessExit, run.get(), nullptr);
@@ -1776,8 +1820,10 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         caller.addon_run.Set("game", JsonValue::MakeStr(NarrowUtf8(ExeNameOf(what.game->exe))));
         caller.addon_run.Set("name", JsonValue::MakeStr(what.game->name));
     } else {
-        caller.addon_run.Set("trigger", JsonValue::MakeStr("clip_action"));
-        caller.addon_run.Set("action", JsonValue::MakeStr(action));
+        const bool saved = trigger == AddonTrigger::kClipSaved;
+        caller.addon_run.Set("trigger", JsonValue::MakeStr(saved ? "clip_saved" : "clip_action"));
+        if (!saved) caller.addon_run.Set("action", JsonValue::MakeStr(action));
+        caller.addon_on_save = saved;
         if (HasScope(m.scopes, AddonScope::kClipRead))
             caller.addon_run.Set("path", JsonValue::MakeStr(NarrowUtf8(state->clip)));
     }
@@ -1842,6 +1888,7 @@ void AddonHost::Exited(Run* run) {
     end.cancelled = owned->cancelled && end.exit_code == kAddonCancelledExit;
     end.crashed   = !end.cancelled && AddonExitIsCrash(end.exit_code);
     end.game      = owned->game_session != 0;
+    end.on_save   = owned->trigger == AddonTrigger::kClipSaved;
     // Its game ended: however it left, that is no failure to tell of.
     if (owned->stop_at && !end.crashed) end.cancelled = true;
     const std::shared_ptr<DevLog> dev = owned->state->dev;
@@ -1885,6 +1932,9 @@ void AddonHost::Exited(Run* run) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (again) game_tries_.erase(owned->id);
         QueueSyncLocked();  // also a clip action's end: its add-on may be one the game waits for
+        for (SavedClip& s : saved_waiting_)
+            if (s.clip_busy) s.retry_at = 0;  // this run may be what had the clip
+        QueueSavedLocked();
     }
     if (on_end_ && !again) on_end_(owned->id, end);
 }
@@ -2074,18 +2124,18 @@ void AddonHost::SyncGames() {
         }
     }
     for (const std::string& id : start) {
-        std::string error;
-        bool        may_retry = false;
-        if (Start(id, {{}, {}, game}, error, &may_retry)) {
+        std::string  error;
+        StartProblem problem{};
+        if (Start(id, {AddonTrigger::kGame, {}, {}, game}, error, &problem)) {
             Log::Info("addons: %s started for %ls", id.c_str(), ExeNameOf(game->exe).c_str());
             continue;
         }
         Log::Warn("addons: %s not started for %ls: %s", id.c_str(), ExeNameOf(game->exe).c_str(), error.c_str());
-        if (error == kTooManyRunningError) continue;  // the next one to end makes room
+        if (problem == StartProblem::kNoPlace) continue;  // the next one to end makes room
         std::lock_guard<std::mutex> lock(mutex_);
         if (BusyLocked(id) || !game_ || game_->session != game->session) continue;
         GameTry& tried = game_tries_[id];
-        if (!may_retry || ++tried.attempts >= kGameStartAttempts) {
+        if (problem != StartProblem::kMayPass || ++tried.attempts >= kGameStartAttempts) {
             tried.done = true;
             continue;
         }
@@ -2094,6 +2144,131 @@ void AddonHost::SyncGames() {
         tried.retry_at = GetTickCount64() + wait;
         ArmTimerLocked();
     }
+}
+
+void AddonHost::ClipSaved(const std::vector<std::wstring>& clips) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopped_ || clips.empty()) return;
+    // A linked add-on's manifest isn't kept: SyncSaved reads it.
+    if (dev_links_.empty() && std::none_of(installed_.begin(), installed_.end(), [](const InstalledAddon& a) {
+            return HasTrigger(a.manifest.triggers, AddonTrigger::kClipSaved);
+        }))
+        return;
+    saved_new_.insert(saved_new_.end(), clips.begin(), clips.end());
+    QueueSavedLocked();
+}
+
+size_t AddonHost::SavedClipsWaiting() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return saved_new_.size() + saved_waiting_.size();
+}
+
+void AddonHost::QueueSavedLocked() {
+    if (stopped_ || (saved_new_.empty() && saved_waiting_.empty())) return;
+    if (!saved_work_) saved_work_ = CreateThreadpoolWork(&AddonHost::OnSaved, this, nullptr);
+    if (!timer_) timer_ = CreateThreadpoolTimer(&AddonHost::OnTimer, this, nullptr);
+    if (!saved_work_ || !timer_) {
+        Log::Warn("addons: no thread pool: no add-on runs for the saved clips");
+        saved_new_.clear();
+        saved_waiting_.clear();
+        return;
+    }
+    SubmitThreadpoolWork(saved_work_);
+}
+
+void CALLBACK AddonHost::OnSaved(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK) {
+    static_cast<AddonHost*>(context)->SyncSaved();
+}
+
+void AddonHost::SyncSaved() {
+    std::lock_guard<std::mutex>                      one(saved_mutex_);
+    std::vector<std::wstring>                        clips;
+    std::vector<std::pair<AddonManifest, AddonKind>> asking;
+    std::vector<AddonDevLink>                        links;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopped_) return;
+        clips.swap(saved_new_);
+        if (!clips.empty()) {
+            for (const InstalledAddon& a : installed_)
+                if (HasTrigger(a.manifest.triggers, AddonTrigger::kClipSaved)) asking.emplace_back(a.manifest, a.Kind());
+            links = dev_links_;
+        }
+    }
+    if (!links.empty() && dev_enabled_ && dev_enabled_()) {
+        for (const AddonDevLink& l : links) {
+            std::string                  why;
+            std::optional<AddonManifest> m = ReadAddonManifest(l.folder, why, platform_);
+            if (m && m->id == l.id && HasTrigger(m->triggers, AddonTrigger::kClipSaved))
+                asking.emplace_back(std::move(*m), AddonKind::kDev);
+        }
+    }
+    if (!asking.empty()) {
+        // One that is off or not allowed now gets no run for these clips, whatever the user does later.
+        const std::vector<AddonApproval> approvals = LoadAddonApprovals();
+        std::erase_if(asking, [&](const auto& a) {
+            const std::optional<AddonApproval> approval = AddonApprovalOf(approvals, a.first, a.second);
+            return AddonOutdated(a.first.api, platform_) ||
+                   AddonApprovalProblem(a.first, approval ? &*approval : nullptr, a.second == AddonKind::kDev);
+        });
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const std::wstring& clip : clips) {
+            for (const auto& [m, kind] : asking) {
+                const std::string& id = m.id;
+                const auto waiting = std::count_if(saved_waiting_.begin(), saved_waiting_.end(),
+                                                   [&id](const SavedClip& s) { return s.id == id; });
+                if (static_cast<size_t>(waiting) >= kAddonSavedClipsMax) {
+                    Log::Warn("addons: %s has %zu saved clips waiting: it won't run for %ls", id.c_str(),
+                              kAddonSavedClipsMax, clip.c_str());
+                    continue;
+                }
+                saved_waiting_.push_back({++saved_number_, id, clip});
+            }
+        }
+    }
+
+    // Each pass takes one clip out, gives it a time to try again, or passes its add-on over.
+    std::vector<std::string> no_place;  // a run's end comes back here for these
+    for (;;) {
+        SavedClip next;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stopped_) return;
+            const auto it = std::find_if(saved_waiting_.begin(), saved_waiting_.end(), [&](const SavedClip& s) {
+                return !s.retry_at && !BusyLocked(s.id) &&
+                       std::find(no_place.begin(), no_place.end(), s.id) == no_place.end();
+            });
+            if (it == saved_waiting_.end()) break;
+            next = *it;
+        }
+        std::string  error;
+        StartProblem problem{};
+        const bool   started = Start(next.id, {AddonTrigger::kClipSaved, {}, next.clip, std::nullopt}, error, &problem);
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = std::find_if(saved_waiting_.begin(), saved_waiting_.end(),
+                                     [&](const SavedClip& s) { return s.number == next.number; });
+        if (it == saved_waiting_.end()) continue;  // Stop or Cancel dropped it
+        if (started) {
+            Log::Info("addons: %s started for the saved clip %ls", next.id.c_str(), next.clip.c_str());
+            saved_waiting_.erase(it);
+        } else if (problem == StartProblem::kNoPlace) {
+            no_place.push_back(next.id);
+        } else if (problem == StartProblem::kClipBusy) {
+            const ULONGLONG wait = (std::min)(saved_retry_ms_ << (std::min)(it->waits, 8), kSavedClipRetryMaxMs);
+            ++it->waits;
+            it->clip_busy = true;
+            it->retry_at  = GetTickCount64() + wait;
+        } else if (problem == StartProblem::kMayPass && ++it->attempts < kGameStartAttempts) {
+            it->clip_busy = false;
+            it->retry_at  = GetTickCount64() + saved_retry_ms_ * it->attempts;
+        } else {
+            Log::Warn("addons: %s not started for the saved clip %ls: %s", next.id.c_str(), next.clip.c_str(),
+                      error.c_str());
+            saved_waiting_.erase(it);
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!stopped_ && timer_) ArmTimerLocked();
 }
 
 void AddonHost::EndGameRunLocked(Run& run) {
@@ -2109,6 +2284,8 @@ void AddonHost::ArmTimerLocked() {
         if (run->stop_at) first = (std::min)(first, run->stop_at);
     for (const auto& [id, tried] : game_tries_)
         if (tried.retry_at) first = (std::min)(first, tried.retry_at);
+    for (const SavedClip& s : saved_waiting_)
+        if (s.retry_at) first = (std::min)(first, s.retry_at);
     if (first == kStopDone) return;
     const ULONGLONG now = GetTickCount64();
     const ULONGLONG ms  = first > now ? first - now : 0;
@@ -2135,6 +2312,13 @@ void CALLBACK AddonHost::OnTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER
         retry          = true;
     }
     if (retry) host->QueueSyncLocked();
+    bool saved = false;
+    for (SavedClip& s : host->saved_waiting_) {
+        if (!s.retry_at || now + 16 < s.retry_at) continue;
+        s.retry_at = 0;  // SyncSaved may start it now
+        saved      = true;
+    }
+    if (saved) host->QueueSavedLocked();
     host->ArmTimerLocked();
 }
 
@@ -2181,9 +2365,14 @@ void AddonHost::Stop() {
         runs_.clear();
         states_.clear();
         game_.reset();
+        if (const size_t left = saved_new_.size() + saved_waiting_.size())
+            Log::Info("addons: closing with %zu runs for saved clips not started", left);
+        saved_new_.clear();
+        saved_waiting_.clear();
     }
     // stopped_ lets nothing be queued any more; what already was finds it set.
     if (sync_work_) WaitForThreadpoolWorkCallbacks(sync_work_, TRUE);
+    if (saved_work_) WaitForThreadpoolWorkCallbacks(saved_work_, TRUE);
     if (timer_) {
         SetThreadpoolTimer(timer_, nullptr, 0, 0);
         WaitForThreadpoolTimerCallbacks(timer_, TRUE);

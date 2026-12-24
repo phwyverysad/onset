@@ -40,6 +40,7 @@ struct ClipRequest {
     std::string  app;                 // who asked, as its toast names it: the "clip saved" marker's label
     std::string  marker_app;          // its app's marker key (MarkerTimeline::ForFile); empty: the user's
     uint64_t     id = 0;              // AppClips' id for it, told in the clip_saved event; 0: none
+    bool         from_saved_run = false;  // an add-on run a saved clip started asked (PublishClipSaved)
 };
 
 // Why a clip stopped taking footage.

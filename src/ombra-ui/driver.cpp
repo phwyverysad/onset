@@ -55,6 +55,7 @@
 //   fixture addons [OFFER]: add-ons in each state (a crash, a missing setting, not allowed, too new), two developer links;
 //     OFFER opens the access card for a sample install: confined | full | fullanon (no author) | cs2 | update |
 //     catalogupdate (from the catalog, pressed on Installed) |
+//     onsave (runs on every saved clip) | onsaveupdate (an update that newly does) |
 //     updaterunning (the install refused) | refused (the folder refused); linkbehind: no card, an
 //     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a

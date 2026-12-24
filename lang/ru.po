@@ -359,6 +359,30 @@ msgstr "Выкл"
 msgid "In a clip's menu: {0}"
 msgstr "В меню клипа: {0}"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs on every saved clip"
+msgstr "Работает с каждым сохранённым клипом"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves, and any clip you use it on"
+msgstr "Читать каждый клип, который сохраняет Ombra, и любой клип, к которому вы его применяете"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves"
+msgstr "Читать каждый клип, который сохраняет Ombra"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "Работает при каждом сохранении клипа"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "Запускаться при каждом сохранении клипа"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every time a clip is saved"
+msgstr "При каждом сохранении клипа"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs while you play {0}"
@@ -793,12 +817,12 @@ msgid "Couldn't start the add-on"
 msgstr "Не удалось запустить дополнение"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "This clip is being trimmed"
-msgstr "Этот клип сейчас обрезается"
+msgid "This clip is in use"
+msgstr "Этот клип сейчас используется"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "It opens again when the trim is saved."
-msgstr "Он откроется, когда обрезка сохранится."
+msgid "A trim or an add-on is working on it. It opens again when that's done."
+msgstr "Его обрабатывает обрезка или дополнение. Он откроется, когда обработка закончится."
 
 #: src/ombra-ui/clips_screen.cpp
 #: src/ombra-ui/screens.cpp

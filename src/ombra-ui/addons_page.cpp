@@ -227,6 +227,7 @@ void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
             for (const std::wstring& s : Strings(o, "scopes")) a.scopes.push_back(ombra::NarrowUtf8(s));
             a.clip_actions = Strings(o, "clip_actions");
             a.games = Strings(o, "games");
+            a.on_save = Flag(o, "on_save");
             if (const auto* sets = o.Find("settings"); sets && sets->type == JsonValue::Type::Array) {
                 for (const auto& d : sets->arr) {
                     AddonView::Setting s;
@@ -532,6 +533,8 @@ void SettingsScreen::ApplyAddonOfferReply(const JsonValue* resp) {
     o.new_scopes = narrow_list("new_scopes");
     o.clip_actions = Strings(*resp, "clip_actions");
     o.games = Strings(*resp, "games");
+    o.on_save = Flag(*resp, "on_save");
+    o.new_on_save = Flag(*resp, "new_on_save");
     if (o.token.empty()) {
         addon_folder_error_ = Tr(L"" OMBRA_PRODUCT_NAME "'s engine didn't answer.");
         return;
@@ -729,6 +732,10 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
         row->status = Tr(L"Off");
     } else if (!a.clip_actions.empty()) {
         row->status = ombra::TrF(L"In a clip's menu: {0}", {JoinList(a.clip_actions)});
+        if (a.on_save) row->status = std::wstring(Tr(L"Runs on every saved clip")) + L"  ·  " + row->status;
+        row->tone = Tone::Good;
+    } else if (a.on_save) {
+        row->status = Tr(L"Runs on every saved clip");
         row->tone = Tone::Good;
     } else if (!a.games.empty()) {
         // Less the games switched off on its page: it doesn't start with those.
@@ -752,8 +759,12 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     return row;
 }
 
-// One plain sentence per permission (protocol.h scope names), as browser stores list them.
-AccessCard::Line ScopeLine(const std::string& scope) {
+// One plain sentence per permission (protocol.h scope names), as browser stores list them. Which
+// clips it reads depends on what starts it: a clip's menu, or (`on_save`) every saved clip.
+AccessCard::Line ScopeLine(const std::string& scope, bool on_save, bool in_menu) {
+    if (scope == "clip_read" && on_save)
+        return {IconType::Film, in_menu ? Tr(L"Read every clip " OMBRA_PRODUCT_NAME " saves, and any clip you use it on")
+                                        : Tr(L"Read every clip " OMBRA_PRODUCT_NAME " saves")};
     if (scope == "clips") return {IconType::Save, Tr(L"Save clips from Instant Replay, and mark game moments in your clips and recordings")};
     if (scope == "recording") return {IconType::Record, Tr(L"Start and stop recordings of its own, and mark moments in them")};
     if (scope == "observe") return {IconType::Eye, Tr(L"See what " OMBRA_PRODUCT_NAME " is recording, and when games start and end")};
@@ -774,9 +785,10 @@ std::wstring KeptApart() {
 // "What it can do" on an installed add-on's page: its permissions, then when it runs.
 std::shared_ptr<AccessLines> MakeAccessLines(const AddonView& a) {
     auto list = std::make_shared<AccessLines>();
-    for (const std::string& s : a.scopes) list->lines.push_back(ScopeLine(s));
+    for (const std::string& s : a.scopes) list->lines.push_back(ScopeLine(s, a.on_save, !a.clip_actions.empty()));
     for (const std::wstring& c : a.clip_actions)
         list->lines.push_back({IconType::Play, ombra::TrF(L"Runs when you pick “{0}” on a clip", {c})});
+    if (a.on_save) list->lines.push_back({IconType::Save, Tr(L"Runs every time a clip is saved")});
     if (!a.games.empty())
         list->lines.push_back({IconType::Gamepad2,
                                !a.clip_actions.empty() ? (AnyGame(a.games) ? std::wstring(Tr(L"Runs while you play any game"))
@@ -855,9 +867,13 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     }
     std::vector<AccessCard::Line> can, already;
     for (const auto& s : o.scopes) {
-        const bool is_new = !update || std::find(o.new_scopes.begin(), o.new_scopes.end(), s) != o.new_scopes.end();
-        (is_new ? can : already).push_back(ScopeLine(s));
+        // An update that now runs on every saved clip reads clips it couldn't before.
+        const bool is_new = !update || std::find(o.new_scopes.begin(), o.new_scopes.end(), s) != o.new_scopes.end() ||
+                            (o.new_on_save && s == "clip_read");
+        (is_new ? can : already).push_back(ScopeLine(s, o.on_save, !o.clip_actions.empty()));
     }
+    const bool run_is_new = update && o.new_on_save;
+    if (run_is_new) can.push_back({IconType::Save, Tr(L"Run every time a clip is saved")});
     if (update) {
         card->sections.push_back({ombra::TrF(L"NEW IN {0}", {o.version}), can, false});
         card->sections.push_back({Tr(L"ALREADY ALLOWED"), already, true});
@@ -869,7 +885,8 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     if (!o.games.empty())
         runs.lines.push_back({IconType::Gamepad2, AnyGame(o.games) ? std::wstring(Tr(L"While you play any game"))
                                                                    : ombra::TrF(L"While you play {0}", {JoinList(o.games)})});
-    card->sections.push_back(std::move(runs));
+    if (o.on_save && !run_is_new) runs.lines.push_back({IconType::Save, Tr(L"Every time a clip is saved")});
+    if (!runs.lines.empty()) card->sections.push_back(std::move(runs));
     // Nothing vouches for the next release of a repo or a shared list: whoever controls it ships it.
     // So those never update by themselves (the catalog's pinned hashes are what allow that).
     if (!o.link.empty() || list)
@@ -2220,6 +2237,20 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
         r.Set("scopes", strs({"clip_read", "progress", "internet", "window"}));
         r.Set("clip_actions", strs({"Upload"}));
         folder = L"C:\\Users\\you\\Downloads\\clip-uploader";
+    } else if (kind == "onsave" || kind == "onsaveupdate") {
+        r.Set("addon", JsonValue::MakeStr("watermark"));
+        r.Set("name", JsonValue::MakeStr("Watermark"));
+        r.Set("author", JsonValue::MakeStr("mira"));
+        r.Set("version", JsonValue::MakeStr("1.2.0"));
+        r.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
+        r.Set("on_save", JsonValue::MakeBool(true));
+        if (kind == "onsaveupdate") {  // the version before only had its clip menu item
+            r.Set("replaces", JsonValue::MakeStr("1.1.0"));
+            r.Set("new_scopes", JsonValue::MakeArray());
+            r.Set("new_on_save", JsonValue::MakeBool(true));
+            r.Set("clip_actions", strs({"Add watermark"}));
+        }
+        folder = L"C:\\Users\\you\\Downloads\\watermark";
     } else if (kind == "full" || kind == "fullanon") {
         r.Set("addon", JsonValue::MakeStr("frame-stats"));
         r.Set("name", JsonValue::MakeStr("Frame-time stats"));
@@ -2426,7 +2457,20 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     feed.Set("access", JsonValue::MakeStr("full"));
     list.arr.push_back(feed);
 
-    list.arr.push_back(addon("clip-sorter", "not_allowed", "Clip sorter", "tidyfox",
+    JsonValue mark = addon("watermark", "ready", "Watermark", "mira", "Saves a copy of each clip with your name in a corner.");
+    mark.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
+    mark.Set("on_save", JsonValue::MakeBool(true));
+    {
+        JsonValue sets = JsonValue::MakeArray();
+        JsonValue text = setting("text", "text", "Text", "Drawn in the clip's bottom right corner.");
+        text.Set("default", JsonValue::MakeStr("mira"));
+        text.Set("max_length", JsonValue::MakeNum(40));
+        sets.arr.push_back(text);
+        mark.Set("settings", sets);
+    }
+    list.arr.push_back(mark);
+
+    list.arr.push_back(addon("clip-sorter", "not_allowed","Clip sorter", "tidyfox",
                              "Files each saved clip into a folder per game and day."));
 
     list.arr.push_back(addon("round-timer", "outdated", "Round timer", "mirelle",

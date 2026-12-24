@@ -14,6 +14,7 @@
 //   wait                            reads until the connection closes, then exits 0
 //   hello <action> <clip path>      says hello and exits 0 if the reply's "run" is that clip
 //                                   action on that clip, 3 if it names another, 4 if no good reply
+//   saved <clip path>               the same for a saved clip's run, which names no action
 //   hello-late <ms>                 waits <ms> (a breakpoint), then says hello: 0 if it is answered
 // The rest say hello first (4 when that fails) and exit 0 when all went as described, else the
 // step's number (10 and up):
@@ -405,6 +406,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         return run.trigger == "clip_action" && run.action == ombra::Narrow(lines[1]) && run.path == ombra::Narrow(lines[2])
                    ? 0
                    : 3;
+    }
+    if (mode == L"saved") {
+        ombra::Run run;
+        if (!g_ombra.Hello(&run) || run.trigger.empty()) return 4;
+        return run.trigger == "clip_saved" && run.action.empty() && run.path == ombra::Narrow(lines[1]) ? 0 : 3;
     }
     Drain();
     return 0;

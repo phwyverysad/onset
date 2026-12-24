@@ -342,6 +342,7 @@
 //                       "cs2_restart"?:true (the running Counter-Strike 2 posts to it only once
 //                       restarted),
 //                       "clip_actions":[title], "games":[name to show, "*" for any],
+//                       "on_save":bool (it runs for every saved clip),
 //                       "scopes":[name], "settings":[{"id", "type", "title", "description"?,
 //                       "default", "min"/"max"/"step" | "options":[{"value", "title"}] |
 //                       "max_length"/"required" | "kind"/"important" (an event's marker)}],
@@ -410,8 +411,9 @@
 //                   <- {"ok":true, "token", "addon", "name", "author", "version", "description",
 //                       "icon"?, "icon_time"? (as addon_list's; gone once the offer is),
 //                       "access":"confined"|"full", "scopes":[string], "clip_actions":[title],
-//                       "games":[as addon_list's], "settings":number, "replaces"?, "new_scopes"?:[string],
-//                       "new_full_access"?:bool} | {"ok":false, "error":string}
+//                       "games", "on_save" (both as addon_list's), "settings":number,
+//                       "replaces"?, "new_scopes"?:[string], "new_full_access"?:bool,
+//                       "new_on_save"?:bool} | {"ok":false, "error":string}
 //                      Copies the folder aside (any link or hard-linked file refuses it) and reads
 //                      the copy; text in ui.language. "replaces" (an update: the installed version)
 //                      comes with what it asks beyond that version's permission. Refused when a

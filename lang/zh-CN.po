@@ -358,6 +358,30 @@ msgstr "关闭"
 msgid "In a clip's menu: {0}"
 msgstr "在片段菜单中：{0}"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs on every saved clip"
+msgstr "对每个保存的片段运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves, and any clip you use it on"
+msgstr "读取 Ombra 保存的每个片段，以及所选中的片段"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves"
+msgstr "读取 Ombra 保存的每个片段"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "每次保存片段时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "每次保存片段时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every time a clip is saved"
+msgstr "每次保存片段时"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs while you play {0}"
@@ -839,12 +863,12 @@ msgid "Couldn't start the add-on"
 msgstr "无法启动插件"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "This clip is being trimmed"
-msgstr "此片段正在裁剪中"
+msgid "This clip is in use"
+msgstr "此片段正在使用中"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "It opens again when the trim is saved."
-msgstr "保存裁剪结果后即可再次打开。"
+msgid "A trim or an add-on is working on it. It opens again when that's done."
+msgstr "正在裁剪，或有插件正在处理它。完成后即可再次打开。"
 
 #: src/ombra-ui/clips_screen.cpp
 #: src/ombra-ui/screens.cpp

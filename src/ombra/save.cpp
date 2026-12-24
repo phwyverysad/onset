@@ -734,8 +734,14 @@ BookmarkResult PlaceBookmark(const std::vector<SaveContext*>& contexts, int64_t 
 }
 
 void PublishClipSaved(const std::vector<SaveContext*>& contexts, const ReplaySaveResults& results,
-                      const std::string& app, uint64_t clip_id) {
-    if (contexts.empty() || !contexts.front()->events) return;
+                      const std::string& app, uint64_t clip_id, bool from_saved_run) {
+    if (contexts.empty()) return;
+    if (contexts.front()->on_clip_saved && !from_saved_run) {
+        std::vector<std::wstring> files;
+        for (const ReplaySaveResult& m : results.monitors) files.insert(files.end(), m.paths.begin(), m.paths.end());
+        contexts.front()->on_clip_saved(files);
+    }
+    if (!contexts.front()->events) return;
     contexts.front()->events->PublishIfActive("clip_saved", [&](JsonValue& fields, JsonValue& private_fields) {
         double seconds = 0;
         JsonValue paths = JsonValue::MakeArray();

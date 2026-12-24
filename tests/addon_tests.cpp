@@ -12,6 +12,7 @@
 #include "ombra/addon_launch.h"
 #include "ombra/addon_manifest.h"
 #include "ombra/clip_file.h"
+#include "ombra/clip_ops.h"
 #include "ombra/derived_clip.h"
 #include "ombra/frame_pass.h"
 #include "ombra/json.h"
@@ -195,6 +196,9 @@ TEST_CASE("addons: triggers and what they start must agree") {
     CHECK(Parse(head + R"("triggers":["game"],"games":["*"]})"));
     CHECK_FALSE(Parse(head + R"("triggers":["game"],"games":["C:\\Games\\a.exe"]})"));  // a path
     CHECK_FALSE(Parse(head + R"("triggers":["clip_action"],"clip_actions":[{"id":"b","title":"B"},{"id":"b","title":"C"}]})"));
+    CHECK(Parse(head + R"("triggers":["clip_saved"]})"));
+    CHECK(Parse(head + R"("triggers":["clip_action","clip_saved"],"clip_actions":[{"id":"b","title":"B"}]})"));
+    CHECK_FALSE(Parse(head + R"("triggers":["clip_saved","game"],"games":["*"]})"));  // one run can't be both
     CHECK_FALSE(Parse(head + R"("triggers":[]})"));
     CHECK_FALSE(Parse(head.substr(0, head.size() - 1) + "}"));                          // no triggers
 }
@@ -1021,6 +1025,164 @@ TEST_CASE("addons host: ending game add-ons keep their own time and leave their 
     CHECK(first < kAddonStopGraceMs + 1000);  // not put off by the three asked 1.5 s later
     REQUIRE(rig.End(3));
     CHECK(rig.host.Running() == 1);
+}
+
+namespace {
+
+constexpr char kOnSave[] = R"("triggers":["clip_saved"],"scopes":["clip_read","clip_write","progress"])";
+
+bool SavedWaitingSoon(AddonHost& host, size_t want) {
+    for (int i = 0; i < 1000 && host.SavedClipsWaiting() != want; ++i) Sleep(10);
+    return host.SavedClipsWaiting() == want;
+}
+
+}  // namespace
+
+TEST_CASE("addons host: a saved clip starts every allowed add-on that asks for saved clips") {
+    const ContainerCleanup a{"stub-save-a"}, b{"stub-save-b"}, c{"stub-save-c"}, d{"stub-save-d"};
+    const std::wstring     clip = AClip(L"addons-saved.mp4");
+    const std::string      told = "saved\n" + NarrowUtf8(clip) + "\n";
+    const InstalledAddon   first = InstallStub("stub-save-a", told, false, kOnSave);
+    const InstalledAddon   second = InstallStub("stub-save-b", told, false, kOnSave);
+    InstallStub("stub-save-c", told, false, kOnSave);  // never allowed
+    const InstalledAddon   action = InstallStub("stub-save-d", "exit\n", false, kClipTools);
+    HostRig rig;
+    SUBCASE("in the clips folder") {}
+    SUBCASE("in another folder, as when the clips folder can't be written") { rig.root = TestOutputPath(L"elsewhere"); }
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(first, error));
+    REQUIRE(ApproveAddon(second, error));
+    REQUIRE(ApproveAddon(action, error));
+    rig.host.ClipSaved({clip});
+    REQUIRE(rig.End(1));
+    REQUIRE(RunningSoon(rig.host, 0));
+    CHECK(rig.host.SavedClipsWaiting() == 0);
+    std::lock_guard<std::mutex> lock(rig.mutex);
+    REQUIRE(rig.ends.size() == 2);
+    CHECK(rig.ended_ids[0] != rig.ended_ids[1]);
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK((rig.ended_ids[i] == "stub-save-a" || rig.ended_ids[i] == "stub-save-b"));
+        CHECK(rig.ends[i].on_save);
+        CHECK(rig.ends[i].exit_code == 0);
+    }
+}
+
+TEST_CASE("addons host: saved clips run one at a time, in order, and past the limit are left out") {
+    const ContainerCleanup cleanup{"stub-save-many"};
+    HostRig     rig;
+    std::string error;
+    SUBCASE("each clip has its run") {
+        const InstalledAddon addon = InstallStub("stub-save-many", "write\nCopy\n", false, kOnSave);
+        std::vector<std::wstring> clips;
+        for (int i = 0; i < 3; ++i) clips.push_back(AClip(L"addons-many-" + std::to_wstring(i) + L".mp4"));
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.ClipSaved(clips);
+        for (size_t i = 0; i < clips.size(); ++i) {
+            const std::optional<AddonRunEnd> end = rig.End(i);
+            REQUIRE(end);
+            CHECK(end->exit_code == 0);
+            CHECK(end->written.find(fs::path(clips[i]).stem().wstring()) != std::wstring::npos);
+        }
+        Sleep(200);  // what the runs wrote starts nothing
+        CHECK(rig.host.Running() == 0);
+        CHECK(rig.host.SavedClipsWaiting() == 0);
+    }
+    SUBCASE("a burst") {
+        const InstalledAddon addon = InstallStub("stub-save-many", "wait\n", false, kOnSave);
+        const std::wstring   clip  = AClip(L"addons-burst.mp4");
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.ClipSaved({clip});
+        REQUIRE(RunningSoon(rig.host, 1));
+        REQUIRE(SavedWaitingSoon(rig.host, 0));
+        rig.host.ClipSaved(std::vector<std::wstring>(kAddonSavedClipsMax + 5, clip));
+        CHECK(SavedWaitingSoon(rig.host, kAddonSavedClipsMax));
+        CHECK(rig.host.Running() == 1);
+
+        // Turned off, the clips that wait go with it.
+        REQUIRE_MESSAGE(rig.host.SetEnabled("stub-save-many", false, error), error);
+        rig.host.Cancel("stub-save-many");
+        REQUIRE(rig.End(0));
+        CHECK(SavedWaitingSoon(rig.host, 0));
+        CHECK(RunningSoon(rig.host, 0));
+        rig.host.ClipSaved({clip});
+        Sleep(200);
+        CHECK(rig.host.Running() == 0);
+        CHECK(rig.host.SavedClipsWaiting() == 0);
+    }
+    SUBCASE("cancelled, the clips that wait go with the run") {
+        const InstalledAddon addon = InstallStub("stub-save-many", "wait\n", false, kOnSave);
+        const std::wstring   clip  = AClip(L"addons-cancel.mp4");
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.ClipSaved({clip, clip, clip});
+        REQUIRE(RunningSoon(rig.host, 1));
+        REQUIRE(SavedWaitingSoon(rig.host, 2));
+        CHECK(rig.host.Cancel("stub-save-many"));
+        CHECK(rig.host.SavedClipsWaiting() == 0);
+        REQUIRE(rig.End(0));
+        Sleep(200);
+        CHECK(rig.host.Running() == 0);
+        rig.host.ClipSaved({clip});  // still on: the next save starts it
+        CHECK(RunningSoon(rig.host, 1));
+        rig.host.Cancel("stub-save-many");
+        CHECK(rig.End(1));
+    }
+    SUBCASE("Ombra closes with clips waiting") {
+        const InstalledAddon addon = InstallStub("stub-save-many", "wait\n", false, kOnSave);
+        const std::wstring   clip  = AClip(L"addons-closing.mp4");
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.ClipSaved({clip, clip, clip});
+        REQUIRE(RunningSoon(rig.host, 1));
+        REQUIRE(SavedWaitingSoon(rig.host, 2));
+        rig.host.Stop();
+        CHECK(rig.host.SavedClipsWaiting() == 0);
+        CHECK(rig.host.Running() == 0);
+    }
+}
+
+TEST_CASE("addons host: a saved clip that is being trimmed gets its run afterwards") {
+    const ContainerCleanup cleanup{"stub-save-busy"};
+    const std::wstring     clip  = AClip(L"addons-saved-busy.mp4");
+    const InstalledAddon   addon = InstallStub("stub-save-busy", "saved\n" + NarrowUtf8(clip) + "\n", false, kOnSave);
+    HostRig     rig;
+    std::string error;
+    rig.host.SetSavedClipRetryMs(50);
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    {
+        const ClipBusyLock trim(clip);
+        rig.host.ClipSaved({clip});
+        Sleep(400);  // several tries
+        CHECK(rig.host.Running() == 0);
+        CHECK(rig.host.SavedClipsWaiting() == 1);
+    }
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
+}
+
+TEST_CASE("addons host: an add-on that crashes on saved clips is turned off, and its clips dropped") {
+    const ContainerCleanup cleanup{"stub-save-crash"};
+    const std::wstring     clip  = AClip(L"addons-saved-crash.mp4");
+    const InstalledAddon   addon = InstallStub("stub-save-crash", "crash\n", false, kOnSave);
+    HostRig     rig;
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    rig.host.ClipSaved(std::vector<std::wstring>(5, clip));
+    const std::optional<AddonRunEnd> third = rig.End(2);
+    REQUIRE(third);
+    CHECK(third->crashed);
+    CHECK(third->disabled);
+    CHECK(SavedWaitingSoon(rig.host, 0));
+    Sleep(200);
+    CHECK(rig.host.Running() == 0);
+    std::lock_guard<std::mutex> lock(rig.mutex);
+    CHECK(rig.ends.size() == 3);
 }
 
 TEST_CASE("addons host: a crashing game add-on starts again until it is turned off") {
@@ -2017,6 +2179,34 @@ TEST_CASE("addons dev: nothing links or runs with the Developer switch off") {
     CHECK(rig.host.Running() == 0);
 }
 
+TEST_CASE("addons dev: a linked add-on runs for a saved clip, and from the command line as if one was saved") {
+    const DevCleanup       dev;
+    const ContainerCleanup cleanup{"stub-dev-save"};
+    const std::wstring     clip   = AClip(L"addons-dev-save.mp4");
+    const fs::path         folder = DevFolder("stub-dev-save", "saved\n" + NarrowUtf8(clip) + "\n", kOnSave);
+    DevRig        rig;
+    AddonManifest m;
+    std::string   error;
+    REQUIRE_MESSAGE(rig.host.LinkDev(folder.wstring(), m, error), error);
+    SUBCASE("saved") { rig.host.ClipSaved({clip}); }
+    SUBCASE("command line") { REQUIRE_MESSAGE(rig.host.RunClipAction("stub-dev-save", "", clip, error), error); }
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->on_save);
+    CHECK(end->exit_code == 0);
+
+    // The next saved clip is being trimmed: that run's record stays until there is a new one.
+    CHECK(WaitDevEnd(rig.host, "stub-dev-save").error.empty());
+    const ClipBusyLock trim(clip);
+    rig.host.ClipSaved({clip});
+    Sleep(300);
+    CHECK(rig.host.SavedClipsWaiting() == 1);
+    const std::optional<AddonDevRecord> rec = rig.host.DevRecord("stub-dev-save");
+    REQUIRE(rec);
+    CHECK(rec->ended);
+    CHECK(rec->error.empty());
+}
+
 TEST_CASE("addons dev: a linked folder runs confined from a fresh copy, read again at each run") {
     const DevCleanup       dev;
     const ContainerCleanup cleanup{"stub-dev"};
@@ -2968,6 +3158,20 @@ TEST_CASE("addons updates: the check installs what may, waits while it runs and 
     CHECK(installed_version() == "0.2.0");
     RewriteFile(folder / "addon.json", R"("triggers":["clip_action","game"],"games":["*"])", R"("triggers":["clip_action"])");
     RewriteFile(folder / "addon.json", R"("version":"0.2.5")", R"("version":"0.2.0")");
+
+    // And one that would run for every saved clip, which its card then says.
+    RewriteFile(folder / "addon.json", R"("version":"0.2.0")", R"("version":"0.2.6")");
+    RewriteFile(folder / "addon.json", R"("triggers":["clip_action"])", R"("triggers":["clip_action","clip_saved"])");
+    publish("0.2.6", days_ago(5));
+    CHECK(catalogs.CheckUpdates(true).installed.empty());
+    CHECK(installed_version() == "0.2.0");
+    offer = catalogs.Offer("stub-upd", "0.2.6", {}, error);
+    REQUIRE_MESSAGE(offer, error);
+    CHECK(offer->new_on_save);
+    CHECK(offer->new_scopes == 0);
+    rig.host.DropOffer(offer->token);
+    RewriteFile(folder / "addon.json", R"("triggers":["clip_action","clip_saved"])", R"("triggers":["clip_action"])");
+    RewriteFile(folder / "addon.json", R"("version":"0.2.6")", R"("version":"0.2.0")");
 
     // Asking for more access waits for the user, leaving nothing downloaded; the user's Update installs it.
     RewriteFile(folder / "addon.json", R"("version":"0.2.0")", R"("version":"0.3.0")");

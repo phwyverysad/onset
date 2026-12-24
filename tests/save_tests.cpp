@@ -229,6 +229,8 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
         second.ctx.out_path = blocker + L"\\clip.mp4";
     }
     int starts = 0, finishes = 0;
+    std::vector<std::wstring> told;  // for the add-ons that run on saved clips
+    first.ctx.on_clip_saved = [&](const std::vector<std::wstring>& files) { told = files; };
     SaveOutcome feedback = SaveOutcome::kFailed;
     const auto result = SaveReplay({&first.ctx, &second.ctx}, [&]() -> SaveFeedback {
         ++starts;
@@ -254,6 +256,7 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
     const auto& a = result.monitors[0].path;
     const auto& b = result.monitors[1].path;
     CheckDecodesCleanly(a);
+    CHECK(told == (fail_second ? std::vector<std::wstring>{a} : std::vector<std::wstring>{a, b}));
     if (fail_second) {
         CHECK(result.monitors[1].outcome == SaveOutcome::kFailed);
         CHECK(b.empty());

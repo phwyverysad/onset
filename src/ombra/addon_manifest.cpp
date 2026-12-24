@@ -755,6 +755,11 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
         error = "the \"game\" trigger and \"games\" go together";
         return std::nullopt;
     }
+    // An add-on has one run at a time, and one that lasts as long as the game would keep every clip waiting.
+    if (HasTrigger(m.triggers, AddonTrigger::kGame) && HasTrigger(m.triggers, AddonTrigger::kClipSaved)) {
+        error = "the \"game\" and \"clip_saved\" triggers can't be used together yet";
+        return std::nullopt;
+    }
 
     if (const JsonValue* settings = root.Find("settings")) {
         if (settings->type != JsonValue::Type::Array || settings->arr.size() > kListMax) {

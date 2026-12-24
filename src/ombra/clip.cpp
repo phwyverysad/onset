@@ -338,7 +338,8 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
         op->result.game = contexts.front()->controller->CurrentGameFolder();
     std::shared_ptr<ClipGroup> group(new ClipGroup());
     group->done_ = op->promise.get_future().share();
-    const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id] {
+    const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id,
+                         from_saved_run = request.from_saved_run] {
         op->result.outcome = FoldOutcome(op->result.monitors);
         NoteOutage(op->result, contexts);
         op->result.displays_down = SomeDisplaysDown(contexts);  // at its end: it took footage until now
@@ -346,7 +347,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
                                        [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
         if (saved) {
             PlaceClipSavedMarker(contexts, at, app);
-            PublishClipSaved(contexts, op->result, app, id);
+            PublishClipSaved(contexts, op->result, app, id, from_saved_run);
         }
         if (op->feedback) op->feedback(op->result);
         op->promise.set_value(std::move(op->result));

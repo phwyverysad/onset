@@ -29,6 +29,7 @@
 #include <future>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -541,6 +542,36 @@ TEST_CASE("clip: an app's request during its own open clip extends it; another a
         REQUIRE(paths->arr.size() == 1);
         CHECK(paths->arr[0].str == NarrowUtf8((tool ? a : b).monitors.at(0).path));
     }
+}
+
+TEST_CASE("clip: a clip an app asked for starts the saved-clip add-ons, unless such a run asked") {
+    ClipRig rig(L"on-saved");
+    rig.ctx.out_path    = L"out\\ombra.mp4";
+    rig.ctx.output_root = NarrowUtf8(TestOutputPath(L"clip\\on-saved"));
+    std::mutex                mutex;
+    std::vector<std::wstring> told;
+    rig.ctx.on_clip_saved = [&](const std::vector<std::wstring>& files) {  // with no event hub at all
+        std::lock_guard<std::mutex> lock(mutex);
+        told.insert(told.end(), files.begin(), files.end());
+    };
+    rig.EndNow(3.0);
+    rig.FeedTo(180);
+    AppClips    clips;
+    ClipRequest req;
+    req.event_qpc      = QpcNow();
+    req.before_seconds = 2.0;
+    req.app            = "tool";
+    SUBCASE("an app") {}
+    SUBCASE("a saved clip's run") { req.from_saved_run = true; }
+    const auto clip = clips.Request("tool", {&rig.ctx}, req);
+    REQUIRE(clip);
+    clips.Close();
+    StopClipsAndWait(&rig.ctx);
+    const ReplaySaveResults r = clip->done.get();
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    std::lock_guard<std::mutex> lock(mutex);
+    if (req.from_saved_run) CHECK(told.empty());
+    else CHECK(told == std::vector<std::wstring>{r.monitors.at(0).path});
 }
 
 TEST_CASE("clip: an app's request after its clip was refused or ended opens a new one") {

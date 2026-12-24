@@ -21,6 +21,11 @@
 // game that only loses the focus keeps its add-ons and one that exits ends them at once. A crashed
 // one starts again until its strikes turn it off; one that exits by itself stays ended until the
 // game's next start.
+//
+// A saved clip (trigger "clip_saved") starts one run per file for each add-on that asks for it:
+// ClipSaved queues them, SyncSaved starts what can start. One that must wait (the add-on is running,
+// the clip is being trimmed, no place is free) stays queued; one that can't start is dropped with a
+// log line.
 #pragma once
 
 #include "ombra/addon_dev.h"
@@ -56,6 +61,12 @@ inline constexpr ULONGLONG kCs2RetryMs          = 30 * 1000;
 inline constexpr int       kGameStartAttempts   = 3;
 inline constexpr ULONGLONG kGameStartRetryMs    = 2000;
 inline constexpr ULONGLONG kGameStartBackoff    = 5;
+// Saved clips waiting for one add-on; past that a new one is left out, with a log line.
+inline constexpr size_t    kAddonSavedClipsMax  = 32;
+// A saved clip that is being trimmed is tried again after this long, then twice as long each time
+// up to the second.
+inline constexpr ULONGLONG kSavedClipRetryMs    = 2000;
+inline constexpr ULONGLONG kSavedClipRetryMaxMs = 30 * 1000;
 inline constexpr size_t    kAddonLabelMaxBytes  = 32;   // clip_write's "label"
 inline constexpr size_t    kAddonProgressTextMaxBytes = 128;
 // `fail`'s sentence, which the failure toast shows in full (save_toast.h kToastReasonUnits).
@@ -147,6 +158,7 @@ struct AddonRunEnd {
     bool  disabled  = false;  // that strike turned it off
     bool  cancelled = false;  // the user ended it (Cancel), or its game did: never a strike
     bool  game      = false;  // a game run: ends without a word unless it failed
+    bool  on_save   = false;  // a clip_saved run: likewise
     std::wstring written;     // the clip it made (clip_write), if it finished one
     std::string  name;        // the add-on's display name, for the toast
     std::wstring icon;        // AddonIconPath in the folder it ran from, for the toast
@@ -227,6 +239,8 @@ struct AddonInstallOffer {
     bool                        new_full_access = false;
     // Whether it starts with a game the installed version doesn't start with.
     bool                        new_games = false;
+    // Whether it runs for every saved clip and the installed version doesn't.
+    bool                        new_on_save = false;
 };
 
 // Offers kept at once; a newer one drops the oldest. The card shows one.
@@ -317,7 +331,8 @@ public:
 
     // Starts add-on `id` for its clip action `action` on the clip at `clip`. False with `error`
     // set (one sentence for the user) when it can't. A developer's add-on starts from a fresh copy
-    // of its folder with its manifest read again; an empty `action` picks its first.
+    // of its folder with its manifest read again; an empty `action` picks its first, or runs one
+    // without any as if the clip had just been saved.
     bool RunClipAction(const std::string& id, const std::string& action, const std::wstring& clip,
                        std::string& error);
 
@@ -327,6 +342,11 @@ public:
     // The game that has the focus now (its exe's full path, its shown name, its process), or an
     // empty `exe` when what has it is no game. Its add-ons start on a thread-pool thread. Any thread.
     void SetGame(const std::wstring& exe, const std::string& name, DWORD pid);
+    // Ombra saved these clips, wherever it put them (maybe outside the clips folder): each add-on
+    // with the trigger gets one run per file, started on a thread-pool thread. Any thread.
+    void ClipSaved(const std::vector<std::wstring>& clips);
+    // Runs still to start for saved clips.
+    size_t SavedClipsWaiting() const;
 
     // Every installed add-on with a clip action, then the linked developer's ones while the
     // Developer switch is on (their manifests read again), each with the state RunClipAction's own
@@ -350,7 +370,7 @@ public:
     bool Busy(const std::string& id) const;
 
     size_t Running() const;
-    // The clip actions in progress; a game run has nothing to show on a clip.
+    // The runs on a clip in progress; a game run has nothing to show on one.
     std::vector<AddonRunInfo> Runs() const;
     // Runs ended since the engine started: a change means a clip may have been made (the overlay
     // relists), even by a run too short for any Runs() to see.
@@ -391,6 +411,8 @@ public:
     void SetCs2RetryMs(ULONGLONG ms) { cs2_retry_ms_ = ms; }
     // kGameStartRetryMs by default; for tests too, before SetGame.
     void SetGameStartRetryMs(ULONGLONG ms) { game_start_retry_ms_ = ms; }
+    // kSavedClipRetryMs by default; for tests too, before ClipSaved.
+    void SetSavedClipRetryMs(ULONGLONG ms) { saved_retry_ms_ = ms; }
 
     // Settings (config "addons", AddonSetting). Each add-on gets its values in its hello reply
     // ("settings", AddonSettingValues: stored over defaults) and a `settings` event when they are
@@ -419,15 +441,26 @@ private:
         DWORD        pid     = 0;
         uint64_t     session = 0;  // counts games: a run belongs to one
     };
-    // What a run is started for: a clip action on a clip, or a game.
+    // What a run is started for: a clip action on a clip, a clip that was saved, or a game.
     struct StartFor {
-        std::string         action;
-        std::wstring        clip;
-        std::optional<Game> game;
+        AddonTrigger        trigger = AddonTrigger::kClipAction;
+        std::string         action;  // kClipAction
+        std::wstring        clip;    // kClipAction, kClipSaved
+        std::optional<Game> game;    // kGame
     };
-    // `may_retry`, if given, is set on a failure that may pass by itself (a file held open), not on
-    // one that waits for the user; never for a developer's add-on.
-    bool Start(const std::string& id, const StartFor& what, std::string& error, bool* may_retry = nullptr);
+    // Why a run didn't start, as far as trying again goes.
+    enum class StartProblem {
+        kFinal,     // not without the user, or a change to the add-on
+        kMayPass,   // may pass by itself (a file held open)
+        kNoPlace,   // the add-on is running already, or too many are: a run's end changes that
+        kClipBusy,  // the clip is being trimmed, or another add-on has it
+    };
+    bool Start(const std::string& id, const StartFor& what, std::string& error, StartProblem* problem = nullptr);
+    // Gives the clips just saved to the add-ons that want them, then starts every waiting run that
+    // can start. One at a time, on a thread-pool thread (QueueSavedLocked).
+    void SyncSaved();
+    void QueueSavedLocked();  // under mutex_; nothing when no clip waits
+    static void CALLBACK OnSaved(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK);
     // Starts and ends game runs so the add-ons running are the ones the game calls for. One at a
     // time, on a thread-pool thread (QueueSyncLocked).
     void SyncGames();
@@ -482,8 +515,8 @@ private:
     std::condition_variable                       ended_;       // ending_ or starting_ dropped
     int                                           ending_ = 0;  // exits being reported (Exited)
     std::atomic<uint64_t>                         ended_runs_{0};
-    // Ids being launched, unlocked; whether for a game.
-    std::vector<std::pair<std::string, bool>>     starting_;
+    // Ids being launched, unlocked, and what for.
+    std::vector<std::pair<std::string, AddonTrigger>> starting_;
     bool                                          stopped_ = false;
     std::wstring                                  bundled_root_;
     std::vector<InstalledAddon>                   installed_;  // and the bundled ones; by id
@@ -517,9 +550,25 @@ private:
     // When to look for CS2 again (GetTickCount64), as a focus change comes; 0: nothing waits for it.
     std::atomic<ULONGLONG>   cs2_retry_at_ = 0;
     ULONGLONG                cs2_retry_ms_ = kCs2RetryMs;
+    // A run to start for a clip that was saved.
+    struct SavedClip {
+        uint64_t     number = 0;
+        std::string  id;
+        std::wstring clip;
+        int          attempts  = 0;      // starts that failed
+        int          waits     = 0;      // times the clip was busy
+        bool         clip_busy = false;  // that is what retry_at waits for
+        ULONGLONG    retry_at  = 0;      // GetTickCount64 of the next try; 0: as soon as it can
+    };
+    std::mutex                saved_mutex_;    // held across SyncSaved, never taken under mutex_
+    std::vector<std::wstring> saved_new_;      // under mutex_: not yet given to the add-ons
+    std::deque<SavedClip>     saved_waiting_;  // under mutex_; oldest first
+    uint64_t                  saved_number_   = 0;
+    ULONGLONG                 saved_retry_ms_ = kSavedClipRetryMs;
     PTP_WAIT                 game_wait_  = nullptr;
     // Thread-pool objects: no thread and no handle of their own until used.
     PTP_WORK                 sync_work_  = nullptr;
+    PTP_WORK                 saved_work_ = nullptr;
     PTP_TIMER                timer_      = nullptr;
 };
 
