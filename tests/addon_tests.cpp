@@ -1321,6 +1321,16 @@ TEST_CASE("addons host: a changed entry, a new scope or full access needs allowi
         CHECK_FALSE(rig.host.RunClipAction("stub-changed", "blur", clip, error));
         CHECK(error == "the add-on changed since it was allowed");
     }
+    SUBCASE("an entry another program holds open hasn't changed") {
+        rig.host.Scan();
+        const HANDLE held = CreateFileW(addon.entry_path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(held != INVALID_HANDLE_VALUE);
+        CHECK_FALSE(rig.host.RunClipAction("stub-changed", "blur", clip, error));
+        CHECK(error == "couldn't start the add-on");
+        CloseHandle(held);
+        CHECK_MESSAGE(rig.host.RunClipAction("stub-changed", "blur", clip, error), error);
+        REQUIRE(rig.End(0));
+    }
     SUBCASE("scope") {
         RewriteManifest(addon, R"("scopes":["observe"])", R"("scopes":["observe","control"])");
         rig.host.Scan();

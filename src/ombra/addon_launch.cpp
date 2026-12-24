@@ -260,7 +260,15 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
     if (!entry_sha256.empty()) {
         entry.reset(CreateFileW(addon.entry_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
-        if (!entry.h || Sha256OfFile(entry.h) != entry_sha256) {
+        DWORD             read_error = entry.h ? ERROR_SUCCESS : GetLastError();
+        const std::string sha256     = entry.h ? Sha256OfFile(entry.h) : std::string();
+        if (entry.h && sha256.empty()) read_error = GetLastError();
+        if (sha256.empty()) {  // held open by another program, say: not a changed one
+            error = "couldn't start the add-on";
+            Log::Warn("addons: %s: reading %ls failed (%lu)", m.id.c_str(), addon.entry_path.c_str(), read_error);
+            return std::nullopt;
+        }
+        if (sha256 != entry_sha256) {
             error = "the add-on changed since it was allowed";
             Log::Warn("addons: %s: the entry %ls isn't the one approved", m.id.c_str(), addon.entry_path.c_str());
             return std::nullopt;
