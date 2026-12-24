@@ -1645,7 +1645,7 @@ void SettingsScreen::RequestLinkOffer(const std::wstring& link, const std::strin
             std::wstring error;
             if (!ReplyOk(resp, &error)) {
                 (update_id.empty() ? link_error_ : link_update_error_) = error;
-                if (!update_id.empty()) FetchAddonsAsync();  // the download may have shown there is no update
+                FetchAddonsAsync();  // the download may have shown an installed one has no update
             } else if (!update_id.empty()) {
                 if (offer) {
                     ApplyAddonOfferReply(&*resp);
