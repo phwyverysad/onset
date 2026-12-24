@@ -16,7 +16,6 @@
 #include "ombra/log.h"
 #include "ombra/mux.h"
 #include "ombra/util.h"
-#include "ombra-ui/screens.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -63,8 +62,6 @@ int main(int argc, char** argv) {
         return wargv && wargc > 3 ? ombra::test::RunDumpChild(wargv[2], wargv[3]) : 1;
     }
     ombra::test::InitTestEnvironment();
-    // UI tests cover the Add-ons page while release builds hide it (screens.h).
-    ombra_ui::SetAddonsPageShown(true);
 
     bool                gpu   = EnvOn(L"OMBRA_TEST_GPU");
     bool                audio = EnvOn(L"OMBRA_TEST_AUDIO");
