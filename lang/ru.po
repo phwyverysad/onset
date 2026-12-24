@@ -470,8 +470,8 @@ msgid "While you play {0}"
 msgstr "Пока вы играете в {0}"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
-msgstr "Изолировано: оно получает доступ только к перечисленному здесь, но не к другим вашим файлам, программам или играм."
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "Изолировано: оно не может открывать другие ваши файлы, программы и игры."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"

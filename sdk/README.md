@@ -158,14 +158,23 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `clip_write` | Writing one new clip beside it (`WriteClip`, `FinishClip`). |
 | `progress` | Showing progress on the clip while it works (`Progress`). |
 | `cs2_data` | Reading Counter-Strike 2's live match data ([below](#counter-strike-2)). |
+| `internet` | Connecting to the internet, for a confined add-on. |
+| `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
 A frame pass needs both `clip_read` and `clip_write`.
 
 ### Access
 
-A **confined** add-on runs in an AppContainer: it can't open the user's files, Ombra's pipe or
-the network. Ombra hands it what it needs as handles: the clip to read, the file to write, and
-GPU textures. Stay confined if you can; most clip work can.
+A **confined** add-on runs in an AppContainer: it can't open the user's files or Ombra's pipe, and
+has no network without the `internet` scope. Ombra hands it what it needs as handles: the clip to
+read, the file to write, and GPU textures. Stay confined if you can; most clip work can.
+
+- With `internet`, servers on this PC (`localhost`) stay out of reach. Don't count on devices on the
+  user's local network: whether they answer can depend on how Windows classes that network.
+- Without `window`, it runs on a desktop nobody sees. A message box there waits for a click that
+  never comes, until the user cancels the run: report errors with `Fail`.
+- Its environment holds only Windows' own variables. Parts of the user's registry stay readable,
+  the environment variables saved there among them.
 
 A **full** add-on runs with the user's rights. At install the user sees "full access to your
 files and network, like any program you install", with a stronger confirmation.

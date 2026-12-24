@@ -467,8 +467,8 @@ msgid "While you play {0}"
 msgstr "Enquanto você joga {0}"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
-msgstr "Isolado: ele alcança só o que está listado aqui, não seus outros arquivos, programas ou jogos."
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "Isolado: ele não consegue abrir seus outros arquivos, programas ou jogos."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"

@@ -5,7 +5,9 @@
 // the next lines:
 //   probe <pipe name> <file path>   reports, as one JSON line on its connection, what its sandbox
 //                                   allowed: opening Ombra's pipe by name and reading a user file
-//                                   (the Win32 error of each, 0 for success)
+//                                   (the Win32 error of each, 0 for success); whether it can copy
+//                                   the screen, has the variables OMBRA_TEST_SECRET and SystemRoot,
+//                                   and holds the internet capability
 //   exit                            exits 0 at once (a clip action that finished)
 //   crash                          exits at once with an access-violation exit code (no real
 //                                   fault: a fault would raise a crash dialog on a test machine)
@@ -87,6 +89,56 @@ DWORD OpenError(const std::wstring& path, DWORD access) {
     if (h == INVALID_HANDLE_VALUE) return GetLastError();
     CloseHandle(h);
     return 0;
+}
+
+// Whether one pixel of the screen can be copied, from this desktop or after trying to move to the
+// user's (on a new thread: one that has used a window can't move).
+bool CopiesScreen() {
+    HDC           screen = GetDC(nullptr);
+    HDC           memory = CreateCompatibleDC(screen);
+    HBITMAP       bitmap = CreateCompatibleBitmap(screen, 1, 1);
+    const HGDIOBJ before = SelectObject(memory, bitmap);
+    const bool    copied = screen && BitBlt(memory, 0, 0, 1, 1, screen, 0, 0, SRCCOPY);
+    SelectObject(memory, before);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(nullptr, screen);
+    return copied;
+}
+DWORD WINAPI CopiesScreenElsewhere(void*) {
+    if (const HWINSTA station = OpenWindowStationW(L"WinSta0", FALSE, MAXIMUM_ALLOWED)) SetProcessWindowStation(station);
+    const HDESK desktop = OpenDesktopW(L"Default", 0, FALSE, MAXIMUM_ALLOWED);
+    return desktop && SetThreadDesktop(desktop) && CopiesScreen();
+}
+bool SeesScreen() {
+    if (CopiesScreen()) return true;
+    const HANDLE thread = CreateThread(nullptr, 0, CopiesScreenElsewhere, nullptr, 0, nullptr);
+    DWORD        copied = 1;
+    WaitForSingleObject(thread, 5000);
+    GetExitCodeThread(thread, &copied);
+    CloseHandle(thread);
+    return copied != 0;
+}
+
+bool HasVariable(const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) != 0; }
+
+// Whether this process holds the internet capability (S-1-15-3-1).
+bool HasInternet() {
+    BYTE  sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid);
+    BYTE  buffer[4096];
+    HANDLE token = nullptr;
+    if (!CreateWellKnownSid(WinCapabilityInternetClientSid, nullptr, sid, &size) ||
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    DWORD      got  = 0;
+    const BOOL read = GetTokenInformation(token, TokenCapabilities, buffer, sizeof(buffer), &got);
+    CloseHandle(token);
+    if (!read) return false;
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer);
+    for (DWORD i = 0; i < groups->GroupCount; ++i)
+        if (EqualSid(groups->Groups[i].Sid, sid)) return true;
+    return false;
 }
 
 // Copies all of `from` (from its start) into `to`.
@@ -296,7 +348,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
     if (mode == L"probe") {  // raw: no hello, one line the test reads on Ombra's side
         const std::string line = "{\"type\":\"probe\",\"pipe_by_name\":" +
                                  std::to_string(OpenError(lines[1], GENERIC_READ | GENERIC_WRITE)) +
-                                 ",\"user_file\":" + std::to_string(OpenError(lines[2], GENERIC_READ)) + "}\n";
+                                 ",\"user_file\":" + std::to_string(OpenError(lines[2], GENERIC_READ)) +
+                                 ",\"screen\":" + (SeesScreen() ? "true" : "false") +
+                                 ",\"secret\":" + (HasVariable(L"OMBRA_TEST_SECRET") ? "true" : "false") +
+                                 ",\"system_root\":" + (HasVariable(L"SystemRoot") ? "true" : "false") +
+                                 ",\"internet\":" + (HasInternet() ? "true" : "false") + "}\n";
         DWORD wrote = 0;
         WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
     }

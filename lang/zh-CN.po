@@ -482,8 +482,8 @@ msgid "Its new releases wait for you to press Update: nobody checks them"
 msgstr "新版本需要你手动点击“更新”：无人审核"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
-msgstr "相互隔离：它只能访问此处列出的内容，无法访问你的其他文件、程序或游戏。"
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "相互隔离：它无法打开你的其他文件、程序或游戏。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"

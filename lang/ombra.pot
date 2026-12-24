@@ -546,7 +546,15 @@ msgid "Read your live Counter-Strike 2 match. Ombra keeps a small config file in
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
+msgid "Use the internet and your local network. It can send out anything it can read"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show its own windows. While it runs, it can see your screen"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Kept apart: it can't open your other files, programs or games."
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order

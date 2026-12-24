@@ -590,23 +590,41 @@ TEST_CASE("addons: a confined add-on talks only over the connection it was hande
     const std::wstring user_file = TestOutputPath(L"addons-user-file.txt");
     WriteText(user_file, "private");
 
-    for (const bool full_access : {false, true}) {
-        CAPTURE(full_access);
-        const std::string      id = full_access ? "stub-full" : "stub-confined";
-        const ContainerCleanup cleanup{id};
+    // Ombra's own environment may hold the user's secrets: a confined add-on isn't given it.
+    SetEnvironmentVariableW(L"OMBRA_TEST_SECRET", L"secret");
+    struct Unset {
+        ~Unset() { SetEnvironmentVariableW(L"OMBRA_TEST_SECRET", nullptr); }
+    } unset;
+
+    struct Case {
+        const char* id;
+        const char* scopes;
+        bool        full_access;
+        const char* line;
+    };
+    // 5: ERROR_ACCESS_DENIED
+    for (const Case& c : {
+             Case{"stub-confined", "", false,
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":false})"},
+             Case{"stub-internet", R"("internet")", false,
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":true})"},
+             Case{"stub-window", R"("window")", false,
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":true,"secret":false,"system_root":true,"internet":false})"},
+             Case{"stub-full", "", true,
+                  R"({"type":"probe","pipe_by_name":0,"user_file":0,"screen":true,"secret":true,"system_root":true,"internet":false})"},
+         }) {
+        CAPTURE(c.id);
+        const ContainerCleanup cleanup{c.id};
         const InstalledAddon   addon = InstallStub(
-            id, "probe\n" + NarrowUtf8(ombra_pipe.name) + "\n" + NarrowUtf8(user_file) + "\n", full_access);
+            c.id, "probe\n" + NarrowUtf8(ombra_pipe.name) + "\n" + NarrowUtf8(user_file) + "\n", c.full_access,
+            std::string(R"("triggers":["clip_saved"],"scopes":[)") + c.scopes + "]");
         std::string                 error;
         std::optional<AddonProcess> process = LaunchAddon(addon, "", error);
         REQUIRE_MESSAGE(process, error);
         const HANDLE pipe = process->TakePipe();
         REQUIRE(pipe);
         const std::string line = ReadLineFrom(pipe, 10000);
-        if (full_access) {
-            CHECK(line == R"({"type":"probe","pipe_by_name":0,"user_file":0})");
-        } else {
-            CHECK(line == R"({"type":"probe","pipe_by_name":5,"user_file":5})");  // ERROR_ACCESS_DENIED
-        }
+        CHECK(line == c.line);
         CloseHandle(pipe);
     }
 }

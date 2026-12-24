@@ -20,6 +20,7 @@
 #include "ombra/version.h"
 #include "ombra/addon_catalog.h"
 #include "ombra/addon_host.h"
+#include "ombra/addon_launch.h"
 #include "ombra/amf_probe.h"
 #include "ombra/qsv_probe.h"
 #include "ombra/encode_target.h"
@@ -898,6 +899,7 @@ int RunEngine(int argc, wchar_t** argv) {
             StopAsSecondInstance("another " OMBRA_PRODUCT_NAME " engine instance is already running (see the log "
                                  "for the exact reason)");
         }
+        PrepareAddonDesktop();  // before the first thread; a failure is logged
     }
     // Read before BeginRun writes this run's marker. A kept encoder probe counts only after a run
     // that ended cleanly: one that crashed (perhaps in that driver) proves it again in a child. A

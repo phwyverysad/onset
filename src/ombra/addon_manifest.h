@@ -73,6 +73,8 @@ enum class AddonScope : uint32_t {
     kClipWrite  = 1u << 5,  // write a clip derived from it
     kProgress   = 1u << 6,  // report progress on a toast Ombra owns
     kCs2Data    = 1u << 7,  // Counter-Strike 2's live match data (cs2_data.h)
+    kInternet   = 1u << 8,  // confined: reach the internet, on some networks local devices too, never this PC's own servers
+    kWindow     = 1u << 9,  // confined: show windows on the user's desktop, where it can see the screen
 };
 using AddonScopes = uint32_t;  // AddonScope bits
 const char* AddonScopeName(AddonScope scope);

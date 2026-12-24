@@ -12,7 +12,9 @@
 #include <userenv.h>
 
 #include <atomic>
+#include <cwchar>
 #include <cwctype>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -192,7 +194,128 @@ bool MakeConnection(Handle& server, Handle& client, std::string& error) {
     return true;
 }
 
+// The desktop confined add-ons run on: Ombra's own, on a window station with no screen. On the
+// user's desktop an AppContainer can copy the whole screen (GDI), which neither its missing
+// capabilities nor the job's UI limits stop; and from a second desktop on the user's own window
+// station it can switch back.
+struct HiddenDesktop {
+    std::mutex   mutex;
+    bool         tried = false;  // tried once only: a retry would switch stations under running threads
+    std::wstring path;  // "station\desktop" once made; both stay open for the process's life
+};
+HiddenDesktop& TheHiddenDesktop() {
+    static HiddenDesktop d;
+    return d;
+}
+
+// Lets every AppContainer attach to `station`. Windows keeps one unnamed station per logon session,
+// so another program may have made it: its DACL is added to, never replaced.
+bool LetContainersIn(HWINSTA station) {
+    PSID containers = nullptr;  // ALL APPLICATION PACKAGES
+    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &containers)) return false;
+    PACL                 dacl = nullptr, updated = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    DWORD rc = GetSecurityInfo(station, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr,
+                               &sd);
+    if (rc == ERROR_SUCCESS && dacl) {  // no DACL: everyone is let in already
+        EXPLICIT_ACCESSW grant{};
+        grant.grfAccessPermissions =
+            WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS | READ_CONTROL;
+        grant.grfAccessMode       = GRANT_ACCESS;
+        grant.grfInheritance      = NO_INHERITANCE;
+        grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        grant.Trustee.ptstrName   = static_cast<LPWSTR>(containers);
+        rc = SetEntriesInAclW(1, &grant, dacl, &updated);
+        if (rc == ERROR_SUCCESS)
+            rc = SetSecurityInfo(station, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated,
+                                 nullptr);
+    }
+    if (updated) LocalFree(updated);
+    if (sd) LocalFree(sd);
+    LocalFree(containers);
+    if (rc != ERROR_SUCCESS) Log::Warn("addons: letting add-ons onto their window station failed (%lu)", rc);
+    return rc == ERROR_SUCCESS;
+}
+
+// The hidden desktop's path, making it the first time; empty when that failed.
+std::wstring HiddenDesktopPath() {
+    HiddenDesktop&              hidden = TheHiddenDesktop();
+    std::lock_guard<std::mutex> lock(hidden.mutex);
+    if (hidden.tried) return hidden.path;
+    hidden.tried = true;
+    const HWINSTA home    = GetProcessWindowStation();
+    const HWINSTA station = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS | READ_CONTROL | WRITE_DAC, nullptr);
+    if (!station) {
+        Log::Warn("addons: CreateWindowStationW failed (%lu)", GetLastError());
+        return {};
+    }
+    wchar_t station_name[128] = L"";
+    DWORD   needed            = 0;
+    // Add-ons may use the desktop but not change who may; its low label lets their threads attach.
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!GetUserObjectInformationW(station, UOI_NAME, station_name, sizeof(station_name), &needed) ||
+        !LetContainersIn(station) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            // 0x200c7: read, write and list objects, create windows and menus; no hooks, no switching.
+            L"D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;0x200c7;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr)) {
+        Log::Warn("addons: preparing the add-ons' window station failed (%lu)", GetLastError());
+        CloseWindowStation(station);
+        return {};
+    }
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    const std::wstring  name    = L"OmbraAddons-" + std::to_wstring(GetCurrentProcessId());
+    HDESK               desktop = nullptr;
+    DWORD               failure = ERROR_SUCCESS;
+    // CreateDesktopW makes it on the process's current station, so that is switched for the moment.
+    if (SetProcessWindowStation(station)) {
+        desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, &sa);
+        failure = desktop ? ERROR_SUCCESS : GetLastError();
+        if (!SetProcessWindowStation(home))
+            Log::Error("addons: going back to the user's window station failed (%lu)", GetLastError());
+    } else {
+        failure = GetLastError();
+    }
+    LocalFree(sd);
+    if (!desktop) {
+        Log::Warn("addons: making the add-ons' desktop failed (%lu)", failure);
+        CloseWindowStation(station);
+        return {};
+    }
+    hidden.path = std::wstring(station_name) + L"\\" + name;
+    return hidden.path;
+}
+
+// The environment a confined add-on starts with: what Windows and the C runtime look for, nothing
+// else the user keeps in theirs (tokens, keys).
+std::wstring ConfinedEnvironment() {
+    // Sorted, as a block must be; PATH is Windows' own folders.
+    static constexpr const wchar_t* kNames[] = {
+        L"ALLUSERSPROFILE", L"APPDATA", L"CommonProgramFiles", L"CommonProgramFiles(x86)", L"CommonProgramW6432",
+        L"ComSpec", L"LOCALAPPDATA", L"NUMBER_OF_PROCESSORS", L"OS", L"PATH", L"PROCESSOR_ARCHITECTURE",
+        L"PROCESSOR_IDENTIFIER", L"PROCESSOR_LEVEL", L"PROCESSOR_REVISION", L"ProgramData", L"ProgramFiles",
+        L"ProgramFiles(x86)", L"ProgramW6432", L"PUBLIC", L"SystemDrive", L"SystemRoot", L"TEMP", L"TMP",
+        L"USERPROFILE", L"windir"};
+    const auto value_of = [](const wchar_t* name) {
+        std::wstring value(GetEnvironmentVariableW(name, nullptr, 0), L'\0');
+        if (!value.empty())
+            value.resize(GetEnvironmentVariableW(name, value.data(), static_cast<DWORD>(value.size())));
+        return value;
+    };
+    const std::wstring root = value_of(L"SystemRoot");
+    std::wstring       block;
+    for (const wchar_t* name : kNames) {
+        const std::wstring value =
+            std::wcscmp(name, L"PATH") == 0 ? root + L"\\System32;" + root : value_of(name);
+        if (!value.empty()) block += std::wstring(name) + L"=" + value + L'\0';
+    }
+    block += L'\0';
+    return block;
+}
+
 }  // namespace
+
+bool PrepareAddonDesktop() { return !HiddenDesktopPath().empty(); }
 
 bool MakeAddonConnection(HANDLE& server, HANDLE& client, std::string& error) {
     Handle s, c;
@@ -282,6 +405,16 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
         return std::nullopt;
     }
 
+    // Off the user's desktop unless it may show windows there, and never on it for want of the other.
+    std::wstring desktop, environment;
+    if (confined) {
+        environment = ConfinedEnvironment();
+        if (!HasScope(m.scopes, AddonScope::kWindow) && (desktop = HiddenDesktopPath()).empty()) {
+            error = "couldn't create the add-on's sandbox";
+            return std::nullopt;
+        }
+    }
+
     Handle server, client;
     if (!MakeConnection(server, client, error)) return std::nullopt;
 
@@ -299,6 +432,18 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
     // the container's identity when confined.
     SECURITY_CAPABILITIES caps{};
     caps.AppContainerSid = sid.sid;
+    BYTE               internet_sid[SECURITY_MAX_SID_SIZE];
+    DWORD              internet_size = sizeof(internet_sid);
+    SID_AND_ATTRIBUTES internet{internet_sid, SE_GROUP_ENABLED};
+    if (confined && HasScope(m.scopes, AddonScope::kInternet)) {
+        if (!CreateWellKnownSid(WinCapabilityInternetClientSid, nullptr, internet_sid, &internet_size)) {
+            error = "couldn't create the add-on's sandbox";
+            Log::Warn("addons: the internet capability's SID failed (%lu)", GetLastError());
+            return std::nullopt;
+        }
+        caps.Capabilities    = &internet;
+        caps.CapabilityCount = 1;
+    }
     const DWORD attr_count = confined ? 3 : 2;
     SIZE_T      attr_size  = 0;
     InitializeProcThreadAttributeList(nullptr, attr_count, 0, &attr_size);
@@ -322,14 +467,16 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
     si.StartupInfo.dwFlags     = STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK;
     si.StartupInfo.wShowWindow = SW_SHOWNOACTIVATE;
     si.lpAttributeList         = attrs;
+    if (!desktop.empty()) si.StartupInfo.lpDesktop = desktop.data();
 
     std::wstring cmd = L"\"" + addon.entry_path + L"\" --ombra-pipe=" +
                        std::to_wstring(reinterpret_cast<uintptr_t>(client.h));
     PROCESS_INFORMATION pi{};
     const BOOL created =
         CreateProcessW(addon.entry_path.c_str(), cmd.data(), nullptr, nullptr, TRUE,
-                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | BELOW_NORMAL_PRIORITY_CLASS,
-                       nullptr, addon.dir.c_str(), &si.StartupInfo, &pi);
+                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | BELOW_NORMAL_PRIORITY_CLASS |
+                           CREATE_UNICODE_ENVIRONMENT,
+                       confined ? environment.data() : nullptr, addon.dir.c_str(), &si.StartupInfo, &pi);
     const DWORD spawn_error = GetLastError();
     DeleteProcThreadAttributeList(attrs);
     if (!created) {

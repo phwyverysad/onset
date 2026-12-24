@@ -762,11 +762,13 @@ AccessCard::Line ScopeLine(const std::string& scope) {
     if (scope == "clip_write") return {IconType::Plus, Tr(L"Save a new clip made from it, beside it in Clips")};
     if (scope == "progress") return {IconType::Bell, Tr(L"Show its progress while it works")};
     if (scope == "cs2_data") return {IconType::Eye, Tr(L"Read your live Counter-Strike 2 match. " OMBRA_PRODUCT_NAME " keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off")};
+    if (scope == "internet") return {IconType::Globe, Tr(L"Use the internet and your local network. It can send out anything it can read")};
+    if (scope == "window") return {IconType::AppWindow, Tr(L"Show its own windows. While it runs, it can see your screen")};
     return {IconType::Alert, ombra::WideFromUtf8(scope)};  // a newer engine's scope: its name, not nothing
 }
 
 std::wstring KeptApart() {
-    return Tr(L"Kept apart: it reaches only what is listed here, not your other files, programs or games.");
+    return Tr(L"Kept apart: it can't open your other files, programs or games.");
 }
 
 // "What it can do" on an installed add-on's page: its permissions, then when it runs.
@@ -2210,6 +2212,14 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
         r.Set("version", JsonValue::MakeStr("0.3.1"));
         r.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
         r.Set("clip_actions", strs({"Make captions"}));
+    } else if (kind == "internet") {
+        r.Set("addon", JsonValue::MakeStr("clip-uploader"));
+        r.Set("name", JsonValue::MakeStr("Clip uploader"));
+        r.Set("author", JsonValue::MakeStr("tidyfox"));
+        r.Set("version", JsonValue::MakeStr("1.0.0"));
+        r.Set("scopes", strs({"clip_read", "progress", "internet", "window"}));
+        r.Set("clip_actions", strs({"Upload"}));
+        folder = L"C:\\Users\\you\\Downloads\\clip-uploader";
     } else if (kind == "full" || kind == "fullanon") {
         r.Set("addon", JsonValue::MakeStr("frame-stats"));
         r.Set("name", JsonValue::MakeStr("Frame-time stats"));

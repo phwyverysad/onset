@@ -8,8 +8,11 @@
 // instance, the connection itself says which add-on is talking.
 //
 // A confined add-on (the default) runs in its own AppContainer, named after its id, with no
-// capabilities: it can't open Ombra's pipe by name, read the user's files, reach loopback, or open
-// other processes. The container gets read+execute on the add-on's own folder, which it needs to
+// capability but the internet's, given with scope "internet": it can't open Ombra's pipe by name,
+// read the user's files, reach loopback, or open other processes. It runs on a hidden desktop, where
+// it can't see the screen, unless scope "window" lets it show windows on the user's; its environment
+// holds only what Windows needs. Some of the user's registry stays readable, saved environment
+// variables among it. The container gets read+execute on the add-on's own folder, which it needs to
 // load its DLLs; a bundled add-on whose folder can't be granted runs from a copy (AddonRunSlot).
 // A full-access add-on runs as a normal process with the user's rights.
 //
@@ -59,6 +62,12 @@ private:
     HANDLE job_     = nullptr;
     HANDLE pipe_    = nullptr;
 };
+
+// Makes the hidden desktop now, for a process that still has one thread: making it switches the
+// process's window station for a moment, and a thread whose first window call fell in it would stay
+// on the wrong one. Without this call the first launch that needs it makes it. It is tried once: after
+// a failure every confined launch without scope "window" fails. False when it couldn't.
+bool PrepareAddonDesktop();
 
 // The AppContainer profile name for add-on `id` in this instance.
 std::wstring AddonContainerName(const std::string& id);
