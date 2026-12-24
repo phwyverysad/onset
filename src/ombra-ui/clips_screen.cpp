@@ -1480,6 +1480,8 @@ bool ClipsScreen::OnContextMenu(std::optional<D2D1_POINT_2F> pt) {
             const bool starting = std::find(starting_.begin(), starting_.end(), a.addon) != starting_.end();
             std::wstring why;
             if (a.state == "off") why = Tr(L"Turned off");
+            else if (a.state == "crashed") why = Tr(L"Turned off after crashing");
+            else if (a.state == "outdated") why = Tr(L"Needs an update");
             else if (a.state == "not_allowed") why = Tr(L"Not allowed");
             else if (a.state == "needs_setting") why = Tr(L"Needs a setting");
             else if (a.state != "ready") why = Tr(L"Unavailable");

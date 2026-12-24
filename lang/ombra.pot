@@ -410,6 +410,16 @@ msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs a newer Ombra"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs Ombra {2} or newer"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
 msgid "{0} to {1}"
 msgstr ""
 
@@ -474,16 +484,6 @@ msgstr ""
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "{0} installed  ·  {1} is out"
-msgstr ""
-
-#. {0}, {1}... are filled in; keep them, in any order
-#: src/ombra-ui/addons_page.cpp
-msgid "{0} installed  ·  {1} needs a newer Ombra"
-msgstr ""
-
-#. {0}, {1}... are filled in; keep them, in any order
-#: src/ombra-ui/addons_page.cpp
-msgid "{0} installed  ·  {1} needs Ombra {2} or newer"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
@@ -1208,6 +1208,14 @@ msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "Turned off"
+msgstr ""
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Turned off after crashing"
+msgstr ""
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Needs an update"
 msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp

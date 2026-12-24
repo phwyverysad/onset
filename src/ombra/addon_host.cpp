@@ -821,7 +821,8 @@ std::vector<AddonClipActions> AddonHost::ClipActions() const {
         entry.actions = std::move(a.manifest.clip_actions);
         entry.dev     = a.dev;
         entry.state   = a.state == AddonListState::kNotAllowed                                    ? AddonActionsState::kNotAllowed
-                        : a.state == AddonListState::kCrashed || a.state == AddonListState::kTurnedOff ? AddonActionsState::kOff
+                        : a.state == AddonListState::kCrashed                                     ? AddonActionsState::kCrashed
+                        : a.state == AddonListState::kTurnedOff                                   ? AddonActionsState::kOff
                         : a.state == AddonListState::kNeedsSetting                                ? AddonActionsState::kNeedsSetting
                         : a.state == AddonListState::kOutdated                                    ? AddonActionsState::kOutdated
                                                                                                   : AddonActionsState::kReady;

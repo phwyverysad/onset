@@ -79,7 +79,7 @@
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
 //                    PCT% with TEXT, the rest without progress)
 //   fixture addonactions: the tile menu's Add-ons submenu lists sample add-ons (one ready, one
-//                    needing a setting, one turned off)
+//                    needing a setting, one turned off, one crashed, one outdated)
 //   fixture markers [few]: the open clip gets a sample match's markers (few: two)
 //   fixture sent [empty]: nine made-up records of what was sent (every kind; failed, unconfirmed)
 //     in the sandbox's sent_reports, then Settings; `empty` leaves none
@@ -519,14 +519,16 @@ private:
                 cs->SetAddonRunsForTest(std::move(runs));
                 return Settle();
             }
-            if (arg(1) == "addonactions") {  // the run fixture's add-ons (addon ids test.addon0/1) and one more
+            if (arg(1) == "addonactions") {  // the run fixture's add-ons (addon ids test.addon0/1) and three that can't run
                 ClipsScreen* cs = host_.GetClipsScreen();
                 if (!cs) return Fail("fixture addonactions: clips first");
-                std::vector<ClipAddonActions> list(3);
+                std::vector<ClipAddonActions> list(5);
                 list[0] = {"test.addon0", L"Motion blur", {{"blur", L"Blur motion"}}, "ready"};
                 list[1] = {"test.addon1", L"Upscale", {{"upscale", L"Upscale to 1440p"}, {"upscale4k", L"Upscale to 4K"}},
                            "needs_setting"};
                 list[2] = {"test.addon2", L"Watermark", {{"stamp", L"Add watermark"}}, "off"};
+                list[3] = {"test.addon3", L"GIF maker", {{"gif", L"Make a GIF"}}, "crashed"};
+                list[4] = {"test.addon4", L"Captions", {{"captions", L"Add captions"}}, "outdated"};
                 cs->SetAddonActionsForTest(std::move(list));
                 return Settle();
             }

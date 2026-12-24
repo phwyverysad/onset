@@ -2050,7 +2050,7 @@ TEST_CASE("addons dev: crashes are no strikes, and links outlive the host unless
 // The clip menu greys out what RunClipAction would refuse, before asking it.
 TEST_CASE("addons host: the clip menu lists each add-on's actions and why one wouldn't start") {
     const DevCleanup dev;
-    const char*      ids[] = {"stub-menu-ready", "stub-menu-new", "stub-menu-setting", "stub-menu-off", "stub-menu-saved"};
+    const char*      ids[] = {"stub-menu-ready", "stub-menu-new", "stub-menu-setting", "stub-menu-crashed", "stub-menu-saved"};
     const InstalledAddon ready = InstallStub(
         "stub-menu-ready", "exit\n", false,
         std::string(kClipTools) + R"(,"l10n":{"pt":{"name":"Esboço","clip_actions":{"blur":"Desfocar"}}})");
@@ -2058,16 +2058,16 @@ TEST_CASE("addons host: the clip menu lists each add-on's actions and why one wo
     const InstalledAddon setting = InstallStub(
         "stub-menu-setting", "exit\n", false,
         std::string(kClipTools) + R"(,"settings":[{"id":"key","type":"text","title":"API key","required":true}])");
-    const InstalledAddon off = InstallStub("stub-menu-off", "exit\n", false, kClipTools);
+    const InstalledAddon crashed = InstallStub("stub-menu-crashed", "exit\n", false, kClipTools);
     InstallStub("stub-menu-saved", "exit\n");  // no clip action
     const fs::path folder = DevFolder("stub-menu-dev", "exit\n");
 
     DevRig      rig;  // language pt-BR
     std::string error;
-    for (const InstalledAddon* a : {&ready, &setting, &off}) REQUIRE(ApproveAddon(*a, error));
+    for (const InstalledAddon* a : {&ready, &setting, &crashed}) REQUIRE(ApproveAddon(*a, error));
     std::vector<AddonApproval> approvals = LoadAddonApprovals();
     for (AddonApproval& a : approvals)
-        if (a.id == "stub-menu-off") a.disabled = true;
+        if (a.id == "stub-menu-crashed") a.disabled = true;
     REQUIRE(SaveAddonApprovals(approvals));
     rig.host.Scan();
     AddonManifest m;
@@ -2091,8 +2091,8 @@ TEST_CASE("addons host: the clip menu lists each add-on's actions and why one wo
     CHECK(find(list, "stub-menu-new")->state == AddonActionsState::kNotAllowed);
     REQUIRE(find(list, "stub-menu-setting"));
     CHECK(find(list, "stub-menu-setting")->state == AddonActionsState::kNeedsSetting);
-    REQUIRE(find(list, "stub-menu-off"));
-    CHECK(find(list, "stub-menu-off")->state == AddonActionsState::kOff);
+    REQUIRE(find(list, "stub-menu-crashed"));
+    CHECK(find(list, "stub-menu-crashed")->state == AddonActionsState::kCrashed);
     CHECK_FALSE(find(list, "stub-menu-saved"));
     a = find(list, "stub-menu-dev");
     REQUIRE(a);

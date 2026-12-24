@@ -164,7 +164,8 @@ struct AddonRunInfo {
 enum class AddonActionsState {
     kReady,
     kOutdated,      // made for an API version this Ombra no longer speaks
-    kOff,           // turned off after crashing
+    kCrashed,       // turned off after crashing
+    kOff,           // the user turned it off
     kNotAllowed,    // never allowed, or it asks for more than was
     kNeedsSetting,  // a required setting is empty
 };

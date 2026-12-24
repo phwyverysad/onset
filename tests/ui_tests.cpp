@@ -6169,7 +6169,10 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
                 resp.Set("addons", list ? ombra::ParseJson(R"([
                     {"addon":"a.blur","name":"Motion blur","actions":[{"id":"blur","title":"Blur motion"}],"dev":false,"state":"ready"},
                     {"addon":"a.up","name":"Upscale","actions":[{"id":"x2","title":"Upscale 2x"},{"id":"x4","title":"Upscale 4x"}],"dev":false,"state":"needs_setting"},
-                    {"addon":"a.none","name":"Empty","actions":[],"dev":false,"state":"ready"}])")
+                    {"addon":"a.none","name":"Empty","actions":[],"dev":false,"state":"ready"},
+                    {"addon":"a.off","name":"Off","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"off"},
+                    {"addon":"a.crash","name":"Crashed","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"crashed"},
+                    {"addon":"a.old","name":"Old","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"outdated"}])")
                                         : JsonValue::MakeArray());
             } else if (type == "addon_run") {
                 runs_asked.push_back(req);
@@ -6212,7 +6215,12 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
     const MenuItem& r = host.menu_items[addons];
     CHECK(r.icon == IconType::Puzzle);
     // An add-on that offers nothing has no heading.
-    REQUIRE(r.children.size() == 5);
+    REQUIRE(r.children.size() == 11);
+    const std::pair<int, const wchar_t*> why[] = {{6, L"Turned off"}, {8, L"Turned off after crashing"}, {10, L"Needs an update"}};
+    for (const auto& [i, detail] : why) {
+        CHECK_FALSE(r.children[i].enabled);
+        CHECK(r.children[i].detail == detail);
+    }
     CHECK(r.children[0].kind == MenuItem::Kind::Heading);
     CHECK(r.children[0].label == L"Motion blur");
     CHECK(r.children[1].label == L"Blur motion");

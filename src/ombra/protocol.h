@@ -312,10 +312,10 @@
 //                       mean a new clip)}
 //   addon_clip_actions -> {}   (the clip menu's Add-ons submenu)
 //                   <- {"ok":true, "addons":[{"addon", "name", "actions":[{"id", "title"}], "dev":bool,
-//                       "state":"ready"|"off"|"not_allowed"|"needs_setting"|"outdated"}]}
+//                       "state":"ready"|"off"|"crashed"|"not_allowed"|"needs_setting"|"outdated"}]}
 //                      Installed add-ons with a clip action, then a linked developer's while
 //                      developer.addons is on; text in ui.language. "state" says why addon_run
-//                      would refuse it now ("off": turned off after crashing).
+//                      would refuse it now ("off": its switch; "crashed": turned off after crashing).
 //   addon_list      -> {}   (the Add-ons page)
 //                   <- {"ok":true, "addons":[{"addon", "state", "dev":bool, "folder" (dev),
 //                       "name", "author", "version", "description", "access":"confined"|"full",

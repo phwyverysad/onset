@@ -1809,6 +1809,7 @@ JsonValue PipeRequest::OnAddonClipActions() {
             entry.Set("actions", std::move(actions));
             entry.Set("dev", JsonValue::MakeBool(a.dev));
             const char* state = a.state == AddonActionsState::kOff          ? "off"
+                                : a.state == AddonActionsState::kCrashed      ? "crashed"
                                 : a.state == AddonActionsState::kNotAllowed   ? "not_allowed"
                                 : a.state == AddonActionsState::kNeedsSetting ? "needs_setting"
                                 : a.state == AddonActionsState::kOutdated     ? "outdated"
