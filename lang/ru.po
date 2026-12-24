@@ -551,12 +551,12 @@ msgid "Developer"
 msgstr "Для разработчиков"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Run add-ons from a folder"
-msgstr "Запускать дополнения из папки"
+msgid "Run add-ons you're making"
+msgstr "Запускать дополнения, которые вы создаёте"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "For add-ons you're making: \"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
-msgstr "Для дополнений, которые вы создаёте: \"ombra addon dev FOLDER\" подключает одно, и оно работает без установки. Они не проверяются и не подписаны."
+msgid "\"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
+msgstr "\"ombra addon dev FOLDER\" подключает одно, и оно работает без установки. Они не проверяются и не подписаны."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Unlink"

@@ -825,11 +825,11 @@ msgid "Developer"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Run add-ons from a folder"
+msgid "Run add-ons you're making"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-msgid "For add-ons you're making: \"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
+msgid "\"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp

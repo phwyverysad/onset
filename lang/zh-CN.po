@@ -568,12 +568,12 @@ msgid "Developer"
 msgstr "开发者"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Run add-ons from a folder"
-msgstr "从文件夹运行插件"
+msgid "Run add-ons you're making"
+msgstr "运行你正在开发的插件"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "For add-ons you're making: \"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
-msgstr "用于你正在开发的插件：执行 \"ombra addon dev FOLDER\" 可链接一个插件，无需安装即可运行。它们未经审核或签名。"
+msgid "\"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
+msgstr "执行 \"ombra addon dev FOLDER\" 可链接一个插件，无需安装即可运行。它们未经审核或签名。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Unlink"

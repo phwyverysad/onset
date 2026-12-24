@@ -1195,8 +1195,8 @@ void SettingsScreen::BuildAddonsPage() {
         auto card = std::make_shared<CardContainer>();
         card->title = Tr(L"Developer");
         auto row = std::make_shared<SettingRow>();
-        row->title = Tr(L"Run add-ons from a folder");
-        row->help = Tr(L"For add-ons you're making: \"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
+        row->title = Tr(L"Run add-ons you're making");
+        row->help = Tr(L"\"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
         auto sw = MakeSwitch(*spec);
         row->controls.push_back(sw);
         card->rows.push_back(row);
