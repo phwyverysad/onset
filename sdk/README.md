@@ -62,6 +62,7 @@ itself.
 | `api` | The lowest API version the add-on needs (`ombra::kApiVersion`). An Ombra too old for it refuses the add-on; one that no longer speaks it lists the add-on as needing an update from its author. |
 | `min_ombra` | Optional: the lowest Ombra version the add-on needs, as `MAJOR.MINOR.PATCH`. Set it when you use something a later Ombra added without a new API version, such as a new scope: an older Ombra then says which version it needs. |
 | `entry` | The exe, as a path inside the folder. |
+| `icon` | Optional: the add-on's picture, as a path inside the folder to a square PNG of at most 1024 x 1024 pixels and 512 KB (256 x 256 is plenty). Fill the square, or leave it see-through around a logo: Ombra rounds the corners, and puts a tile behind a see-through logo that would be hard to see. One that doesn't fit is left out with a warning in Ombra's log. |
 | `scopes` | What it may ask Ombra for (below). |
 | `access` | `"confined"` (default) or `"full"` (below). |
 | `triggers` | What starts it: `"clip_action"` (the user picks its item on a clip) or `"game"` (a game starts, [below](#a-game-run)). |

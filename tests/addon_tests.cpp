@@ -129,6 +129,62 @@ TEST_CASE("addons: the entry stays inside the add-on's folder") {
         CHECK_FALSE_MESSAGE(with_entry(bad), bad);
 }
 
+TEST_CASE("addons: a picture that doesn't fit costs the add-on only its picture") {
+    // A PNG's first bytes, as large as asked, padded to `bytes`.
+    const auto png = [](uint32_t w, uint32_t h, size_t bytes = 100) {
+        std::string s("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+        for (const uint32_t n : {w, h})
+            for (int shift = 24; shift >= 0; shift -= 8) s += static_cast<char>(n >> shift & 0xff);
+        s.resize(bytes, '\0');
+        return s;
+    };
+    const fs::path dir = fs::path(TestOutputPath(L"addons-icon"));
+    fs::remove_all(dir);
+    const auto read = [&](const std::string& icon) {
+        WriteText(dir / "addon.json", ManifestWith("a", "1.0.0", ",\"icon\":" + icon));
+        std::string                  error;
+        std::optional<AddonManifest> m = ReadAddonManifest(dir.wstring(), error);
+        REQUIRE_MESSAGE(m, error);
+        return *m;
+    };
+    WriteText(dir / "art" / "icon.PNG", png(256, 256));
+    const AddonManifest good = read(R"("art/icon.PNG")");
+    CHECK(good.icon == "art\\icon.PNG");
+    CHECK(good.warnings.empty());
+    CHECK(AddonIconPath(dir.wstring(), good) == dir.wstring() + L"\\art\\icon.PNG");
+
+    WriteText(dir / "limit.png", png(kAddonIconMaxPx, kAddonIconMaxPx, kAddonIconMaxBytes));
+    CHECK(read(R"("limit.png")").icon == "limit.png");
+    WriteText(dir / "heavy.png", png(256, 256, kAddonIconMaxBytes + 1));
+    WriteText(dir / "large.png", png(kAddonIconMaxPx + 1, kAddonIconMaxPx + 1));
+    WriteText(dir / "wide.png", png(256, 128));
+    WriteText(dir / "zero.png", png(0, 0));
+    WriteText(dir / "short.png", png(256, 256, 20));
+    WriteText(dir / "photo.png", "\xff\xd8\xff\xe0 a JPEG under another name");
+    WriteText(dir / "icon.jpg", png(256, 256));
+    fs::create_directories(dir / "folder.png");
+    for (const char* bad : {R"("heavy.png")", R"("large.png")", R"("wide.png")", R"("zero.png")", R"("short.png")",
+                            R"("photo.png")", R"("icon.jpg")", R"("folder.png")", R"("missing.png")", R"("../icon.png")",
+                            R"("C:/icon.png")", R"("")", "7"}) {
+        const AddonManifest m = read(bad);
+        CHECK_MESSAGE(m.icon.empty(), bad);
+        CHECK_MESSAGE(m.warnings.size() == 1, bad);
+        CHECK_MESSAGE(AddonIconPath(dir.wstring(), m).empty(), bad);
+    }
+
+    // One too new to run is still listed with its picture.
+    const fs::path root = fs::path(TestOutputPath(L"addons-icon-scan"));
+    fs::remove_all(root);
+    std::string newer = ManifestWith("future", "1.0.0", R"(,"icon":"icon.png")");
+    newer.replace(newer.find("\"api\":1"), 7, "\"api\":9");
+    WriteText(root / "future" / "1.0.0" / "addon.json", newer);
+    WriteText(root / "future" / "1.0.0" / "icon.png", png(64, 64));
+    const std::vector<InstalledAddon> found = ScanAddons(root.wstring(), {1, {0, 4, 0}});
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].entry_path.empty());
+    CHECK(found[0].manifest.icon == "icon.png");
+}
+
 TEST_CASE("addons: triggers and what they start must agree") {
     const std::string head = R"({"id":"a","name":"A","version":"1.0.0","author":"x","api":1,"entry":"a.exe",)";
     CHECK_FALSE(Parse(head + R"("triggers":["clip_action"]})"));                       // no actions

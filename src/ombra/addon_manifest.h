@@ -161,6 +161,7 @@ struct AddonManifest {
     int                          api = 0;      // lowest Ombra API version it needs
     std::optional<AddonVersion>  min_ombra;    // lowest Ombra it needs, for what came without a new API version
     std::string                  entry;        // the exe, relative to its folder, '\' separated
+    std::string                  icon;         // its picture, as `entry`; empty: none, or one CheckAddonIcon refuses
     AddonScopes                  scopes = 0;
     AddonAccess                  access = AddonAccess::kConfined;
     AddonTriggers                triggers = 0;
@@ -202,6 +203,16 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
 std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::string& error,
                                                const AddonPlatform& platform = ThisAddonPlatform());
 
+// An add-on's picture: a square PNG. The limits keep a stranger's file cheap to decode.
+inline constexpr size_t   kAddonIconMaxBytes  = 512 * 1024;
+inline constexpr uint32_t kAddonIconMaxPx     = 1024;  // each side
+inline constexpr size_t   kAddonIconHeadBytes = 24;
+// Judges a picture by its file's `size` and first kAddonIconHeadBytes (`head`), before anything
+// decodes it. False with `error` (one sentence, about "icon").
+bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error);
+// Where `m`'s picture is, its add-on being in `dir`; empty when it has none.
+std::wstring AddonIconPath(const std::wstring& dir, const AddonManifest& m);
+
 // What `<dir>\addon.json` says it is and needs, however new the Ombra it is for: nothing else in it
 // is checked. nullopt when one of these isn't valid.
 struct AddonHeader {
@@ -234,7 +245,7 @@ struct InstalledAddon {
 // The add-ons under `root` (`<root>\<id>\<version>\addon.json`), one version of each id, sorted by
 // id: the highest that runs on `platform`, else the highest too new for it (AddonTooNew), else the
 // highest outdated one (AddonOutdated). Of a too new one only what the Add-ons page shows is read
-// (id, version, needs, name, author, description, access), so nothing starts it. A folder whose
+// (id, version, needs, name, author, description, icon, access), so nothing starts it. A folder whose
 // manifest is invalid, or names another id or version than its folders, is skipped with a log line.
 // A missing root is no add-ons.
 std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlatform& platform = ThisAddonPlatform());

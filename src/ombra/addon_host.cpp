@@ -740,6 +740,7 @@ std::vector<AddonListing> AddonHost::List() const {
             AddonListing entry;
             entry.manifest = a.manifest;
             entry.bundled  = a.bundled;
+            entry.icon     = AddonIconPath(a.dir, a.manifest);
             out.push_back(std::move(entry));
         }
         if (dev_on) links = dev_links_;
@@ -760,6 +761,7 @@ std::vector<AddonListing> AddonHost::List() const {
             m.reset();
         }
         if (m) {
+            entry.icon     = AddonIconPath(link.folder, *m);
             entry.manifest = std::move(*m);
         } else {
             entry.manifest.id = link.id;
@@ -819,6 +821,7 @@ std::vector<AddonClipActions> AddonHost::ClipActions() const {
         entry.id      = a.manifest.id;
         entry.name    = a.manifest.name;
         entry.actions = std::move(a.manifest.clip_actions);
+        entry.icon    = std::move(a.icon);
         entry.dev     = a.dev;
         entry.state   = a.state == AddonListState::kNotAllowed                                    ? AddonActionsState::kNotAllowed
                         : a.state == AddonListState::kCrashed                                     ? AddonActionsState::kCrashed
@@ -1018,6 +1021,7 @@ std::optional<AddonInstallOffer> AddonHost::OfferInstall(const std::wstring& fol
         }
     }
     out.token    = offer.token;
+    out.icon     = AddonIconPath(offer.dir, *m);
     out.manifest = LocalizedAddonManifest(*m, language_ ? language_() : std::string("en"));
     Log::Info("addons: install: offered %s %s from %ls", m->id.c_str(), AddonVersionText(m->version).c_str(),
               folder.c_str());

@@ -57,6 +57,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <cmath>
 #include <condition_variable>
@@ -1791,6 +1792,18 @@ JsonValue PipeRequest::OnAddonRuns() {
     return resp;
 }
 
+// An add-on's picture, for the overlay to read. `icon_time` changes when the file does: a linked
+// folder's picture can change at the same path.
+static void SetAddonIcon(JsonValue& entry, const std::wstring& icon) {
+    if (icon.empty()) return;
+    entry.Set("icon", JsonValue::MakeStr(NarrowUtf8(icon)));
+    std::error_code ec;
+    const auto      time = std::filesystem::last_write_time(icon, ec).time_since_epoch();
+    if (ec) return;
+    entry.Set("icon_time", JsonValue::MakeNum(static_cast<double>(
+                               std::chrono::duration_cast<std::chrono::milliseconds>(time).count())));
+}
+
 // The clip menu's Add-ons submenu: what each add-on offers and whether it would start.
 JsonValue PipeRequest::OnAddonClipActions() {
     JsonValue list = JsonValue::MakeArray();
@@ -1808,6 +1821,7 @@ JsonValue PipeRequest::OnAddonClipActions() {
             }
             entry.Set("actions", std::move(actions));
             entry.Set("dev", JsonValue::MakeBool(a.dev));
+            SetAddonIcon(entry, a.icon);
             const char* state = a.state == AddonActionsState::kOff          ? "off"
                                 : a.state == AddonActionsState::kCrashed      ? "crashed"
                                 : a.state == AddonActionsState::kNotAllowed   ? "not_allowed"
@@ -1960,6 +1974,7 @@ JsonValue PipeRequest::OnAddonList() {
             entry.Set("author", JsonValue::MakeStr(m.author));
             entry.Set("version", JsonValue::MakeStr(AddonVersionText(m.version)));
             entry.Set("description", JsonValue::MakeStr(m.description));
+            SetAddonIcon(entry, a.icon);
             entry.Set("access", JsonValue::MakeStr(m.access == AddonAccess::kFull ? "full" : "confined"));
             if (!a.missing_setting.empty()) entry.Set("missing_setting", JsonValue::MakeStr(a.missing_setting));
             if (a.cs2_restart) entry.Set("cs2_restart", JsonValue::MakeBool(true));
@@ -2081,6 +2096,7 @@ JsonValue AddonOfferJson(const AddonInstallOffer& offer) {
     resp.Set("author", JsonValue::MakeStr(m.author));
     resp.Set("version", JsonValue::MakeStr(AddonVersionText(m.version)));
     resp.Set("description", JsonValue::MakeStr(m.description));
+    SetAddonIcon(resp, offer.icon);
     resp.Set("access", JsonValue::MakeStr(m.access == AddonAccess::kFull ? "full" : "confined"));
     resp.Set("scopes", ScopeNames(m.scopes));
     if (offer.replaces) {

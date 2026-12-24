@@ -312,6 +312,7 @@
 //                       mean a new clip)}
 //   addon_clip_actions -> {}   (the clip menu's Add-ons submenu)
 //                   <- {"ok":true, "addons":[{"addon", "name", "actions":[{"id", "title"}], "dev":bool,
+//                       "icon"?, "icon_time"? (as addon_list's),
 //                       "state":"ready"|"off"|"crashed"|"not_allowed"|"needs_setting"|"outdated"}]}
 //                      Installed add-ons with a clip action, then a linked developer's while
 //                      developer.addons is on; text in ui.language. "state" says why addon_run
@@ -319,6 +320,8 @@
 //   addon_list      -> {}   (the Add-ons page)
 //                   <- {"ok":true, "addons":[{"addon", "state", "dev":bool, "folder" (dev),
 //                       "name", "author", "version", "description", "access":"confined"|"full",
+//                       "icon"? (its picture's path, a square PNG) with "icon_time" (changes when
+//                       the file does),
 //                       "missing_setting" (needs_setting: its title), "link"? (the GitHub repo
 //                       it updates from, "github.com/owner/repo"), "catalog"?:true (installed from
 //                       the catalog) with "updates":bool (whether it updates by itself while
@@ -393,6 +396,7 @@
 //                          addon_catalog's list: the zip is downloaded and checked first, which
 //                          may take minutes)
 //                   <- {"ok":true, "token", "addon", "name", "author", "version", "description",
+//                       "icon"?, "icon_time"? (as addon_list's; gone once the offer is),
 //                       "access":"confined"|"full", "scopes":[string], "clip_actions":[title],
 //                       "games":[as addon_list's], "settings":number, "replaces"?, "new_scopes"?:[string],
 //                       "new_full_access"?:bool} | {"ok":false, "error":string}

@@ -65,9 +65,9 @@ std::optional<std::string> StringOf(const JsonValue& root, const char* key, std:
     return v->str;
 }
 
-// A relative path inside the add-on's folder to an .exe: printable ASCII, no drive, no "." or ".."
-// parts, no empty parts. '/' becomes '\'.
-std::optional<std::string> NormalizeEntry(std::string entry) {
+// A relative path inside the add-on's folder to a file of type `type` (".exe"): printable ASCII, no
+// drive, no "." or ".." parts, no empty parts. '/' becomes '\'.
+std::optional<std::string> NormalizePath(std::string entry, std::string_view type) {
     if (entry.empty() || entry.size() > kEntryMaxChars) return std::nullopt;
     for (char& c : entry) {
         if (c == '/') c = '\\';
@@ -85,11 +85,42 @@ std::optional<std::string> NormalizeEntry(std::string entry) {
         if (end == std::string::npos) break;
         start = end + 1;
     }
-    if (entry.size() < 5) return std::nullopt;
-    std::string ext = entry.substr(entry.size() - 4);
+    if (entry.size() <= type.size()) return std::nullopt;
+    std::string ext = entry.substr(entry.size() - type.size());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext != ".exe") return std::nullopt;
+    if (ext != type) return std::nullopt;
     return entry;
+}
+
+// "icon" as a path inside the folder. A mistake only costs the add-on its picture: a warning.
+void ParseIcon(const JsonValue& root, AddonManifest& m) {
+    const JsonValue* icon = root.Find("icon");
+    if (!icon) return;
+    std::optional<std::string> path;
+    if (icon->type == JsonValue::Type::String) path = NormalizePath(icon->str, ".png");
+    if (path) m.icon = *path;
+    else m.warnings.push_back("\"icon\" must be a relative path to a .png inside the add-on's folder; left out");
+}
+
+// Leaves out a picture whose file in `dir` isn't one CheckAddonIcon takes.
+void CheckIconFile(const std::wstring& dir, AddonManifest& m) {
+    if (m.icon.empty()) return;
+    const fs::path  path = AddonIconPath(dir, m);
+    std::error_code ec;
+    std::string     error;
+    if (!fs::is_regular_file(path, ec)) {
+        error = "\"icon\", " + m.icon + ", isn't in the folder";
+    } else {
+        const uintmax_t size = fs::file_size(path, ec);
+        std::string     head(kAddonIconHeadBytes, '\0');
+        std::ifstream   in(path, std::ios::binary);
+        in.read(head.data(), static_cast<std::streamsize>(head.size()));
+        head.resize(static_cast<size_t>(in.gcount()));
+        if (!ec && CheckAddonIcon(head, size, error)) return;
+        if (error.empty()) error = "\"icon\" can't be read";
+    }
+    m.warnings.push_back(error + "; left out");
+    m.icon.clear();
 }
 
 constexpr size_t kSettingIdMaxChars      = 32;
@@ -624,12 +655,13 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
 
     const std::optional<std::string> entry = StringOf(root, "entry", error, true);
     if (!entry) return std::nullopt;
-    const std::optional<std::string> normalized = NormalizeEntry(*entry);
+    const std::optional<std::string> normalized = NormalizePath(*entry, ".exe");
     if (!normalized) {
         error = "\"entry\" must be a relative path to an .exe inside the add-on's folder";
         return std::nullopt;
     }
     m.entry = *normalized;
+    ParseIcon(root, m);
 
     if (const JsonValue* scopes = root.Find("scopes")) {
         if (scopes->type != JsonValue::Type::Array) {
@@ -847,7 +879,40 @@ std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::str
     bool                         too_new = false;
     std::optional<AddonManifest> m       = ParseManifest(text, error, platform, too_new);
     if (!m && !too_new) error = "addon.json: " + error;
+    if (m) CheckIconFile(dir, *m);
     return m;
+}
+
+bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) {
+    if (size > kAddonIconMaxBytes) {
+        error = "\"icon\" is over " + std::to_string(kAddonIconMaxBytes / 1024) + " KB";
+        return false;
+    }
+    // The signature, then the header chunk (its length is always 13): width and height, big-endian.
+    constexpr std::string_view kStart("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+    if (head.size() < kAddonIconHeadBytes || head.compare(0, kStart.size(), kStart) != 0) {
+        error = "\"icon\" isn't a PNG";
+        return false;
+    }
+    const auto number = [&](size_t at) {
+        uint32_t n = 0;
+        for (size_t i = 0; i < 4; ++i) n = n << 8 | static_cast<uint8_t>(head[at + i]);
+        return n;
+    };
+    const uint32_t w = number(16), h = number(20);
+    if (w == 0 || w != h) {
+        error = "\"icon\" isn't square";
+        return false;
+    }
+    if (w > kAddonIconMaxPx) {
+        error = "\"icon\" is over " + std::to_string(kAddonIconMaxPx) + " pixels a side";
+        return false;
+    }
+    return true;
+}
+
+std::wstring AddonIconPath(const std::wstring& dir, const AddonManifest& m) {
+    return m.icon.empty() ? std::wstring() : dir + L"\\" + WideFromUtf8(m.icon);
 }
 
 // `<dir>\addon.json` as an object, nothing in it checked.
@@ -901,6 +966,8 @@ static std::optional<AddonManifest> ReadTooNewManifest(const std::wstring& dir, 
     m.description = text("description");
     if (!ValidShownText(m.description, kDescriptionMaxBytes)) m.description.clear();
     if (text("access") == "full") m.access = AddonAccess::kFull;
+    ParseIcon(*root, m);
+    CheckIconFile(dir, m);
     return m;
 }
 

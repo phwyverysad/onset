@@ -188,6 +188,7 @@ struct AddonListing {
     AddonManifest  manifest;    // its text in Ombra's language; a kBroken link: only its id
     bool           dev = false;  // a developer's linked add-on
     std::wstring   dev_folder;   // its folder
+    std::wstring   icon;         // AddonIconPath
     bool           bundled = false;  // comes with Ombra: a switch, no update or uninstall of its own
     AddonListState state = AddonListState::kReady;
     std::string    missing_setting;  // kNeedsSetting: that setting's title
@@ -203,6 +204,7 @@ struct AddonClipActions {
     std::string                  id;
     std::string                  name;
     std::vector<AddonClipAction> actions;
+    std::wstring                 icon;         // AddonIconPath
     bool                         dev = false;  // a developer's linked add-on
     AddonActionsState            state = AddonActionsState::kReady;
 };
@@ -212,6 +214,7 @@ struct AddonClipActions {
 struct AddonInstallOffer {
     std::string                 token;     // names it to Install and DropOffer
     AddonManifest               manifest;  // its text in Ombra's language
+    std::wstring                icon;      // AddonIconPath, in the waiting copy
     std::optional<AddonVersion> replaces;  // the installed version it updates
     // What it asks for beyond what the installed version was allowed (everything when none was).
     AddonScopes                 new_scopes = 0;
