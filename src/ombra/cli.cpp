@@ -988,7 +988,7 @@ int PrintCliUsage(bool error) {
         L"        Close " OMBRA_PRODUCT_NAME " as its tray Exit does and wait until it has.\n"
         L"  addon dev FOLDER\n"
         L"        Link the add-on you are making in FOLDER and allow what its addon.json asks for.\n"
-        L"        Needs \"developer.addons\": true in " OMBRA_PRODUCT_NAME "'s config.json.\n"
+        L"        Needs \"Run add-ons you're making\" on in Settings > Add-ons, under Developer.\n"
         L"  addon run ID --game EXE\n"
         L"        Run a linked add-on as if that game had started. Ctrl+C ends it.\n"
         L"  addon run ID CLIP [--action A]\n"

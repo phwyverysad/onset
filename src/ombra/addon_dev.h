@@ -23,10 +23,9 @@ inline constexpr uint64_t kAddonDevCopyMaxBytes = 512ull * 1024 * 1024;
 inline constexpr size_t   kAddonDevCopyMaxFiles = 4096;
 inline constexpr size_t   kAddonDevLinksMax     = 32;
 
-// Why nothing links or runs with the switch off. The switch has no control until the Add-ons page
-// draws it, so this names the config key.
+// Why nothing links or runs with the switch off. Names the switch as the Add-ons page does.
 inline constexpr const char* kAddonDevOffError =
-    "add-on development is off: set \"developer.addons\": true in %APPDATA%\\Ombra\\config.json, then restart Ombra";
+    "add-on development is off: in Settings > Add-ons, under Developer, turn on \"Run add-ons you're making\" and save";
 
 struct AddonDevLink {
     std::string  id;      // the manifest's id when it was linked
