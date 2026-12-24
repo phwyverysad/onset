@@ -50,16 +50,20 @@ public:
         const Json reply = ombra.Request("cs2_data");
         if (!Connection::Ok(reply)) return false;
         WSAPROTOCOL_INFOW info{};
-        if (!FromHex(reply["socket"].String(), &info, sizeof(info))) return false;
+        if (!FromHex(reply["socket"].String(), &info, sizeof(info)))
+            return ombra.Failed("failed", "no socket in cs2_data's reply");
         token_ = reply["token"].String();
+        if (token_.empty()) return ombra.Failed("failed", "no token in cs2_data's reply");
         WSADATA data{};
-        if (token_.empty() || WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
+        if (const int e = WSAStartup(MAKEWORD(2, 2), &data))
+            return ombra.Failed("failed", "couldn't start Windows sockets (error " + std::to_string(e) + ")");
         started_  = true;
         listener_ = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &info, 0, WSA_FLAG_OVERLAPPED);
         u_long on = 1;
         if (listener_ != INVALID_SOCKET && ioctlsocket(listener_, FIONBIO, &on) == 0) return true;
+        const int e = WSAGetLastError();  // before Close changes it
         Close();
-        return false;
+        return ombra.Failed("failed", "couldn't open Counter-Strike 2's socket (error " + std::to_string(e) + ")");
     }
 
     // CS2's next post, waiting at most `timeout_ms` for it. It posts when something changed, and

@@ -27,6 +27,7 @@
 #include <sddl.h>
 #include <tlhelp32.h>
 #include <userenv.h>
+#include <winsock2.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -660,6 +661,7 @@ constexpr char kClipTools[] =
 struct HostRig {
     std::wstring root = TestRoot();  // the clips folder
     EventHub     events;
+    std::optional<JsonValue> cs2_reply;  // answers cs2_data instead of the host; set before a run
     // An add-on's requests go to the host as engine_pipe.cpp sends them; the rest answer {}.
     PipeServer server{[](const JsonValue&) { return JsonValue::MakeObject(); },
                       [this](const JsonValue& req, const PipeCaller& caller) {
@@ -672,7 +674,7 @@ struct HostRig {
                           if (t == "frame_pass") return host.FramePass(caller.addon_run_id, req);
                           if (t == "log") return host.LogText(caller.addon_run_id, req);
                           if (t == "fail") return host.FailText(caller.addon_run_id, req);
-                          if (t == "cs2_data") return host.Cs2Socket(caller.addon_run_id);
+                          if (t == "cs2_data") return cs2_reply ? *cs2_reply : host.Cs2Socket(caller.addon_run_id);
                           return JsonValue::MakeObject();
                       },
                       nullptr, &events};
@@ -1266,6 +1268,34 @@ TEST_CASE("addons host: Counter-Strike 2's data needs its scope, the user's yes 
     game.Quit();
     Sleep(200);
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-cs2-none", error), error);
+}
+
+TEST_CASE("addons sdk: Cs2Data::Open says why when Ombra's answer can't be used") {
+    const ContainerCleanup cleanup{"stub-cs2-broken"};
+    std::string            socket(sizeof(WSAPROTOCOL_INFOW) * 2, '0'), token = "abc", message;
+    SUBCASE("socket") {
+        socket  = "zz";
+        message = "no socket in cs2_data's reply";
+    }
+    SUBCASE("token") {
+        token.clear();
+        message = "no token in cs2_data's reply";
+    }
+    SUBCASE("a socket Windows doesn't know") { message = "couldn't open Counter-Strike 2's socket (error 1"; }
+    const InstalledAddon addon = InstallStub("stub-cs2-broken", "cs2-broken\n" + message + "\n", false, kCs2Triggers);
+    HostRig              rig;
+    std::string          error;
+    rig.cs2_reply = JsonValue::MakeObject();
+    rig.cs2_reply->Set("socket", JsonValue::MakeStr(socket));
+    rig.cs2_reply->Set("token", JsonValue::MakeStr(token));
+    REQUIRE(ApproveAddon(addon, error));
+    rig.host.Scan();
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);  // 11: no error code, 12: another message
+    REQUIRE_MESSAGE(rig.host.Uninstall("stub-cs2-broken", error), error);
 }
 
 TEST_CASE("addons host: Counter-Strike 2 installed while Ombra runs gets its file, without a game starting") {

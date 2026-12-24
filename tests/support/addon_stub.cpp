@@ -41,6 +41,7 @@
 //                                   round_kills are 1, 2, 3, 4 until "stopping"
 //   cs2-refused, cs2-failed         cs2_data is refused with not_allowed, or failed
 //   cs2-off                         cs2_data is refused: the user switched CS2 off for it
+//   cs2-broken <message>            cs2_data is answered, but Open is "failed", its message starting so
 //   cs2-crash                       cs2_data, then exits as crash
 //   log <code>                      log "first\r\nsecond\x07line  " and "third", then exits <code>
 // Windows subsystem, so it never opens a console window.
@@ -203,10 +204,15 @@ int ClipMode(const std::wstring& mode, const std::wstring& arg) {
     return g_ombra.FinishClip() ? 0 : 17;
 }
 
-int Cs2Mode(const std::wstring& mode) {
+int Cs2Mode(const std::wstring& mode, const std::wstring& message) {
     if (!g_ombra.Hello()) return 4;
     ombra::Cs2Data cs2;
     const bool     open = cs2.Open(g_ombra);
+    if (mode == L"cs2-broken") {
+        if (open) return 10;
+        if (g_ombra.ErrorCode() != "failed") return 11;
+        return g_ombra.ErrorMessage().rfind(ombra::Narrow(message), 0) == 0 ? 0 : 12;  // it starts with it
+    }
     if (mode == L"cs2-refused") return !open && g_ombra.ErrorCode() == "not_allowed" ? 0 : 10;
     if (mode == L"cs2-failed") return !open && g_ombra.ErrorCode() == "failed" ? 0 : 10;
     if (mode == L"cs2-off")
@@ -297,7 +303,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
     if (!g_ombra.Open()) return 2;
 
     if (mode == L"exit") return 0;
-    if (mode.rfind(L"cs2", 0) == 0) return Cs2Mode(mode);
+    if (mode.rfind(L"cs2", 0) == 0) return Cs2Mode(mode, lines[1]);
     if (mode.rfind(L"game", 0) == 0) {
         ombra::Run run;
         if (!g_ombra.Hello(&run)) return 4;

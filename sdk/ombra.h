@@ -667,6 +667,7 @@ public:
 
 private:
     friend class FramePass;
+    friend class Cs2Data;  // ombra_cs2.h
     bool Failed(std::string code, std::string message) {
         error_code_    = std::move(code);
         error_message_ = std::move(message);
