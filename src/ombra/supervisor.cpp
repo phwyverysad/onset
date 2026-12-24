@@ -355,14 +355,16 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     const LUID* skip = refused_gpu_ && encoder_opts_.adapter == "auto" ? &*refused_gpu_ : nullptr;
     std::optional<EncodeAdapter> adapter =
         next_build_adapter_ ? next_build_adapter_ : ResolveAdapter(target, skip);
-    // The CPU took over from a hung GPU that was away, and the GPU is back but not tested yet: a
-    // rebuild for another reason stays on the CPU. ShouldReturnToPickedAdapter tests the GPU.
-    bool stay_on_cpu = false;
+    // The pick is a hung GPU not tested yet, and something else records: the CPU, which took over while
+    // that GPU was away, or another GPU, where a game ran. A rebuild for another reason stays there
+    // (ShouldReturnToPickedAdapter tests the hung one), unless that GPU has hung as well.
+    bool stay = false;
     if (const EncodeAdapter current = CurrentEncodeAdapter();
-        adapter && !restarting_ && current.backend == EncoderBackend::X264 && IsHungGpu(*adapter)) {
+        adapter && !restarting_ && IsHungGpu(*adapter) && !hang_gate_.Blocks(current.luid, current.backend) &&
+        (current.backend == EncoderBackend::X264 || !leaked_while_gated_)) {
         for (const AdapterFacts& a : EnumerateAdapters(nullptr))
-            if (SameLuid(a.luid, current.luid)) stay_on_cpu = true;
-        if (stay_on_cpu) adapter = current;
+            if (SameLuid(a.luid, current.luid)) stay = true;
+        if (stay) adapter = current;
     }
     if (!adapter) {
         // Not even a software adapter: nothing can capture, so the CPU encoder can't help either.
@@ -372,7 +374,7 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     }
     // After a leak, nothing opens on that GPU and backend until a test encode passes (PassHangGate).
     // Before capture opens: a gated build holds nothing.
-    if (!stay_on_cpu && !PassHangGate(*adapter)) {
+    if (!stay && !PassHangGate(*adapter)) {
         last_build_gated_ = true;
         return false;
     }
@@ -871,6 +873,7 @@ void PipelineSupervisor::NoteLeak() {
     const uint32_t leaked = EncodersLeaked();
     const bool was_closed = hang_gate_.IsClosed();
     if (!was_closed) adapters_at_hang_ = adapters_at_open_;
+    leaked_while_gated_ = was_closed;
     hang_gate_.Close(last_open_, std::chrono::steady_clock::now());
     hang_gated_.store(true, std::memory_order_release);
     if (!was_closed)

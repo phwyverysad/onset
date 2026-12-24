@@ -2111,4 +2111,84 @@ TEST_CASE("gpu: a move for the game that waited on a test encode is logged as th
     CHECK(logged.find("the GPU encode.adapter wants is back") == std::string::npos);
 }
 
+// Another GPU records (a game ran there) when the pick goes back to the one whose encoder hung. A
+// rebuild for another reason keeps recording where it was; the hung GPU is still tested meanwhile.
+// Not on a second GPU that hangs as well: reopening it would only leak again.
+TEST_CASE("gpu: a rebuild on another GPU stays there while the hung one is untested" * doctest::test_suite("gpu")) {
+    bool other_hangs = false;
+    SUBCASE("the other GPU works") {}
+    SUBCASE("the other GPU hangs too") { other_hangs = true; }
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto hung = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    std::optional<EncodeAdapter> other;
+    if (hung && hung->backend != EncoderBackend::X264)
+        for (const AdapterFacts& a : adapters) {
+            if (a.software || SameLuid(a.luid, hung->luid)) continue;
+            const EncoderBackend b = a.vendor_id == kVendorNvidia  ? EncoderBackend::Nvenc
+                                     : a.vendor_id == kVendorIntel ? EncoderBackend::Qsv
+                                                                   : EncoderBackend::Amf;
+            if (b != hung->backend) other = EncodeAdapter{b, a.luid, a.description};
+        }
+    if (!other) {
+        MESSAGE("needs two GPUs of different makes: skipped");
+        return;
+    }
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     on_other{false}, probe_ends{false};
+    std::atomic<uint32_t> hung_made{0}, other_made{0}, probes{0};
+    PipelineRig rig(L"hung-other-gpu");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return on_other.load() ? *other : *hung; },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == other->backend) {
+            ++other_made;
+            on_other = false;  // the pick goes back once this one records
+            if (other_hangs) return std::make_unique<LeakingEncoder>(true);
+            return CreateVideoEncoder(EncoderBackend::X264);  // closes without a leak
+        }
+        const bool first = ++hung_made == 1;
+        if (first) on_other = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        ++probes;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        while (!probe_ends.load())
+            if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                r.verdict = HealthVerdict::kStopped;
+                break;
+            }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return other_made.load() == 1; }, 15000ms));
+    CHECK(rig.supervisor.HangGated());
+    if (other_hangs) {
+        Sleep(4000);  // it hangs within a second; then several polls
+        CHECK(rig.supervisor.Rebuilding());
+        CHECK(other_made.load() == 1);
+    } else {
+        REQUIRE(WaitFor([&] { return probes.load() == 1 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        PipelineSupervisor::SupervisorReconfigParams req;
+        req.tier         = ApplyTier::Rebuild;
+        req.fps          = kFps;
+        req.bitrate_kbps = kBitrateKbps;
+        req.keyframe_sec = kKeyframeSec;
+        const bool asked = rig.supervisor.RequestReconfigure(req);
+        const bool stayed =
+            asked && WaitFor([&] { return other_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 5000ms);
+        CHECK(asked);
+        CHECK(stayed);
+        CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, other->luid));
+    }
+    CHECK(hung_made.load() == 1);
+    probe_ends = true;
+    REQUIRE(WaitFor([&] { return hung_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+    CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, hung->luid));
+    CHECK_FALSE(rig.supervisor.HangGated());
+}
+
 }  // namespace ombra::test

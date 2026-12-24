@@ -503,6 +503,7 @@ private:
     EncoderHealthRequest     last_open_;
     std::vector<LUID>        adapters_at_open_;  // the GPUs in the system then
     std::vector<LUID>        adapters_at_hang_;  // the same for the encoder that closed the gate
+    bool                     leaked_while_gated_ = false;  // another GPU's encoder hung too: don't stay on it
     // Manual-reset; set by Stop, SetArmed(false) and RequestReconfigure so a running probe ends.
     HANDLE                   probe_interrupt_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     // Why the last BuildGeneration failed when the hang gate held it: RebuildWithBackoff polls each
