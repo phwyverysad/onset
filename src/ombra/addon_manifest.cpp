@@ -850,17 +850,20 @@ std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::str
     return m;
 }
 
-std::optional<AddonHeader> ReadAddonHeader(const std::wstring& dir) {
+// `<dir>\addon.json` as an object, nothing in it checked.
+static std::optional<JsonValue> ReadManifestObject(const std::wstring& dir) {
     bool              read_ok = false;
     const std::string text    = ReadSmallFile(dir + L"\\addon.json", read_ok);
     if (!read_ok) return std::nullopt;
-    JsonValue root;
     try {
-        root = ParseJson(text);
+        JsonValue root = ParseJson(text);
+        if (root.type == JsonValue::Type::Object) return root;
     } catch (const std::string&) {
-        return std::nullopt;
     }
-    if (root.type != JsonValue::Type::Object) return std::nullopt;
+    return std::nullopt;
+}
+
+static std::optional<AddonHeader> HeaderOf(const JsonValue& root) {
     AddonHeader                       h;
     std::string                       ignored;
     const std::optional<std::string>  id      = StringOf(root, "id", ignored, true);
@@ -870,6 +873,41 @@ std::optional<AddonHeader> ReadAddonHeader(const std::wstring& dir) {
     h.id      = *id;
     h.version = *version;
     return h;
+}
+
+std::optional<AddonHeader> ReadAddonHeader(const std::wstring& dir) {
+    const std::optional<JsonValue> root = ReadManifestObject(dir);
+    return root ? HeaderOf(*root) : std::nullopt;
+}
+
+// What can be shown of an add-on too new for `platform`: a newer Ombra's fields can't be judged, so
+// it gets no triggers, scopes, games, actions or settings. nullopt when it isn't too new, or its
+// header isn't valid.
+static std::optional<AddonManifest> ReadTooNewManifest(const std::wstring& dir, const AddonPlatform& platform) {
+    const std::optional<JsonValue>   root   = ReadManifestObject(dir);
+    const std::optional<AddonHeader> header = root ? HeaderOf(*root) : std::nullopt;
+    if (!header || AddonTooNew(header->api, header->min_ombra, platform).empty()) return std::nullopt;
+    std::string ignored;
+    const auto  text = [&](const char* key) { return StringOf(*root, key, ignored, false).value_or(std::string()); };
+    AddonManifest m;
+    m.id        = header->id;
+    m.version   = header->version;
+    m.api       = header->api;
+    m.min_ombra = header->min_ombra;
+    m.name      = text("name");
+    if (!ValidAppName(m.name)) m.name = m.id;
+    m.author = text("author");
+    if (!ValidAppName(m.author)) m.author.clear();
+    m.description = text("description");
+    if (!ValidShownText(m.description, kDescriptionMaxBytes)) m.description.clear();
+    if (text("access") == "full") m.access = AddonAccess::kFull;
+    return m;
+}
+
+// Which of an id's versions to keep: one that runs, else one a newer Ombra runs, else an outdated one.
+static int ScanRank(const AddonManifest& m, const AddonPlatform& platform) {
+    if (!AddonTooNew(m.api, m.min_ombra, platform).empty()) return 1;
+    return AddonOutdated(m.api, platform) ? 0 : 2;
 }
 
 std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlatform& platform) {
@@ -886,6 +924,11 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlat
             if (!fs::is_regular_file(manifest, ec2)) continue;
             std::string                  error;
             std::optional<AddonManifest> m = ReadAddonManifest(dir, error, platform);
+            bool                         too_new = false;
+            if (!m) {
+                m       = ReadTooNewManifest(dir, platform);
+                too_new = m.has_value();
+            }
             if (!m) {
                 Log::Warn("addons: skipped %ls: %s", dir.c_str(), error.c_str());
                 continue;
@@ -898,12 +941,16 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlat
                 continue;
             }
             for (const std::string& w : m->warnings) Log::Warn("addons: %ls: %s", dir.c_str(), w.c_str());
-            auto it = best.find(m->id);
-            if (it != best.end() && it->second.manifest.version >= m->version) continue;
+            if (too_new) Log::Info("addons: %ls can't run: %s", dir.c_str(), error.c_str());
+            if (const auto it = best.find(m->id); it != best.end()) {
+                const AddonManifest& kept = it->second.manifest;
+                const int            was = ScanRank(kept, platform), now = ScanRank(*m, platform);
+                if (was > now || (was == now && kept.version >= m->version)) continue;
+            }
             InstalledAddon addon;
-            addon.dir        = dir;
-            addon.entry_path = dir + L"\\" + WideFromUtf8(m->entry);
-            addon.manifest   = std::move(*m);
+            addon.dir = dir;
+            if (!too_new) addon.entry_path = dir + L"\\" + WideFromUtf8(m->entry);
+            addon.manifest = std::move(*m);
             best[addon.manifest.id] = std::move(addon);
         }
     }

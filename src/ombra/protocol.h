@@ -324,7 +324,8 @@
 //                       the catalog) with "updates":bool (whether it updates by itself while
 //                       updates.addons is on), "newer"? (the repo's latest release, or the catalog's newest
 //                       version, when newer than the installed one), "blocked"? (instead of "newer":
-//                       one that needs a newer Ombra) with "needs_ombra" (which; "" when unsaid),
+//                       one that needs a newer Ombra) with "needs_ombra" (which; "" when unsaid;
+//                       with state "too_new", what the installed version needs),
 //                       "bundled"?:true (comes with Ombra: only its switch and settings change),
 //                       "cs2_restart"?:true (the running Counter-Strike 2 posts to it only once
 //                       restarted),
@@ -337,7 +338,9 @@
 //                      A setting's "type": "checkbox", "number", "dropdown", "text", "info" or
 //                      "event" (value "off", "marker" or "clip"; the page names them).
 //                      Bundled and installed add-ons, then the linked developer's while developer.addons is
-//                      on; text in ui.language. "state": "ready", "outdated" (made for an API version
+//                      on; text in ui.language. "state": "ready", "too_new" (needs a newer Ombra,
+//                      "needs_ombra": no switch, and no actions, games, scopes or settings are
+//                      given), "outdated" (made for an API version
 //                      this Ombra no longer speaks: no switch, only an update helps; dev: "error" says why),
 //                      "not_allowed", "crashed" (turned off after crashing), "off" (its switch),
 //                      "needs_setting", or "broken" (a linked folder it can't run: only "addon",

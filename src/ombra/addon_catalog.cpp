@@ -817,6 +817,7 @@ std::optional<AddonInstallOffer> AddonCatalogService::Offer(const std::string& i
             return std::nullopt;
         }
         if (a.manifest.id != id || a.manifest.version < entry->version) continue;
+        if (!AddonTooNew(a.manifest.api, a.manifest.min_ombra, host_.Platform()).empty()) continue;  // as OfferInstall
         error = a.manifest.version == entry->version
                     ? "version " + version + " is already installed"
                     : "a newer version (" + AddonVersionText(a.manifest.version) + ") is installed";

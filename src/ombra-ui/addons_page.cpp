@@ -649,6 +649,9 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     } else if (a.state == "not_allowed") {
         row->status = Tr(L"Not allowed yet");
         row->tone = Tone::Warning;
+    } else if (a.state == "too_new") {
+        row->status = !a.newer.empty() ? ombra::TrF(L"Update to {0} to use it", {a.newer}) : NeedsOmbraText(a.needs_ombra);
+        row->tone = Tone::Warning;
     } else if (a.state == "outdated") {
         row->status = !a.error.empty()    ? a.error  // its developer's: the API version to move to
                       : !a.newer.empty()   ? ombra::TrF(L"Update to {0} to use it", {a.newer})
@@ -1082,10 +1085,10 @@ void SettingsScreen::BuildAddonsPage() {
             row->note_tone = SettingRow::Tone::Good;
         } else if (addon_check_done_ && !addons_pending_) {
             const auto waiting = std::count_if(addons_.begin(), addons_.end(), [](const AddonView& a) { return !a.newer.empty(); });
-            // An outdated add-on with no update yet, or one whose update needs a newer Ombra, isn't up
-            // to date: its row says what it waits for.
+            // An add-on this Ombra can't run, or one whose update needs a newer Ombra, isn't up to
+            // date: its row says what it waits for.
             const bool behind = std::any_of(addons_.begin(), addons_.end(),
-                                            [](const AddonView& a) { return a.state == "outdated" || !a.blocked.empty(); });
+                                            [](const AddonView& a) { return !a.FitsOmbra() || !a.blocked.empty(); });
             if (waiting == 1) {
                 row->note = Tr(L"An update waits for you above.");
             } else if (waiting > 1) {
@@ -1838,8 +1841,11 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             if (c.full_access) row->tag = Tr(L"Full access");
             row->description = c.description;
             using Tone = AddonRow::Tone;
-            const auto installed = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == c.id && !a.dev; });
             const std::wstring version = ombra::WideFromUtf8(c.version);
+            // One too new for this Ombra gives way to any that runs, as if it weren't installed.
+            const auto installed = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) {
+                return a.id == c.id && !a.dev && (a.state != "too_new" || CompareVersions(version, a.version) > 0);
+            });
             // One that comes with Ombra updates with it.
             const bool newer = installed != addons_.end() && !installed->bundled && CompareVersions(version, installed->version) > 0;
             auto button = std::make_shared<ButtonControl>();
@@ -2206,6 +2212,10 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     old.Set("link", JsonValue::MakeStr("github.com/tidyfox/map-namer"));
     old.Set("newer", JsonValue::MakeStr("2.0.0"));
     list.arr.push_back(old);
+
+    JsonValue ahead = addon("scene-tagger", "too_new", "Scene tagger", "mirelle", "Tags each clip with the map it was played on.");
+    ahead.Set("needs_ombra", JsonValue::MakeStr("0.6.0"));
+    list.arr.push_back(ahead);
 
     JsonValue dev = addon("my-trimmer", "off", "My trimmer", "", "Cuts the quiet start off a clip.");
     dev.Set("dev", JsonValue::MakeBool(true));

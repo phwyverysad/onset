@@ -1828,6 +1828,7 @@ namespace {
 const char* AddonListStateName(AddonListState s) {
     switch (s) {
     case AddonListState::kReady:        return "ready";
+    case AddonListState::kTooNew:       return "too_new";
     case AddonListState::kOutdated:     return "outdated";
     case AddonListState::kNotAllowed:   return "not_allowed";
     case AddonListState::kCrashed:      return "crashed";
@@ -1970,6 +1971,9 @@ JsonValue PipeRequest::OnAddonList() {
                 entry.Set("updates", JsonValue::MakeBool(a.updates));
                 if (api->addon_catalog) set_newer(entry, api->addon_catalog->NewerInCatalog(m.id, m.version));
             }
+            // What the installed version needs, also when a newer one is blocked too.
+            if (a.state == AddonListState::kTooNew)
+                entry.Set("needs_ombra", JsonValue::MakeStr(AddonNeedsOmbra(m.min_ombra, api->addons->Platform())));
             JsonValue actions = JsonValue::MakeArray();
             for (const AddonClipAction& c : m.clip_actions) actions.arr.push_back(JsonValue::MakeStr(c.title));
             entry.Set("clip_actions", std::move(actions));

@@ -374,7 +374,7 @@ TEST_CASE("addons: the scan keeps the highest valid version of each id") {
     WriteText(root / "motion-blur" / "1.0.0" / "addon.json", ManifestWith("motion-blur", "1.0.0"));
     WriteText(root / "motion-blur" / "1.10.0" / "addon.json", ManifestWith("motion-blur", "1.10.0"));
     WriteText(root / "motion-blur" / "1.9.0" / "addon.json", ManifestWith("motion-blur", "1.9.0"));
-    // Invalid, folder lies about its version, folder lies about its id, too new an API: all skipped.
+    // Invalid, folder lies about its version, folder lies about its id: all skipped.
     WriteText(root / "motion-blur" / "2.0.0" / "addon.json", "{");
     WriteText(root / "motion-blur" / "3.0.0" / "addon.json", ManifestWith("motion-blur", "1.0.0"));
     WriteText(root / "other" / "1.0.0" / "addon.json", ManifestWith("motion-blur", "1.0.0"));
@@ -388,14 +388,35 @@ TEST_CASE("addons: the scan keeps the highest valid version of each id") {
     fs::create_directories(root / "empty" / "1.0.0");
 
     const std::vector<InstalledAddon> found = ScanAddons(root.wstring(), {1, {0, 4, 0}});
-    REQUIRE(found.size() == 2);
-    CHECK(found[0].manifest.id == "motion-blur");
-    CHECK(found[0].manifest.version == AddonVersion{1, 10, 0});
-    CHECK(found[0].dir == (root / "motion-blur" / "1.10.0").wstring());
-    CHECK(found[0].entry_path == (root / "motion-blur" / "1.10.0").wstring() + L"\\bin\\blur.exe");
-    CHECK(found[1].manifest.id == "watermark");
+    REQUIRE(found.size() == 3);
+    // Too new an API: listed, with nothing that could start it.
+    CHECK(found[0].manifest.id == "future");
+    CHECK(found[0].manifest.api == 9);
+    CHECK_FALSE(found[0].manifest.name.empty());
+    CHECK(found[0].manifest.triggers == AddonTriggers{});
+    CHECK(found[0].manifest.scopes == AddonScopes{});
+    CHECK(found[0].manifest.clip_actions.empty());
+    CHECK(found[0].entry_path.empty());
+    CHECK(found[1].manifest.id == "motion-blur");
+    CHECK(found[1].manifest.version == AddonVersion{1, 10, 0});
+    CHECK(found[1].dir == (root / "motion-blur" / "1.10.0").wstring());
+    CHECK(found[1].entry_path == (root / "motion-blur" / "1.10.0").wstring() + L"\\bin\\blur.exe");
+    CHECK(found[2].manifest.id == "watermark");
 
-    CHECK(ScanAddons(root.wstring(), {9, {0, 4, 0}}).size() == 3);  // "future" fits a newer API
+    // A lower version that runs is kept over one too new, which is kept over an outdated one.
+    std::string newer = ManifestWith("future", "0.9.0");
+    WriteText(root / "future" / "0.9.0" / "addon.json", newer);
+    CHECK(ScanAddons(root.wstring(), {1, {0, 4, 0}})[0].manifest.version == AddonVersion{0, 9, 0});
+    WriteText(root / "future" / "1.1.0" / "addon.json", ManifestWith("future", "1.1.0"));
+    AddonPlatform between{5, {0, 4, 0}};
+    between.api_min = 5;
+    CHECK(ScanAddons(root.wstring(), between)[0].manifest.version == AddonVersion{1, 0, 0});
+    AddonPlatform later{9, {0, 4, 0}};
+    later.api_min = 5;
+    const std::vector<InstalledAddon> fits = ScanAddons(root.wstring(), later);  // "future" 1.0.0 runs there
+    REQUIRE(fits.size() == 3);
+    CHECK(fits[0].manifest.version == AddonVersion{1, 0, 0});
+    CHECK_FALSE(fits[0].entry_path.empty());
     CHECK(ScanAddons((root / "missing").wstring()).empty());
     CHECK(ScanAddons(L"").empty());
 }
@@ -2249,6 +2270,51 @@ TEST_CASE("addons host: an outdated add-on stays listed, starts and installs now
     CHECK(id == "stub-old");
     CHECK(state("stub-old") == AddonListState::kReady);
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-old", error), error);
+}
+
+TEST_CASE("addons host: an add-on that needs a newer Ombra stays listed, starts nowhere, and gives way to one that runs") {
+    const DevCleanup       dev;
+    const ContainerCleanup cleanup{"stub-ahead"};
+    const std::wstring     clip   = AClip(L"addons-ahead.mp4");
+    const InstalledAddon   addon  = InstallStub("stub-ahead", "exit\n", false, kClipTools);
+    const fs::path         folder = DevFolder("stub-ahead", "exit\n");
+    RewriteFile(folder / "addon.json", "0.1.0", "0.0.9");
+
+    DevRig      rig;  // clears the approvals
+    std::string error;
+    REQUIRE_MESSAGE(ApproveAddon(addon, error), error);
+    std::vector<AddonApproval> approvals = LoadAddonApprovals();
+    for (AddonApproval& a : approvals)
+        if (a.id == "stub-ahead") a.link = "github.com/someone/stub-ahead";
+    REQUIRE(SaveAddonApprovals(approvals));
+    RewriteFile(fs::path(addon.dir) / "addon.json", "\"api\":1", "\"api\":1,\"min_ombra\":\"99.0.0\"");
+    rig.host.Scan();
+
+    const auto listed = [&]() -> std::optional<AddonListing> {
+        for (const AddonListing& a : rig.host.List())
+            if (a.manifest.id == "stub-ahead") return a;
+        return std::nullopt;
+    };
+    REQUIRE(listed());
+    CHECK(listed()->state == AddonListState::kTooNew);
+    CHECK(listed()->link == "github.com/someone/stub-ahead");
+    for (const AddonClipActions& c : rig.host.ClipActions()) CHECK(c.id != "stub-ahead");
+    CHECK_FALSE(rig.host.RunClipAction("stub-ahead", "blur", clip, error));
+    CHECK(error == AddonTooNew(1, AddonVersion{99, 0, 0}, ThisAddonPlatform()));
+    CHECK(rig.host.Running() == 0);
+
+    // A lower version that runs replaces it, asked about like a new install.
+    const std::optional<AddonInstallOffer> offer = rig.host.OfferInstall(folder.wstring(), error);
+    REQUIRE_MESSAGE(offer, error);
+    CHECK_FALSE(offer->replaces);
+    std::string id;
+    REQUIRE_MESSAGE(rig.host.Install(offer->token, id, error), error);
+    REQUIRE(listed());
+    CHECK(listed()->state == AddonListState::kReady);
+    CHECK(listed()->manifest.version == AddonVersion{0, 0, 9});
+    CHECK_FALSE(fs::exists(addon.dir));
+    REQUIRE_MESSAGE(rig.host.Uninstall("stub-ahead", error), error);
+    CHECK_FALSE(listed());
 }
 
 TEST_CASE("addons dev: the copy follows a linked file, skips a linked folder and clears the last one") {

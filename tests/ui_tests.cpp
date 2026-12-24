@@ -7013,7 +7013,7 @@ TEST_CASE("ui: a stored value an add-on no longer takes shows its default and go
     SettingsScreen screen(&host);
     JsonValue config = DefaultConfigJson();
     config.Set("addons", ombra::ParseJson(
-        R"({"p":{"gone":1,"mode":"old","kill":"all","amount":9,"fine":0.25,"key":"toolong","on":false},"q":{"gone":1}})"));
+        R"({"p":{"gone":1,"mode":"old","kill":"all","amount":9,"fine":0.25,"key":"toolong","on":false},"q":{"gone":1},"r":{"kept":1}})"));
     screen.InitSchema(RealSpecs(), &config);
     const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
         {"addon":"p","state":"ready","name":"P","settings":[
@@ -7025,7 +7025,8 @@ TEST_CASE("ui: a stored value an add-on no longer takes shows its default and go
             {"id":"thirds","type":"number","title":"Thirds","default":0,"min":0,"max":1,"step":0.3},
             {"id":"key","type":"text","title":"Key","default":"","max_length":4},
             {"id":"on","type":"checkbox","title":"On","default":true}]},
-        {"addon":"q","state":"ready","name":"Q","settings":[{"id":"on","type":"checkbox","title":"On","default":true}]}]})");
+        {"addon":"q","state":"ready","name":"Q","settings":[{"id":"on","type":"checkbox","title":"On","default":true}]},
+        {"addon":"r","state":"too_new","name":"R","needs_ombra":"9.0.0","settings":[]}]})");
     screen.ApplyAddonsReply(&reply);
     screen.SetActiveRail(kRailAddons);
     screen.OpenAddonPage("p");
@@ -7051,6 +7052,10 @@ TEST_CASE("ui: a stored value an add-on no longer takes shows its default and go
     CHECK(ombra::WriteJsonCompact(screen.StagedAddonValuesForTest().Find("p") ? *screen.StagedAddonValuesForTest().Find("p")
                                                                               : JsonValue{}) == R"({"fine":0.25,"on":true})");
     CHECK(screen.HasPendingChangesForTest());
+    // One too new for this Ombra declares nothing here, and keeps what is stored for it.
+    CHECK_FALSE(screen.AddonsPatchForTest(screen.StagedAddonValuesForTest()).Find("r"));
+    CHECK(screen.AddonsPatchForTest(JsonValue::MakeObject()).Find("p"));
+    CHECK_FALSE(screen.AddonsPatchForTest(JsonValue::MakeObject()).Find("r"));
     screen.StageAddonValueForTest("p", "on", JsonValue::MakeBool(false));
     CHECK_FALSE(screen.HasPendingChangesForTest());
 
@@ -7340,6 +7345,8 @@ TEST_CASE("ui: a catalog add-on's Update by itself stages as addon_set_updates, 
     CHECK(blur_status("ready", "9.0.0") == L"1.0.0 installed  \u00b7  1.1.0 needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
     CHECK(blur_status("ready", "") == L"1.0.0 installed  \u00b7  1.1.0 needs a newer " OMBRA_PRODUCT_NAME);
     CHECK(blur_status("outdated", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK(blur_status("too_new", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK_FALSE(screen.AddonsForTest()[0].Switchable());
     host.list_reply = reply;
     check()->on_click();
     host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[],"fetch_error":"the computer looks offline"})"));
@@ -7599,6 +7606,20 @@ TEST_CASE("ui: Browse lists the catalog by group and opens the access card under
     auto install = button(row(L"Clips", L"Captions"));
     REQUIRE(install);
     CHECK(install->label == L"Install");
+
+    // An installed one too new for this Ombra gives way to the version that runs: Install, not Installed.
+    const JsonValue ahead = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"blur","state":"too_new","name":"Blur","version":"2.0.0","needs_ombra":"9.0.0","settings":[]}]})");
+    screen.ApplyAddonsReply(&ahead);
+    screen.SetActiveSubTab(0);
+    screen.SetActiveSubTab(1);
+    REQUIRE(button(row(L"While you play", L"Blur")));
+    CHECK(button(row(L"While you play", L"Blur"))->label == L"Install");
+    screen.ApplyAddonsReply(&installed);
+    screen.SetActiveSubTab(0);
+    screen.SetActiveSubTab(1);
+    install = button(row(L"Clips", L"Captions"));
+    REQUIRE(install);
 
     install->on_click();
     REQUIRE(host.sent.size() == 1);

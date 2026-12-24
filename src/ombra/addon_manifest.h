@@ -222,7 +222,7 @@ enum class AddonKind {
 struct InstalledAddon {
     AddonManifest manifest;
     std::wstring  dir;         // <root>\<id>\<version>; bundled: <root>\<id>; a developer's: its copy (addon_dev.h)
-    std::wstring  entry_path;  // dir + '\' + entry
+    std::wstring  entry_path;  // dir + '\' + entry; empty for one too new for this Ombra
     std::wstring  dev_source;  // a developer's add-on: the folder it is linked to; else empty
     bool          bundled = false;
 
@@ -231,14 +231,17 @@ struct InstalledAddon {
     }
 };
 
-// The add-ons under `root` (`<root>\<id>\<version>\addon.json`), the highest valid version of
-// each id, sorted by id. A folder whose manifest is invalid, names another id or version than its
-// folders, or needs a newer Ombra than `platform` is skipped with a log line; an outdated one
-// (AddonOutdated) is kept. A missing root is no add-ons.
+// The add-ons under `root` (`<root>\<id>\<version>\addon.json`), one version of each id, sorted by
+// id: the highest that runs on `platform`, else the highest too new for it (AddonTooNew), else the
+// highest outdated one (AddonOutdated). Of a too new one only what the Add-ons page shows is read
+// (id, version, needs, name, author, description, access), so nothing starts it. A folder whose
+// manifest is invalid, or names another id or version than its folders, is skipped with a log line.
+// A missing root is no add-ons.
 std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlatform& platform = ThisAddonPlatform());
 
 // The add-ons that come with Ombra (`<root>\<id>\addon.json`, one version each), as ScanAddons
-// otherwise. They run without the user being asked, so one with full access is skipped too.
+// otherwise, less any too new. They run without the user being asked, so one with full access is
+// skipped too.
 std::vector<InstalledAddon> ScanBundledAddons(const std::wstring& root, const AddonPlatform& platform = ThisAddonPlatform());
 
 // `<data_dir>\addons`, or empty when data_dir is unresolvable.

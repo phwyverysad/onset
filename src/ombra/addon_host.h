@@ -173,6 +173,7 @@ enum class AddonActionsState {
 // this order.
 enum class AddonListState {
     kReady,
+    kTooNew,        // needs a newer Ombra (AddonTooNew): only what ScanAddons reads of it is known
     kOutdated,      // made for an API version this Ombra no longer speaks (AddonOutdated)
     kNotAllowed,    // never allowed, or it asks for more than was
     kCrashed,       // turned off after crashing

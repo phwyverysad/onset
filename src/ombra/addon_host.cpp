@@ -778,13 +778,15 @@ std::vector<AddonListing> AddonHost::List() const {
         const std::optional<AddonApproval> approval = AddonApprovalOf(approvals, m, kind);
         const AddonManifest  shown  = LocalizedAddonManifest(m, language);
         const AddonSetting*  missing = MissingRequiredSetting(m, AddonSettingValues(m, stored.Find(m.id)));
-        // Outdated first, then AddonApprovalProblem's order, so the row says what a start would.
+        // Too new, outdated, then AddonApprovalProblem's order, so the row says what a start would.
         if (approval && kind == AddonKind::kInstalled) {
             entry.link    = approval->link;
             entry.source  = approval->source;
             entry.updates = approval->updates;
         }
-        if (AddonOutdated(m.api, platform_)) {
+        if (!AddonTooNew(m.api, m.min_ombra, platform_).empty()) {
+            entry.state = AddonListState::kTooNew;
+        } else if (AddonOutdated(m.api, platform_)) {
             entry.state = AddonListState::kOutdated;
             if (entry.dev) entry.error = DevOutdatedError(m, platform_);
         } else if (!approval)
@@ -984,6 +986,8 @@ std::optional<AddonInstallOffer> AddonHost::OfferInstall(const std::wstring& fol
                 return fail();
             }
             if (a.manifest.version >= m->version) {
+                // One that can't run here gives way to any that does: a new install, not an update.
+                if (!AddonTooNew(a.manifest.api, a.manifest.min_ombra, platform_).empty()) continue;
                 error = a.manifest.version == m->version
                             ? "version " + AddonVersionText(m->version) + " is already installed"
                             : "a newer version (" + AddonVersionText(a.manifest.version) + ") is installed";
@@ -1063,12 +1067,13 @@ bool AddonHost::Install(const std::string& token, std::string& id, std::string& 
         std::error_code    ec;
         if (std::any_of(dev_links_.begin(), dev_links_.end(), [&](const AddonDevLink& l) { return l.id == m.id; })) {
             refuse("a developer's add-on is linked as \"" + m.id + "\": unlink it first");
-        } else if (installed != installed_.end() && installed->manifest.version >= m.version) {
+        } else if (installed != installed_.end() && installed->manifest.version >= m.version &&
+                   AddonTooNew(installed->manifest.api, installed->manifest.min_ombra, platform_).empty()) {
             refuse("version " + AddonVersionText(installed->manifest.version) + " is installed already");
         } else if (Sha256File(entry) != offer.entry_sha256) {
             refuse("the add-on changed since it was shown: pick its folder again");
         } else {
-            // A folder of this version the scan skipped (an invalid manifest) is in the way.
+            // A folder of this version the scan skipped (an invalid manifest), or too new, is in the way.
             fs::remove_all(target, ec);
             fs::create_directories(id_dir, ec);
             if (!MoveFileExW(offer.dir.c_str(), target.c_str(), 0)) {
@@ -1566,6 +1571,11 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         if (!addon && dev_folder.empty()) {
             error = "that add-on isn't installed";
             return false;
+        }
+        // Before the action: of one too new, none is read.
+        if (addon) {
+            error = AddonTooNew(addon->manifest.api, addon->manifest.min_ombra, platform_);
+            if (!error.empty()) return false;
         }
         if (addon && !for_game && !ClipActionOf(addon->manifest, action)) {
             error = "that add-on has no such clip action";

@@ -528,13 +528,14 @@ struct AddonView {
         std::vector<std::string> settings;  // ids
         std::wstring icon;                  // an image or exe on this PC; may be empty
     };
-    std::string  id, state;  // ready | outdated | not_allowed | crashed | off | needs_setting | broken
+    std::string  id, state;  // ready | too_new | outdated | not_allowed | crashed | off | needs_setting | broken
     bool         dev = false;
     std::wstring folder, error;  // a developer's link; error: why it is broken or outdated
     std::wstring name, author, version, description, missing_setting;
     std::wstring link;   // installed from a link: its repo
     std::wstring newer;  // a newer version waiting: its repo's latest release, or the catalog's
-    std::wstring blocked, needs_ombra;  // instead: one too new for this Ombra, and what it needs ("" unsaid)
+    std::wstring blocked;      // instead: one too new for this Ombra
+    std::wstring needs_ombra;  // what that one needs ("" unsaid); too_new: what the installed one needs
     bool         catalog = false;  // installed from the catalog
     bool         updates = true;   // catalog: whether it updates by itself while updates.addons is on
     bool         full_access = false;
@@ -544,7 +545,8 @@ struct AddonView {
     std::vector<std::string>  scopes;  // protocol.h names
     std::vector<Setting> settings;
     std::vector<Game>    game_settings;
-    bool Switchable() const { return state != "not_allowed" && state != "broken" && state != "outdated"; }
+    bool FitsOmbra() const { return state != "outdated" && state != "too_new"; }  // this Ombra's version can run it
+    bool Switchable() const { return state != "not_allowed" && state != "broken" && FitsOmbra(); }
     bool Enabled() const { return state != "off" && state != "crashed"; }
 };
 
