@@ -265,6 +265,15 @@ void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
             addons_.push_back(std::move(a));
         }
     }
+    // An Update's error goes once its add-on is changed or uninstalled elsewhere (the command line).
+    if (!link_update_error_.empty()) {
+        const auto it = std::find_if(addons_.begin(), addons_.end(),
+                                     [&](const AddonView& a) { return !a.dev && a.id == link_update_; });
+        if (it != addons_.end() && !link_update_failed_on_)
+            link_update_failed_on_.emplace(it->version, it->link);
+        else if (it == addons_.end() || *link_update_failed_on_ != std::pair(it->version, it->link))
+            ForgetLinkUpdateError(std::string(link_update_));
+    }
     // A switch staged for an add-on that has gone, or that now matches what is saved, is no edit.
     std::erase_if(addon_switches_, [&](const auto& kv) {
         const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == kv.first; });
@@ -1798,6 +1807,7 @@ void SettingsScreen::RequestLinkOffer(const std::wstring& link, const std::strin
     (update_id.empty() ? link_busy_ : link_update_busy_) = true;
     link_update_ = update_id;
     link_update_error_.clear();
+    link_update_failed_on_.reset();
     {
         JsonValue req = JsonValue::MakeObject();
         req.Set("type", JsonValue::MakeStr("addon_link"));

@@ -1084,6 +1084,8 @@ private:
     std::string  link_update_;        // the installed add-on whose Update is looking at its repo, or failed
     bool         link_update_busy_ = false;
     std::wstring link_update_error_;  // why, under that row
+    // That add-on's version and link in the first list since: once they change, the error is old.
+    std::optional<std::pair<std::wstring, std::wstring>> link_update_failed_on_;
     std::vector<CatalogAddon> catalog_;
     bool         catalog_fetched_ = false;
     bool         catalog_pending_ = false;

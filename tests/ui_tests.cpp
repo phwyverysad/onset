@@ -7691,6 +7691,24 @@ TEST_CASE("ui: a linked add-on's Update that needs a newer Ombra says so in the 
     std::dynamic_pointer_cast<ButtonControl>(ask->controls.back())->on_click();
     CHECK(row()->status != L"the computer looks offline");
 
+    // Or once a later list has another version or source of it: changed outside this page.
+    const auto apply = [&](const JsonValue& reply) {
+        screen.ApplyAddonsReply(&reply);
+        screen.SetActiveSubTab(1);  // the page is built again
+        screen.SetActiveSubTab(0);
+    };
+    for (const char* changed : {R"("version":"1.0.1","link":"github.com/a/b")", R"("version":"1.0.0","link":"github.com/a/c")"}) {
+        CAPTURE(changed);
+        REQUIRE(update());
+        update()->on_click();
+        apply(offered);
+        CHECK(row()->status == L"the computer looks offline");
+        apply(ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"callout-captions","state":"ready",)") +
+                               R"("name":"Blur","newer":"1.1.0","settings":[],)" + changed + "}]}"));
+        CHECK(row()->status != L"the computer looks offline");
+        apply(offered);
+    }
+
     host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"it needs Ombra 9.0.0 or newer"})");
     host.list_reply = list(R"("blocked":"1.1.0","needs_ombra":"9.0.0")");
     REQUIRE(update());
