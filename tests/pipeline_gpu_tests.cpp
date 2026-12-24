@@ -1843,6 +1843,55 @@ TEST_CASE("gpu: an outage runs from the fault, before the encoder closes, until 
     CHECK_FALSE(rig.supervisor.CurrentOutage());
 }
 
+// An encoder can fail before its device says it's gone (NVENC's fault names no GPU), so a removal that
+// comes while that encoder closes still makes the GPU the outage's cause.
+TEST_CASE("gpu: a device removed while the faulted encoder closes makes the GPU the outage's cause" *
+          doctest::test_suite("gpu")) {
+    bool removed = true;
+    SUBCASE("the device is removed") {}
+    SUBCASE("only the capture item closes") { removed = false; }
+
+    class UnnamedFaultEncoder final : public LeakingEncoder {
+    public:
+        using LeakingEncoder::LeakingEncoder;
+        std::string FaultCode() const override { return "nvEncEncodePicture:20"; }
+    };
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>              hold{true};
+    std::atomic<uint32_t>          made{0}, refused{0};
+    std::atomic<SyntheticCapture*> first{nullptr};
+    PipelineRig rig(L"late-removal");
+    rig.supervisor.SetCaptureFactory([&, s = rig.scene] {
+        auto              capture = std::make_unique<SyntheticCapture>(s);
+        SyntheticCapture* none    = nullptr;
+        first.compare_exchange_strong(none, capture.get());
+        return capture;
+    });
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        if (++made == 1) return std::make_unique<UnnamedFaultEncoder>(true, &hold);
+        ++refused;
+        return std::make_unique<RefusingEncoder>();
+    });
+    rig.Start();
+    const bool began = WaitFor([&] { return rig.supervisor.CurrentOutage().has_value(); }, 10000ms);
+    Sleep(300);  // past the fault's own look at the device, into Close
+    const auto closing = rig.supervisor.CurrentOutage();
+    if (began) {  // the capture closes after the encoder, so it is still there
+        if (removed) first.load()->TestInjectDeviceRemoved();
+        else first.load()->TestInjectItemClosed();
+    }
+    hold = false;  // before any REQUIRE: the rig's destructor waits for Close
+    REQUIRE(began);
+    REQUIRE(closing);
+    CHECK_FALSE(closing->gpu);
+
+    REQUIRE(WaitFor([&] { return refused.load() > 0; }, 10000ms));
+    const auto failing = rig.supervisor.CurrentOutage();
+    REQUIRE(failing);
+    CHECK(failing->since == closing->since);
+    CHECK(failing->gpu == removed);
+}
+
 // A leak closes the hang gate: no encoder opens on that GPU until the test encode passes, and a
 // failed one waits for the next on the schedule (5 s after the first failure). At
 // kLeakedEncodersBeforeRestart leaks the restart is asked for only after a pass; never on Stop.

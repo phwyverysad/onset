@@ -856,6 +856,11 @@ void PipelineSupervisor::TeardownGeneration(FaultInfo* out_fault,
     const uint32_t leaked_before = EncodersLeakedOnThisThread();  // this pipeline's, not another's
     if (encoder) encoder->Close();
     const bool leaked = EncodersLeakedOnThisThread() > leaked_before;
+    // An encoder can fail before its device says it's gone, and closing it can take a minute: ask again
+    // while the device is still here. The fault keeps the code it was logged with.
+    if (out_fault && capture && !capture->IsHealthy() &&
+        std::string_view(capture->HealthIssue()).find("capture item closed") == std::string_view::npos)
+        BeginOutage(/*gpu=*/true);
     scaler.reset();  // after the encoder (its output was registered), before the capture slots it reads
     if (capture) capture->Close();
     // Not on Stop (running_ is already false): Exit must never wait for a probe or restart.
