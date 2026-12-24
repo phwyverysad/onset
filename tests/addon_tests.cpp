@@ -2885,6 +2885,16 @@ TEST_CASE("addons updates: the check installs what may, waits while it runs and 
     CHECK(installed_version() == "0.3.0");
     CHECK(catalogs.NewerInCatalog("stub-upd", *ParseAddonVersion("0.3.0")).version.empty());
 
+    // A lower version isn't offered, unless the installed one needs a newer Ombra.
+    CHECK_FALSE(catalogs.Offer("stub-upd", "0.2.0", {}, error));
+    CHECK(error == "a newer version (0.3.0) is installed");
+    RewriteFile(id_dir / "0.3.0" / "addon.json", R"("api":1)", R"("api":1,"min_ombra":"99.0.0")");
+    rig.host.Scan();
+    offer = catalogs.Offer("stub-upd", "0.2.0", {}, error);
+    REQUIRE_MESSAGE(offer, error);
+    CHECK(offer->manifest.version == *ParseAddonVersion("0.2.0"));
+    rig.host.DropOffer(offer->token);
+
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-upd", error), error);
     fs::remove_all(src);
     fs::remove(AddonCatalogCachePath());

@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include "ombra/addon_catalog.h"
 #include "ombra/addon_host.h"
 #include "ombra/config.h"
 #include "ombra/capturebench.h"
@@ -840,6 +841,52 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
     CHECK(stored() == R"({"kept":{"x":1}})");
     CHECK(IsBool(set(R"({"kept":null})").Find("ok"), true));  // left by an uninstalled add-on
     CHECK(stored() == "{}");
+    std::filesystem::remove_all(dir.parent_path());
+}
+
+// "needs_ombra" is what the installed version needs, not what a newer one also waiting does.
+TEST_CASE("engine pipe: addon_list says which Ombra an installed add-on needs") {
+    HandlerRig rig;
+    const std::filesystem::path dir = std::filesystem::path(AddonsRoot()) / "pipe-ahead" / "1.0.0";
+    std::filesystem::create_directories(dir);
+    AddonHost host([](HANDLE pipe, PipeCaller) { CloseHandle(pipe); return false; }, [] { return std::wstring(); });
+    AddonCatalogService catalogs(host);
+    rig.api.addons        = &host;
+    rig.api.addon_catalog = &catalogs;
+    const std::vector<AddonApproval> before = LoadAddonApprovals();
+    AddonApproval approval;
+    approval.id           = "pipe-ahead";
+    approval.entry_sha256 = std::string(64, 'a');
+    approval.source       = NarrowUtf8(AddonCatalogSource());
+    REQUIRE(SaveAddonApprovals({approval}));
+    std::ofstream(AddonCatalogCachePath(), std::ios::binary)
+        << R"({"catalog":1,"addons":[{"id":"pipe-ahead","version":"2.0.0","api":1,"type":"addon","min_ombra":"98.0.0",)"
+           R"("url":"https://example.com/a.zip","size":10,"sha256":")" << std::string(64, 'a') << R"("}]})";
+
+    const auto listed = [&](const std::string& needs) {
+        std::ofstream(dir / "addon.json", std::ios::binary)
+            << R"({"id":"pipe-ahead","name":"A","version":"1.0.0","author":"T","entry":"a.exe",)" << needs << "}";
+        host.Scan();
+        const JsonValue list = rig.Request("addon_list");
+        for (const JsonValue& a : list.Find("addons")->arr)
+            if (a.Find("addon")->str == "pipe-ahead") return a;
+        return JsonValue::MakeObject();
+    };
+    const auto check = [&](const std::string& needs, const std::string& ombra) {
+        CAPTURE(needs);
+        const JsonValue a = listed(needs);
+        REQUIRE(a.Find("state"));
+        CHECK(a.Find("state")->str == "too_new");
+        REQUIRE(a.Find("blocked"));
+        CHECK(a.Find("blocked")->str == "2.0.0");
+        REQUIRE(a.Find("needs_ombra"));
+        CHECK(a.Find("needs_ombra")->str == ombra);
+    };
+    check(R"("api":1,"min_ombra":"99.0.0")", "99.0.0");
+    check(R"("api":2000)", "");  // only its API version is too new: no Ombra to name
+
+    CHECK(SaveAddonApprovals(before));
+    std::filesystem::remove(AddonCatalogCachePath());
     std::filesystem::remove_all(dir.parent_path());
 }
 
