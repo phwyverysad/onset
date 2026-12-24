@@ -2233,6 +2233,36 @@ TEST_CASE("addons dev: a linked add-on runs for a saved clip, and from the comma
     CHECK(rec->error.empty());
 }
 
+TEST_CASE("addons dev: a linked add-on for saved clips starts from the command line beside a full set of clip actions") {
+    const DevCleanup                               dev;
+    std::vector<std::unique_ptr<ContainerCleanup>> cleanups;
+    std::vector<InstalledAddon>                    addons;
+    for (size_t i = 0; i < kMaxRunningAddons; ++i) {
+        const std::string id = "stub-full" + std::to_string(i);
+        cleanups.push_back(std::make_unique<ContainerCleanup>(id));
+        addons.push_back(InstallStub(id, "wait\n", false, kClipActionTriggers));
+    }
+    const ContainerCleanup save_cleanup{"stub-dev-full"};
+    const ContainerCleanup tools_cleanup{"stub-dev-fifth"};
+    const std::wstring     clip = AClip(L"addons-dev-full.mp4");
+    DevRig        rig;
+    AddonManifest m;
+    std::string   error;
+    rig.host.Scan();
+    for (const InstalledAddon& a : addons) REQUIRE(ApproveAddon(a, error));
+    REQUIRE_MESSAGE(rig.host.LinkDev(DevFolder("stub-dev-full", "wait\n", kOnSave).wstring(), m, error), error);
+    REQUIRE_MESSAGE(rig.host.LinkDev(DevFolder("stub-dev-fifth", "wait\n").wstring(), m, error), error);
+    for (const InstalledAddon& a : addons) {  // each on its own clip: one run a clip
+        const std::wstring own = AClip(L"addons-" + WideFromUtf8(a.manifest.id) + L".mp4");
+        REQUIRE_MESSAGE(rig.host.RunClipAction(a.manifest.id, "blur", own, error), error);
+    }
+    REQUIRE(RunningSoon(rig.host, kMaxRunningAddons));
+    CHECK_FALSE(rig.host.RunClipAction("stub-dev-fifth", "", clip, error));  // one with a clip action: no place
+    CHECK(error.starts_with("too many add-ons are running"));
+    CHECK_MESSAGE(rig.host.RunClipAction("stub-dev-full", "", clip, error), error);
+    CHECK(rig.host.Running() == kMaxRunningAddons + 1);
+}
+
 TEST_CASE("addons dev: a linked folder runs confined from a fresh copy, read again at each run") {
     const DevCleanup       dev;
     const ContainerCleanup cleanup{"stub-dev"};

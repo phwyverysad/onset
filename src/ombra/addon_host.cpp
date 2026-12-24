@@ -1591,6 +1591,22 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     // on a slow drive) runs outside it, so exits and Running() never wait behind it.
     std::optional<InstalledAddon> addon;
     std::wstring                  dev_folder;  // a developer's add-on: its linked folder
+    // Settled before the places are counted: a run for a saved clip never takes a clip action's.
+    // The folder may change before it's read again below, which then refuses what no longer fits.
+    if (trigger == AddonTrigger::kClipAction && action.empty() && dev_enabled_ && dev_enabled_()) {
+        std::wstring folder;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!InstalledLocked(id))
+                for (const AddonDevLink& l : dev_links_)
+                    if (l.id == id) folder = l.folder;
+        }
+        std::string ignored;
+        const std::optional<AddonManifest> m =
+            folder.empty() ? std::nullopt : ReadDevManifest(folder, ignored, platform_);
+        if (m && m->clip_actions.empty() && HasTrigger(m->triggers, AddonTrigger::kClipSaved))
+            trigger = AddonTrigger::kClipSaved;
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) {
@@ -1671,10 +1687,8 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         std::optional<AddonManifest> manifest = ReadDevManifest(dev_folder, error, platform_);
         if (!manifest) return refuse(error);
         if (manifest->id != id) return refuse("its addon.json now says it is \"" + manifest->id + "\": link the folder again");
-        if (trigger == AddonTrigger::kClipAction && action.empty()) {
-            if (!manifest->clip_actions.empty()) action = manifest->clip_actions.front().id;
-            else if (HasTrigger(manifest->triggers, AddonTrigger::kClipSaved)) trigger = AddonTrigger::kClipSaved;
-        }
+        if (trigger == AddonTrigger::kClipAction && action.empty() && !manifest->clip_actions.empty())
+            action = manifest->clip_actions.front().id;
         if (trigger == AddonTrigger::kClipAction) {
             if (!ClipActionOf(*manifest, action)) return refuse("that add-on has no such clip action");
         } else if (trigger == AddonTrigger::kClipSaved) {
