@@ -317,8 +317,9 @@
 //                      Starts an allowed add-on's clip action on a clip inside output.root.
 //   addon_runs      -> {}
 //                   <- {"ok":true, "runs":[{"addon", "name", "action", "path", "fraction":number|null,
-//                       "text":string}], "ended":number (runs ended since start: a change may
-//                       mean a new clip)}
+//                       "text":string, "waiting":number (saved clips queued for it, which
+//                       addon_cancel drops)}], "ended":number (runs ended since start: a change
+//                       may mean a new clip)}
 //   addon_clip_actions -> {}   (the clip menu's Add-ons submenu)
 //                   <- {"ok":true, "addons":[{"addon", "name", "actions":[{"id", "title"}], "dev":bool,
 //                       "icon"?, "icon_time"? (as addon_list's),
@@ -432,7 +433,8 @@
 //                      it kept) and stored settings. Refused while it runs or a file of it is in use.
 //   addon_cancel    -> {"addon":string}
 //                   <- {"ok":true} | {"ok":false, "error":string}
-//                      Ends that add-on's run at once; what it was writing is deleted.
+//                      Ends that add-on's run at once; what it was writing is deleted, and the
+//                      saved clips waiting for the add-on are dropped.
 //
 //   shutdown        -> {}
 //                   <- {"ok":true} | {"ok":false, "error":string}

@@ -862,6 +862,27 @@ msgstr "点击或按键"
 msgid "Couldn't start the add-on"
 msgstr "无法启动插件"
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/clips_screen.cpp
+msgid "{0} is working on this clip"
+msgstr "{0} 正在处理此片段"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "You can open the clip when it's done. Stopping it now throws away what it was making, not your clip."
+msgstr "处理完成后即可打开此片段。现在停止只会丢弃正在生成的内容，不会影响原片段。"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "It also skips the other saved clips waiting for it."
+msgstr "其他等待处理的已保存片段也会被跳过。"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Stop it"
+msgstr "停止"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Let it finish"
+msgstr "等待完成"
+
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip is in use"
 msgstr "此片段正在使用中"

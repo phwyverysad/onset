@@ -858,8 +858,9 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
 
 void OverlayHost::ShowModal(const std::wstring& title, const std::wstring& msg, bool is_danger,
                             std::function<void()> on_confirm, std::function<void()> on_cancel,
-                            ModalButtons buttons) {
+                            ModalButtons buttons, const std::wstring& note) {
     active_modal_ = std::make_unique<ModalDialog>();
+    active_modal_->note = note;
     active_modal_->title = title;
     active_modal_->confirm_text = std::move(buttons.confirm);
     active_modal_->cancel_text = std::move(buttons.cancel);

@@ -516,6 +516,7 @@ private:
                     r.name = i == 0 ? L"Motion blur" : L"Upscale";
                     r.action = i == 0 ? "blur" : "upscale";
                     r.path = cs->ClipPathForTest(i);
+                    r.more_wait = i > 0;
                     r.text = i == 0 ? ombra::WideFromUtf8(Unquote(arg(4))) : L"";
                     r.fraction = arg(3) == "-" || i > 0 ? -1.0 : std::atoi(arg(3).c_str()) / 100.0;
                     runs.push_back(std::move(r));

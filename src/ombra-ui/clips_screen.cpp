@@ -452,6 +452,8 @@ void ClipsScreen::RequestRuns() {
                 run.text = ombra::WideFromUtf8(v->str);
             if (const ombra::JsonValue* v = r.Find("fraction"); v && v->type == ombra::JsonValue::Type::Number)
                 run.fraction = std::clamp(v->num, 0.0, 1.0);
+            if (const ombra::JsonValue* v = r.Find("waiting"); v && v->type == ombra::JsonValue::Type::Number)
+                run.more_wait = v->num > 0;
             runs.push_back(std::move(run));
         }
         std::optional<uint64_t> ended;
@@ -468,8 +470,8 @@ void ClipsScreen::ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64
     const bool relist = ended && runs_ended_ && *ended != *runs_ended_;
     if (ended) runs_ended_ = ended;
     runs_ = std::move(runs);
-    std::erase_if(cancelling_, [&](const std::string& id) {
-        return std::none_of(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) { return r.addon == id; });
+    std::erase_if(cancelling_, [&](const RunKey& k) {
+        return std::none_of(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) { return KeyOf(r) == k; });
     });
     while (run_cancel_btns_.size() < runs_.size()) {
         auto b = std::make_unique<IconButtonControl>();
@@ -483,12 +485,8 @@ void ClipsScreen::ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64
         IconButtonControl& b = *run_cancel_btns_[i];
         b.visible = false;  // until Draw places it on a tile
         // Off while its cancel is on the way: an add-on can take a moment to go.
-        b.enabled = std::find(cancelling_.begin(), cancelling_.end(), runs_[i].addon) == cancelling_.end();
-        b.on_click = [this, addon = runs_[i].addon, &b] {
-            b.enabled = false;
-            cancelling_.push_back(addon);
-            CancelRun(addon);
-        };
+        b.enabled = !Cancelling(runs_[i]);
+        b.on_click = [this, run = runs_[i]] { AskCancelRun(run); };
     }
     if (relist && !root_.empty()) LoadList();
     if (relist) RequestAddonActions();  // three crashes turn an add-on off
@@ -500,15 +498,40 @@ const ClipAddonRun* ClipsScreen::RunOn(const ClipEntry& clip) const {
     return nullptr;
 }
 
-void ClipsScreen::CancelRun(const std::string& addon) {
+bool ClipsScreen::Cancelling(const ClipAddonRun& run) const {
+    return std::find(cancelling_.begin(), cancelling_.end(), KeyOf(run)) != cancelling_.end();
+}
+
+void ClipsScreen::AskCancelRun(const ClipAddonRun& asked) {
+    const ClipAddonRun run = asked;
+    if (!host_ || Cancelling(run)) return;
+    const std::wstring text = Tr(L"You can open the clip when it's done. Stopping it now throws away what it was making, not your clip.");
+    std::wstring note;
+    if (run.more_wait) note = Tr(L"It also skips the other saved clips waiting for it.");
+    host_->ShowModal(TrF(L"{0} is working on this clip", {run.name}), text, false, [this, run] {
+        // It may have finished while the question was open. If it went on to a clip that waited for
+        // it, that one stops: the question said those are skipped.
+        const auto it = std::find_if(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) {
+            return r.addon == run.addon && (run.more_wait || r.path == run.path);
+        });
+        if (it == runs_.end()) return;
+        const ClipAddonRun now = *it;
+        run_cancel_btns_[static_cast<size_t>(it - runs_.begin())]->enabled = false;
+        cancelling_.push_back(KeyOf(now));
+        CancelRun(now);
+        host_->RequestRepaint();
+    }, nullptr, ModalButtons{N_(L"Stop it"), N_(L"Let it finish")}, note);
+}
+
+void ClipsScreen::CancelRun(const ClipAddonRun& run) {
     if (!host_) return;
     ombra::JsonValue req = ombra::JsonValue::MakeObject();
     req.Set("type", ombra::JsonValue::MakeStr("addon_cancel"));
-    req.Set("addon", ombra::JsonValue::MakeStr(addon));
-    host_->RequestAsync(std::move(req), 3000, [this, addon](std::optional<ombra::JsonValue> resp) {
+    req.Set("addon", ombra::JsonValue::MakeStr(run.addon));
+    host_->RequestAsync(std::move(req), 3000, [this, key = KeyOf(run)](std::optional<ombra::JsonValue> resp) {
         // Refused or unanswered: its ✕ comes back with the next answer that still lists the run.
         const ombra::JsonValue* ok = resp ? resp->Find("ok") : nullptr;
-        if (!ok || ok->type != ombra::JsonValue::Type::Bool || !ok->b) std::erase(cancelling_, addon);
+        if (!ok || ok->type != ombra::JsonValue::Type::Bool || !ok->b) std::erase(cancelling_, key);
         RequestRuns();
     });
 }
@@ -1780,7 +1803,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             ClipEntry& clip = clips_[vis[i]];
             const float rad = z.radius_card() * s;
             p.Fill(r, rad, c.raised);
-            if (!RunOn(clip)) p.Fill(r, rad, c.HoverLayer(tile_fade_.Amount(static_cast<int>(i))));  // a held tile doesn't open
+            p.Fill(r, rad, c.HoverLayer(tile_fade_.Amount(static_cast<int>(i))));
             p.Stroke(r, rad, c.line_strong);
 
             const D2D1_RECT_F thumb = D2D1::RectF(r.left + tpad, r.top + tpad, r.right - tpad,
@@ -2182,10 +2205,6 @@ CursorKind ClipsScreen::CursorAt(D2D1_POINT_2F pt) const {
         if (b->visible && b->CursorAt(pt) != CursorKind::Arrow) return b->CursorAt(pt);
     }
     const Hit h = HitAt(pt);
-    if (h.kind == Hit::Tile) {
-        const std::vector<int> vis = Visible();
-        if (h.index < static_cast<int>(vis.size()) && RunOn(clips_[vis[h.index]])) return CursorKind::Arrow;
-    }
     switch (h.kind) {
         case Hit::Tile: case Hit::Timeline: case Hit::Marker: case Hit::Video:
             return CursorKind::Hand;
@@ -2203,8 +2222,10 @@ bool ClipsScreen::OnMouseDown(D2D1_POINT_2F pt) {
         const Hit h = HitAt(pt);
         if (h.kind == Hit::Tile) {
             const std::vector<int> vis = Visible();
-            // A clip an add-on is working on opens once it's done; its ✕ is the tile's one action.
-            if (h.index < static_cast<int>(vis.size()) && !RunOn(clips_[vis[h.index]])) OpenClip(vis[h.index]);
+            if (h.index >= static_cast<int>(vis.size())) return true;
+            // A clip an add-on is working on opens once it's done: say so, and offer to stop it.
+            if (const ClipAddonRun* run = RunOn(clips_[vis[h.index]])) AskCancelRun(*run);
+            else OpenClip(vis[h.index]);
             return true;
         }
         return false;

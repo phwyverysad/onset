@@ -1210,17 +1210,21 @@ size_t AddonHost::Running() const {
 }
 
 std::vector<AddonRunInfo> AddonHost::Runs() const {
-    std::vector<std::shared_ptr<RunState>> states;
+    std::vector<std::pair<std::shared_ptr<RunState>, size_t>> states;  // with the clips that wait for it
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (const std::unique_ptr<Run>& run : runs_)
-            if (!run->game_session) states.push_back(run->state);
+        for (const std::unique_ptr<Run>& run : runs_) {
+            if (run->game_session) continue;
+            size_t waiting = 0;  // they wait behind its clip actions too: one run per add-on
+            for (const SavedClip& c : saved_waiting_) waiting += c.id == run->id;
+            states.emplace_back(run->state, waiting);
+        }
     }
     std::vector<AddonRunInfo> out;
-    for (const std::shared_ptr<RunState>& s : states) {
+    for (const auto& [s, waiting] : states) {
         std::lock_guard<std::mutex> lock(s->progress_mutex);
         if (s->ended) continue;
-        out.push_back({s->id, s->name, s->action, s->asked, s->fraction, s->text});
+        out.push_back({s->id, s->name, s->action, s->asked, s->fraction, s->text, waiting});
     }
     return out;
 }
@@ -1232,9 +1236,7 @@ bool AddonHost::Cancel(const std::string& id) {
         run->cancelled = true;
         run->process.Terminate(kAddonCancelledExit);
         // Or the next saved clip would start it again at once, up to kAddonSavedClipsMax times.
-        const size_t dropped = run->trigger == AddonTrigger::kClipSaved
-                                   ? std::erase_if(saved_waiting_, [&](const SavedClip& s) { return s.id == id; })
-                                   : 0;
+        const size_t dropped = std::erase_if(saved_waiting_, [&](const SavedClip& s) { return s.id == id; });
         Log::Info("addons: %s cancelled, with %zu saved clips that waited for it", id.c_str(), dropped);
         return true;
     }

@@ -2551,17 +2551,21 @@ void ModalDialog::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     const float pad = z.space_xl() * s, card_w = 400 * s, text_w = card_w - 2 * pad;
     const TextOpts wrap{TextAlign::Leading, true, false, false};
-    if (measured_title_ != title || measured_message_ != message || measured_scale_ != t.font_scale) {
+    if (measured_title_ != title || measured_message_ != message || measured_note_ != note ||
+        measured_scale_ != t.font_scale) {
         title_h_ = t.MeasureText(t.Font(TypeRole::Title, wrap), title, text_w).height;
         message_h_ = message.empty() ? 0.0f : t.MeasureText(t.Font(TypeRole::Body, wrap), message, text_w).height;
+        note_h_ = note.empty() ? 0.0f : t.MeasureText(t.Font(TypeRole::Label, wrap), note, text_w).height;
         measured_title_ = title;
         measured_message_ = message;
+        measured_note_ = note;
         measured_scale_ = t.font_scale;
     }
     const LayoutContext ctx{s, &t};
     PrepareButtons();
     const D2D1_SIZE_F cm = confirm_.Measure({}, ctx), xm = cancel_.Measure({}, ctx);
-    const float card_h = pad + title_h_ + (message_h_ > 0 ? z.space_sm() * s + message_h_ : 0.0f) + z.space_xl() * s + cm.height + pad;
+    const float card_h = pad + title_h_ + (message_h_ > 0 ? z.space_sm() * s + message_h_ : 0.0f) +
+                         (note_h_ > 0 ? z.space_sm() * s + note_h_ : 0.0f) + z.space_xl() * s + cm.height + pad;
     const float cx = (bounds.left + bounds.right) / 2, cy = Cy(bounds);
     const auto card = D2D1::RectF(std::round(cx - card_w / 2), std::round(cy - card_h / 2),
                                   std::round(cx + card_w / 2), std::round(cy + card_h / 2));
@@ -2574,7 +2578,11 @@ void ModalDialog::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     float y = card.top + pad;
     p.Text(title, TypeRole::Title, D2D1::RectF(left, y, right, y + title_h_), c.text, wrap);
     y += title_h_ + z.space_sm() * s;
-    if (message_h_ > 0) p.Text(message, TypeRole::Body, D2D1::RectF(left, y, right, y + message_h_), c.text2, wrap);
+    if (message_h_ > 0) {
+        p.Text(message, TypeRole::Body, D2D1::RectF(left, y, right, y + message_h_), c.text2, wrap);
+        y += message_h_ + z.space_sm() * s;
+    }
+    if (note_h_ > 0) p.Text(note, TypeRole::Label, D2D1::RectF(left, y, right, y + note_h_), c.text, wrap);
 
     const float by = card.bottom - pad - cm.height;
     confirm_.Arrange(D2D1::RectF(right - cm.width, by, right, by + cm.height), ctx);

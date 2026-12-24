@@ -813,6 +813,27 @@ msgstr "Clique ou pressione"
 msgid "Couldn't start the add-on"
 msgstr "Não foi possível iniciar o complemento"
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/clips_screen.cpp
+msgid "{0} is working on this clip"
+msgstr "{0} está trabalhando neste clipe"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "You can open the clip when it's done. Stopping it now throws away what it was making, not your clip."
+msgstr "Você pode abrir o clipe quando terminar. Parar agora descarta o que estava sendo criado, não o seu clipe."
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "It also skips the other saved clips waiting for it."
+msgstr "Os outros clipes salvos que estão na fila também serão ignorados."
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Stop it"
+msgstr "Parar"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Let it finish"
+msgstr "Deixar terminar"
+
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip is in use"
 msgstr "Este clipe está em uso"

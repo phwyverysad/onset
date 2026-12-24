@@ -169,9 +169,13 @@ public:
     void RequestRepaint() override { ++repaint_count; }
     void SwitchScreen(ActiveScreen) override {}
     ModalButtons   last_modal_buttons;
+    std::wstring   last_modal_note;
+    std::function<void()> while_modal_open;  // what happens before the answer
     void ShowModal(const std::wstring&, const std::wstring&, bool, std::function<void()> on_confirm,
-                   std::function<void()>, ModalButtons buttons) override {
+                   std::function<void()>, ModalButtons buttons, const std::wstring& note) override {
         ++modal_count;
+        last_modal_note = note;
+        if (while_modal_open) while_modal_open();
         last_modal_buttons = std::move(buttons);
         // Tests never need to decline a confirm-gated path -- auto-confirming keeps
         // StageAudioGainForTest-style tests simple.
@@ -6022,6 +6026,7 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     REQUIRE(pos != grid.end());
     clips.OnMouseDown(clips.TileCenterForTest(static_cast<int>(pos - grid.begin())));
     CHECK_FALSE(clips.PlayerOpen());
+    host.asked.clear();  // the click offered to stop the add-on, and the host says yes to every question
 
     // The run ends having written a clip: the next poll sees it gone and lists the new file.
     const size_t before = clips.ClipCount();
@@ -6029,9 +6034,30 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     host.running.clear();
     host.ended = 1;
     clips.OnStatusTick();
-    CHECK(polls() == 2);
+    CHECK(polls() == 1);
     CHECK(host.asked.back() == "addon_clip_actions");  // a run's end may have turned its add-on off
     CHECK(clips.ClipCount() == before + 1);
+    // A cancel sent holds off a second for that run only: the add-on's next clip can be stopped too.
+    {
+        const std::vector<std::string> asked = host.asked;
+        const auto click = [&](const std::wstring& path) {
+            const std::vector<std::wstring> names = clips.GridNamesForTest(0);
+            const auto at = std::find(names.begin(), names.end(), std::filesystem::path(path).filename().wstring());
+            REQUIRE(at != names.end());
+            clips.OnMouseDown(clips.TileCenterForTest(static_cast<int>(at - names.begin())));
+            return std::count(host.asked.begin(), host.asked.end(), "addon_cancel");
+        };
+        host.running = src;
+        clips.OnStatusTick();
+        CHECK(click(src) == 1);
+        CHECK(click(src) == 1);
+        host.running = made;
+        clips.OnStatusTick();
+        CHECK(click(made) == 2);
+        host.running.clear();
+        clips.OnStatusTick();
+        host.asked = asked;
+    }
     // A run too short for any poll to list still counts as ended: its clip shows up too.
     const std::wstring quick = sandbox + L"\\Run 2026-11-06 10-00-00 (Quick).mp4";
     REQUIRE(CopyFileW(src.c_str(), quick.c_str(), FALSE));
@@ -6041,7 +6067,7 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     clips.OnMouseDown(clips.TileCenterForTest(0));
     CHECK(clips.PlayerOpen());  // nothing holds a tile now
     clips.OnStatusTick();
-    CHECK(polls() == 3);  // not polled behind an open clip
+    CHECK(polls() == 2);  // not polled behind an open clip
     clips.Leave();
     DeleteFileW(quick.c_str());
     DeleteFileW(made.c_str());
@@ -6220,6 +6246,7 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
 
     struct ActionsHost : FakeScreenHost {
         std::vector<JsonValue> runs_asked;  // addon_run requests
+        std::vector<std::string> cancels;   // addon_cancel's add-ons
         double                 icon_time = 7;
         bool                   list = false;
         bool                   refuse = false;
@@ -6244,6 +6271,9 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
                     resp.Set("ok", JsonValue::MakeBool(false));
                     resp.Set("error", JsonValue::MakeStr("that clip can't be found"));
                 }
+            } else if (type == "addon_cancel") {
+                cancels.push_back(req.Find("addon")->str);
+                resp.Set("ok", JsonValue::MakeBool(true));
             } else {
                 resp.Set("runs", JsonValue::MakeArray());
                 resp.Set("ended", JsonValue::MakeNum(0));
@@ -6358,6 +6388,36 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
     open_menu();
     CHECK_FALSE(host.menu_items[row(L"Add-ons")].children[1].enabled);
     CHECK(host.menu_items[row(L"Add-ons")].children[1].detail == L"42%");
+    // A click on its tile doesn't open it: it asks whether to stop the add-on (the host says yes).
+    {
+        const int asked = host.modal_count;
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.modal_count == asked + 1);
+        CHECK(host.last_modal_buttons.confirm == L"Stop it");
+        REQUIRE(host.cancels.size() == 1);
+        CHECK(host.cancels[0] == "a.blur");
+        CHECK(host.last_modal_note.empty());
+        // With other saved clips waiting for it, the question says they're skipped too.
+        clips.SetAddonRunsForTest({});
+        run.more_wait = true;
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK_FALSE(host.last_modal_note.empty());
+        CHECK(host.cancels.size() == 2);
+        // It goes on to one of those while the question is open: "Stop it" still stops it.
+        ClipAddonRun next = run;
+        next.path = sandbox + L"\\elsewhere.mp4";
+        host.while_modal_open = [&] { clips.SetAddonRunsForTest({next}); };
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.cancels.size() == 3);
+        // Without any waiting, the run it's on now was started apart from the question: left alone.
+        run.more_wait = false;
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.cancels.size() == 3);
+        host.while_modal_open = nullptr;
+    }
     // On another clip: off, "Running".
     run.path = sandbox + L"\\elsewhere.mp4";
     clips.SetAddonRunsForTest({run});

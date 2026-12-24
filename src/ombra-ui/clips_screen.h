@@ -90,6 +90,7 @@ struct ClipAddonRun {
     std::string  action;         // the clip action's id
     std::wstring name, path, text;
     double       fraction = -1;  // 0..1, -1 when it gave none
+    bool         more_wait = false;  // other saved clips wait for it; a cancel drops them
 };
 
 // An add-on's clip actions (the engine's addon_clip_actions), as the tile menu's Add-ons submenu
@@ -201,7 +202,8 @@ private:
     void RequestRuns();
     void ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64_t> ended);
     const ClipAddonRun* RunOn(const ClipEntry& clip) const;
-    void CancelRun(const std::string& addon);
+    void AskCancelRun(const ClipAddonRun& run);  // a copy is taken: runs_ changes under the question
+    void CancelRun(const ClipAddonRun& run);
     // The Add-ons submenu's list, asked on entering and after a run ends (a crash may turn one off).
     void RequestAddonActions();
     void StartAddonAction(const std::string& addon, const std::string& action, const std::wstring& path);
@@ -287,7 +289,10 @@ private:
     bool         runs_pending_ = false;
     int          runs_missed_ = 0;              // unanswered polls in a row
     std::optional<uint64_t> runs_ended_;        // the engine's count at the last answer
-    std::vector<std::string> cancelling_;       // add-on ids whose cancel was sent
+    using RunKey = std::pair<std::string, std::wstring>;  // a run's add-on and clip
+    static RunKey KeyOf(const ClipAddonRun& r) { return {r.addon, r.path}; }
+    bool Cancelling(const ClipAddonRun& run) const;
+    std::vector<RunKey> cancelling_;            // runs whose cancel was sent
     std::vector<ClipAddonActions> addon_actions_;
     struct AddonPicture {
         double                          time = 0;  // the engine's icon_time for it

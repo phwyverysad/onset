@@ -1120,6 +1120,9 @@ TEST_CASE("addons host: saved clips run one at a time, in order, and past the li
         rig.host.ClipSaved({clip, clip, clip});
         REQUIRE(RunningSoon(rig.host, 1));
         REQUIRE(SavedWaitingSoon(rig.host, 2));
+        const std::vector<AddonRunInfo> runs = rig.host.Runs();
+        REQUIRE(runs.size() == 1);
+        CHECK(runs[0].waiting == 2);
         CHECK(rig.host.Cancel("stub-save-many"));
         CHECK(rig.host.SavedClipsWaiting() == 0);
         REQUIRE(rig.End(0));
@@ -1129,6 +1132,29 @@ TEST_CASE("addons host: saved clips run one at a time, in order, and past the li
         CHECK(RunningSoon(rig.host, 1));
         rig.host.Cancel("stub-save-many");
         CHECK(rig.End(1));
+    }
+    SUBCASE("cancelled in a clip action, the saved clips behind it go too") {
+        const InstalledAddon addon = InstallStub(
+            "stub-save-many", "wait\n", false,
+            R"("clip_actions":[{"id":"blur","title":"Blur"}],"triggers":["clip_action","clip_saved"],"scopes":["clip_read","clip_write","progress"])");
+        const std::wstring clip = AClip(L"addons-cancel-action.mp4");
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        REQUIRE_MESSAGE(rig.host.RunClipAction("stub-save-many", "blur", clip, error), error);
+        rig.host.ClipSaved({clip});
+        // Not SavedWaitingSoon: it also counts a clip not yet matched to the add-ons that want it.
+        std::vector<AddonRunInfo> runs = rig.host.Runs();
+        for (int i = 0; i < 1000 && runs.size() == 1 && runs[0].waiting == 0; ++i) {
+            Sleep(10);
+            runs = rig.host.Runs();
+        }
+        REQUIRE(runs.size() == 1);
+        CHECK(runs[0].waiting == 1);
+        CHECK(rig.host.Cancel("stub-save-many"));
+        REQUIRE(rig.End(0));
+        Sleep(200);
+        CHECK(rig.host.Running() == 0);
+        CHECK(rig.host.SavedClipsWaiting() == 0);
     }
     SUBCASE("Ombra closes with clips waiting") {
         const InstalledAddon addon = InstallStub("stub-save-many", "wait\n", false, kOnSave);

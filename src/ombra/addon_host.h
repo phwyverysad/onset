@@ -175,6 +175,7 @@ struct AddonRunInfo {
     std::wstring clip;           // as RunClipAction was given it, so the overlay finds its tile
     double       fraction = -1;  // 0..1 from its last `progress`, -1 when it gave none
     std::string  text;           // from its last `progress`
+    size_t       waiting = 0;    // saved clips that Cancel would drop with it
 };
 
 // Why an add-on's clip actions wouldn't start now, judged without starting it (the entry's hash

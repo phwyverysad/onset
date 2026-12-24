@@ -675,6 +675,7 @@ private:
 class ModalDialog : public Widget {
 public:
     std::wstring title, message;
+    std::wstring note;  // a bold paragraph under the message: a consequence not to be missed
     std::wstring confirm_text = N_(L"Confirm");  // English; Draw translates both
     std::wstring cancel_text  = N_(L"Cancel");
     bool is_danger = false;
@@ -704,8 +705,8 @@ protected:
     SoftShadow shadow_;
 
 private:
-    std::wstring measured_title_, measured_message_;  // text heights, re-measured when text or scale change
-    float measured_scale_ = 0.0f, title_h_ = 0.0f, message_h_ = 0.0f;
+    std::wstring measured_title_, measured_message_, measured_note_;  // text heights, re-measured when text or scale change
+    float measured_scale_ = 0.0f, title_h_ = 0.0f, message_h_ = 0.0f, note_h_ = 0.0f;
 };
 
 // Tiles in equal columns, `columns` per line, `space_md` apart.

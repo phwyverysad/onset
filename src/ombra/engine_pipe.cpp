@@ -1781,6 +1781,7 @@ JsonValue PipeRequest::OnAddonRuns() {
             run.Set("path", JsonValue::MakeStr(NarrowUtf8(r.clip)));
             run.Set("fraction", r.fraction < 0 ? JsonValue() : JsonValue::MakeNum(r.fraction));
             run.Set("text", JsonValue::MakeStr(r.text));
+            run.Set("waiting", JsonValue::MakeNum(static_cast<double>(r.waiting)));
             runs.arr.push_back(std::move(run));
         }
     }

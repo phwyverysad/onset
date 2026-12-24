@@ -237,10 +237,11 @@ public:
     // Asks get_status now: after the user starts or stops a recording (shown at once, before the
     // engine's event), and on each engine event.
     virtual void RefreshStatusNow() {}
+    // `note`: a bold paragraph under `msg` (ModalDialog::note).
     virtual void ShowModal(const std::wstring& title, const std::wstring& msg,
                            bool is_danger, std::function<void()> on_confirm,
                            std::function<void()> on_cancel = nullptr,
-                           ModalButtons buttons = {}) = 0;
+                           ModalButtons buttons = {}, const std::wstring& note = {}) = 0;
     // A modal built by the caller (Home's "What's new" NotesSheet), shown and answered like
     // ShowModal's: its on_confirm / on_cancel run once it closes.
     virtual void ShowSheet(std::unique_ptr<ModalDialog> sheet) { (void)sheet; }
