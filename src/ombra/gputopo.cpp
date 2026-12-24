@@ -5,6 +5,7 @@
 #include "ombra/log.h"
 
 #include "ombra/nvenc.h"
+#include "ombra/util.h"
 
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -487,20 +488,12 @@ int RunGpuTest(FILE* out, DWORD pid, const QsvProbeResult& quick_sync) {
         }
 
         // Read-only, informational — never written back.
-        HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (proc) {
-            wchar_t exe_path[MAX_PATH]{};
-            DWORD   len = static_cast<DWORD>(std::size(exe_path));
-            if (QueryFullProcessImageNameW(proc, 0, exe_path, &len)) {
-                int pref = 0;
-                if (ReadUserGpuPreference(exe_path, pref)) {
-                    static const char* kPrefName[] = {"let Windows decide", "power saving (iGPU)",
-                                                        "high performance (dGPU)"};
-                    Report(out, "  GPU pref %ls -- %s", exe_path,
-                           kPrefName[pref >= 0 && pref <= 2 ? pref : 0]);
-                }
-            }
-            CloseHandle(proc);
+        const std::wstring exe_path = ProcessImagePath(pid);
+        int                pref     = 0;
+        if (!exe_path.empty() && ReadUserGpuPreference(exe_path, pref)) {
+            static const char* kPrefName[] = {"let Windows decide", "power saving (iGPU)",
+                                                "high performance (dGPU)"};
+            Report(out, "  GPU pref %ls -- %s", exe_path.c_str(), kPrefName[pref >= 0 && pref <= 2 ? pref : 0]);
         }
     }
 

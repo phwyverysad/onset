@@ -5,6 +5,7 @@
 
 #include "ombra/log.h"
 #include "ombra/protocol.h"
+#include "ombra/util.h"
 #include "ombra/version.h"
 
 #include <sddl.h>
@@ -142,14 +143,7 @@ constexpr DWORD kMaxImagePath = 32768;
 std::wstring ClientImagePath(HANDLE pipe, DWORD& pid) {
     pid = 0;
     if (!GetNamedPipeClientProcessId(pipe, &pid)) return {};
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process) return {};
-    std::wstring path(kMaxImagePath, L'\0');
-    DWORD size = kMaxImagePath;
-    const bool ok = QueryFullProcessImageNameW(process, 0, path.data(), &size) != FALSE;
-    CloseHandle(process);
-    path.resize(ok ? size : 0);
-    return path;
+    return ProcessImagePath(pid);
 }
 
 JsonValue ErrorReply(const std::string& type, const char* code, const std::string& message) {

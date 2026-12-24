@@ -15,6 +15,12 @@ std::wstring WideFromUtf8(const std::string& s);
 int64_t QpcNow();
 int64_t QpcFrequency();
 
+// The exe a process was started from, of any length; empty when it can't be asked. By id it opens
+// the process with PROCESS_QUERY_LIMITED_INFORMATION, which Windows also grants for a game under
+// anti-cheat protection.
+std::wstring ProcessImagePath(HANDLE process);
+std::wstring ProcessImagePath(DWORD pid);
+
 // Creates every missing directory in `path`'s parent chain. Returns false (and logs) instead of
 // dying: a save target that can't be created is a failed save, never a dead engine.
 // `error` (nullable) gets the GetLastError of the directory that failed, 0 on success;

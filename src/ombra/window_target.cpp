@@ -1,5 +1,6 @@
 #include "ombra/window_target.h"
 #include "ombra/brand.h"
+#include "ombra/util.h"
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -117,14 +118,7 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
 
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
-            if (pid != 0) {
-                if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-                    wchar_t image[MAX_PATH]{};
-                    DWORD   len = MAX_PATH;
-                    if (QueryFullProcessImageNameW(proc, 0, image, &len)) w.image_path.assign(image, len);
-                    CloseHandle(proc);
-                }
-            }
+            w.image_path = ProcessImagePath(pid);
             if (IsOmbraImage(Lower(w.image_path))) return TRUE;
 
             w.minimized  = IsIconic(hwnd) != FALSE;

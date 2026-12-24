@@ -390,13 +390,6 @@ constexpr uint64_t kNoGameSession = UINT64_MAX;  // RunForGame's: no game's end 
 
 constexpr char kNoClipError[] = "this run wasn't started for a clip";
 
-// The exe a running process was started from; empty when it can't be asked.
-std::wstring ImagePathOf(HANDLE process) {
-    wchar_t path[32768];
-    DWORD   n = static_cast<DWORD>(std::size(path));
-    return QueryFullProcessImageNameW(process, 0, path, &n) ? std::wstring(path, n) : std::wstring();
-}
-
 bool SameText(const std::wstring& a, const std::wstring& b) {
     return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) ==
            CSTR_EQUAL;
@@ -1421,7 +1414,7 @@ uint64_t AddonHost::Cs2Started() const {
     if (!h) return 0;
     FILETIME   created{}, exited{}, kernel{}, user{};
     // An ended process can be opened while anything holds a handle to it.
-    const bool known = SameText(ImagePathOf(h), game->exe) && WaitForSingleObject(h, 0) == WAIT_TIMEOUT &&
+    const bool known = SameText(ProcessImagePath(h), game->exe) && WaitForSingleObject(h, 0) == WAIT_TIMEOUT &&
                        GetProcessTimes(h, &created, &exited, &kernel, &user);
     CloseHandle(h);
     return known ? (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime : 0;
@@ -1948,7 +1941,7 @@ bool AddonHost::GameAlive(const Game& game) {
         game_process_session_ = game.session;
         // The process may be gone, and its id another's, by now.
         HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, game.pid);
-        if (h && !SameText(ImagePathOf(h), game.exe)) {
+        if (h && !SameText(ProcessImagePath(h), game.exe)) {
             CloseHandle(h);
             return false;
         }
@@ -1960,7 +1953,7 @@ bool AddonHost::GameAlive(const Game& game) {
     if (game_process_) return WaitForSingleObject(game_process_, 0) == WAIT_TIMEOUT;
     if (!game_unwatched_) return false;
     const HANDLE h     = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, game.pid);
-    const bool   alive = h && SameText(ImagePathOf(h), game.exe);
+    const bool   alive = h && SameText(ProcessImagePath(h), game.exe);
     if (h) CloseHandle(h);
     return alive;
 }

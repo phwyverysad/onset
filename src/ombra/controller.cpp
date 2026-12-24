@@ -83,20 +83,6 @@ std::wstring ExeStem(const std::wstring& path_or_name) {
     return base;
 }
 
-// Same pattern as capture.cpp's window enumeration / main.cpp's process listing: works against a
-// protected/anti-cheat process too, since PROCESS_QUERY_LIMITED_INFORMATION is the deliberately
-// low-privilege query Windows still grants against those, including anti-cheat-protected titles.
-std::wstring ResolveExeImagePath(DWORD pid) {
-    if (pid == 0) return L"";
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!h) return L"";
-    wchar_t image[MAX_PATH]{};
-    DWORD   len = MAX_PATH;
-    std::wstring result = QueryFullProcessImageNameW(h, 0, image, &len) ? std::wstring(image, len) : L"";
-    CloseHandle(h);
-    return result;
-}
-
 }  // namespace
 
 // FileDescription first, ProductName as a fallback. Returns empty if the file has
@@ -463,7 +449,7 @@ void BufferController::PublishForegroundGame(HWND hwnd) {
     DWORD        pid = 0;
     if (hwnd && games_) {
         GetWindowThreadProcessId(hwnd, &pid);
-        exe = ResolveExeImagePath(pid);
+        exe = ProcessImagePath(pid);
         games_->RescanIfOlderThan(kGameRescanAge);
         if (!exe.empty() && games_->GameFilter()(exe)) name = ResolveGameName(exe);
     }
@@ -486,7 +472,7 @@ bool BufferController::ScoreForeground(HWND hwnd, bool rescore) {
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    const std::wstring exe = ResolveExeImagePath(pid);
+    const std::wstring exe = ProcessImagePath(pid);
     GameVerdict verdict = GameVerdict::Unknown;
     if (games_) {
         games_->RescanIfOlderThan(kGameRescanAge);

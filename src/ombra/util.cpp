@@ -39,6 +39,25 @@ int64_t QpcFrequency() {
     return li.QuadPart;
 }
 
+std::wstring ProcessImagePath(HANDLE process) {
+    wchar_t path[MAX_PATH];
+    DWORD   n = MAX_PATH;
+    if (QueryFullProcessImageNameW(process, 0, path, &n)) return std::wstring(path, n);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) return {};
+    std::wstring longer(32768, L'\0');  // the longest path Windows takes
+    n = static_cast<DWORD>(longer.size());
+    longer.resize(QueryFullProcessImageNameW(process, 0, longer.data(), &n) ? n : 0);
+    return longer;
+}
+
+std::wstring ProcessImagePath(DWORD pid) {
+    const HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!process) return {};
+    std::wstring path = ProcessImagePath(process);
+    CloseHandle(process);
+    return path;
+}
+
 int DisplayRefreshHz(const std::string& device) {
     std::wstring name;
     if (device.empty() || device == "primary") {

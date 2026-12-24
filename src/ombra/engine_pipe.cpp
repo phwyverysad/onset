@@ -156,14 +156,7 @@ std::vector<std::pair<std::string, std::string>> ListRunningProcessesUtf8() {
             if (!windowed_names_lower.count(name_lower)) continue;
             if (!seen_lower.insert(name_lower).second) continue;
 
-            std::wstring path;
-            if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
-                wchar_t image[MAX_PATH]{};
-                DWORD   len = MAX_PATH;
-                if (QueryFullProcessImageNameW(proc, 0, image, &len)) path.assign(image, len);
-                CloseHandle(proc);
-            }
-            out.emplace_back(NarrowUtf8(name), NarrowUtf8(path));
+            out.emplace_back(NarrowUtf8(name), NarrowUtf8(ProcessImagePath(pe.th32ProcessID)));
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
