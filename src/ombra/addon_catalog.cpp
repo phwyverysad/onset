@@ -543,9 +543,11 @@ AddonBrowseEntry BrowseAddonEntry(const AddonCatalog& catalog, const std::string
     const AddonCatalogEntry* outdated = nullptr;
     // One naming the Ombra it needs is first: its row can say which to get.
     const auto sooner = [&](const AddonCatalogEntry& a, const AddonCatalogEntry& b) {
-        const bool a_unnamed = AddonNeedsOmbra(a.min_ombra, platform).empty();
-        const bool b_unnamed = AddonNeedsOmbra(b.min_ombra, platform).empty();
-        return std::tie(a_unnamed, a.min_ombra, a.api, b.version) < std::tie(b_unnamed, b.min_ombra, b.api, a.version);
+        const bool a_names = !AddonNeedsOmbra(a.min_ombra, platform).empty();
+        const bool b_names = !AddonNeedsOmbra(b.min_ombra, platform).empty();
+        if (a_names != b_names) return a_names;
+        if (a_names && *a.min_ombra != *b.min_ombra) return *a.min_ombra < *b.min_ombra;
+        return std::tie(a.api, b.version) < std::tie(b.api, a.version);
     };
     for (const AddonCatalogEntry& e : catalog.entries) {
         if (e.id != id) continue;
