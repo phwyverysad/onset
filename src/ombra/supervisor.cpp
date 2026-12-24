@@ -271,14 +271,14 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
                                                                  : std::nullopt;
     const bool can_improve = !on_cpu_fallback_ && (pref == "auto" || (named && current.backend != *named));
     if (!can_improve) {
-        adapter_differed_ = false;
+        return_for_game_ = adapter_differed_ = false;
         return false;
     }
     const std::optional<EncodeAdapter> picked = ResolveAdapter(EffectiveTarget());
     const bool differs = picked && (!SameLuid(picked->luid, current.luid) || picked->backend != current.backend);
     // Twice in a row: a driver still installing can list its adapter before it can encode.
     const bool settled = differs && (adapter_differed_ || game_changed);
-    return_for_game_ = settled && game_changed;
+    return_for_game_ = settled && (game_changed || return_for_game_);  // kept while a gated GPU is tested
     adapter_differed_ = differs;
     // A gated GPU is tested while this one goes on recording: a return that then waits at the gate
     // would cut the ring for nothing.

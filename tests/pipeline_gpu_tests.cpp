@@ -22,6 +22,7 @@
 #include "ombra/nvenc.h"
 #include "ombra/engine_pipe.h"
 #include "ombra/json.h"
+#include "ombra/log.h"
 #include "ombra/audio_tracks.h"
 #include "ombra/reconfig.h"
 #include "ombra/ring.h"
@@ -33,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -2051,6 +2053,62 @@ TEST_CASE("gpu: a GPU that disappears after a leak is waited for before the CPU 
         CHECK(rig.supervisor.CurrentEncodeAdapter().backend == gpu->backend);
     }
     CHECK_FALSE(rig.supervisor.HangGated());
+}
+
+// The CPU records after a hang when a game starts on the gated GPU. The move there waits for the test
+// encode, over several rechecks, and is still logged as the game's.
+TEST_CASE("gpu: a move for the game that waited on a test encode is logged as the game's" *
+          doctest::test_suite("gpu")) {
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    const std::wstring log_path = Log::Init();
+    REQUIRE_FALSE(log_path.empty());
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     gone{false}, probe_ends{false};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0};
+    PipelineRig rig(L"game-gated");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID* game) -> std::optional<EncodeAdapter> { return gone.load() && !game ? *cpu : *gpu; },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        const bool first = ++hw_made == 1;
+        if (first) gone = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        ++probes;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        while (!probe_ends.load())
+            if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                r.verdict = HealthVerdict::kStopped;
+                break;
+            }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 40000ms));
+
+    std::ifstream log(log_path, std::ios::binary | std::ios::ate);
+    REQUIRE(log);
+    rig.supervisor.SetGameGpu(gpu->luid);
+    REQUIRE(WaitFor([&] { return probes.load() == 1; }, 5000ms));
+    Sleep(1500);  // several rechecks, none of them the game's change
+    CHECK(hw_made.load() == 1);
+    probe_ends = true;
+    REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+    const std::string logged((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    CHECK(logged.find("the game renders on another GPU") != std::string::npos);
+    CHECK(logged.find("the GPU encode.adapter wants is back") == std::string::npos);
 }
 
 }  // namespace ombra::test
