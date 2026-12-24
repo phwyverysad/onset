@@ -540,6 +540,18 @@ static std::string DevOutdatedError(const AddonManifest& m, const AddonPlatform&
            std::to_string(platform.api_min);
 }
 
+// ReadAddonManifest for a developer's folder: one too new only by its "api" says so in numbers.
+static std::optional<AddonManifest> ReadDevManifest(const std::wstring& dir, std::string& error,
+                                                    const AddonPlatform& platform) {
+    std::optional<AddonManifest> m = ReadAddonManifest(dir, error, platform);
+    if (m) return m;
+    const std::optional<AddonHeader> header = ReadAddonHeader(dir);
+    if (header && header->api > platform.api_max && AddonNeedsOmbra(header->min_ombra, platform).empty())
+        error = "addon.json: \"api\" is " + std::to_string(header->api) + ", and the newest this Ombra runs is " +
+                std::to_string(platform.api_max);
+    return std::nullopt;
+}
+
 bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std::string& error) {
     if (!dev_enabled_ || !dev_enabled_()) {
         error = kAddonDevOffError;
@@ -551,7 +563,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
         return false;
     }
     const std::wstring dir = fs::weakly_canonical(folder, ec).wstring();
-    std::optional<AddonManifest> m = ReadAddonManifest(dir, error, platform_);
+    std::optional<AddonManifest> m = ReadDevManifest(dir, error, platform_);
     if (!m) return false;
     if (AddonOutdated(m->api, platform_)) {
         error = DevOutdatedError(*m, platform_);
@@ -754,7 +766,7 @@ std::vector<AddonListing> AddonHost::List() const {
         entry.dev        = true;
         entry.dev_folder = link.folder;
         std::string                  error;
-        std::optional<AddonManifest> m = ReadAddonManifest(link.folder, error, platform_);
+        std::optional<AddonManifest> m = ReadDevManifest(link.folder, error, platform_);
         const auto same = std::find_if(out.begin(), out.begin() + installed,
                                        [&](const AddonListing& e) { return m && e.manifest.id == m->id; });
         if (same != out.begin() + installed) {
@@ -1632,7 +1644,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
             return false;
         };
         if (!dev_enabled_ || !dev_enabled_()) return refuse(kAddonDevOffError);
-        std::optional<AddonManifest> manifest = ReadAddonManifest(dev_folder, error, platform_);
+        std::optional<AddonManifest> manifest = ReadDevManifest(dev_folder, error, platform_);
         if (!manifest) return refuse(error);
         if (manifest->id != id) return refuse("its addon.json now says it is \"" + manifest->id + "\": link the folder again");
         if (!for_game) {

@@ -2336,6 +2336,40 @@ TEST_CASE("addons host: an outdated add-on stays listed, starts and installs now
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-old", error), error);
 }
 
+TEST_CASE("addons dev: a folder made for a newer API version says which, and which this Ombra runs") {
+    const DevCleanup       dev;
+    const ContainerCleanup cleanup{"stub-dev-ahead"};
+    const std::wstring     clip   = AClip(L"addons-dev-ahead.mp4");
+    const fs::path         folder = DevFolder("stub-dev-ahead", "exit\n");
+    DevRig        rig;
+    AddonManifest m;
+    std::string   error;
+    REQUIRE_MESSAGE(rig.host.LinkDev(folder.wstring(), m, error), error);
+    const auto refused = [&](const std::string& why) {
+        CAPTURE(why);
+        CHECK_FALSE(rig.host.LinkDev(folder.wstring(), m, error));
+        CHECK(error == why);
+        CHECK_FALSE(rig.host.RunClipAction("stub-dev-ahead", "blur", clip, error));
+        CHECK(error == why);
+        const std::optional<AddonDevRecord> rec = rig.host.DevRecord("stub-dev-ahead");
+        REQUIRE(rec);
+        CHECK(rec->error == why);
+        bool listed = false;
+        for (const AddonListing& a : rig.host.List()) {
+            if (a.manifest.id != "stub-dev-ahead") continue;
+            listed = true;
+            CHECK(a.state == AddonListState::kBroken);
+            CHECK(a.error == why);
+        }
+        CHECK(listed);
+    };
+    RewriteFile(folder / "addon.json", "\"api\":1", "\"api\":2000");
+    refused("addon.json: \"api\" is 2000, and the newest this Ombra runs is " + std::to_string(ThisAddonPlatform().api_max));
+    // Its "min_ombra" says more: which Ombra to get.
+    RewriteFile(folder / "addon.json", "\"api\":2000", "\"api\":2000,\"min_ombra\":\"99.0.0\"");
+    refused("it needs Ombra 99.0.0 or newer");
+}
+
 TEST_CASE("addons host: an add-on that needs a newer Ombra stays listed, starts nowhere, and gives way to one that runs") {
     const DevCleanup       dev;
     const ContainerCleanup cleanup{"stub-ahead"};
