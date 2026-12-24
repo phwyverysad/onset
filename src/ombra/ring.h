@@ -230,9 +230,6 @@ public:
     // if none were ever supplied (synthetic tests, the audio rings).
     const std::shared_ptr<const SegmentParams>& Params() const { return params_; }
 
-    // No barrier followed the window when it was pinned: its footage may still have been growing.
-    bool InNewestSegment() const { return in_newest_; }
-
     // Copies a pinned AU's bytes into `out` (handles the arena-wrap case). Valid for descriptors this
     // pin holds that ReleaseThrough() hasn't passed (false for one it has). False once this pin
     // broke (see Ring::Append) or the storage failed: the bytes may have been overwritten.
@@ -259,7 +256,6 @@ private:
     std::shared_ptr<const SegmentParams> params_;
     // The barrier the pin's segment starts at; a later one ends a tail. INT64_MIN: none.
     int64_t                              segment_floor_ = (std::numeric_limits<int64_t>::min)();
-    bool                                 in_newest_ = false;
     int64_t                              tail_qpc_ = 0;  // newest AU handed out (Aus().back() at first)
 };
 

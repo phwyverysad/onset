@@ -75,7 +75,8 @@ struct SavePiece {
     std::vector<Stretch>                 stretches;
     std::shared_ptr<const SegmentParams> segment;
     uint32_t                             fps     = 0;
-    int64_t                              end_qpc = 0;  // where its audio and markers stop
+    int64_t                              end_qpc = 0;  // where its audio stops
+    int64_t                              markers_end_qpc = 0;  // the same, or the press for the last piece
     size_t                               bytes   = 0;
     double                               seconds = 0;  // the file's length
     double                               footage = 0;  // seconds of it recorded, without the breaks
@@ -130,9 +131,9 @@ std::vector<SavePiece> TakePieces(SaveContext* ctx, int64_t t_start_min, int64_t
             pieces.back().fps     = fps;
         }
         SavePiece& piece = pieces.back();
-        // Footage that recording left behind: its sound stops with its picture, not at the cut, which
-        // is when the fault was noticed, seconds after the last frame.
-        piece.end_qpc = pin.InNewestSegment() ? t_end : pin.back().qpc + QpcFrequency() / fps;
+        // Its sound stops with its picture, not at the cut (when a fault was noticed, seconds after the
+        // last frame) nor at the press, which can come while recording is down.
+        piece.end_qpc = piece.markers_end_qpc = (std::min)(t_end, pin.back().qpc + QpcFrequency() / fps);
         for (const AuDescriptor& d : pin) piece.bytes += d.length;
         piece.stretches.push_back({std::move(pin), first_tick});
         // By ticks, not samples: an overloaded encoder's skipped ticks are held frames, so 40 samples can
@@ -143,6 +144,9 @@ std::vector<SavePiece> TakePieces(SaveContext* ctx, int64_t t_start_min, int64_t
         piece.footage += static_cast<double>(end_tick - newest.first_tick) / fps;
     }
     std::erase_if(pieces, [](const SavePiece& p) { return p.footage < kMinClipSeconds; });
+    // A marker placed just before the press runs ahead of the newest frame: FileClock puts it on that
+    // frame, or leaves it out when the footage stopped long before.
+    if (!pieces.empty()) pieces.back().markers_end_qpc = t_end;
     return pieces;
 }
 
@@ -203,7 +207,7 @@ bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, Sa
     timing.codec = VideoCodecName(segment.codec);
     // Still in the timeline: DoSaveImpl holds the window's. A replay save is the user's: every app's.
     const MuxMarkers markers =
-        ctx->markers ? MarkersForFile(ctx->markers->ForFile(piece.StartQpc(), piece.end_qpc), clock) : MuxMarkers{};
+        ctx->markers ? MarkersForFile(ctx->markers->ForFile(piece.StartQpc(), piece.markers_end_qpc), clock) : MuxMarkers{};
     const bool ok = MuxWriteMp4(path, segment.codec_header, segment.width, segment.height, piece.fps,
                                 samples, read, piece.audio, segment.codec, 1,
                                 {segment.picture_width, segment.picture_height}, markers);
@@ -330,7 +334,7 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
     // Only a save written whole cuts the next one short: after a failure (a full disk) the footage is
     // still in the ring for a retry.
     if (ok && overlap_policy == "truncate") {
-        // t_end, or where the last part ends: newer footage too short for a part is the next save's.
+        // Where the last part ends, not t_end: newer footage too short for a part is the next save's.
         const int64_t cut = pieces.back().end_qpc;
         ctx->ring->Truncate(cut);  // audio follows the video floor, so it needs no cut
         Log::Info("save.overlap_policy=truncate: cut at %lld", static_cast<long long>(cut));

@@ -383,7 +383,13 @@ TEST_CASE("save: with one display of two down, the clip says which, and nothing 
     CHECK(save().outcome == SaveOutcome::kNothingNew);
     CHECK(told.down_seconds == 0);
 
-    works.FeedVideo(0, 180);
+    // The last 3 s by the real clock, which SaveReplay goes by.
+    const H264Fixture& fx    = StandardFixture();
+    const int64_t      start = QpcNow() - 3 * QpcFrequency();
+    for (uint64_t t = 0; t < 3 * fx.fps; ++t) {
+        const auto& au = fx.aus[t % fx.aus.size()];
+        works.ring.Append(au.annexb.data(), au.annexb.size(), start + t * QpcFrequency() / fx.fps, t, au.idr);
+    }
     CHECK(save().outcome == SaveOutcome::kSaved);
     CHECK(told.displays_down == DisplaysDown{1, 2, 98, false});
     CHECK(told.down_seconds == 0);
@@ -1681,6 +1687,24 @@ TEST_CASE("save: before the rebuilt encoder's first frame, the sound still ends 
     REQUIRE(r.outcome == SaveOutcome::kSaved);
     REQUIRE(r.paths.size() == 1);
     CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(2.0).epsilon(0.05));
+}
+
+TEST_CASE("save: while recording is down, only footage inside the buffer is saved, its sound ending with it") {
+    SaveRig rig(L"down");
+    const size_t tone = rig.AddSource("Game", "game");
+    const H264Fixture& fx = StandardFixture();
+    rig.ctx.buffer_seconds = 10.0;
+    // One 2 s GOP: were it shorter than a clip may be, its length alone would rule it out below.
+    for (uint64_t t = 0; t < 120; ++t) {
+        const auto& au = fx.aus[t % fx.aus.size()];
+        rig.ring.Append(au.annexb.data(), au.annexb.size(), rig.timeline.Tick(t, fx.fps), t, t == 0);
+    }
+    rig.FeedTone(tone, 0.0, 3.5, {});
+    const ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.seconds == doctest::Approx(2.0));
+    CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(2.0).epsilon(0.05));
+    CHECK(rig.SaveAt(12.5) == SaveOutcome::kNothingNew);
 }
 
 TEST_CASE("save: truncate leaves a newest part too short to write for the next save") {

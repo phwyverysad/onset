@@ -1207,6 +1207,10 @@ TEST_CASE("ring: PinSegments gives one pin per segment back to the last hard bar
     CHECK(pins[2].back().qpc == 420);
     CHECK(ring.PinSegments(200, all, true).size() == 2);
     CHECK(ring.PinSegments(0, 260, true).size() == 1);
+    // So does one that opens after the newest frame, as when recording has been down for longer than
+    // the buffer. A single covering pin still gives the last GOP: a recording starts from it.
+    CHECK(ring.PinSegments(491, all, true).empty());
+    CHECK(ring.PinCovering(491).front().qpc == 450);
 
     // One pin still stays in the newest segment.
     CHECK(ring.Pin(0).front().qpc == 400);

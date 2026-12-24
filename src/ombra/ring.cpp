@@ -545,6 +545,13 @@ std::vector<RingPin> Ring::PinSegments(int64_t min_qpc, int64_t max_qpc, bool co
     while (segment > 0 && barriers_[segment - 1].kind == BarrierKind::kInterruption) --segment;
     pins.reserve(barriers_.size() - segment + 1);
     for (; segment <= barriers_.size(); ++segment) {
+        // A window that opens after this segment's last frame, in the gap before the next one or while
+        // recording is down: covering would bring in a GOP from outside it.
+        const int64_t from  = segment == 0 ? min_qpc : (std::max)(min_qpc, barriers_[segment - 1].qpc);
+        const int64_t to    = segment == barriers_.size() ? max_qpc : (std::min)(max_qpc, barriers_[segment].qpc);
+        const auto    first = std::lower_bound(descriptors_.begin(), descriptors_.end(), from,
+                                               [](const AuDescriptor& d, int64_t q) { return d.qpc < q; });
+        if (first == descriptors_.end() || first->qpc >= to) continue;
         RingPin pin = PinSegmentLocked(segment, min_qpc, max_qpc, covering, truncate);
         if (!pin.empty()) pins.push_back(std::move(pin));
     }
@@ -565,14 +572,7 @@ RingPin Ring::PinSegmentLocked(size_t segment, int64_t min_qpc, int64_t max_qpc,
     int64_t floor_qpc = segment_start;
     if (truncate == TruncateFloor::kRespect) floor_qpc = (std::max)(floor_qpc, truncate_qpc_);
     min_qpc = (std::max)(min_qpc, floor_qpc);
-    if (segment < barriers_.size()) {
-        max_qpc = (std::min)(max_qpc, barriers_[segment].qpc);
-        // A window that opens after this segment's last frame, in the gap before the next one:
-        // covering would bring in a GOP from outside it.
-        const auto first = std::lower_bound(descriptors_.begin(), descriptors_.end(), min_qpc,
-                                            [](const AuDescriptor& d, int64_t q) { return d.qpc < q; });
-        if (first == descriptors_.end() || first->qpc >= max_qpc) return pin;
-    }
+    if (segment < barriers_.size()) max_qpc = (std::min)(max_qpc, barriers_[segment].qpc);
 
     // Walking back past a null only matters for callers that drop bare barriers with no params at
     // all (the synthetic ring tests).
@@ -599,7 +599,6 @@ RingPin Ring::PinSegmentLocked(size_t segment, int64_t min_qpc, int64_t max_qpc,
     if (end == start) return pin;  // max_qpc at or before the first keyframe: nothing to hold
 
     pin.segment_floor_ = segment_start;
-    pin.in_newest_     = segment == barriers_.size();
     pin.aus_.assign(start, end);
     pin.tail_qpc_ = pin.aus_.back().qpc;
     readers_.push_back(Reader{next_reader_id_, start->qpc, false});
@@ -684,7 +683,6 @@ RingPin& RingPin::operator=(RingPin&& other) noexcept {
         aus_    = std::move(other.aus_);
         params_ = std::move(other.params_);
         segment_floor_ = other.segment_floor_;
-        in_newest_     = other.in_newest_;
         tail_qpc_      = other.tail_qpc_;
         other.ring_ = nullptr;
         other.id_   = 0;
