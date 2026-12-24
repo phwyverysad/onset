@@ -1,7 +1,8 @@
 # Privacy
 
-Ombra records to your own disk. Clips and screenshots never leave your PC, and there is no account.
-This page lists everything that can leave it, and when.
+Ombra records to your own disk. It never sends your clips or screenshots anywhere, and there is no
+account. This page lists everything Ombra sends, and when. [Add-ons](#add-ons) you install can send
+things themselves if you allow it.
 
 ## You choose the level
 
@@ -20,6 +21,8 @@ them. Sentry sees the IP address a report comes from and may derive an approxima
 (country, city) from it; Ombra sends no location itself.
 
 Builds you compile yourself have no Sentry key and never send anything.
+
+Your add-ons' settings are never in these reports, but the log lines can include some an add-on wrote.
 
 ## Removed before sending
 
@@ -66,7 +69,8 @@ Everything above, each with a random install ID (made on your PC, tied to nothin
 Settings > Advanced, under Logs for a bug report, has **Send to developer**. It sends a zip of the last three
 days' logs and performance files, Ombra's crash files (minidumps included) and your whole settings
 file, cleaned as above apart from the minidumps. Unlike the usage summary, the settings file names
-your audio devices, the apps and window you record and your Games list. It works at any level, since pressing it is the consent, and
+your audio devices, the apps and window you record and your Games list, and holds your add-ons'
+settings. It works at any level, since pressing it is the consent, and
 gives you a reference to paste into a GitHub issue. At most 5 a day. **Save zip** makes the same
 zip without sending it, so you can look inside first.
 
@@ -80,6 +84,20 @@ the result of each, and opens any of them.
 
 Twice a day Ombra asks GitHub whether a new version is out. Nothing about you or your PC goes with
 it beyond what any web request carries (your IP address). Settings > Advanced turns it off.
+
+## Add-ons
+
+Ombra downloads add-ons and looks for new ones. Nothing about you or your PC goes with it beyond what
+any web request carries (your IP address). It connects:
+
+- when you open Browse: for the list of add-ons and their pictures, any lists you added, and new
+  versions of add-ons you installed from a link;
+- with the update check above, only if you installed add-ons: for their new versions;
+- when you install or update one: to download it.
+
+An add-on is a separate program, and you see what it can access before you install it. By default it
+can't open your files or use the internet. If you allow it the internet, it can send what it works
+with, such as a clip. With full access it can do what any program you install can.
 
 ## Local files
 
