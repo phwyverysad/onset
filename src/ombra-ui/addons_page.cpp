@@ -1088,11 +1088,15 @@ void SettingsScreen::BuildAddonsPage() {
             row->note = addon_check_note_;
             row->note_tone = SettingRow::Tone::Good;
         } else if (addon_check_done_ && !addons_pending_) {
-            const auto waiting = std::count_if(addons_.begin(), addons_.end(), [](const AddonView& a) { return !a.newer.empty(); });
-            // An add-on this Ombra can't run, or one whose update needs a newer Ombra, isn't up to
-            // date: its row says what it waits for.
-            const bool behind = std::any_of(addons_.begin(), addons_.end(),
-                                            [](const AddonView& a) { return !a.FitsOmbra() || !a.blocked.empty(); });
+            // Each add-on counts once. One this Ombra can't run, or whose update needs a newer Ombra,
+            // isn't up to date: its row says what it waits for. A linked folder is its developer's.
+            size_t waiting = 0;
+            bool   behind  = false;
+            for (const AddonView& a : addons_) {
+                if (a.dev) continue;
+                if (!a.newer.empty()) ++waiting;
+                else if (!a.blocked.empty() || !a.FitsOmbra()) behind = true;
+            }
             if (waiting == 1) {
                 row->note = Tr(L"An update waits for you above.");
             } else if (waiting > 1) {

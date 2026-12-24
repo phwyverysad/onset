@@ -7347,6 +7347,15 @@ TEST_CASE("ui: a catalog add-on's Update by itself stages as addon_set_updates, 
     CHECK(blur_status("outdated", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
     CHECK(blur_status("too_new", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
     CHECK_FALSE(screen.AddonsForTest()[0].Switchable());
+    // A linked folder is its developer's to update: it doesn't count.
+    for (const char* state : {"outdated", "too_new"}) {
+        host.list_reply = ombra::ParseJson(
+            std::string(R"({"ok":true,"addons":[{"addon":"blur","state":"ready","name":"Blur","catalog":true,"settings":[]},)") +
+            R"({"addon":"mine","dev":true,"name":"Mine","settings":[],"state":")" + state + R"("}]})");
+        check()->on_click();
+        host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[]})"));
+        CHECK(note() == L"Every add-on is up to date.");
+    }
     host.list_reply = reply;
     check()->on_click();
     host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[],"fetch_error":"the computer looks offline"})"));
