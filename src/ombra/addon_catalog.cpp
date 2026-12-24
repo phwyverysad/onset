@@ -1196,7 +1196,7 @@ std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const s
         RememberReleases({{where, out.release, std::nullopt, held, asset}});
         out.offer = host_.OfferInstall(folder, error, {}, where);
         // Only an update was promised a newer version; a pasted link's error already says what is installed.
-        if (const auto tagged = ReleaseTagVersion(out.release); !out.offer && !update.empty() && held && tagged) {
+        if (const auto tagged = ReleaseTagVersion(out.release); !out.offer && held && held->id == update && tagged) {
             for (const AddonListing& a : host_.List()) {
                 const AddonVersion& have = a.manifest.version;
                 if (a.dev || a.bundled || a.manifest.id != held->id || have >= *tagged || held->version > have) continue;
@@ -1206,9 +1206,10 @@ std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const s
                 error = "Can't update: the author uploaded the old version by mistake.";
             }
         }
-        if (out.offer && !update.empty() && out.offer->manifest.id != update) {
-            error = where + "'s latest release is " + out.offer->manifest.id + ", not " + update;
-            host_.DropOffer(out.offer->token);
+        // Another add-on, whether it could install or not.
+        if (held && !update.empty() && held->id != update) {
+            error = where + "'s latest release is " + held->id + ", not " + update;
+            if (out.offer) host_.DropOffer(out.offer->token);
             out.offer.reset();
         }
     }

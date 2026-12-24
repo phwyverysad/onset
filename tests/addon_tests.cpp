@@ -2825,6 +2825,15 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
     CHECK(newer("0.1.0") == "0.2.0");
     linked = catalogs.Link("github.com/alice/stub-link", "stub-link", error);
     REQUIRE_MESSAGE(linked, error);
+    // Another add-on in the release is no update, and that is the reason even when it couldn't install.
+    RewriteFile(folder / "addon.json", R"("id":"stub-link")", R"("id":"stub-other","min_ombra":"99.0.0")");
+    pack();
+    ++upload;
+    release("v0.2.0");
+    CHECK_FALSE(catalogs.Link("github.com/alice/stub-link", "stub-link", error));
+    CHECK(error == "github.com/alice/stub-link's latest release is stub-other, not stub-link");
+    RewriteFile(folder / "addon.json", R"("id":"stub-other","min_ombra":"99.0.0")", R"("id":"stub-link")");
+
     REQUIRE(linked->offer);
     REQUIRE_MESSAGE(rig.host.Install(linked->offer->token, id, error), error);
     CHECK(newer("0.1.5").empty());
