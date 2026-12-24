@@ -1,20 +1,100 @@
-# Ombra add-on SDK (draft)
+# Make an Ombra add-on
 
-> **Draft.** Add-ons arrive with Ombra 0.4.0. Until then the API, the manifest and this guide may
-> still change, and there is no way yet to install your own add-on (see
-> [Trying your add-on](#trying-your-add-on)).
+Some things an add-on could do:
+
+- Send every new clip to your own cloud or a Discord channel the moment it's saved.
+- Turn what you and your friends said into subtitles on the clip.
+- Show a session timer or your heart rate in a corner while you play.
+
+## Your first add-on
+
+It puts a white border around a clip. You need Ombra and Visual Studio Build Tools (MSVC and the
+Windows SDK).
+
+**1. Make a folder** named `border` with a copy of [`ombra.h`](ombra.h) and these two files.
+
+`addon.json`:
+
+```json
+{
+  "id": "border",
+  "name": "Border",
+  "version": "1.0.0",
+  "author": "You",
+  "description": "Puts a white border around a clip.",
+  "api": 1,
+  "entry": "border.exe",
+  "scopes": ["clip_read", "clip_write", "progress"],
+  "triggers": ["clip_action"],
+  "clip_actions": [{ "id": "border", "title": "Add a border" }]
+}
+```
+
+`main.cpp`:
+
+```cpp
+#include "ombra.h"
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    ombra::Connection ombra;
+    ombra::Run run;
+    if (!ombra.Open() || !ombra.Hello(&run)) return 1;
+
+    ombra::FramePass pass;
+    if (!pass.Start(ombra, {"Border"})) return 1;
+
+    ID3D11DeviceContext1* context = nullptr;
+    pass.Context()->QueryInterface(&context);
+    ID3D11RenderTargetView* view = nullptr;  // on f.output, which stays the same texture
+
+    const LONG w = pass.Width(), h = pass.Height(), b = h / 40;
+    const D3D11_RECT edges[] = {{0, 0, w, b}, {0, h - b, w, h}, {0, 0, b, h}, {w - b, 0, w, h}};
+    const float white[] = {1, 1, 1, 1};
+
+    const bool ok = pass.Run([&](const ombra::Frame& f) {
+        if (!view && FAILED(pass.Device()->CreateRenderTargetView(f.output, nullptr, &view)))
+            return ombra::FrameAnswer::kStop;
+        pass.Context()->CopyResource(f.output, f.input);
+        context->ClearView(view, white, edges, 4);
+        if (f.index % 30 == 0) ombra.Progress(double(f.index) / pass.FrameCount());
+        return ombra::FrameAnswer::kHandBack;
+    });
+    return ok ? 0 : 1;
+}
+```
+
+**2. Build it** from that folder, in the "x64 Native Tools Command Prompt for VS":
+
+```
+cl /std:c++17 /EHsc /O2 main.cpp /Fe:border.exe /link /SUBSYSTEM:WINDOWS
+```
+
+**3. Run it.** In Settings > Add-ons, under Developer, turn on "Run add-ons you're making" and save.
+Then, with a clip from Ombra's clips folder:
+
+```
+ombra addon dev C:\path\to\border
+ombra addon run border "C:\path\to\clip.mp4"
+```
+
+`clip (Border).mp4` appears beside the clip. The add-on is in Clips too: right-click a clip, then
+Add-ons. After a rebuild, just run it again.
+
+**4. Share it.** Zip `addon.json` and `border.exe` and attach the zip to a GitHub release tagged
+`v1.0.0`. Anyone can install it by pasting your repo's address under Browse > Add from a link.
+
+## How add-ons work
 
 An add-on is a program Ombra starts to do one job, for example "Motion blur..." on a clip. It
-runs only when the user asks, or while a game it is for runs. Installed but idle, it costs nothing:
-no process, no thread. It
-talks to Ombra through a connection Ombra hands it, and it can do only what its manifest asked
+runs only when the user asks, when Ombra saves a clip, or while a game it is for runs.
+Installed but idle, it costs nothing: no process, no thread. It talks to Ombra through a connection Ombra hands it, and it can do only what its manifest asked
 for and the user approved at install.
 
-This folder holds:
+Add-ons need Ombra 0.4.0 or later. This folder holds:
 
 - `ombra.h`: everything a C++ add-on needs, in one header (C++17 with floating-point `<charconv>`: MSVC 2019 16.4, GCC 11 or
   libc++ 20 and later; Windows SDK only).
-- `ombra_cs2.h`: Counter-Strike 2's live match data, for an add-on that wants it.
+- `ombra_cs2.h`: live match data from a [supported game](#counter-strike-2).
 - This guide, which also documents the wire protocol for add-ons written in other languages.
 
 The headers and this guide are MIT-licensed (`LICENSE`), so you can build them into an add-on
@@ -157,7 +237,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `clip_read` | Reading the clip the add-on was started for (`ReadClip`). |
 | `clip_write` | Writing one new clip beside it (`WriteClip`, `FinishClip`). |
 | `progress` | Showing progress on the clip while it works (`Progress`). |
-| `cs2_data` | Reading Counter-Strike 2's live match data ([below](#counter-strike-2)). |
+| `cs2_data` | Reading [a game's live match data](#counter-strike-2). |
 | `internet` | Connecting to the internet, for a confined add-on. |
 | `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
@@ -247,7 +327,11 @@ for (;;) {
 One add-on has one run at a time. `Mark` and `SaveClip` fail with `replay_off` while Instant Replay
 is off or nothing is being recorded; that is no reason to exit.
 
-### Counter-Strike 2
+### Live match data
+
+Some games share the state of the match with other programs. Ombra can pass it to your add-on.
+
+#### Counter-Strike 2
 
 CS2 posts its state (the round, the score, the player's health, kills and so on) to a program that
 asks for it: Valve's Game State Integration, which needs a small file in CS2's folder and a port on
@@ -375,7 +459,7 @@ lines with `"type":"event"` while you wait for a reply.
 ```
 
 For a saved clip's run, `run` is `{"trigger":"clip_saved","path":"C:\\...\\clip.mp4"}`. For a game
-run it is `{"trigger":"game","game":"cs2.exe","name":"Counter-Strike 2"}`, and
+run it is `{"trigger":"game","game":"shooter.exe","name":"Shooter"}`, and
 `{"type":"event","event":"stopping"}` arrives when it should end.
 
 `settings` has every setting your manifest declares except `info`: the user's value or the
@@ -436,8 +520,8 @@ A request outside your scopes is refused with `not_allowed`.
 Link your build folder (the one holding `addon.json` and your entry exe) and run it on a clip from
 the command line:
 
-1. Turn on add-on development: set `"developer.addons": true` in `%APPDATA%\Ombra\config.json`,
-   then restart Ombra (`ombra stop`, `ombra start`). Nothing links or runs while it is off.
+1. Turn on "Run add-ons you're making" in Settings > Add-ons, under Developer, and save. Nothing
+   links or runs while it is off.
 2. `ombra addon dev <folder>` links the folder and allows what its `addon.json` asks for.
 3. `ombra addon run <id> <clip> [--action <action id>]` runs a clip action (default: the first)
    on a clip in Ombra's clips folder. Your `Log` lines print as they come, then the path of the
