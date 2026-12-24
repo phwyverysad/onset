@@ -396,6 +396,42 @@ TEST_CASE("conditions: an outage of some displays is told once, and again when t
     }
 }
 
+TEST_CASE("conditions: an outage whose display goes dark for a while is told once") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    OutageNotices notices;
+    const auto tick = [&](bool waiting, std::optional<RecordingOutage> o, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, waiting, o}}, now), now, [] { return true; });
+    };
+    CHECK(tick(false, RecordingOutage{t0, true}, t0 + 10s).note);
+    CHECK_FALSE(tick(true, RecordingOutage{t0, true}, t0 + 20s).note);
+    const RecordingOutage resumed{t0 + 2h, true};  // the wait moved its start
+    CHECK_FALSE(tick(false, resumed, t0 + 2h + 20s).note);
+    CHECK_FALSE(tick(false, resumed, t0 + 2h + 21s).popup);
+    CHECK_FALSE(tick(false, std::nullopt, t0 + 3h).note);  // over
+    CHECK(tick(false, RecordingOutage{t0 + 4h, true}, t0 + 4h + 10s).note);
+}
+
+TEST_CASE("conditions: a dark display's paused outage doesn't hide another display's new one") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    const RecordingOutage first{t0, true}, again{t0 + 2h, true};
+    OutageNotices notices;
+    const auto tick = [&](bool a_dark, std::optional<RecordingOutage> b, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, a_dark, first}, {2, false, false, b}}, now), now, [] { return true; });
+    };
+    CHECK(tick(false, first, t0 + 10s).note);  // both down
+    CHECK_FALSE(tick(true, std::nullopt, t0 + 1min).note);  // one goes dark, the other recovers
+    SUBCASE("the recovered one fails again") {
+        const auto step = tick(true, again, t0 + 2h + 10s);
+        CHECK(step.note);
+        CHECK(step.popup);
+    }
+    SUBCASE("the dark one comes back, still failing") {
+        CHECK_FALSE(tick(false, std::nullopt, t0 + 2min).note);
+    }
+}
+
 TEST_CASE("conditions: frames are judged only when a clip would stutter, and say whose fault") {
     using K = FrameCondition::Kind;
     // Smooth: a game sending nearly every frame, nothing dropped.

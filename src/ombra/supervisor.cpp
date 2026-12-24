@@ -161,7 +161,30 @@ void PipelineSupervisor::EndOutage() {
         std::lock_guard<std::mutex> lock(outage_mutex_);
         ended = std::exchange(outage_, std::nullopt);
     }
+    outage_paused_at_.reset();
     if (ended && outage_cb_) outage_cb_();
+}
+
+void PipelineSupervisor::SetWait(TargetWait wait) {
+    bool changed = false;
+    if (wait == TargetWait::NoDisplay) {
+        waiting_for_target_.store(true, std::memory_order_release);
+        if (!outage_paused_at_ && CurrentOutage()) {
+            outage_paused_at_ = std::chrono::steady_clock::now();
+            changed = true;
+        }
+    } else {
+        // The start moves before the wait ends, so nobody sees the outage with the dark time in it.
+        if (outage_paused_at_) {
+            std::lock_guard<std::mutex> lock(outage_mutex_);
+            if (outage_) outage_->since += std::chrono::steady_clock::now() - *outage_paused_at_;
+            outage_paused_at_.reset();
+            changed = true;
+        }
+        waiting_for_target_.store(wait != TargetWait::None, std::memory_order_release);
+    }
+    // Whoever tells the user stopped looking when the wait began.
+    if (changed && outage_cb_) outage_cb_();
 }
 
 // Note: BuildGeneration() can leave *this* function throwing winrt::hresult_error to its caller
@@ -1093,24 +1116,25 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - down_since).count());
     };
     struct ClearWaiting {
-        std::atomic<bool>& waiting;
-        ~ClearWaiting() { waiting.store(false, std::memory_order_release); }
-    } clear_waiting{waiting_for_target_};
+        PipelineSupervisor& self;
+        ~ClearWaiting() { self.SetWait(TargetWait::None); }
+    } clear_waiting{*this};
     for (;;) {
         // A wait is polled, not backed off (see last_build_wait_), and quietly: BuildGeneration
         // logged it once.
         const TargetWait wait               = last_build_wait_;
         const bool       polling_for_target = wait != TargetWait::None;
-        waiting_for_target_.store(polling_for_target, std::memory_order_release);
         // The hang gate keeps its own schedule (PassHangGate): poll it each second, don't back off.
         const bool       gated              = last_build_gated_;
         const bool       polling            = polling_for_target || gated;
         // Waiting for a window that isn't open is the user's choice of target, and waiting for a
         // display is nothing to record yet: neither is a failure.
         // Nor is the wait for a leak restart (the engine finishing its saves before it exits).
-        if (polling_for_target || restarting_) EndOutage();
-        else BeginOutage(/*gpu=*/gated);
-        if (const auto outage = ShownOutage(); outage && !outage_reported_) {
+        // A display that goes dark only pauses an outage (SetWait): a hung GPU can take it along.
+        if (restarting_ || (polling_for_target && wait != TargetWait::NoDisplay)) EndOutage();
+        SetWait(wait);
+        if (!polling_for_target && !restarting_) BeginOutage(/*gpu=*/gated);
+        if (const auto outage = ShownOutage(); outage && !polling_for_target && !outage_reported_) {
             const long long seconds = static_cast<long long>(outage->Seconds());
             // Can come before the first retry: closing an encoder on a hung GPU can take that long.
             Log::Error("pipeline  recording has been down %llds -- still trying to rebuild", seconds);

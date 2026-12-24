@@ -121,6 +121,7 @@ struct RecordingDown {
     DisplaysDown displays;
     bool         gpu = false;       // the GPU is why, for any of them
     bool         settling = false;  // another display's outage is too short to show yet
+    bool         paused = false;    // an outage waits for its dark display: not shown, not over
     std::chrono::steady_clock::time_point since;  // the latest start: all of `displays` down from here
 
     double Seconds(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
@@ -131,7 +132,10 @@ struct RecordingDown {
 inline RecordingDown JudgeDisplays(const std::vector<DisplayState>& displays, std::chrono::steady_clock::time_point now) {
     RecordingDown out;
     for (const DisplayState& d : displays) {
-        if (d.waiting) continue;
+        if (d.waiting) {
+            out.paused |= d.outage.has_value();
+            continue;
+        }
         ++out.displays.total;
         if (!d.outage) continue;
         if (now - d.outage->since < kOutageShownAfter) {
@@ -168,8 +172,11 @@ public:
     Step Tick(const RecordingDown& down, std::chrono::steady_clock::time_point now, GameRunning&& game_running) {
         Step step;
         const int level = down.displays.All() ? 2 : down.displays.Any() ? 1 : 0;
-        if (!level) {  // the outage is over
-            noted_ = popped_ = 0;
+        if (!level) {
+            // Over, or paused: then it stays told, but as only some displays if another records again.
+            const int told = !down.paused ? 0 : down.displays.total ? 1 : 2;
+            noted_  = (std::min)(noted_, told);
+            popped_ = (std::min)(popped_, told);
             return step;
         }
         // A hang takes every display down, seconds apart: one notice, once it's clear which.

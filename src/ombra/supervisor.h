@@ -160,16 +160,17 @@ public:
     }
     // Recording is down though armed: from a fault (counted before the old generation closes, which
     // can block for a minute on a hung GPU) or a build that keeps failing, until one succeeds. None
-    // while disarmed or only waiting for a target. Any thread, and never blocks behind a rebuild.
+    // while disarmed, and waiting for a target starts none; one from before its display went dark stays,
+    // paused, while WaitingForTarget(). Any thread, and never blocks behind a rebuild.
     std::optional<RecordingOutage> CurrentOutage() const;
     // The same once it has lasted kOutageShownAfter. What the user is told covers every display:
     // RecordingDownNow (save.h).
     std::optional<RecordingOutage> ShownOutage() const;
     // Rebuilding only waits for its target to appear (a dark or unplugged display, a closed window):
-    // no outage, but nothing records either. Any thread.
+    // not down, but nothing records either. Any thread.
     bool WaitingForTarget() const { return waiting_for_target_.load(std::memory_order_acquire); }
     void TestSetWaitingForTarget(bool waiting) { waiting_for_target_.store(waiting, std::memory_order_release); }
-    // Called when an outage begins or ends, on the thread that rebuilds: only post from it. Set
+    // Called when an outage begins, ends, pauses or resumes, on the thread that rebuilds: only post from it. Set
     // before Start().
     void SetOutageCallback(std::function<void()> cb) { outage_cb_ = std::move(cb); }
     void TestSetOutage(std::optional<RecordingOutage> outage);
@@ -579,6 +580,10 @@ private:
     std::function<void()>                outage_cb_;
     void BeginOutage(bool gpu);  // a running one keeps its start; `gpu` once true stays so
     void EndOutage();
+    std::optional<std::chrono::steady_clock::time_point> outage_paused_at_;  // under reconfig_mutex_
+    // Sets waiting_for_target_. Waiting for a display pauses a running outage, whose start then moves
+    // on by the wait: a display off all night is not a night of failing.
+    void SetWait(TargetWait wait);
     // Watchdog thread only: each fault code's count this UTC day (yyyymmdd), for the recurring-fault report.
     uint32_t                             fault_day_ = 0;
     std::unordered_map<std::string, int> faults_today_;
