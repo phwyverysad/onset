@@ -2199,10 +2199,15 @@ int RunEngine(int argc, wchar_t** argv) {
     // Every pipeline's save slot is held from here until the pipe server has stopped: a save already
     // writing finishes first, as long as that takes, and one asked for over the pipe after this is
     // busy at once. So no pipe worker still waits on a save when the pipe's Stop joins them under
-    // its step limit. Subscribers hear the exit after that save's clip_saved (best effort: its
-    // event follows its last file by a moment, and the pipe's Stop cancels a write still pending).
+    // its step limit. A save reads the pipelines a moment longer than it holds its slot (its marker,
+    // clip_saved and toast), so with no new one able to start, those finish too. Subscribers hear the
+    // exit after that save's clip_saved (best effort: the pipe's Stop cancels a write still pending).
     for (auto& mp : pipelines)
         for (bool idle = false; !mp->save_ctx.save_in_flight.compare_exchange_weak(idle, true); idle = false)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    exit_watch->Step("save finishing");  // no file left to write, so a wait here is a hang
+    for (auto& mp : pipelines)
+        while (mp->save_ctx.saves_finishing.load(std::memory_order_acquire) > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
     exit_watch->Step("exit event");
     events.PublishIfActive("exiting", [](JsonValue&, JsonValue&) {});

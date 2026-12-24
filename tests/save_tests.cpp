@@ -235,7 +235,14 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
         // Claims must precede feedback and every worker.
         CHECK(first.ctx.save_in_flight.load());
         CHECK(second.ctx.save_in_flight.load());
-        return [&](const ReplaySaveResults& r) { ++finishes; feedback = r.outcome; };
+        return [&](const ReplaySaveResults& r) {
+            ++finishes;
+            feedback = r.outcome;
+            for (auto* rig : {&first, &second}) {
+                CHECK_FALSE(rig->ctx.save_in_flight.load());  // written: the next save may start
+                CHECK(rig->ctx.saves_finishing.load() == 1);  // but exit still waits for this one
+            }
+        };
     }).get();
     CHECK(starts == 1);
     CHECK(finishes == 1);
@@ -258,6 +265,8 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
     }
     CHECK_FALSE(first.ctx.save_in_flight.load());
     CHECK_FALSE(second.ctx.save_in_flight.load());
+    CHECK(first.ctx.saves_finishing.load() == 0);
+    CHECK(second.ctx.saves_finishing.load() == 0);
 }
 
 TEST_CASE("save: the toast's detail names the clip's real length and its game") {

@@ -637,7 +637,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
         ReplaySaveResults result{SaveOutcome::kBusy, {}, {}};
         std::atomic<size_t> remaining{0};
         SaveFeedback feedback;
-        std::vector<SaveContext*> contexts;  // the engine's: they outlive every save
+        std::vector<SaveContext*> contexts;  // the engine's: exit waits out saves_finishing
     };
     auto op = std::make_shared<Operation>();
     auto future = op->promise.get_future();
@@ -661,6 +661,8 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
         op->promise.set_value(std::move(op->result));
         return future;  // retain the existing in-progress toast
     }
+    // Before any worker can release its save_in_flight: exit takes every one of those first.
+    for (SaveContext* ctx : contexts) ctx->saves_finishing.fetch_add(1, std::memory_order_relaxed);
     op->remaining = claimed.size();  // fixed before any worker can finish
     if (feedback) op->feedback = feedback();
     for (size_t i : claimed) {
@@ -681,6 +683,8 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
                 PublishClipSaved(op->contexts, op->result, {}, 0);
             }
             if (op->feedback) op->feedback(op->result);
+            // The last use of each context: exit may destroy them all once the last count drops.
+            for (SaveContext* c : op->contexts) c->saves_finishing.fetch_sub(1, std::memory_order_release);
             op->promise.set_value(std::move(op->result));
         }).detach();
     }
