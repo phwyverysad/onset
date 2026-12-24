@@ -2812,6 +2812,9 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
     release("v0.2.0");
     catalogs.CheckLinkReleases();
     CHECK(newer("0.1.0").empty());
+    // Pasted, it is no update: nothing to say about its author.
+    CHECK_FALSE(catalogs.Link("github.com/alice/stub-link", {}, error));
+    CHECK(error == "version 0.1.0 is already installed");
 
     // The zip replaced under the same tag is news; still behind its tag, it installs and stays quiet.
     RewriteFile(folder / "addon.json", R"("version":"0.1.0")", R"("version":"0.1.5")");

@@ -1193,7 +1193,8 @@ std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const s
         const std::optional<AddonHeader> held = ReadAddonHeader(folder);
         RememberReleases({{where, out.release, std::nullopt, held, asset}});
         out.offer = host_.OfferInstall(folder, error, {}, where);
-        if (const auto tagged = ReleaseTagVersion(out.release); !out.offer && held && tagged) {
+        // Only an update was promised a newer version; a pasted link's error already says what is installed.
+        if (const auto tagged = ReleaseTagVersion(out.release); !out.offer && !update.empty() && held && tagged) {
             for (const AddonListing& a : host_.List()) {
                 const AddonVersion& have = a.manifest.version;
                 if (a.dev || a.bundled || a.manifest.id != held->id || have >= *tagged || held->version > have) continue;
