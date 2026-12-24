@@ -2865,7 +2865,7 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
     CHECK_FALSE(catalogs.Link("github.com/bob/stub-link", "stub-link", error));
     CHECK(error == "stub-link didn't come from github.com/bob/stub-link");
     CHECK_FALSE(catalogs.Link("github.com/alice/stub-link", "stub-link", error));  // the zip is still 0.1.0
-    CHECK(error == "Can't update: the author uploaded the old version by mistake.");
+    CHECK(error == "Can't update: the latest release contains version 0.1.0, and you already have 0.1.0.");
     CHECK((!fs::exists(AddonStagingRoot()) || fs::is_empty(AddonStagingRoot())));
 
     // What that zip held is remembered, past another check; the repo's other add-ons aren't judged by it.

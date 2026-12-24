@@ -1208,7 +1208,8 @@ std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const s
                 Log::Info("addons: link: %s: release %s holds version %s, installed %s", where.c_str(),
                           out.release.c_str(), AddonVersionText(held->version).c_str(), AddonVersionText(have).c_str());
                 // Short: it shows on one line of the add-on's row.
-                error = "Can't update: the author uploaded the old version by mistake.";
+                error = "Can't update: the latest release contains version " + AddonVersionText(held->version) +
+                        ", and you already have " + AddonVersionText(have) + ".";
             }
         }
         // Another add-on, whether it could install or not.

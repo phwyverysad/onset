@@ -1990,7 +1990,7 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
             if (a.link.empty()) continue;
             a.newer.clear();
             link_update_ = a.id;
-            link_update_error_ = L"Can't update: the author uploaded the old version by mistake.";
+            link_update_error_ = L"Can't update: the latest release contains version " + a.version + L", and you already have " + a.version + L".";
         }
         RebuildGroupRows(current_dpi_scale_);
         return true;
