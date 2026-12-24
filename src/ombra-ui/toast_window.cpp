@@ -176,6 +176,11 @@ const ToastEntry* ToastEntries(size_t* count) {
         {L"cpu_encoder_no_encoder", I::Alert, N_(L"Recording on the CPU"), N_(L"This GPU has no video encoder"), T::Warning, false},
         // The engine restarted to free encoders a hung GPU left behind (supervisor.h): the buffer is gone.
         {L"engine_restart_gpu_hang", I::Alert, N_(L"Buffer restarted"), N_(L"The GPU stopped responding"), T::Warning, false},
+        // Recording is down and keeps failing to start again (ombra/conditions.h OutageNotices).
+        {L"recording_down_gpu", I::Alert, N_(L"Not recording"), N_(L"The GPU stopped responding"), T::Danger, false},
+        {L"recording_down", I::Alert, N_(L"Not recording"), N_(L"Capture keeps failing"), T::Danger, false},
+        // A save that found nothing because of it; gains for how long (save_toast.h SaveRecordingDownText).
+        {L"save_recording_down", I::Alert, N_(L"Nothing to save"), L"", T::Danger, false},
     };
     *count = std::size(kEntries);
     return kEntries;
@@ -207,6 +212,7 @@ void ApplyEventParams(const std::wstring& event, const ombra::NoticeParams& para
                       std::wstring* note) {
     if (event == L"record_saved") info->text = ombra::RecordingSavedText(params.seconds);
     if (event == L"record_recovered") info->text = ombra::RecordingRecoveredText(params.seconds, params.count);
+    if (event == L"save_recording_down") info->text = ombra::SaveRecordingDownText(params.seconds);
     ShowLastResort(info, event, params.last_resort);
     // The add-on's own sentence, under its name (the card's app), never in place of it.
     if (event == L"addon_failed" && !params.reason.empty()) {
@@ -899,7 +905,16 @@ bool ToastWindow::PollSaveResult() {
     else if (r == WAIT_OBJECT_0 + 4) event = L"save_elsewhere";
     else if (QpcNow() >= ombra::PendingGiveUpQpc(start_qpc_, end_qpc_, qpc_freq_)) event = L"save_failed";
     if (!event) return false;
+    float down_seconds = 0;
+    if (r == WAIT_OBJECT_0 + 1 && info_) {
+        if (const void* view = MapViewOfFile(info_, FILE_MAP_READ, 0, 0, sizeof(ombra::SaveToastInfo))) {
+            down_seconds = static_cast<const ombra::SaveToastInfo*>(view)->down_seconds;
+            UnmapViewOfFile(view);
+        }
+        if (down_seconds > 0) event = L"save_recording_down";
+    }
     LookupToastInfo(event, &info);
+    if (down_seconds > 0) info.text = ombra::SaveRecordingDownText(down_seconds);
     if (sound_cfg_) sound_event_ = event;
     if ((r == WAIT_OBJECT_0 || r == WAIT_OBJECT_0 + 4) && info_) {
         if (const void* view = MapViewOfFile(info_, FILE_MAP_READ, 0, 0, sizeof(ombra::SaveToastInfo))) {

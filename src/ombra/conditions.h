@@ -2,6 +2,10 @@
 // words each kind; the engine decides when one applies, so every client reads the same verdict.
 #pragma once
 
+#include <chrono>
+#include <optional>
+#include <string>
+
 namespace ombra {
 
 // A save's frames right now (get_status.frames): stored, of them repeated, and dropped.
@@ -62,5 +66,62 @@ inline FrameCondition WithSlowPreset(const FrameCondition& frames, const FrameCo
     out.severity = frames.kind == FrameCondition::Kind::FramesDropped ? frames.severity : ConditionSeverity::Warning;
     return out;
 }
+
+// Recording that should run and doesn't: since when, and whether the GPU is why (it hung or was
+// removed). PipelineSupervisor keeps it; a target that isn't open or a dark display is a wait, not this.
+struct RecordingOutage {
+    std::chrono::steady_clock::time_point since;
+    bool gpu = false;
+
+    double Seconds(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
+        return std::chrono::duration<double>(now - since).count();
+    }
+};
+
+// Most faults are over within seconds and a save holds the picture across them, so an outage shows
+// (status, tray, toast, a save's answer, the error report) only from here on.
+inline constexpr std::chrono::seconds kOutageShownAfter{10};
+
+// Whether an encoder's FaultCode ("the failing call:status") says the GPU hung or went away. Only
+// known ones: any other failure must not blame the GPU.
+inline bool FaultIsGpu(const std::string& code) {
+    const auto starts = [&](const char* s) { return code.rfind(s, 0) == 0; };
+    if (starts("GPU removed") || starts("QueryOutput returned no frame within the timeout")) return true;
+    // Quick Sync: still in execution or busy past the frame budget, device lost, GPU hang.
+    return code == "SyncOperation:1" || code == "EncodeFrameAsync:2" || code == "SyncOperation:-13" ||
+           code == "EncodeFrameAsync:-13" || code == "SyncOperation:-21" || code == "EncodeFrameAsync:-21";
+}
+
+// When an outage goes to the Earlier list and when it pops up. The list gets each outage once. The
+// popup only comes over a game (on the desktop the tray, Home and the bell say it), once per outage
+// and at most once an hour: a GPU that keeps hanging would otherwise interrupt every match.
+class OutageNotices {
+public:
+    struct Step {
+        bool note = false, popup = false;
+    };
+    static constexpr std::chrono::hours kPopupEvery{1};
+
+    // Asked about once a second while an outage lasts, so a game started in the middle of one still
+    // gets the popup. `game_running` is only called when the answer decides something.
+    template <typename GameRunning>
+    Step Tick(const RecordingOutage& outage, std::chrono::steady_clock::time_point now, GameRunning&& game_running) {
+        Step step;
+        if (now - outage.since < kOutageShownAfter) return step;
+        if (noted_ != outage.since) {
+            noted_    = outage.since;
+            step.note = true;
+        }
+        if (popped_ == outage.since || (last_popup_ && now - *last_popup_ < kPopupEvery) || !game_running()) return step;
+        popped_     = outage.since;
+        last_popup_ = now;
+        step.popup  = true;
+        return step;
+    }
+
+private:
+    std::optional<std::chrono::steady_clock::time_point> noted_, popped_;  // the outage's `since`
+    std::optional<std::chrono::steady_clock::time_point> last_popup_;
+};
 
 }  // namespace ombra

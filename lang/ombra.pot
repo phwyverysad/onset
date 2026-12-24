@@ -188,6 +188,16 @@ msgstr ""
 
 #: src/ombra/save_toast.h
 #: src/ombra-ui/toast_window.cpp
+msgid "Nothing to save"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Recording has been down for {0}"
+msgstr ""
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording saved"
 msgstr ""
 
@@ -265,6 +275,14 @@ msgstr ""
 #: src/ombra/tray.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Waiting for a game"
+msgstr ""
+
+#: src/ombra/tray.cpp
+msgid "Not recording: GPU not responding"
+msgstr ""
+
+#: src/ombra/tray.cpp
+msgid "Not recording: capture keeps failing"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -1285,6 +1303,20 @@ msgstr ""
 msgid "It runs in exclusive fullscreen."
 msgstr ""
 
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "Not recording"
+msgstr ""
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "The GPU stopped responding. Ombra keeps trying to start again."
+msgstr ""
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Capture keeps failing. Ombra keeps trying to start again."
+msgstr ""
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoding fell behind and Ombra dropped {0}% of frames. Auto switches to a faster preset when that happens."
@@ -1752,6 +1784,10 @@ msgid "Checking the space left"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
+msgid "No picture right now"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
 msgid "Record"
 msgstr ""
 
@@ -1792,6 +1828,10 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Not responding"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Trying again"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -1848,6 +1888,14 @@ msgid "Press {0} to save the last {1} second"
 msgid_plural "Press {0} to save the last {1} seconds"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: the GPU stopped responding. Ombra keeps trying."
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: capture keeps failing. Ombra keeps trying."
+msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -4036,6 +4084,10 @@ msgstr ""
 
 #: src/ombra-ui/toast_window.cpp
 msgid "The GPU stopped responding"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Capture keeps failing"
 msgstr ""
 
 #: src/ombra-ui/ui/containers.cpp

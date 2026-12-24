@@ -336,6 +336,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
     group->done_ = op->promise.get_future().share();
     const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id] {
         op->result.outcome = FoldOutcome(op->result.monitors);
+        NoteOutage(op->result, contexts);
         const bool saved = std::any_of(op->result.monitors.begin(), op->result.monitors.end(),
                                        [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
         if (saved) {

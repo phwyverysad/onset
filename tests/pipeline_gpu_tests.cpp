@@ -1737,9 +1737,11 @@ TEST_CASE("gpu: each live-apply tier on a running pipeline leaves saves working"
 namespace {
 // x264 inside, faulting after a few frames and leaving its session leaked on Close, as AmfEncoder does
 // when a frame never comes back from a hung GPU.
-class LeakingEncoder final : public IVideoEncoder {
+class LeakingEncoder : public IVideoEncoder {
 public:
-    explicit LeakingEncoder(bool hangs) : inner_(CreateVideoEncoder(EncoderBackend::X264)), hangs_(hangs) {}
+    // With `hold_close`, Close blocks while it is true (a driver stuck on a hung GPU) and leaks nothing.
+    explicit LeakingEncoder(bool hangs, const std::atomic<bool>* hold_close = nullptr)
+        : inner_(CreateVideoEncoder(EncoderBackend::X264)), hangs_(hangs), hold_close_(hold_close) {}
     bool Open(ID3D11Device* d, uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps, uint32_t key, const EncoderOptions& o) override {
         return opened_ = inner_->Open(d, w, h, fps, kbps, key, o);
     }
@@ -1760,9 +1762,12 @@ public:
     void               UnlockLast() override { inner_->UnlockLast(); }
     bool               Faulted() const override { return faulted_ || inner_->Faulted(); }
     const std::string& FaultReason() const override { return reason_; }
-    std::string        FaultCode() const override { return "injected hang"; }
+    std::string        FaultCode() const override {
+        return hold_close_ ? "QueryOutput returned no frame within the timeout" : "injected hang";
+    }
     void               Close() override {
-        if (opened_) NoteEncoderLeaked();
+        while (hold_close_ && hangs_ && opened_ && hold_close_->load()) Sleep(10);
+        if (opened_ && !hold_close_) NoteEncoderLeaked();
         opened_ = false;
         inner_->Close();
     }
@@ -1774,8 +1779,69 @@ private:
     uint32_t                       frames_ = 0;
     std::atomic<bool>              faulted_{false};
     std::string                    reason_ = "injected: no frame within the timeout";
+    const std::atomic<bool>*       hold_close_;
+};
+
+class RefusingEncoder final : public LeakingEncoder {
+public:
+    RefusingEncoder() : LeakingEncoder(false) {}
+    bool Open(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return false; }
+    bool TryOpen(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return false; }
 };
 }  // namespace
+
+// The outage is there from the fault, so also while closing the hung encoder blocks, and lasts over
+// rebuilds that fail until one succeeds or recording is switched off.
+TEST_CASE("gpu: an outage runs from the fault, before the encoder closes, until recording is back" *
+          doctest::test_suite("gpu")) {
+    bool disarm = false;
+    SUBCASE("a rebuild succeeds") {}
+    SUBCASE("recording is switched off") { disarm = true; }
+
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     hold{true}, refuse{true};
+    std::atomic<uint32_t> made{0}, refused{0}, changes{0};
+    PipelineRig rig(L"outage");
+    rig.supervisor.SetOutageCallback([&] { ++changes; });
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        if (made > 0 && refuse) {
+            ++refused;
+            return std::make_unique<RefusingEncoder>();
+        }
+        return std::make_unique<LeakingEncoder>(++made == 1, &hold);
+    });
+    CHECK_FALSE(rig.supervisor.CurrentOutage());
+    rig.Start();
+    const bool began = WaitFor([&] { return rig.supervisor.CurrentOutage().has_value(); }, 10000ms);
+    Sleep(300);
+    const auto closing = rig.supervisor.CurrentOutage();
+    CHECK(made.load() == 1);
+    CHECK(refused.load() == 0);  // still closing the first one
+    CHECK_FALSE(rig.supervisor.ShownOutage());  // too short to tell anyone
+    CHECK(changes.load() == 1);
+    hold = false;  // before any REQUIRE: the rig's destructor waits for Close
+    REQUIRE(began);
+    REQUIRE(closing);
+    CHECK(closing->gpu);
+
+    REQUIRE(WaitFor([&] { return refused.load() > 0; }, 10000ms));
+    const auto failing = rig.supervisor.CurrentOutage();
+    REQUIRE(failing);
+    CHECK(failing->since == closing->since);  // one outage, not one per attempt
+    CHECK(changes.load() == 1);
+    if (disarm) {
+        rig.supervisor.SetArmed(false);
+        CHECK_FALSE(rig.supervisor.CurrentOutage());  // at once, whatever the watchdog is doing
+        refuse = false;
+    } else {
+        refuse = false;
+        REQUIRE(WaitFor([&] { return !rig.supervisor.CurrentOutage(); }, 20000ms));
+        CHECK(made.load() == 2);
+    }
+    CHECK(WaitFor([&] { return changes.load() == 2; }, 20000ms));
+    rig.supervisor.Stop();
+    CHECK_FALSE(rig.supervisor.CurrentOutage());
+}
 
 // A leak closes the hang gate: no encoder opens on that GPU until the test encode passes, and a
 // failed one waits for the next on the schedule (5 s after the first failure). At

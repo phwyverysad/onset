@@ -629,6 +629,10 @@ void HomeScreen::RefreshRecordTile() {
             t.detail = SpaceLeftText(left);
             t.detail_warn = left < kLowSpaceSeconds;
         }
+        if (outage_) {
+            t.detail = ombra::Tr(L"No picture right now");
+            t.detail_warn = true;
+        }
         return;
     }
     t.title = ombra::Tr(L"Record");
@@ -704,9 +708,12 @@ void HomeScreen::RefreshReplayDetail() {
     if (engine_unavailable_) replay_card_.detail = ombra::Tr(L"Not responding");
     else if (!is_armed_) replay_card_.detail = ombra::Tr(L"Off");
     else if (!waiting_text_.empty()) replay_card_.detail = waiting_text_;
+    else if (outage_) replay_card_.detail = ombra::Tr(L"Not recording");
     else replay_card_.detail = active_text_;  // empty until a config says how long: never a stale line
     const bool keeping = !engine_unavailable_ && is_armed_ && waiting_text_.empty() && !active_text_.empty();
     replay_card_.live_line = keeping ? RecordingSubject() : std::wstring{};
+    replay_card_.alert = keeping && outage_;
+    if (replay_card_.alert) replay_card_.live_line = ombra::Tr(L"Trying again");
     RefreshRecordTile();  // its "N s ago" follows the same state
 }
 
@@ -744,6 +751,7 @@ void HomeScreen::MarkEngineUnavailable() {
     live_stats_str_.clear();
     stats_enc_.clear();
     exclusive_ = {};
+    outage_ = false;
     RefreshOfferButtons();
     my_recording_ = false;  // nothing to stop; the next status says otherwise
     my_elapsed_ = {};
@@ -766,6 +774,16 @@ void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::J
         const auto* game = status_resp->Find("current_game");  // null while no game runs
         running_game_ = game && game->type == ombra::JsonValue::Type::String ? Utf8ToWide(game->str) : std::wstring();
         exclusive_ = ParseExclusiveView(*status_resp);
+        outage_ = false;
+        if (const auto* list = status_resp->Find("conditions"); list && list->type == ombra::JsonValue::Type::Array) {
+            for (const auto& e : list->arr) {
+                const auto* kind = e.Find("kind");
+                if (!kind || kind->str != "recording_down") continue;
+                outage_ = true;
+                const auto* cause = e.Find("cause");
+                outage_gpu_ = cause && cause->str == "gpu";
+            }
+        }
         RefreshOfferButtons();
         waiting_text_.clear();
         if (is_armed_ && have_armed && !armed->b)
@@ -880,6 +898,12 @@ float HomeScreen::UpdateHeight(float s) const {
     if (!HasOffer()) return 0.0f;
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     return z.space_sm() * s + z.control_sm() * s + 2 * z.space_sm() * s;
+}
+
+std::wstring HomeScreen::OutageText() const {
+    if (!outage_) return {};
+    return outage_gpu_ ? ombra::Tr(L"Not recording: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.")
+                       : ombra::Tr(L"Not recording: capture keeps failing. " OMBRA_PRODUCT_NAME " keeps trying.");
 }
 
 std::wstring HomeScreen::UpdateHeadline() const {
@@ -1137,6 +1161,12 @@ void HomeScreen::OpenWhatsNew() {
     host_->ShowSheet(std::move(sheet));
 }
 
+float HomeScreen::OutageWidth(const Theme& t, float s) const {
+    if (!outage_) return 0.0f;
+    return (2 * t.size.space_xs() * 0.75f + t.size.space_sm()) * s +
+           paint::Paint{nullptr, t, s}.TextW(OutageText(), TypeRole::Label) + 1;
+}
+
 float HomeScreen::HintPlateWidth(float s) const {
     if (!host_) return 0.0f;
     const Theme& t = host_->GetTheme();
@@ -1149,7 +1179,7 @@ float HomeScreen::HintPlateWidth(float s) const {
                          (suffix.empty() ? 0.0f : sp + p.TextW(suffix, TypeRole::Body));
     const float stats_w = live_stats_str_.empty() ? 0.0f : p.TextW(live_stats_str_, TypeRole::Caption);
     // As Draw, without its clamp to the hint bounds (those come from this width).
-    return (std::max)((std::max)(hint_w, stats_w) + 2 * t.size.space_md() * s, UpdateWidth(s));
+    return (std::max)((std::max)({hint_w, stats_w, OutageWidth(t, s)}) + 2 * t.size.space_md() * s, UpdateWidth(s));
 }
 
 float HomeScreen::ColumnTileHeight(bool with_foot, float s) const {
@@ -1253,7 +1283,7 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         // width: two plates a few pixels apart in width read as misaligned.
         const float sw_stats = live_stats_str_.empty() ? 0.0f : p.TextW(live_stats_str_, TypeRole::Caption);
         const float pad = theme.size.space_md() * s;
-        const float half = (std::min)((std::max)({(std::max)(hint_w, sw_stats) + 2 * pad, UpdateWidth(s)}),
+        const float half = (std::min)((std::max)((std::max)({hint_w, sw_stats, OutageWidth(theme, s)}) + 2 * pad, UpdateWidth(s)),
                                       hint_bounds_.right - hint_bounds_.left + 2 * pad) * 0.5f;
         const float cx = (hint_bounds_.left + hint_bounds_.right) * 0.5f, v = theme.size.space_sm() * s;
         const float bottom = (live_stats_str_.empty() ? hint_bounds_.bottom : stats_bounds_.bottom) + v;
@@ -1274,6 +1304,17 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         const float room = plate.right - plate.left - 2 * pad;
         const float w = UpdateRow(nullptr, theme, s, 0, 0, room);
         UpdateRow(dc, theme, s, (plate.left + plate.right - w) * 0.5f, paint::Cy(plate), room);
+    }
+    if (outage_) {
+        // Recording is down: that, in the same plate, instead of a hint and a full buffer that say all is well.
+        const float pad = theme.size.space_md() * s, dot = theme.size.space_xs() * 0.75f * s;
+        const float room = hint_plate.right - hint_plate.left - 2 * pad, w = (std::min)(OutageWidth(theme, s), room);
+        const float x = (hint_plate.left + hint_plate.right - w) * 0.5f, cy = paint::Cy(hint_plate);
+        const float lh = LineHeight(TypeRole::Label) * s;
+        p.Circle(x + dot, cy, dot, c.danger);
+        p.Text(OutageText(), TypeRole::Label, D2D1::RectF(x + 2 * dot + sp, cy - lh * 0.5f, x + w, cy + lh * 0.5f),
+               c.text, {TextAlign::Leading, false, true});
+        return;
     }
     float hx = (hint_bounds_.left + hint_bounds_.right - hint_w) * 0.5f;
     if (!press.empty()) {

@@ -1093,7 +1093,9 @@ JsonValue PipeRequest::OnApiClip() {
         resp.Set("ok", JsonValue::MakeBool(false));
         resp.Set("error", JsonValue::MakeStr(SaveOutcomeName(outcome)));
         resp.Set("message", JsonValue::MakeStr(
-            outcome == SaveOutcome::kNothingNew ? "no footage in reach: Ombra isn't recording right now"
+            outcome == SaveOutcome::kNothingNew && result.down_seconds > 0
+                ? "no footage in reach: recording is down and Ombra keeps trying to start it again"
+            : outcome == SaveOutcome::kNothingNew ? "no footage in reach: Ombra isn't recording right now"
             : outcome == SaveOutcome::kBusy     ? "the buffer is being resized; try again in a moment"
                                                 : "one or more monitors couldn't write the clip; see the log"));
     }
@@ -1455,10 +1457,20 @@ JsonValue PipeRequest::OnGetStatus() {
     // What hurts clips now (conditions.h). Frames only while recording: a disarmed ring still
     // holds the last game's footage. Not of a game in exclusive fullscreen, which isn't in the picture.
     JsonValue conditions = JsonValue::MakeArray();
+    // Recording down comes without a frame verdict: the ring only holds frames from before it.
+    const std::optional<RecordingOutage> outage = supervisor.CurrentOutage();
+    if (const auto shown = supervisor.ShownOutage()) {
+        JsonValue c = JsonValue::MakeObject();
+        c.Set("kind", JsonValue::MakeStr("recording_down"));
+        c.Set("severity", JsonValue::MakeStr("danger"));
+        c.Set("cause", JsonValue::MakeStr(shown->gpu ? "gpu" : "other"));
+        c.Set("seconds", JsonValue::MakeNum(shown->Seconds()));
+        conditions.arr.push_back(std::move(c));
+    }
     if (Ring* r = supervisor.GetRing()) {
         const FrameCounts counts = CountFrames(*r, cfg.buffer_seconds);
         resp.Set("frames", FrameHealthJson(counts));
-        if (supervisor.Armed() && !controller.CurrentExclusiveGame()) {
+        if (!outage && supervisor.Armed() && !controller.CurrentExclusiveGame()) {
             const bool judge_source = cfg.capture_target == "game" && !game.empty();
             FrameCondition frames = JudgeFrames(counts, save_ctx.fps.load(), judge_source);
             // "Use Auto" is the fix, so only a preset Auto could beat: not Auto itself, nor p1, the
@@ -1638,6 +1650,8 @@ JsonValue PipeRequest::OnSaveNow() {
     if (result.outcome == SaveOutcome::kSaved) resp.Set("error", JsonValue{});
     else resp.Set("error", JsonValue::MakeStr(
         result.outcome == SaveOutcome::kBusy ? "a save is already in progress"
+        : result.outcome == SaveOutcome::kNothingNew && result.down_seconds > 0
+            ? "nothing to save: recording is down and Ombra keeps trying to start it again"
         : result.outcome == SaveOutcome::kNothingNew ? "nothing new to save: under 1 s of footage"
         : "one or more monitors could not be saved completely - see monitor results and the log"));
     return resp;

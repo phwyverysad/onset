@@ -3542,6 +3542,17 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     CHECK(failed.note == L"Upload refused");
     CHECK(failed.detail.empty());  // the add-on's sentence replaces the generic detail
 
+    ombra_ui::ToastCard down;
+    p = {};
+    p.seconds = 200;
+    REQUIRE(ombra_ui::ToastCardFor(L"save_recording_down", p, &down));
+    CHECK(down.title == L"Nothing to save");
+    CHECK(down.detail == L"Recording has been down for 3 min");
+    CHECK(down.tone == ombra_ui::ToastCard::Tone::Danger);
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_gpu", {}, &down));
+    CHECK(down.title == L"Not recording");
+    CHECK(down.detail == L"The GPU stopped responding");
+
     ombra_ui::ToastCard plain;
     REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &plain));
     CHECK_FALSE(plain.title.empty());
@@ -6669,6 +6680,19 @@ TEST_CASE("ui: Now words the engine's frame conditions, in their tone") {
     items = NowItemsFromStatus(status_with({slow}));
     REQUIRE(items.size() == 1);
     CHECK(items[0].title == L"Last 45 s: the game sent 47 of 60 fps");
+
+    // Recording is down, and whether the GPU is why.
+    JsonValue down = condition("recording_down", "danger", 180, 0);
+    down.Set("cause", JsonValue::MakeStr("gpu"));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].title == L"Not recording");
+    CHECK(items[0].detail == L"The GPU stopped responding. Ombra keeps trying to start again.");
+    CHECK(items[0].tone == ToastCard::Tone::Danger);
+    down.Set("cause", JsonValue::MakeStr("other"));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].detail == L"Capture keeps failing. Ombra keeps trying to start again.");
 
     // A kind from a newer engine is left out, not shown blank.
     items = NowItemsFromStatus(status_with({condition("something_new", "danger", 60, 0), slow}));

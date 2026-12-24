@@ -103,6 +103,16 @@ std::vector<NowItem> NowItemsFromStatus(const ombra::JsonValue& status) {
     if (!list || list->type != ombra::JsonValue::Type::Array) return items;
     for (const auto& c : list->arr) {
         NowItem item;
+        if (const auto* kind = c.Find("kind"); kind && kind->str == "recording_down") {
+            const auto* cause = c.Find("cause");
+            item.tone = ToastCard::Tone::Danger;
+            item.title = Tr(L"Not recording");
+            item.detail = Tr(cause && cause->str == "gpu"
+                ? L"The GPU stopped responding. " OMBRA_PRODUCT_NAME L" keeps trying to start again."
+                : L"Capture keeps failing. " OMBRA_PRODUCT_NAME L" keeps trying to start again.");
+            items.push_back(std::move(item));
+            continue;
+        }
         item.title = FrameConditionText(c);
         if (item.title.empty()) continue;
         const auto* sev = c.Find("severity");

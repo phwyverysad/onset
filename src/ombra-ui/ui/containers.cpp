@@ -1478,6 +1478,7 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     const float lt = LineHeight(TypeRole::Title) * s, lb = LineHeight(TypeRole::Body) * s, gap = z.space_md() * s;
     const float lc = LineHeight(TypeRole::Caption) * s;
+    const D2D1_COLOR_F live_dot = alert ? c.danger : c.success, detail_color = alert ? c.danger : c.text2;
     if (wide) {
         // The disc at the leading edge, the words beside it, both centred on the space above the foot.
         const float cy = (r.top + r.bottom - foot_h) * 0.5f;
@@ -1497,13 +1498,13 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         y += lt;
         if (!detail.empty()) {
             y += z.space_xxs() * s;
-            p.Text(detail, TypeRole::Body, D2D1::RectF(tx, y, tr, y + lb), c.text2, lead);
+            p.Text(detail, TypeRole::Body, D2D1::RectF(tx, y, tr, y + lb), detail_color, lead);
             y += lb;
         }
         if (!live_line.empty()) {
             y += z.space_xxs() * s;
             const float dr = z.space_xs() * 0.75f * s, lead_w = 2 * dr + z.space_xs() * s;
-            p.Circle(tx + dr, y + lc / 2, dr, c.success);
+            p.Circle(tx + dr, y + lc / 2, dr, live_dot);
             p.Text(live_line, TypeRole::Caption, D2D1::RectF(tx + lead_w, y, tr, y + lc), c.text2, lead);
         }
         if (focus_visible) p.Focus(r, rad);
@@ -1530,7 +1531,7 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Text(title, TypeRole::Title, D2D1::RectF(r.left + pad, y, r.right - pad, y + lt), c.text, centre);
     if (!detail.empty()) {
         y += lt + z.space_xxs() * s;
-        p.Text(detail, TypeRole::Body, D2D1::RectF(r.left + pad, y, r.right - pad, y + lb), c.text2, centre);
+        p.Text(detail, TypeRole::Body, D2D1::RectF(r.left + pad, y, r.right - pad, y + lb), detail_color, centre);
         y += lb;
     } else {
         y += lt;
@@ -1541,7 +1542,7 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const float dot = z.space_xs() * 0.75f * s, sp = z.space_xs() * s, lead = 2 * dot + sp;
         const float tw = (std::min)(p.TextW(live_line, TypeRole::Caption), r.right - r.left - 2 * pad - lead);
         const float x = cx - (lead + tw) / 2;
-        p.Circle(x + dot, y + lc / 2, dot, c.success);
+        p.Circle(x + dot, y + lc / 2, dot, live_dot);
         p.Text(live_line, TypeRole::Caption, D2D1::RectF(x + lead, y, x + lead + tw + 1, y + lc), c.text2,
                {TextAlign::Leading, false, true});
     }

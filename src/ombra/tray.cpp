@@ -472,6 +472,9 @@ void Tray::ShowContextMenu(HWND hwnd) {
         } else if (!s.recording) {
             status = Tr(L"Waiting for a game");
             dot    = dark ? RGB(245, 158, 11) : RGB(185, 110, 0);
+        } else if (s.down) {
+            status = s.down_gpu ? Tr(L"Not recording: GPU not responding") : Tr(L"Not recording: capture keeps failing");
+            dot    = dark ? RGB(239, 68, 68) : RGB(217, 45, 45);
         } else {
             status = TrF(L"{0} \u00b7 last {1}", {s.game.empty() ? std::wstring(Tr(L"Recording")) : s.game,
                                                      FormatBufferLength(s.buffer_seconds)});

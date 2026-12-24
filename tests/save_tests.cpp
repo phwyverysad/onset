@@ -330,6 +330,31 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     CHECK(RecordingRecoveredText(725, 3).title == L"3 recordings recovered");
 }
 
+TEST_CASE("save: with nothing to save because recording is down, the answer says for how long") {
+    CHECK(SaveRecordingDownText(200).title == L"Nothing to save");
+    CHECK(SaveRecordingDownText(200).detail == L"Recording has been down for 3 min");
+    CHECK(SaveRecordingDownText(59.9).detail == L"Recording has been down for 59 s");
+    CHECK(SaveRecordingDownText(0).detail.empty());
+
+    SaveRig rig(L"save-down");  // an empty ring
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    double told = -1;
+    const auto save = [&] {
+        return SaveReplay({&rig.ctx}, [&]() -> SaveFeedback {
+            return [&](const ReplaySaveResults& r) { told = r.down_seconds; };
+        }).get();
+    };
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told == 0);
+    supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now() - std::chrono::seconds(200), true});
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told >= 200);
+    CHECK(told < 230);
+    rig.ctx.supervisor = nullptr;
+}
+
 TEST_CASE("save: the toast carries the asking app's name, bounded") {
     SaveToastInfo info;
     CHECK(ToastApp(info).empty());  // the user's own save

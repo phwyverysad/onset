@@ -58,9 +58,10 @@
 //     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
 //     newer Ombra
-//   fixture home [on|off|waiting] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]: Home
-//     with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
-//     for spaces); frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
+//   fixture home [on|off|waiting|down[:other]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]:
+//     Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
+//     for spaces); down: recording is down, the GPU hung (other: another reason);
+//     frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
 //     (frames:30,1800,600,0 shows the stutter notice).
 //     exclusive:user|machine|none|fixed in its place: the game runs in exclusive fullscreen, with
 //     that flag ("waiting" for a game target, which pauses)
@@ -601,7 +602,7 @@ private:
                 arg(1) != "update" && arg(1) != "monitors" && arg(1) != "addons" &&
                 arg(1) != "catalog")
                 return Fail("fixture: settings | windows [SAVED] | audio [perapp] | monitors [plain] | meters | games | addons | catalog STATE"
-                            " | home [on|off|waiting] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
+                            " | home [on|off|waiting|down[:other]] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
                             " | homeupdate STATE [KIND] [long] | sent [empty] | notices [empty|many] | ask");
             host_.SwitchScreen(ActiveScreen::Settings);
             auto* s = host_.GetSettingsScreen();
@@ -892,7 +893,18 @@ private:
         const std::string kind = what.substr(0, colon), name = colon == std::string::npos ? "" : what.substr(colon + 1);
         JsonValue status = JsonValue::MakeObject();
         status.Set("enabled", JsonValue::MakeBool(state != "off"));
-        status.Set("armed", JsonValue::MakeBool(state.empty() || state == "on"));
+        // down: recording is down because the GPU hung; down:other: for another reason
+        const bool down = state == "down" || state == "down:other";
+        if (down) {
+            JsonValue e = JsonValue::MakeObject();
+            e.Set("kind", JsonValue::MakeStr("recording_down"));
+            e.Set("severity", JsonValue::MakeStr("danger"));
+            e.Set("cause", JsonValue::MakeStr(state == "down" ? "gpu" : "other"));
+            JsonValue list = JsonValue::MakeArray();
+            list.arr.push_back(std::move(e));
+            status.Set("conditions", std::move(list));
+        }
+        status.Set("armed", JsonValue::MakeBool(state.empty() || state == "on" || down));
         status.Set("target", JsonValue::MakeStr(kind == "game" || kind == "window" ? kind : "monitor"));
         if (kind == "game") status.Set("current_game", JsonValue::MakeStr(name));
         status.Set("buffer_fill_pct", JsonValue::MakeNum(state == "off" ? 0 : 100));

@@ -29,6 +29,7 @@
 #pragma once
 
 #include "ombra/capture_source.h"
+#include "ombra/conditions.h"
 #include "ombra/config.h"
 #include "ombra/encoder.h"
 #include "ombra/encoder_health.h"
@@ -157,6 +158,16 @@ public:
     void InheritHangStrikes(int strikes) {
         if (strikes > 0) hang_gate_.Inherit(strikes, std::chrono::steady_clock::now());
     }
+    // Recording is down though armed: from a fault (counted before the old generation closes, which
+    // can block for a minute on a hung GPU) or a build that keeps failing, until one succeeds. None
+    // while disarmed or only waiting for a target. Any thread, and never blocks behind a rebuild.
+    std::optional<RecordingOutage> CurrentOutage() const;
+    // The same once it has lasted kOutageShownAfter: what the user is told.
+    std::optional<RecordingOutage> ShownOutage() const;
+    // Called when an outage begins or ends, on the thread that rebuilds: only post from it. Set
+    // before Start().
+    void SetOutageCallback(std::function<void()> cb) { outage_cb_ = std::move(cb); }
+    void TestSetOutage(std::optional<RecordingOutage> outage);
     // Whether the gate holds builds back now. Any thread.
     bool HangGated() const { return hang_gated_.load(std::memory_order_acquire); }
 
@@ -555,9 +566,15 @@ private:
     std::atomic<bool>     running_{false};
     std::atomic<uint64_t> rebuild_count_{0};
     std::atomic<uint64_t> fault_count_{0};
-    // Watchdog thread only: the last fault, for RebuildWithBackoff's outage report, and each
-    // fault code's count this UTC day (yyyymmdd), for the recurring-fault report.
-    FaultInfo                            outage_fault_;
+    // Under reconfig_mutex_, but outage_, which outage_mutex_ (held for a copy only) guards.
+    FaultInfo                            outage_fault_;             // what began the outage, for its report
+    bool                                 outage_reported_ = false;  // its ERROR line went out
+    mutable std::mutex                   outage_mutex_;
+    std::optional<RecordingOutage>       outage_;
+    std::function<void()>                outage_cb_;
+    void BeginOutage(bool gpu);  // a running one keeps its start; `gpu` once true stays so
+    void EndOutage();
+    // Watchdog thread only: each fault code's count this UTC day (yyyymmdd), for the recurring-fault report.
     uint32_t                             fault_day_ = 0;
     std::unordered_map<std::string, int> faults_today_;
     std::atomic<bool>     rebuilding_{false};

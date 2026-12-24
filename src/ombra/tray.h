@@ -39,6 +39,8 @@ void SetTrayUserThemes(std::vector<UserTheme> themes);
 struct TrayMenuState {
     bool         replay_on = false;   // the Instant Replay switch (BufferController::UserEnabled)
     bool         recording = false;   // the pipelines are armed (footage is going into the ring)
+    bool         down = false;        // armed, but recording is down (PipelineSupervisor::ShownOutage)
+    bool         down_gpu = false;    // ...because the GPU stopped responding
     std::wstring game;                // the game being recorded, empty when none
     double       buffer_seconds = 0;
     std::string  theme = "dark";      // ui.theme (ombra/ui_palette.h)

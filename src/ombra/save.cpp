@@ -588,6 +588,11 @@ ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* gro
     return result;
 }
 
+void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts) {
+    if (results.outcome != SaveOutcome::kNothingNew || contexts.empty() || !contexts.front()->supervisor) return;
+    if (const auto outage = contexts.front()->supervisor->ShownOutage()) results.down_seconds = outage->Seconds();
+}
+
 std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& contexts,
                                         const StartSaveFeedback& feedback) {
     struct Operation {
@@ -632,6 +637,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
             }
             op->result.outcome = incomplete ? SaveOutcome::kFailed
                                  : saved ? SaveOutcome::kSaved : SaveOutcome::kNothingNew;
+            NoteOutage(op->result, op->contexts);
             if (saved) {
                 PlaceClipSavedMarker(op->contexts, t_end, {});
                 PublishClipSaved(op->contexts, op->result, {}, 0);

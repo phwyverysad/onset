@@ -462,6 +462,11 @@ private:
     // couldn't untick the box, so the steps to do it by hand.
     void          OpenExclusiveSheet(bool manual = false);
     ExclusiveView exclusive_;
+    // Recording is down and Ombra keeps retrying (get_status.conditions, kind "recording_down"): the
+    // hint's plate says so in place of the save hint and the buffer's numbers.
+    bool         outage_ = false, outage_gpu_ = false;
+    std::wstring OutageText() const;
+    float        OutageWidth(const Theme& t, float s) const;  // its dot and text, 0 with none
     bool HasOffer() const { return !exclusive_.game.empty() || HomeUpdateOffer(update_) != UpdateOffer::None; }
     float        UpdateHeight(float s) const;  // the gap and plate, 0 without an offer
     float        UpdateWidth(float s) const;   // the plate's own width, before matching the hint's

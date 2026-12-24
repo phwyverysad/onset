@@ -256,6 +256,79 @@ TEST_CASE("engine pipe: get_status lists no conditions while nothing records") {
     CHECK(conditions->arr.empty());
 }
 
+TEST_CASE("engine pipe: recording that is down is a condition once it has lasted, while armed") {
+    using Clock = std::chrono::steady_clock;
+    HandlerRig rig;
+    const auto kinds = [&] {
+        std::vector<JsonValue> found;
+        const JsonValue status = rig.Request("get_status");
+        for (const JsonValue& c : status.Find("conditions")->arr)
+            if (const JsonValue* kind = c.Find("kind"); kind && kind->str == "recording_down") found.push_back(c);
+        return found;
+    };
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now() - std::chrono::seconds(180), true});
+    CHECK(kinds().empty());  // disarmed: nothing should be recording
+    rig.supervisor.SetArmed(true);
+    auto found = kinds();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].Find("severity")->str == "danger");
+    CHECK(found[0].Find("cause")->str == "gpu");
+    CHECK(found[0].Find("seconds")->num >= 180);
+    CHECK(found[0].Find("seconds")->num < 200);
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now() - std::chrono::seconds(30), false});
+    found = kinds();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].Find("cause")->str == "other");
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now(), true});  // most are over in seconds
+    CHECK(kinds().empty());
+    rig.supervisor.TestSetOutage(std::nullopt);
+    CHECK(kinds().empty());
+}
+
+TEST_CASE("conditions: only known fault codes blame the GPU") {
+    for (const char* code : {"GPU removed", "QueryOutput returned no frame within the timeout", "SyncOperation:-21",
+                             "EncodeFrameAsync:2", "SyncOperation:1"}) {
+        CAPTURE(code);
+        CHECK(FaultIsGpu(code));
+    }
+    for (const char* code : {"", "SubmitInput:5", "SyncOperation:-210", "SyncOperation:-2", "EncodeFrameAsync:1"}) {
+        CAPTURE(code);
+        CHECK_FALSE(FaultIsGpu(code));
+    }
+}
+
+TEST_CASE("conditions: an outage pops up over a game only, once, and at most once an hour") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    OutageNotices notices;
+    bool game = false;
+    const auto tick = [&](const RecordingOutage& o, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(o, now, [&] { return game; });
+    };
+    const RecordingOutage first{t0, true};
+    auto step = tick(first, t0 + 9s);
+    CHECK_FALSE(step.note);
+    CHECK_FALSE(step.popup);
+    step = tick(first, t0 + 10s);  // on the desktop: listed, no popup
+    CHECK(step.note);
+    CHECK_FALSE(step.popup);
+    game = true;  // a game started in the middle of it
+    step = tick(first, t0 + 60s);
+    CHECK_FALSE(step.note);
+    CHECK(step.popup);
+    CHECK_FALSE(tick(first, t0 + 61s).popup);
+    CHECK_FALSE(tick(first, t0 + 3h).popup);  // once per outage, however long
+
+    const RecordingOutage second{t0 + 30min, true};
+    step = tick(second, t0 + 31min);  // within the hour: silent, still listed
+    CHECK(step.note);
+    CHECK_FALSE(step.popup);
+    const RecordingOutage third{t0 + 2h, false};
+    step = tick(third, t0 + 2h + 10s);
+    CHECK(step.note);
+    CHECK(step.popup);
+}
+
 TEST_CASE("conditions: frames are judged only when a clip would stutter, and say whose fault") {
     using K = FrameCondition::Kind;
     // Smooth: a game sending nearly every frame, nothing dropped.

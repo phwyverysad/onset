@@ -120,7 +120,48 @@ void PipelineSupervisor::Stop() {
     SetEvent(probe_interrupt_);  // a running test encode ends (PassHangGate)
     if (watchdog_.joinable()) watchdog_.join();
     if (probe_task_.valid()) probe_task_.wait();
+    EndOutage();
     TeardownGeneration();
+}
+
+std::optional<RecordingOutage> PipelineSupervisor::CurrentOutage() const {
+    if (!armed_.load(std::memory_order_acquire)) return std::nullopt;
+    std::lock_guard<std::mutex> lock(outage_mutex_);
+    return outage_;
+}
+
+std::optional<RecordingOutage> PipelineSupervisor::ShownOutage() const {
+    std::optional<RecordingOutage> outage = CurrentOutage();
+    if (outage && std::chrono::steady_clock::now() - outage->since < kOutageShownAfter) outage.reset();
+    return outage;
+}
+
+void PipelineSupervisor::TestSetOutage(std::optional<RecordingOutage> outage) {
+    std::lock_guard<std::mutex> lock(outage_mutex_);
+    outage_ = outage;
+}
+
+void PipelineSupervisor::BeginOutage(bool gpu) {
+    {
+        std::lock_guard<std::mutex> lock(outage_mutex_);
+        if (outage_) {
+            outage_->gpu |= gpu;
+            return;
+        }
+        outage_ = RecordingOutage{std::chrono::steady_clock::now(), gpu};
+    }
+    outage_reported_ = false;
+    if (outage_cb_) outage_cb_();
+}
+
+void PipelineSupervisor::EndOutage() {
+    outage_fault_ = {};
+    std::optional<RecordingOutage> ended;
+    {
+        std::lock_guard<std::mutex> lock(outage_mutex_);
+        ended = std::exchange(outage_, std::nullopt);
+    }
+    if (ended && outage_cb_) outage_cb_();
 }
 
 // Note: BuildGeneration() can leave *this* function throwing winrt::hresult_error to its caller
@@ -394,6 +435,9 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     // TeardownGeneration always stops (joins) that Pacer before the unique_ptrs above are allowed
     // to go -- see the header's gen_mutex_ comment.
     StartSegment(*cap, *enc, scl);
+    if (const auto outage = CurrentOutage(); outage && outage_reported_)
+        Log::Info("pipeline  recording is back after %.0fs", outage->Seconds());
+    EndOutage();
     return true;
 }
 
@@ -1038,12 +1082,8 @@ void PipelineSupervisor::TestForceContentSize(uint32_t w, uint32_t h) {
 // was ever appended after the cut it would have marked.
 bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
     // Each failed attempt is a WARN; recording that stays down this long is footage the user loses,
-    // so it is reported once as an ERROR.
-    constexpr auto kDownIsLoss  = std::chrono::seconds(10);
-    const auto     down_since   = std::chrono::steady_clock::now();
-    // The fault that began this outage, if one did (not a window switch or a reconfigure).
-    const FaultInfo cause = std::exchange(outage_fault_, {});
-    bool           reported_down = false;
+    // so it is reported once as an ERROR (ShownOutage).
+    const auto     down_since   = std::chrono::steady_clock::now();  // the display wait's clock
     constexpr auto kDisplayWaitReport    = std::chrono::seconds(60);
     bool           reported_display_wait = false;
     constexpr auto kDisplayWaitBuild       = std::chrono::seconds(30);
@@ -1063,11 +1103,15 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         // Waiting for a window that isn't open is the user's choice of target, and waiting for a
         // display is nothing to record yet: neither is a failure.
         // Nor is the wait for a leak restart (the engine finishing its saves before it exits).
-        if (!reported_down && !polling_for_target && !restarting_ &&
-            std::chrono::steady_clock::now() - down_since >= kDownIsLoss) {
-            Log::Error("pipeline  recording has been down %llds and rebuilds keep failing -- still retrying",
-                       down_seconds());
-            reported_down = true;
+        if (polling_for_target || restarting_) EndOutage();
+        else BeginOutage(/*gpu=*/gated);
+        if (const auto outage = ShownOutage(); outage && !outage_reported_) {
+            const long long seconds = static_cast<long long>(outage->Seconds());
+            // Can come before the first retry: closing an encoder on a hung GPU can take that long.
+            Log::Error("pipeline  recording has been down %llds -- still trying to rebuild", seconds);
+            outage_reported_ = true;
+            // The fault that began this outage, if one did (not a window switch or a reconfigure).
+            const FaultInfo& cause = outage_fault_;
             // Grouped by what started it: "down:device_removed" and an AMF timeout's outage are
             // different issues.
             const bool encoder_fault = !cause.code.empty() && !cause.capture;
@@ -1076,7 +1120,7 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
                                       cause.code.empty() ? std::string("rebuilds_failing") : "down:" + cause.code,
                                       BackendName(backend), "recording down, rebuilds failing",
                                       std::nullopt,
-                                      {{"down_seconds", std::to_string(down_seconds())},
+                                      {{"down_seconds", std::to_string(seconds)},
                                        {"hang_gated", gated ? "1" : "0"},
                                        {"hang_probes_failed", std::to_string(hang_gate_.FailedProbes())}});
         }
@@ -1169,7 +1213,6 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         rebuilding_.store(false, std::memory_order_release);
         Log::Info("pipeline rebuilt  attempt=%d  ring_barriers=%zu", attempt,
                   ring_ ? ring_->BarrierCount() : size_t{0});
-        if (reported_down) Log::Info("pipeline  recording is back after %llds", down_seconds());
         return true;
     }
 }
@@ -1265,6 +1308,7 @@ void PipelineSupervisor::WatchdogLoop() {
 
         const bool want_armed = armed_.load(std::memory_order_acquire);
         if (!want_armed) {
+            EndOutage();
             if (capture || encoder) {
                 // SetArmed(false) just landed with a live generation — tear it down and stay
                 // down. This is deliberately not TeardownGeneration()'s caller elsewhere (fault,
@@ -1457,6 +1501,10 @@ void PipelineSupervisor::WatchdogLoop() {
 
         const int attempt = static_cast<int>(rebuild_count_.load(std::memory_order_acquire)) + 1;
         rebuilding_.store(true, std::memory_order_release);
+        // Before the teardown: closing an encoder on a hung GPU can block for over a minute. A closed
+        // capture item is no fault, though an outage follows it if the rebuilds keep failing.
+        if (capture_ok || std::string_view(capture->HealthIssue()).find("capture item closed") == std::string_view::npos)
+            BeginOutage(/*gpu=*/!capture_ok);
 
         // TeardownGeneration joins the pacer thread before reading `reason` from encoder.h's
         // FaultReason() -- the only point that read is safe (see its own comment).
@@ -1471,6 +1519,7 @@ void PipelineSupervisor::WatchdogLoop() {
                 Log::Info("pipeline  capture closed (%s), rebuilding  attempt=%d", f.reason.c_str(), attempt);
                 return;
             }
+            BeginOutage(/*gpu=*/f.capture || FaultIsGpu(f.code));
             Log::Warn("pipeline fault  reason=\"%s\"  attempt=%d, rebuilding", f.reason.c_str(), attempt);
             // What the encoder did just before: the pacer is joined, its ticks are all in.
             Log::Warn("%s", flight_.Summary(2.0).c_str());

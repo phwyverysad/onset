@@ -45,6 +45,8 @@ struct SaveToastInfo {
     // when a usual folder took it. Read it through ToastLastResort.
     wchar_t  folder[kToastAppUnits + 1] = {};
     FolderRefusal folder_reason = FolderRefusal::kBlocked;
+    // Nothing was saved because recording is down: for how long, written with the result; else 0.
+    float    down_seconds = 0;
 };
 
 // Engine side, before the result's signal or the spawn. A folder at a drive's root always fits.
@@ -232,6 +234,16 @@ inline std::wstring FormatRecordingLength(double seconds) {
     if (total < 3600) return FormatClipLength(seconds);
     const long long h = total / 3600, m = total % 3600 / 60;
     return m ? TrF(L"{0} h {1} min", {std::to_wstring(h), std::to_wstring(m)}) : TrF(L"{0} h", {std::to_wstring(h)});
+}
+
+// A save with nothing left in the buffer because recording is down: "Nothing to save", "Recording
+// has been down for 3 min" (whole minutes past the first).
+inline ToastText SaveRecordingDownText(double seconds) {
+    ToastText t{Tr(L"Nothing to save"), {}, {}};
+    if (seconds > 0)
+        t.detail = TrF(L"Recording has been down for {0}",
+                       {FormatRecordingLength(seconds < 60 ? std::floor(seconds) : std::floor(seconds / 60) * 60)});
+    return t;
 }
 
 // A saved recording: "Recording saved", "12 min 5 s"; no detail without a length.

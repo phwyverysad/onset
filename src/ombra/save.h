@@ -98,7 +98,10 @@ struct ReplaySaveResults {
     SaveOutcome outcome;
     std::vector<ReplaySaveResult> monitors;  // input order, including busy monitors
     std::wstring game;  // the game's folder name when the save started, as its files are named; empty off one
+    double down_seconds = 0;  // kNothingNew with recording down (ShownOutage): for how long; else 0
 };
+// Fills down_seconds, once `outcome` is known, from the first monitor's pipeline.
+void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts);
 // The whole action's result, once: `outcome` folds the monitors (any failed or busy one makes it
 // kFailed); a monitor's `fell_back` means its clip went to another folder than output.root.
 using SaveFeedback = std::function<void(const ReplaySaveResults&)>;

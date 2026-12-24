@@ -275,6 +275,12 @@ AddonGameRelay g_addon_games;
 constexpr GUID kConsoleDisplayStateGuid = {0x6fe69556, 0x704a, 0x47a0,
                                            {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
+// Recording went down or came back (supervisor.h SetOutageCallback); while it's down, a timer runs
+// the same step each second. Pump thread only: set before the pump starts, cleared once it ends.
+constexpr UINT        kOutageMessage = WM_APP + 60;
+constexpr UINT_PTR    kOutageTimerId = 0x4F55;
+std::function<void()> g_outage_step;
+
 LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     // Windows is shutting down, restarting or signing out and may end the process once this returns.
     // First, so no other handler can swallow it.
@@ -291,6 +297,10 @@ LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
                 controller->SetDisplayOff(off);
         }
         return TRUE;
+    }
+    if (msg == kOutageMessage || (msg == WM_TIMER && wparam == kOutageTimerId)) {
+        if (g_outage_step) g_outage_step();
+        return 0;
     }
     if (HotkeyRegistry* hk = g_hotkeys_for_engine.load();
         hk && hk->HandleWindowMessage(hwnd, msg, wparam, lparam)) {
@@ -378,6 +388,7 @@ BOOL WINAPI EngineConsoleCtrlHandler(DWORD ctrl_type) {
 // — the buffer-toggle hotkey's pump thread and a detached save-completion thread.
 std::mutex g_toast_mutex;
 HANDLE     g_last_toast_process = nullptr;
+bool       g_last_toast_is_outage = false;  // it says recording is down (CloseOutageToast)
 
 // `inherit` handles (already inheritable) pass to the toast and nothing else does: the explicit
 // handle list keeps every other inheritable handle in the engine out of the child.
@@ -433,8 +444,22 @@ void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inhe
         return;
     }
     CloseHandle(pi.hThread);
-    if (popup) g_last_toast_process = pi.hProcess;
-    else CloseHandle(pi.hProcess);
+    if (popup) {
+        g_last_toast_process   = pi.hProcess;
+        g_last_toast_is_outage = args.starts_with(L"recording_down");  // either cause's event
+    } else {
+        CloseHandle(pi.hProcess);
+    }
+}
+
+// Recording is back: the toast saying it's down goes. Drawn on the GPU that hung, it may only get
+// its first frame out once that GPU answers again.
+void CloseOutageToast() {
+    std::lock_guard<std::mutex> lock(g_toast_mutex);
+    if (!g_last_toast_process || !g_last_toast_is_outage) return;
+    TerminateProcess(g_last_toast_process, 0);  // fails if it already exited, which is as good
+    CloseHandle(g_last_toast_process);
+    g_last_toast_process = nullptr;
 }
 
 // A Problems-row event goes into the Notifications panel's Earlier list (notice_log.h) before any
@@ -502,6 +527,7 @@ struct SaveToastSignal {
             auto* out = static_cast<SaveToastInfo*>(view);  // its app was written at the spawn
             out->clips = summary.clips;
             out->seconds = summary.seconds;
+            out->down_seconds = static_cast<float>(r.down_seconds);
             SetToastGame(*out, r.game);
             SetToastLastResort(*out, LastResortOf(r.monitors));
             UnmapViewOfFile(view);
@@ -575,19 +601,20 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
 // busy one, which no popup was showing.
 const wchar_t* SaveResultToast(const ReplaySaveResults& r) {
     if (r.outcome == SaveOutcome::kBusy) return nullptr;
-    if (r.outcome == SaveOutcome::kNothingNew) return L"save_nothing_new";
+    if (r.outcome == SaveOutcome::kNothingNew) return r.down_seconds > 0 ? L"save_recording_down" : L"save_nothing_new";
     if (r.outcome == SaveOutcome::kFailed) return L"save_failed";
     for (const auto& m : r.monitors)
         if (m.fell_back) return L"save_elsewhere";
     return L"save_ok";
 }
 
-// A save that failed or went elsewhere, into the Earlier list (NoteIfProblem).
+// A save that failed, went elsewhere or found recording down, into the Earlier list (NoteIfProblem).
 void NoteSaveResult(const ReplaySaveResults& r, const std::wstring& app) {
     NoticeParams p;
     p.app         = app;
     p.game        = r.game;
     p.last_resort = LastResortOf(r.monitors);
+    p.seconds     = r.down_seconds;
     NoteIfProblem(SaveResultToast(r), p);
 }
 
@@ -615,8 +642,8 @@ StartSaveFeedback ReplayFeedback(const Config& cfg, std::wstring app = {}) {
             if (!event) return;
             const ToastShow show = ToastRowFor(event) == ToastRow::kProblems ? problems : clip;
             const LastResort last_resort = LastResortOf(r.monitors);
-            if (show == ToastShow::kPopup && (!app.empty() || !last_resort.folder.empty()))
-                SpawnAppToast(event, app, 0, 0, {}, last_resort);
+            if (show == ToastShow::kPopup && (!app.empty() || !last_resort.folder.empty() || r.down_seconds > 0))
+                SpawnAppToast(event, app, r.down_seconds, 0, {}, last_resort);
             else SpawnToast(event, show);
         };
     };
@@ -1394,6 +1421,8 @@ int RunEngine(int argc, wchar_t** argv) {
     auto audio_gate = std::make_shared<AudioSleepGate>();
     audio_gate->hub = &audio_hub;
     for (auto& mp : pipelines) audio_gate->supervisors.push_back(mp->supervisor.get());
+    if (resident && hwnd)  // the first pipeline speaks for the engine, as its armed state does
+        supervisor.SetOutageCallback([hwnd] { PostMessageW(hwnd, kOutageMessage, 0, 0); });
     for (auto& mp : pipelines) {
         if (resident) {
             const auto problem = [&cfg](const wchar_t* event) {
@@ -1896,7 +1925,11 @@ int RunEngine(int argc, wchar_t** argv) {
             std::string language;
             s.replay_on = controller.UserEnabled();
             s.recording = supervisor.Armed();
-            s.game      = s.recording ? controller.CurrentGameFolder() : std::wstring();
+            if (const auto outage = supervisor.ShownOutage()) {
+                s.down     = true;
+                s.down_gpu = outage->gpu;
+            }
+            s.game     = s.recording ? controller.CurrentGameFolder() : std::wstring();
             if (Updater* u = g_updater_for_engine.load()) {
                 const Updater::Status us = u->GetStatus();
                 if (us.state == "ready") s.update_ready = WideFromUtf8(us.latest);
@@ -1959,6 +1992,37 @@ int RunEngine(int argc, wchar_t** argv) {
                                   }});
     if (resident && hwnd) crash_uploader.Start();  // refuses an isolated instance
 
+    // The controller's PID covers a game it records; Instant Replay off or a One-window target
+    // records none, so the open windows are also checked against the Games list.
+    const auto game_running = [&controller, &games] {
+        if (controller.CurrentGamePid() != 0) return true;
+        const auto is_game = games.GameFilter();
+        for (const WindowCandidate& w : SnapshotTargetWindows())
+            if (!w.image_path.empty() && is_game(w.image_path)) return true;
+        return false;
+    };
+
+    // What says that recording is down (conditions.h OutageNotices). The hourly limit is this run's:
+    // the restart that frees leaked encoders starts it over.
+    if (resident && hwnd) {
+        g_outage_step = [&, notices = OutageNotices()]() mutable {
+            const std::optional<RecordingOutage> outage = supervisor.CurrentOutage();
+            if (!outage) {
+                KillTimer(hwnd, kOutageTimerId);
+                CloseOutageToast();
+                return;
+            }
+            // Past the threshold a step only waits for a game to start, which lists every window.
+            SetTimer(hwnd, kOutageTimerId, outage->Seconds() < 12 ? 1000 : 5000, nullptr);
+            const auto step = notices.Tick(*outage, std::chrono::steady_clock::now(), game_running);
+            const wchar_t* event = outage->gpu ? L"recording_down_gpu" : L"recording_down";
+            if (step.note) NoteIfProblem(event);
+            if (step.popup)
+                SpawnToast(event, ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, ToastRow::kProblems); }));
+        };
+        PostMessageW(hwnd, kOutageMessage, 0, 0);  // an outage that began before the step existed
+    }
+
     // Updates (update.h): resident, non-isolated engines only; Start() refuses an isolated one.
     std::unique_ptr<Updater> updater;
     if (resident && hwnd && !Instance().isolated) {
@@ -1973,14 +2037,7 @@ int RunEngine(int argc, wchar_t** argv) {
             if (SUCCEEDED(SHQueryUserNotificationState(&quns)))
                 g.busy_fullscreen = quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN ||
                                     quns == QUNS_PRESENTATION_MODE;
-            // The controller's PID covers a game it records; Instant Replay off or a One-window target
-            // records none, so the open windows are also checked against the Games list.
-            g.game_running = controller.CurrentGamePid() != 0;
-            if (!g.game_running) {
-                const auto is_game = games.GameFilter();
-                for (const WindowCandidate& w : SnapshotTargetWindows())
-                    if (!w.image_path.empty() && is_game(w.image_path)) g.game_running = true;
-            }
+            g.game_running = game_running();
             for (const auto& mp : pipelines)
                 if (mp->save_ctx.save_in_flight.load() || ClipsOpen(&mp->save_ctx)) g.save_in_flight = true;
             g.other_ombra_processes = OtherOmbraProcessRunning();
@@ -2104,6 +2161,7 @@ int RunEngine(int argc, wchar_t** argv) {
             DispatchMessage(&msg);
         }
     }
+    g_outage_step = nullptr;  // it reaches what teardown destroys
     if (timeout_thread.joinable()) timeout_thread.join();
     // A step of teardown stuck this long is a hang, reported as a crash (exit_watchdog.h), well
     // inside the 2 minutes an update's setup waits. Never deleted, so it also watches the destructors that run

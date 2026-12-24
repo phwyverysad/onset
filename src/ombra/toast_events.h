@@ -55,6 +55,10 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"cpu_encoder_old_driver", ToastRow::kProblems, ToastSound::kProblem},
     {L"cpu_encoder_no_encoder", ToastRow::kProblems, ToastSound::kProblem},
     {L"engine_restart_gpu_hang", ToastRow::kProblems, ToastSound::kProblem},
+    // Recording is down (conditions.h OutageNotices), and a save that found nothing because of it.
+    {L"recording_down_gpu", ToastRow::kProblems, ToastSound::kProblem},
+    {L"recording_down", ToastRow::kProblems, ToastSound::kProblem},
+    {L"save_recording_down", ToastRow::kProblems, ToastSound::kProblem},
     {L"bookmark_full", ToastRow::kProblems, ToastSound::kProblem},
 };
 
