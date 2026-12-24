@@ -1092,11 +1092,16 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         return static_cast<long long>(
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - down_since).count());
     };
+    struct ClearWaiting {
+        std::atomic<bool>& waiting;
+        ~ClearWaiting() { waiting.store(false, std::memory_order_release); }
+    } clear_waiting{waiting_for_target_};
     for (;;) {
         // A wait is polled, not backed off (see last_build_wait_), and quietly: BuildGeneration
         // logged it once.
         const TargetWait wait               = last_build_wait_;
         const bool       polling_for_target = wait != TargetWait::None;
+        waiting_for_target_.store(polling_for_target, std::memory_order_release);
         // The hang gate keeps its own schedule (PassHangGate): poll it each second, don't back off.
         const bool       gated              = last_build_gated_;
         const bool       polling            = polling_for_target || gated;

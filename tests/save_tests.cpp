@@ -277,6 +277,16 @@ TEST_CASE("save: the toast's detail names the clip's real length and its game") 
     CHECK(t.stat == L"30 s");  // a pill's chip
     CHECK(SavedToastText({1, 0.0f}).title == L"Clip saved");
 
+    // A display that wasn't recording takes the line; the length stays the pill's chip.
+    info.displays_down = {1, 2, 2, false};
+    CHECK(SavedToastText(info).detail == L"Display 2 wasn't recording");
+    CHECK(SavedToastText(info).stat == L"30 s");
+    info.displays_down = {1, 2, 1, true};
+    CHECK(SavedToastText(info).detail == L"Your main display wasn't recording");
+    info.displays_down = {2, 3, 0, false};
+    CHECK(SavedToastText(info).detail == L"2 of 3 displays weren't recording");
+    info.displays_down = {};
+
     SetToastGame(info, L"");
     CHECK(ToastGame(info).empty());  // off a game: the length alone
     CHECK(SavedToastText(info).detail == L"Last 30 s");
@@ -353,6 +363,31 @@ TEST_CASE("save: with nothing to save because recording is down, the answer says
     CHECK(told >= 200);
     CHECK(told < 230);
     rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("save: with one display of two down, the clip says which, and nothing new isn't blamed on it") {
+    SaveRig works(L"some-down-a"), broken(L"some-down-b");
+    PipelineSupervisor works_sup(60, 10000, 2, &works.ring), broken_sup(60, 10000, 2, &broken.ring);
+    works.ctx.supervisor      = &works_sup;
+    broken.ctx.supervisor     = &broken_sup;
+    broken.ctx.monitor_device = "\\\\.\\DISPLAY98";
+    works_sup.SetArmed(true);
+    broken_sup.SetArmed(true);
+    broken_sup.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now() - std::chrono::seconds(200), true});
+    ReplaySaveResults told;
+    const auto save = [&] {
+        return SaveReplay({&works.ctx, &broken.ctx}, [&]() -> SaveFeedback {
+            return [&](const ReplaySaveResults& r) { told = r; };
+        }).get();
+    };
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told.down_seconds == 0);
+
+    works.FeedVideo(0, 180);
+    CHECK(save().outcome == SaveOutcome::kSaved);
+    CHECK(told.displays_down == DisplaysDown{1, 2, 98, false});
+    CHECK(told.down_seconds == 0);
+    works.ctx.supervisor = broken.ctx.supervisor = nullptr;
 }
 
 TEST_CASE("save: the toast carries the asking app's name, bounded") {

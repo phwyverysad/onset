@@ -408,6 +408,12 @@ TEST_CASE("clip: on engine exit every monitor's clip ends, is written and report
         rig->EndNow(3.0);
         rig->FeedTo(180);
     }
+    PipelineSupervisor first_sup(60, 10000, 2, &first.ring), second_sup(60, 10000, 2, &second.ring);
+    first.ctx.supervisor      = &first_sup;
+    second.ctx.supervisor     = &second_sup;
+    second.ctx.monitor_device = "\\\\.\\DISPLAY98";
+    first_sup.SetArmed(true);
+    second_sup.SetArmed(true);
     std::atomic<int> reported{0};
     ClipRequest req;
     req.event_qpc      = QpcNow();
@@ -416,6 +422,8 @@ TEST_CASE("clip: on engine exit every monitor's clip ends, is written and report
     auto group = StartClip({&first.ctx, &second.ctx}, req, [&](const ReplaySaveResults&) { ++reported; });
     REQUIRE(group);
     CHECK(ClipsOpen(&first.ctx));
+    // The second display stops recording while the clip is open.
+    second_sup.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now() - std::chrono::seconds(20), false});
     StopClipsAndWait(&first.ctx);
     StopClipsAndWait(&second.ctx);
 
@@ -425,7 +433,9 @@ TEST_CASE("clip: on engine exit every monitor's clip ends, is written and report
     CHECK_FALSE(ClipsOpen(&second.ctx));
     CHECK_FALSE(group->Extend(QpcNow() + QpcFrequency()));
     const ReplaySaveResults results = group->Done().get();
+    first.ctx.supervisor = second.ctx.supervisor = nullptr;
     CHECK(results.outcome == SaveOutcome::kSaved);
+    CHECK(results.displays_down == DisplaysDown{1, 2, 98, false});
     REQUIRE(results.monitors.size() == 2);
     for (const auto& m : results.monitors) {
         CHECK(m.outcome == SaveOutcome::kSaved);

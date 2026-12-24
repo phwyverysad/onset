@@ -5,6 +5,7 @@
 #include "ombra-ui/ui/paint.h"
 #include "ombra-ui/toast_window.h"
 #include "ombra/save_toast.h"
+#include "ombra/displays_down.h"
 #include "ombra/log.h"
 #include "ombra/config.h"
 #include "ombra/crash.h"
@@ -629,8 +630,8 @@ void HomeScreen::RefreshRecordTile() {
             t.detail = SpaceLeftText(left);
             t.detail_warn = left < kLowSpaceSeconds;
         }
-        if (outage_) {
-            t.detail = ombra::Tr(L"No picture right now");
+        if (outage_ || some_down_.Any()) {
+            t.detail = outage_ ? std::wstring(ombra::Tr(L"No picture right now")) : ombra::DisplaysNoPictureText(some_down_);
             t.detail_warn = true;
         }
         return;
@@ -712,8 +713,10 @@ void HomeScreen::RefreshReplayDetail() {
     else replay_card_.detail = active_text_;  // empty until a config says how long: never a stale line
     const bool keeping = !engine_unavailable_ && is_armed_ && waiting_text_.empty() && !active_text_.empty();
     replay_card_.live_line = keeping ? RecordingSubject() : std::wstring{};
-    replay_card_.alert = keeping && outage_;
-    if (replay_card_.alert) replay_card_.live_line = ombra::Tr(L"Trying again");
+    using Alert = ActionTileControl::Alert;
+    replay_card_.alert = !keeping ? Alert::None : outage_ ? Alert::All : some_down_.Any() ? Alert::Some : Alert::None;
+    if (replay_card_.alert == Alert::All) replay_card_.live_line = ombra::Tr(L"Trying again");
+    if (replay_card_.alert == Alert::Some) replay_card_.live_line = ombra::DisplaysNotRecordingText(some_down_);
     RefreshRecordTile();  // its "N s ago" follows the same state
 }
 
@@ -752,6 +755,7 @@ void HomeScreen::MarkEngineUnavailable() {
     stats_enc_.clear();
     exclusive_ = {};
     outage_ = false;
+    some_down_ = {};
     RefreshOfferButtons();
     my_recording_ = false;  // nothing to stop; the next status says otherwise
     my_elapsed_ = {};
@@ -775,11 +779,14 @@ void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::J
         running_game_ = game && game->type == ombra::JsonValue::Type::String ? Utf8ToWide(game->str) : std::wstring();
         exclusive_ = ParseExclusiveView(*status_resp);
         outage_ = false;
+        some_down_ = {};
         if (const auto* list = status_resp->Find("conditions"); list && list->type == ombra::JsonValue::Type::Array) {
             for (const auto& e : list->arr) {
                 const auto* kind = e.Find("kind");
                 if (!kind || kind->str != "recording_down") continue;
-                outage_ = true;
+                const ombra::DisplaysDown displays = ombra::DisplaysDownFromJson(e.Find("displays"));
+                if (displays.Partial()) some_down_ = displays;
+                else outage_ = true;
                 const auto* cause = e.Find("cause");
                 outage_gpu_ = cause && cause->str == "gpu";
             }
@@ -891,16 +898,24 @@ float HomeScreen::ColumnHeight(float s) const {
 float HomeScreen::BelowTiles(float s) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     return z.space_lg() * s + z.control_xs() * s + z.space_xs() * s + LineHeight(TypeRole::Caption) * s +
-           2 * z.space_sm() * s + UpdateHeight(s);
+           2 * z.space_sm() * s + ExtraPlatesHeight(s);
 }
 
-float HomeScreen::UpdateHeight(float s) const {
-    if (!HasOffer()) return 0.0f;
+float HomeScreen::PlateHeight(float s) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     return z.space_sm() * s + z.control_sm() * s + 2 * z.space_sm() * s;
 }
 
+float HomeScreen::ExtraPlatesHeight(float s) const {
+    return PlateHeight(s) * static_cast<float>((some_down_.Any() ? 1 : 0) + (HasOffer() ? 1 : 0));
+}
+
 std::wstring HomeScreen::OutageText() const {
+    if (some_down_.Any()) {
+        const std::wstring which = ombra::DisplaysNotRecordingText(some_down_);
+        return outage_gpu_ ? ombra::TrF(L"{0}: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.", {which})
+                           : ombra::TrF(L"{0}: capture keeps failing. " OMBRA_PRODUCT_NAME " keeps trying.", {which});
+    }
     if (!outage_) return {};
     return outage_gpu_ ? ombra::Tr(L"Not recording: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.")
                        : ombra::Tr(L"Not recording: capture keeps failing. " OMBRA_PRODUCT_NAME " keeps trying.");
@@ -1162,7 +1177,7 @@ void HomeScreen::OpenWhatsNew() {
 }
 
 float HomeScreen::OutageWidth(const Theme& t, float s) const {
-    if (!outage_) return 0.0f;
+    if (!outage_ && !some_down_.Any()) return 0.0f;
     return (2 * t.size.space_xs() * 0.75f + t.size.space_sm()) * s +
            paint::Paint{nullptr, t, s}.TextW(OutageText(), TypeRole::Label) + 1;
 }
@@ -1208,9 +1223,9 @@ D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s) const {
     const float gap = z.space_lg() * s, below = BelowTiles(s);
     if (column_)
         return D2D1::SizeF((std::min)(max_w, (std::max)(kColumnTileWidthDip * s, HintPlateWidth(s))), ColumnHeight(s));
-    // The offer's plate is added under the body rather than taken from the tiles: at 150% the
-    // body is too short to give up its height, and the tiles' words would overlap.
-    const float plates = UpdateHeight(s);
+    // The extra plates are added under the body rather than taken from the tiles: at 150% the
+    // body is too short to give up their height, and the tiles' words would overlap.
+    const float plates = ExtraPlatesHeight(s);
     const float tile_h = (std::max)(0.0f, (std::min)((max_w - gap * 2) / 3, max_h - (below - plates)) * kTileShrink);
     // A short screen leaves the tiles narrower than their words: they widen, up to the room there is.
     const float tile_w = (std::max)(tile_h * kTileAspect, (std::min)(RowTileMinWidth(s), (max_w - gap * 2) / 3));
@@ -1276,7 +1291,7 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
     const float kw = p.Keys(keys, 0, 0, kh, false);
     const float hint_w = (press.empty() ? 0.0f : pw + sp) + kw + (suffix.empty() ? 0.0f : sp + sw);
     D2D1_RECT_F hint_plate{};
-    float plates_bottom = 0;  // the lowest plate so far: the update's goes under it
+    float plates_bottom = 0;  // the lowest plate so far: the next goes under it
     {
         // On the bare scrim a light theme's dark text vanishes over a bright game: the lines sit on
         // a raised plate as wide as the longer of them. An offer's plate below shares the
@@ -1293,27 +1308,38 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         hint_plate = plate;
         plates_bottom = plate.bottom;
     }
-    if (HasOffer()) {
-        // A game that can't be recorded or a newer release, on its own plate under the others, as wide as the hint's; the row
-        // centred in it (its headline cut short when the tiles are narrower than the row).
-        const float v = theme.size.space_sm() * s, pad = theme.size.space_md() * s;
-        const auto plate = D2D1::RectF(hint_plate.left, plates_bottom + v, hint_plate.right,
-                                       plates_bottom + v + theme.size.control_sm() * s + 2 * v);
+    // Another plate under the lowest, as wide as the hint's.
+    const auto next_plate = [&] {
+        const auto plate = D2D1::RectF(hint_plate.left, plates_bottom + theme.size.space_sm() * s, hint_plate.right,
+                                       plates_bottom + PlateHeight(s));
         p.Fill(plate, theme.size.radius_card() * s, c.raised);
         p.CardEdge(plate, theme.size.radius_card() * s);
+        plates_bottom = plate.bottom;
+        return plate;
+    };
+    // What's down, centred in `plate`.
+    const auto draw_outage = [&](const D2D1_RECT_F& plate, const D2D1_COLOR_F& dot_color) {
+        const float pad = theme.size.space_md() * s, dot = theme.size.space_xs() * 0.75f * s;
+        const float room = plate.right - plate.left - 2 * pad, w = (std::min)(OutageWidth(theme, s), room);
+        const float x = (plate.left + plate.right - w) * 0.5f, cy = paint::Cy(plate);
+        const float lh = LineHeight(TypeRole::Label) * s;
+        p.Circle(x + dot, cy, dot, dot_color);
+        p.Text(OutageText(), TypeRole::Label, D2D1::RectF(x + 2 * dot + sp, cy - lh * 0.5f, x + w, cy + lh * 0.5f),
+               c.text, {TextAlign::Leading, false, true});
+    };
+    if (some_down_.Any()) draw_outage(next_plate(), c.warning);
+    if (HasOffer()) {
+        // A game that can't be recorded or a newer release; the row centred in its plate (its
+        // headline cut short when the tiles are narrower than the row).
+        const float pad = theme.size.space_md() * s;
+        const auto plate = next_plate();
         const float room = plate.right - plate.left - 2 * pad;
         const float w = UpdateRow(nullptr, theme, s, 0, 0, room);
         UpdateRow(dc, theme, s, (plate.left + plate.right - w) * 0.5f, paint::Cy(plate), room);
     }
     if (outage_) {
         // Recording is down: that, in the same plate, instead of a hint and a full buffer that say all is well.
-        const float pad = theme.size.space_md() * s, dot = theme.size.space_xs() * 0.75f * s;
-        const float room = hint_plate.right - hint_plate.left - 2 * pad, w = (std::min)(OutageWidth(theme, s), room);
-        const float x = (hint_plate.left + hint_plate.right - w) * 0.5f, cy = paint::Cy(hint_plate);
-        const float lh = LineHeight(TypeRole::Label) * s;
-        p.Circle(x + dot, cy, dot, c.danger);
-        p.Text(OutageText(), TypeRole::Label, D2D1::RectF(x + 2 * dot + sp, cy - lh * 0.5f, x + w, cy + lh * 0.5f),
-               c.text, {TextAlign::Leading, false, true});
+        draw_outage(hint_plate, c.danger);
         return;
     }
     float hx = (hint_bounds_.left + hint_bounds_.right - hint_w) * 0.5f;

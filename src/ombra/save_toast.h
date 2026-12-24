@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ombra/displays_down.h"
 #include "ombra/i18n.h"
 #include "ombra/last_resort.h"
 
@@ -47,6 +48,9 @@ struct SaveToastInfo {
     FolderRefusal folder_reason = FolderRefusal::kBlocked;
     // Nothing was saved because recording is down: for how long, written with the result; else 0.
     float    down_seconds = 0;
+    // The displays that don't record while others do: at the save (written with the result), or what
+    // a "recording is down" toast is about.
+    DisplaysDown displays_down;
 };
 
 // Engine side, before the result's signal or the spawn. A folder at a drive's root always fits.
@@ -263,13 +267,16 @@ inline ToastText RecordingRecoveredText(double seconds, uint32_t count) {
     return t;
 }
 
-// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT".
+// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT". A display that wasn't
+// recording takes the line's place: "Your main display wasn't recording" leaves no room beside it.
 inline ToastText SavedToastText(const SaveToastInfo& info) {
     ToastText t;
     t.title = info.clips > 1 ? TrNF(info.clips, L"{0} clip saved", L"{0} clips saved", {std::to_wstring(info.clips)})
                              : std::wstring(Tr(L"Clip saved"));
     if (info.seconds > 0) t.stat = FormatClipLength(info.seconds);
-    t.detail = JoinToastDetail({t.stat.empty() ? std::wstring{} : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
+    t.detail = info.displays_down.Partial()
+        ? DisplaysWerentRecordingText(info.displays_down)
+        : JoinToastDetail({t.stat.empty() ? std::wstring{} : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
     return t;
 }
 

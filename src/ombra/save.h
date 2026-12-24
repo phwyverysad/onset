@@ -2,6 +2,7 @@
 // build the audio tracks (grouping/mixing by group_id, gain, optional full-mix track), and mux.
 #pragma once
 
+#include "ombra/conditions.h"
 #include "ombra/last_resort.h"
 #include "ombra/reconfig.h"
 #include "ombra/util.h"
@@ -98,9 +99,15 @@ struct ReplaySaveResults {
     SaveOutcome outcome;
     std::vector<ReplaySaveResult> monitors;  // input order, including busy monitors
     std::wstring game;  // the game's folder name when the save started, as its files are named; empty off one
-    double down_seconds = 0;  // kNothingNew with recording down (ShownOutage): for how long; else 0
+    double down_seconds = 0;  // kNothingNew with recording down on every display: for how long; else 0
+    // Only some displays were down at a save's press or a clip's end: which; else none.
+    DisplaysDown displays_down;
 };
-// Fills down_seconds, once `outcome` is known, from the first monitor's pipeline.
+// What to tell the user about recording on the displays `contexts` record.
+RecordingDown RecordingDownNow(const std::vector<SaveContext*>& contexts);
+// Its displays when only some are down, else none: what a clip's toast adds.
+DisplaysDown SomeDisplaysDown(const std::vector<SaveContext*>& contexts);
+// Fills down_seconds, once `outcome` is known.
 void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts);
 // The whole action's result, once: `outcome` folds the monitors (any failed or busy one makes it
 // kFailed); a monitor's `fell_back` means its clip went to another folder than output.root.

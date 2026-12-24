@@ -27,6 +27,7 @@
 #include "support/test_env.h"
 #include "ombra/clip_file.h"
 #include "ombra/config.h"
+#include "ombra/displays_down.h"
 #include "ombra/mux.h"
 #include "ombra/json.h"
 #include "ombra/paths.h"
@@ -2074,6 +2075,44 @@ TEST_CASE("ui: Home's Instant Replay tile says Off while switched off, not what 
     CHECK_FALSE(screen.BufferToggleCheckedForTest());
 }
 
+TEST_CASE("ui: Home keeps the replay ready with one display down, and a recording says what it misses") {
+    FakeScreenHost host;
+    HomeScreen screen(&host);
+    JsonValue cfg = JsonValue::MakeObject();
+    cfg.Set("buffer.seconds", JsonValue::MakeNum(60));
+    JsonValue config = JsonValue::MakeObject();
+    config.Set("config", std::move(cfg));
+    JsonValue mine = JsonValue::MakeObject();
+    mine.Set("recording", JsonValue::MakeNum(1));
+    mine.Set("seconds", JsonValue::MakeNum(10));
+    const auto update = [&](const ombra::DisplaysDown& down) {
+        JsonValue status = JsonValue::MakeObject();
+        status.Set("enabled", JsonValue::MakeBool(true));
+        status.Set("armed", JsonValue::MakeBool(true));
+        status.Set("my_recording", mine);
+        JsonValue conditions = JsonValue::MakeArray();
+        if (down.Any()) {
+            JsonValue c = JsonValue::MakeObject();
+            c.Set("kind", JsonValue::MakeStr("recording_down"));
+            if (down.Partial()) c.Set("displays", ombra::DisplaysDownToJson(down));
+            conditions.arr.push_back(std::move(c));
+        }
+        status.Set("conditions", std::move(conditions));
+        screen.UpdateState(&status, &config);
+        screen.UpdateRecording(status, GetTickCount64() + 1);
+    };
+    update({});
+    const std::wstring healthy = screen.RecordTileForTest().detail;
+    update({1, 2, 2, false});
+    CHECK(screen.ReplayDetailForTest() == L"Last 60 s ready");
+    CHECK(screen.RecordTileForTest().detail == L"No picture from Display 2");
+    CHECK(screen.RecordTileForTest().detail_warn);
+    update({2, 2, 0, false});
+    CHECK(screen.RecordTileForTest().detail == L"No picture right now");
+    update({});
+    CHECK(screen.RecordTileForTest().detail == healthy);
+}
+
 TEST_CASE("ui: a recording's time formats as m:ss, then h:mm:ss, and ticks on locally") {
     CHECK(FormatElapsed(0) == L"0:00");
     CHECK(FormatElapsed(40.9) == L"0:40");
@@ -3552,6 +3591,14 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     REQUIRE(ombra_ui::ToastCardFor(L"recording_down_gpu", {}, &down));
     CHECK(down.title == L"Not recording");
     CHECK(down.detail == L"The GPU stopped responding");
+    p = {};
+    p.displays_down = {1, 2, 2, false};
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_some", p, &down));
+    CHECK(down.title == L"Display 2 isn't recording");
+    CHECK(down.detail == L"Capture keeps failing");
+    CHECK(down.tone == ombra_ui::ToastCard::Tone::Warning);
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_some_gpu", {}, &down));
+    CHECK(down.title == L"Some displays aren't recording");
 
     ombra_ui::ToastCard plain;
     REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &plain));
@@ -6693,6 +6740,13 @@ TEST_CASE("ui: Now words the engine's frame conditions, in their tone") {
     items = NowItemsFromStatus(status_with({down}));
     REQUIRE(items.size() == 1);
     CHECK(items[0].detail == L"Capture keeps failing. Ombra keeps trying to start again.");
+
+    // Only some of the displays: which, as a warning.
+    down.Set("displays", ombra::DisplaysDownToJson({2, 3, 0, false}));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].title == L"2 of 3 displays aren't recording");
+    CHECK(items[0].tone == ToastCard::Tone::Warning);
 
     // A kind from a newer engine is left out, not shown blank.
     items = NowItemsFromStatus(status_with({condition("something_new", "danger", 60, 0), slow}));

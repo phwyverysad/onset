@@ -446,7 +446,7 @@ void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inhe
     CloseHandle(pi.hThread);
     if (popup) {
         g_last_toast_process   = pi.hProcess;
-        g_last_toast_is_outage = args.starts_with(L"recording_down");  // either cause's event
+        g_last_toast_is_outage = args.starts_with(L"recording_down");  // each of its events
     } else {
         CloseHandle(pi.hProcess);
     }
@@ -528,6 +528,7 @@ struct SaveToastSignal {
             out->clips = summary.clips;
             out->seconds = summary.seconds;
             out->down_seconds = static_cast<float>(r.down_seconds);
+            out->displays_down = r.displays_down;
             SetToastGame(*out, r.game);
             SetToastLastResort(*out, LastResortOf(r.monitors));
             UnmapViewOfFile(view);
@@ -573,9 +574,11 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
 // the app through the same inheritable SaveToastInfo mapping a save toast reads: the name is
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
-// the file went to when its usual ones refused it.
+// the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
+// toast names.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
-                   const std::wstring& reason = {}, const LastResort& last_resort = {}) {
+                   const std::wstring& reason = {}, const LastResort& last_resort = {},
+                   const DisplaysDown& displays_down = {}) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE info = CreateFileMappingW(INVALID_HANDLE_VALUE, &inheritable, PAGE_READWRITE, 0,
                                      sizeof(SaveToastInfo), nullptr);
@@ -587,6 +590,7 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         SetToastApp(*static_cast<SaveToastInfo*>(view), app);
         static_cast<SaveToastInfo*>(view)->seconds = static_cast<float>(seconds);
         static_cast<SaveToastInfo*>(view)->clips   = count;
+        static_cast<SaveToastInfo*>(view)->displays_down = displays_down;
         SetToastReason(*static_cast<SaveToastInfo*>(view), reason);
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
         UnmapViewOfFile(view);
@@ -1421,9 +1425,9 @@ int RunEngine(int argc, wchar_t** argv) {
     auto audio_gate = std::make_shared<AudioSleepGate>();
     audio_gate->hub = &audio_hub;
     for (auto& mp : pipelines) audio_gate->supervisors.push_back(mp->supervisor.get());
-    if (resident && hwnd)  // the first pipeline speaks for the engine, as its armed state does
-        supervisor.SetOutageCallback([hwnd] { PostMessageW(hwnd, kOutageMessage, 0, 0); });
     for (auto& mp : pipelines) {
+        if (resident && hwnd)
+            mp->supervisor->SetOutageCallback([hwnd] { PostMessageW(hwnd, kOutageMessage, 0, 0); });
         if (resident) {
             const auto problem = [&cfg](const wchar_t* event) {
                 NoteIfProblem(event);
@@ -1925,11 +1929,10 @@ int RunEngine(int argc, wchar_t** argv) {
             std::string language;
             s.replay_on = controller.UserEnabled();
             s.recording = supervisor.Armed();
-            if (const auto outage = supervisor.ShownOutage()) {
-                s.down     = true;
-                s.down_gpu = outage->gpu;
-            }
-            s.game     = s.recording ? controller.CurrentGameFolder() : std::wstring();
+            const RecordingDown down = RecordingDownNow(all_save_ctxs);
+            s.down     = down.displays;
+            s.down_gpu = down.gpu;
+            s.game    = s.recording ? controller.CurrentGameFolder() : std::wstring();
             if (Updater* u = g_updater_for_engine.load()) {
                 const Updater::Status us = u->GetStatus();
                 if (us.state == "ready") s.update_ready = WideFromUtf8(us.latest);
@@ -2005,20 +2008,29 @@ int RunEngine(int argc, wchar_t** argv) {
     // What says that recording is down (conditions.h OutageNotices). The hourly limit is this run's:
     // the restart that frees leaked encoders starts it over.
     if (resident && hwnd) {
-        g_outage_step = [&, notices = OutageNotices()]() mutable {
-            const std::optional<RecordingOutage> outage = supervisor.CurrentOutage();
-            if (!outage) {
+        g_outage_step = [&, notices = OutageNotices(), all_down = false]() mutable {
+            const RecordingDown down = RecordingDownNow(all_save_ctxs);
+            // A display is back: a toast still saying nothing records is wrong now.
+            if (all_down && !down.displays.All()) CloseOutageToast();
+            all_down = down.displays.All();
+            const auto step = notices.Tick(down, std::chrono::steady_clock::now(), game_running);
+            if (!down.displays.Any() && !down.settling) {
                 KillTimer(hwnd, kOutageTimerId);
                 CloseOutageToast();
                 return;
             }
             // Past the threshold a step only waits for a game to start, which lists every window.
-            SetTimer(hwnd, kOutageTimerId, outage->Seconds() < 12 ? 1000 : 5000, nullptr);
-            const auto step = notices.Tick(*outage, std::chrono::steady_clock::now(), game_running);
-            const wchar_t* event = outage->gpu ? L"recording_down_gpu" : L"recording_down";
-            if (step.note) NoteIfProblem(event);
-            if (step.popup)
-                SpawnToast(event, ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, ToastRow::kProblems); }));
+            SetTimer(hwnd, kOutageTimerId, down.settling || down.Seconds() < 12 ? 1000 : 5000, nullptr);
+            const bool some = down.displays.Partial();
+            const wchar_t* event = some ? (down.gpu ? L"recording_down_some_gpu" : L"recording_down_some")
+                                        : (down.gpu ? L"recording_down_gpu" : L"recording_down");
+            NoticeParams params;
+            if (some) params.displays_down = down.displays;
+            if (step.note) NoteIfProblem(event, params);
+            if (!step.popup) return;
+            const ToastShow show = ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, ToastRow::kProblems); });
+            if (some && show == ToastShow::kPopup) SpawnAppToast(event, {}, 0, 0, {}, {}, down.displays);
+            else SpawnToast(event, show);
         };
         PostMessageW(hwnd, kOutageMessage, 0, 0);  // an outage that began before the step existed
     }

@@ -58,9 +58,10 @@
 //     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
 //     newer Ombra
-//   fixture home [on|off|waiting|down[:other]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]:
+//   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]:
 //     Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
-//     for spaces); down: recording is down, the GPU hung (other: another reason);
+//     for spaces); down: recording is down, the GPU hung (other: another reason), on every display or
+//     only on WHICH: N (Display N), main (the main one), N/M (N of M displays);
 //     frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
 //     (frames:30,1800,600,0 shows the stutter notice).
 //     exclusive:user|machine|none|fixed in its place: the game runs in exclusive fullscreen, with
@@ -103,6 +104,7 @@
 #include "ombra/clip_file.h"
 #include "ombra/conditions.h"
 #include "ombra/crash.h"
+#include "ombra/displays_down.h"
 #include "ombra/json.h"
 #include "ombra/notice_log.h"
 #include "ombra/paths.h"
@@ -602,7 +604,7 @@ private:
                 arg(1) != "update" && arg(1) != "monitors" && arg(1) != "addons" &&
                 arg(1) != "catalog")
                 return Fail("fixture: settings | windows [SAVED] | audio [perapp] | monitors [plain] | meters | games | addons | catalog STATE"
-                            " | home [on|off|waiting|down[:other]] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
+                            " | home [on|off|waiting|down[:other][:WHICH]] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
                             " | homeupdate STATE [KIND] [long] | sent [empty] | notices [empty|many] | ask");
             host_.SwitchScreen(ActiveScreen::Settings);
             auto* s = host_.GetSettingsScreen();
@@ -893,13 +895,22 @@ private:
         const std::string kind = what.substr(0, colon), name = colon == std::string::npos ? "" : what.substr(colon + 1);
         JsonValue status = JsonValue::MakeObject();
         status.Set("enabled", JsonValue::MakeBool(state != "off"));
-        // down: recording is down because the GPU hung; down:other: for another reason
-        const bool down = state == "down" || state == "down:other";
+        // down: recording is down because the GPU hung; :other: for another reason; then which displays
+        const bool down = state == "down" || state.rfind("down:", 0) == 0;
         if (down) {
+            std::string rest = state.substr(4);
+            const bool other = rest.rfind(":other", 0) == 0;
+            if (other) rest.erase(0, 6);
+            ombra::DisplaysDown some;
+            if (rest == ":main") some = {1, 2, 1, true};
+            else if (sscanf_s(rest.c_str(), ":%u/%u", &some.down, &some.total) == 2) {}
+            else if (sscanf_s(rest.c_str(), ":%u", &some.number) == 1) some.down = 1, some.total = 2;
+            else if (!rest.empty()) return Fail("fixture home: down[:other][:N|:main|:N/M]");
             JsonValue e = JsonValue::MakeObject();
             e.Set("kind", JsonValue::MakeStr("recording_down"));
-            e.Set("severity", JsonValue::MakeStr("danger"));
-            e.Set("cause", JsonValue::MakeStr(state == "down" ? "gpu" : "other"));
+            e.Set("severity", JsonValue::MakeStr(some.Partial() ? "warning" : "danger"));
+            e.Set("cause", JsonValue::MakeStr(other ? "other" : "gpu"));
+            if (some.Partial()) e.Set("displays", ombra::DisplaysDownToJson(some));
             JsonValue list = JsonValue::MakeArray();
             list.arr.push_back(std::move(e));
             status.Set("conditions", std::move(list));

@@ -4,6 +4,7 @@
 #include "ombra-ui/toast_window.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra/brand.h"
+#include "ombra/displays_down.h"
 #include "ombra/i18n.h"
 #include "ombra/paths.h"
 
@@ -105,8 +106,9 @@ std::vector<NowItem> NowItemsFromStatus(const ombra::JsonValue& status) {
         NowItem item;
         if (const auto* kind = c.Find("kind"); kind && kind->str == "recording_down") {
             const auto* cause = c.Find("cause");
-            item.tone = ToastCard::Tone::Danger;
-            item.title = Tr(L"Not recording");
+            const ombra::DisplaysDown displays = ombra::DisplaysDownFromJson(c.Find("displays"));
+            item.tone = displays.Partial() ? ToastCard::Tone::Warning : ToastCard::Tone::Danger;
+            item.title = displays.Partial() ? ombra::DisplaysNotRecordingText(displays) : std::wstring(Tr(L"Not recording"));
             item.detail = Tr(cause && cause->str == "gpu"
                 ? L"The GPU stopped responding. " OMBRA_PRODUCT_NAME L" keeps trying to start again."
                 : L"Capture keeps failing. " OMBRA_PRODUCT_NAME L" keeps trying to start again.");

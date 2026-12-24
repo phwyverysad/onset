@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include "ombra/displays_down.h"
 #include "ombra/notice_log.h"
 #include "ombra/paths.h"
 
@@ -34,6 +35,7 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     n.params.last_resort = {L"D:\\Ombra", FolderRefusal::kFull};
     n.params.seconds = 30.5;
     n.params.count = 2;
+    n.params.displays_down = {1, 2, 2, true};
     const std::vector<Notice> back = NoticesFromJson(NoticesToJson({n}));
     REQUIRE(back.size() == 1);
     CHECK(back[0].id == 7);
@@ -46,6 +48,18 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     CHECK(back[0].params.last_resort.reason == FolderRefusal::kFull);
     CHECK(back[0].params.seconds == 30.5);
     CHECK(back[0].params.count == 2);
+    CHECK(back[0].params.displays_down == DisplaysDown{1, 2, 2, true});
+}
+
+TEST_CASE("notice_log: displays with numbers no engine writes read as none") {
+    JsonValue v = JsonValue::MakeObject();
+    v.Set("down", JsonValue::MakeNum(-1));
+    v.Set("total", JsonValue::MakeNum(1e300));
+    v.Set("number", JsonValue::MakeStr("2"));
+    CHECK(DisplaysDownFromJson(&v) == DisplaysDown{});
+    const JsonValue text = JsonValue::MakeStr("2 of 3");
+    CHECK(DisplaysDownFromJson(&text) == DisplaysDown{});
+    CHECK(DisplaysDownFromJson(nullptr) == DisplaysDown{});
 }
 
 TEST_CASE("notice_log: malformed entries are skipped") {

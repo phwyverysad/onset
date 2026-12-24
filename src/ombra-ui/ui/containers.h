@@ -499,7 +499,9 @@ public:
     SwitchControl toggle;
     bool reserve_foot = false;  // no foot, but centre as if there were, so a row's titles line up
     std::wstring live_line;     // under the detail after a green dot: what is being recorded
-    bool alert = false;         // recording is down: the detail and the live line's dot in red
+    // Recording is down: the live line's dot in red and the detail with it, or just the dot in amber
+    // while other displays still record.
+    enum class Alert { None, Some, All } alert = Alert::None;
     bool wide = false;          // wide and short: the disc at the leading edge, the words beside it
 
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;

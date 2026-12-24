@@ -11,6 +11,7 @@
 #include "ombra/capturebench.h"
 #include "ombra/clip.h"
 #include "ombra/conditions.h"
+#include "ombra/displays_down.h"
 #include "ombra/config.h"
 #include "ombra/crash.h"
 #include "ombra/crash_upload.h"
@@ -1457,14 +1458,16 @@ JsonValue PipeRequest::OnGetStatus() {
     // What hurts clips now (conditions.h). Frames only while recording: a disarmed ring still
     // holds the last game's footage. Not of a game in exclusive fullscreen, which isn't in the picture.
     JsonValue conditions = JsonValue::MakeArray();
-    // Recording down comes without a frame verdict: the ring only holds frames from before it.
+    // A display that's down comes without a frame verdict: its ring only holds frames from before it.
     const std::optional<RecordingOutage> outage = supervisor.CurrentOutage();
-    if (const auto shown = supervisor.ShownOutage()) {
+    if (const RecordingDown down = RecordingDownNow(Contexts()); down.displays.Any()) {
+        const bool some = down.displays.Partial();  // the others still record, and it says which don't
         JsonValue c = JsonValue::MakeObject();
         c.Set("kind", JsonValue::MakeStr("recording_down"));
-        c.Set("severity", JsonValue::MakeStr("danger"));
-        c.Set("cause", JsonValue::MakeStr(shown->gpu ? "gpu" : "other"));
-        c.Set("seconds", JsonValue::MakeNum(shown->Seconds()));
+        c.Set("severity", JsonValue::MakeStr(some ? "warning" : "danger"));
+        c.Set("cause", JsonValue::MakeStr(down.gpu ? "gpu" : "other"));
+        c.Set("seconds", JsonValue::MakeNum(down.Seconds()));
+        if (some) c.Set("displays", DisplaysDownToJson(down.displays));
         conditions.arr.push_back(std::move(c));
     }
     if (Ring* r = supervisor.GetRing()) {

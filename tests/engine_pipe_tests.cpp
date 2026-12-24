@@ -14,6 +14,7 @@
 #include "ombra/clip.h"
 #include "ombra/conditions.h"
 #include "ombra/controller.h"
+#include "ombra/displays_down.h"
 #include "ombra/engine_pipe.h"
 #include "ombra/games.h"
 #include "ombra/json.h"
@@ -303,7 +304,7 @@ TEST_CASE("conditions: an outage pops up over a game only, once, and at most onc
     OutageNotices notices;
     bool game = false;
     const auto tick = [&](const RecordingOutage& o, std::chrono::steady_clock::time_point now) {
-        return notices.Tick(o, now, [&] { return game; });
+        return notices.Tick(JudgeDisplays({{1, true, false, o}}, now), now, [&] { return game; });
     };
     const RecordingOutage first{t0, true};
     auto step = tick(first, t0 + 9s);
@@ -320,13 +321,78 @@ TEST_CASE("conditions: an outage pops up over a game only, once, and at most onc
     CHECK_FALSE(tick(first, t0 + 3h).popup);  // once per outage, however long
 
     const RecordingOutage second{t0 + 30min, true};
+    CHECK_FALSE(tick(second, t0 + 30min).note);  // the engine asks when one begins, which ends the last
     step = tick(second, t0 + 31min);  // within the hour: silent, still listed
     CHECK(step.note);
     CHECK_FALSE(step.popup);
     const RecordingOutage third{t0 + 2h, false};
+    CHECK_FALSE(tick(third, t0 + 2h).note);
     step = tick(third, t0 + 2h + 10s);
     CHECK(step.note);
     CHECK(step.popup);
+}
+
+TEST_CASE("conditions: which displays are down, leaving out one that waits for a picture") {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::time_point{} + 100h;
+    const DisplayState fine{1, true, false, std::nullopt}, waiting{3, false, true, std::nullopt};
+    const DisplayState down{2, false, false, RecordingOutage{now - 60s, false}};
+    const DisplayState main_down{1, true, false, RecordingOutage{now - 20s, true}};
+    const DisplayState fresh{3, false, false, RecordingOutage{now - 2s, false}};
+
+    CHECK_FALSE(JudgeDisplays({}, now).displays.Any());
+    CHECK_FALSE(JudgeDisplays({fine, waiting}, now).displays.Any());
+
+    RecordingDown r = JudgeDisplays({fine, down}, now);
+    CHECK(r.displays == DisplaysDown{1, 2, 2, false});
+    CHECK(r.displays.Partial());
+    CHECK_FALSE(r.gpu);
+    CHECK(r.Seconds(now) == doctest::Approx(60));
+
+    r = JudgeDisplays({fine, main_down}, now);
+    CHECK(r.displays.primary);
+    CHECK(r.gpu);
+
+    r = JudgeDisplays({main_down, down}, now);  // no footage at all only since the later one
+    CHECK(r.displays == DisplaysDown{2, 2, 0, false});
+    CHECK(r.displays.All());
+    CHECK(r.gpu);
+    CHECK(r.Seconds(now) == doctest::Approx(20));
+
+    CHECK(JudgeDisplays({down, waiting}, now).displays.All());  // nothing else records
+    CHECK(JudgeDisplays({main_down, down, {3, false, false, std::nullopt}}, now).displays == DisplaysDown{2, 3, 0, false});
+
+    r = JudgeDisplays({fine, fresh}, now);
+    CHECK_FALSE(r.displays.Any());
+    CHECK(r.settling);
+}
+
+TEST_CASE("conditions: an outage of some displays is told once, and again when the last one goes") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    const RecordingOutage first{t0, true}, second{t0 + 4s, true}, late{t0 + 5min, true};
+    OutageNotices notices;
+    const auto tick = [&](std::optional<RecordingOutage> a, std::optional<RecordingOutage> b,
+                          std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, false, a}, {2, false, false, b}}, now), now, [] { return true; });
+    };
+    SUBCASE("a hang that takes both, seconds apart, is one notice") {
+        CHECK_FALSE(tick(first, second, t0 + 11s).note);  // the second is still too short to call
+        const auto step = tick(first, second, t0 + 14s);
+        CHECK(step.note);
+        CHECK(step.popup);
+        CHECK_FALSE(tick(first, second, t0 + 20s).note);
+        CHECK_FALSE(tick(std::nullopt, second, t0 + 60s).note);  // one is back: no news
+        CHECK_FALSE(tick(std::nullopt, second, t0 + 61s).popup);
+    }
+    SUBCASE("the other one going down later is a second note, within the popup's hour") {
+        CHECK(tick(first, std::nullopt, t0 + 10s).popup);
+        CHECK_FALSE(tick(first, std::nullopt, t0 + 2min).note);
+        CHECK_FALSE(tick(first, late, t0 + 5min + 9s).note);
+        const auto step = tick(first, late, t0 + 5min + 10s);
+        CHECK(step.note);
+        CHECK_FALSE(step.popup);
+    }
 }
 
 TEST_CASE("conditions: frames are judged only when a clip would stutter, and say whose fault") {
@@ -999,6 +1065,50 @@ TEST_CASE("engine pipe: replay includes every monitor and resolves feedback once
     }
     CHECK(started == 1);
     CHECK(finished == 1);
+}
+
+TEST_CASE("engine pipe: one display of two being down is a warning that names it, both a danger") {
+    HandlerRig rig;
+    std::vector<std::unique_ptr<MonitorPipeline>> pipelines;
+    for (const char* device : {"\\\\.\\DISPLAY97", "\\\\.\\DISPLAY98"}) {
+        auto p = std::make_unique<MonitorPipeline>();
+        p->ring.Init(1u << 20, 64u << 10);
+        p->supervisor = std::make_unique<PipelineSupervisor>(60, 10000, 2, &p->ring);
+        p->supervisor->SetArmed(true);
+        p->save_ctx.ring = &p->ring;
+        p->save_ctx.supervisor = p->supervisor.get();
+        p->save_ctx.monitor_device = device;
+        pipelines.push_back(std::move(p));
+    }
+    const auto condition = [&]() -> std::optional<JsonValue> {
+        JsonValue req = JsonValue::MakeObject();
+        req.Set("type", JsonValue::MakeStr("get_status"));
+        const JsonValue status = HandlePipeRequest(req, rig.cfg, *pipelines[0]->supervisor, rig.controller,
+                                                   pipelines[0]->save_ctx, {}, nullptr, nullptr, nullptr, &pipelines);
+        for (const JsonValue& c : status.Find("conditions")->arr)
+            if (const JsonValue* kind = c.Find("kind"); kind && kind->str == "recording_down") return c;
+        return std::nullopt;
+    };
+    const RecordingOutage outage{std::chrono::steady_clock::now() - std::chrono::seconds(60), true};
+    CHECK_FALSE(condition());
+    pipelines[1]->supervisor->TestSetOutage(outage);
+    auto c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "warning");
+    CHECK(DisplaysDownFromJson(c->Find("displays")) == DisplaysDown{1, 2, 98, false});
+
+    // The other one only waits for its window or display: nothing records.
+    pipelines[0]->supervisor->TestSetWaitingForTarget(true);
+    c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "danger");
+    pipelines[0]->supervisor->TestSetWaitingForTarget(false);
+
+    pipelines[0]->supervisor->TestSetOutage(outage);
+    c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "danger");
+    CHECK_FALSE(c->Find("displays"));
 }
 
 TEST_CASE("engine pipe: notify with no tray answers ok") {

@@ -4,6 +4,7 @@
 #include "ombra/brand_mark.h"
 #include "ombra/config.h"
 #include "ombra/diagnostics.h"
+#include "ombra/displays_down.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
@@ -472,7 +473,10 @@ void Tray::ShowContextMenu(HWND hwnd) {
         } else if (!s.recording) {
             status = Tr(L"Waiting for a game");
             dot    = dark ? RGB(245, 158, 11) : RGB(185, 110, 0);
-        } else if (s.down) {
+        } else if (s.down.Partial()) {
+            status = RecordingExceptText(s.down);
+            dot    = dark ? RGB(245, 158, 11) : RGB(185, 110, 0);
+        } else if (s.down.All()) {
             status = s.down_gpu ? Tr(L"Not recording: GPU not responding") : Tr(L"Not recording: capture keeps failing");
             dot    = dark ? RGB(239, 68, 68) : RGB(217, 45, 45);
         } else {

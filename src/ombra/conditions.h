@@ -2,9 +2,12 @@
 // words each kind; the engine decides when one applies, so every client reads the same verdict.
 #pragma once
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ombra {
 
@@ -92,9 +95,66 @@ inline bool FaultIsGpu(const std::string& code) {
            code == "EncodeFrameAsync:-13" || code == "SyncOperation:-21" || code == "EncodeFrameAsync:-21";
 }
 
-// When an outage goes to the Earlier list and when it pops up. The list gets each outage once. The
-// popup only comes over a game (on the desktop the tray, Home and the bell say it), once per outage
-// and at most once an hour: a GPU that keeps hanging would otherwise interrupt every match.
+// Which of the recorded displays don't record, as every surface words it (displays_down.h). Plain
+// numbers, so it crosses processes as it is.
+struct DisplaysDown {
+    uint32_t down = 0, total = 0;  // displays waiting for a picture (dark, unplugged) aren't counted
+    uint32_t number = 0;           // the only one down: the N of \\.\DISPLAYN; 0 when unknown
+    bool     primary = false;      // the only one down is the main display
+
+    bool Any() const { return down > 0; }
+    bool All() const { return down > 0 && down >= total; }
+    bool Partial() const { return down > 0 && down < total; }
+    bool operator==(const DisplaysDown&) const = default;
+};
+
+// One recorded display's state, for JudgeDisplays.
+struct DisplayState {
+    uint32_t                       number = 0;  // as DisplaysDown
+    bool                           primary = false;
+    bool                           waiting = false;  // for a picture to record: neither healthy nor down
+    std::optional<RecordingOutage> outage;           // however short
+};
+
+// What the user is told about recording over every display: one with a shown outage is down.
+struct RecordingDown {
+    DisplaysDown displays;
+    bool         gpu = false;       // the GPU is why, for any of them
+    bool         settling = false;  // another display's outage is too short to show yet
+    std::chrono::steady_clock::time_point since;  // the latest start: all of `displays` down from here
+
+    double Seconds(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
+        return RecordingOutage{since}.Seconds(now);
+    }
+};
+
+inline RecordingDown JudgeDisplays(const std::vector<DisplayState>& displays, std::chrono::steady_clock::time_point now) {
+    RecordingDown out;
+    for (const DisplayState& d : displays) {
+        if (d.waiting) continue;
+        ++out.displays.total;
+        if (!d.outage) continue;
+        if (now - d.outage->since < kOutageShownAfter) {
+            out.settling = true;
+            continue;
+        }
+        out.since = out.displays.down ? (std::max)(out.since, d.outage->since) : d.outage->since;
+        out.gpu |= d.outage->gpu;
+        ++out.displays.down;
+        out.displays.number  = d.number;
+        out.displays.primary = d.primary;
+    }
+    if (out.displays.down != 1) {
+        out.displays.number  = 0;
+        out.displays.primary = false;
+    }
+    return out;
+}
+
+// When an outage goes to the Earlier list and when it pops up. The list gets each outage once, and
+// once more when the last display still recording goes down too. The popup only comes over a game (on
+// the desktop the tray, Home and the bell say it), once for each of those and at most once an hour: a
+// GPU that keeps hanging would otherwise interrupt every match.
 class OutageNotices {
 public:
     struct Step {
@@ -105,22 +165,28 @@ public:
     // Asked about once a second while an outage lasts, so a game started in the middle of one still
     // gets the popup. `game_running` is only called when the answer decides something.
     template <typename GameRunning>
-    Step Tick(const RecordingOutage& outage, std::chrono::steady_clock::time_point now, GameRunning&& game_running) {
+    Step Tick(const RecordingDown& down, std::chrono::steady_clock::time_point now, GameRunning&& game_running) {
         Step step;
-        if (now - outage.since < kOutageShownAfter) return step;
-        if (noted_ != outage.since) {
-            noted_    = outage.since;
+        const int level = down.displays.All() ? 2 : down.displays.Any() ? 1 : 0;
+        if (!level) {  // the outage is over
+            noted_ = popped_ = 0;
+            return step;
+        }
+        // A hang takes every display down, seconds apart: one notice, once it's clear which.
+        if (down.settling) return step;
+        if (noted_ < level) {
+            noted_    = level;
             step.note = true;
         }
-        if (popped_ == outage.since || (last_popup_ && now - *last_popup_ < kPopupEvery) || !game_running()) return step;
-        popped_     = outage.since;
+        if (popped_ >= level || (last_popup_ && now - *last_popup_ < kPopupEvery) || !game_running()) return step;
+        popped_     = level;
         last_popup_ = now;
         step.popup  = true;
         return step;
     }
 
 private:
-    std::optional<std::chrono::steady_clock::time_point> noted_, popped_;  // the outage's `since`
+    int noted_ = 0, popped_ = 0;  // this outage's level told so far: 1 some displays, 2 all
     std::optional<std::chrono::steady_clock::time_point> last_popup_;
 };
 

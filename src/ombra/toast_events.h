@@ -58,6 +58,8 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     // Recording is down (conditions.h OutageNotices), and a save that found nothing because of it.
     {L"recording_down_gpu", ToastRow::kProblems, ToastSound::kProblem},
     {L"recording_down", ToastRow::kProblems, ToastSound::kProblem},
+    {L"recording_down_some_gpu", ToastRow::kProblems, ToastSound::kProblem},  // others still record
+    {L"recording_down_some", ToastRow::kProblems, ToastSound::kProblem},
     {L"save_recording_down", ToastRow::kProblems, ToastSound::kProblem},
     {L"bookmark_full", ToastRow::kProblems, ToastSound::kProblem},
 };

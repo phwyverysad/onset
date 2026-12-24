@@ -1,4 +1,5 @@
 #include "ombra/notice_log.h"
+#include "ombra/displays_down.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
 #include "ombra/util.h"
@@ -120,6 +121,7 @@ JsonValue NoticesToJson(const std::vector<Notice>& notices) {
         }
         if (p.seconds > 0) e.Set("seconds", JsonValue::MakeNum(p.seconds));
         if (p.count) e.Set("count", JsonValue::MakeNum(p.count));
+        if (p.displays_down.Any()) e.Set("displays", DisplaysDownToJson(p.displays_down));
         list.arr.push_back(std::move(e));
     }
     JsonValue root = JsonValue::MakeObject();
@@ -156,6 +158,7 @@ std::vector<Notice> NoticesFromJson(const JsonValue& root) {
             n.params.last_resort.reason = RefusalFromName(r->str);
         n.params.seconds = num(e, "seconds");
         n.params.count   = static_cast<uint32_t>(num(e, "count"));
+        n.params.displays_down = DisplaysDownFromJson(e.Find("displays"));
         out.push_back(std::move(n));
     }
     return out;

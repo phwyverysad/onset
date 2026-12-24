@@ -14,6 +14,7 @@
 #include "ombra-ui/ui/theme.h"
 
 #include "ombra/config.h"
+#include "ombra/displays_down.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
 #include "ombra/notice_log.h"
@@ -179,6 +180,11 @@ const ToastEntry* ToastEntries(size_t* count) {
         // Recording is down and keeps failing to start again (ombra/conditions.h OutageNotices).
         {L"recording_down_gpu", I::Alert, N_(L"Not recording"), N_(L"The GPU stopped responding"), T::Danger, false},
         {L"recording_down", I::Alert, N_(L"Not recording"), N_(L"Capture keeps failing"), T::Danger, false},
+        // Only some of the displays; the title gains which (displays_down.h).
+        {L"recording_down_some_gpu", I::Alert, N_(L"Some displays aren't recording"), N_(L"The GPU stopped responding"),
+         T::Warning, false},
+        {L"recording_down_some", I::Alert, N_(L"Some displays aren't recording"), N_(L"Capture keeps failing"),
+         T::Warning, false},
         // A save that found nothing because of it; gains for how long (save_toast.h SaveRecordingDownText).
         {L"save_recording_down", I::Alert, N_(L"Nothing to save"), L"", T::Danger, false},
     };
@@ -213,6 +219,8 @@ void ApplyEventParams(const std::wstring& event, const ombra::NoticeParams& para
     if (event == L"record_saved") info->text = ombra::RecordingSavedText(params.seconds);
     if (event == L"record_recovered") info->text = ombra::RecordingRecoveredText(params.seconds, params.count);
     if (event == L"save_recording_down") info->text = ombra::SaveRecordingDownText(params.seconds);
+    if (event.starts_with(L"recording_down_some") && params.displays_down.Partial())
+        info->text.title = ombra::DisplaysNotRecordingText(params.displays_down);
     ShowLastResort(info, event, params.last_resort);
     // The add-on's own sentence, under its name (the card's app), never in place of it.
     if (event == L"addon_failed" && !params.reason.empty()) {
@@ -342,6 +350,7 @@ public:
                 info_count   = saved->clips;
                 info_reason  = ombra::ToastReason(*saved);
                 last_resort  = ombra::ToastLastResort(*saved);
+                displays_down = saved->displays_down;
                 UnmapViewOfFile(view);
             }
         }
@@ -351,6 +360,7 @@ public:
     uint32_t info_count = 0;  // and how many files it covers (recovered recordings)
     std::wstring info_reason;  // an add-on's failure in its own words; empty: none
     ombra::LastResort last_resort;  // where a one-shot toast's file went if its usual folders refused it
+    ombra::DisplaysDown displays_down;  // the displays a "recording is down" toast names
     std::wstring note;         // what the card wraps under its lines (ToastCard::note)
     bool IsPending() const { return pending_; }
     void SetCompact(bool compact) { compact_ = compact; }
@@ -1099,6 +1109,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.count       = toast.info_count;
     params.reason      = toast.info_reason;
     params.last_resort = toast.last_resort;
+    params.displays_down = toast.displays_down;
     ApplyEventParams(event, params, &toast.info, &toast.note);
     toast.SetSlideFromRight(from_right);
     toast.SetCompact(cfg.ui_toast_style == "compact");

@@ -1478,7 +1478,8 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     const float lt = LineHeight(TypeRole::Title) * s, lb = LineHeight(TypeRole::Body) * s, gap = z.space_md() * s;
     const float lc = LineHeight(TypeRole::Caption) * s;
-    const D2D1_COLOR_F live_dot = alert ? c.danger : c.success, detail_color = alert ? c.danger : c.text2;
+    const D2D1_COLOR_F live_dot = alert == Alert::All ? c.danger : alert == Alert::Some ? c.warning : c.success;
+    const D2D1_COLOR_F detail_color = alert == Alert::All ? c.danger : c.text2;
     if (wide) {
         // The disc at the leading edge, the words beside it, both centred on the space above the foot.
         const float cy = (r.top + r.bottom - foot_h) * 0.5f;

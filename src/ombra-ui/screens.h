@@ -9,6 +9,7 @@
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/navigation.h"
 #include "ombra-ui/ui/widget.h"
+#include "ombra/conditions.h"
 #include "ombra/config.h"
 #include "ombra/games.h"
 #include "ombra/json.h"
@@ -463,12 +464,15 @@ private:
     void          OpenExclusiveSheet(bool manual = false);
     ExclusiveView exclusive_;
     // Recording is down and Ombra keeps retrying (get_status.conditions, kind "recording_down"): the
-    // hint's plate says so in place of the save hint and the buffer's numbers.
-    bool         outage_ = false, outage_gpu_ = false;
+    // hint's plate says so in place of the save hint and the buffer's numbers. With other displays
+    // still recording (some_down_ says which don't) the hint stays, and a plate under it says so.
+    bool                outage_ = false, outage_gpu_ = false;  // outage_: every display
+    ombra::DisplaysDown some_down_;
     std::wstring OutageText() const;
     float        OutageWidth(const Theme& t, float s) const;  // its dot and text, 0 with none
     bool HasOffer() const { return !exclusive_.game.empty() || HomeUpdateOffer(update_) != UpdateOffer::None; }
-    float        UpdateHeight(float s) const;  // the gap and plate, 0 without an offer
+    float        PlateHeight(float s) const;       // one plate under the hint's, with the gap above it
+    float        ExtraPlatesHeight(float s) const;  // those that show: some displays down, an offer
     float        UpdateWidth(float s) const;   // the plate's own width, before matching the hint's
     // The plate's row from `x`, centred on `cy`; returns its width. Measures only without `dc`.
     // Past `max_w` the headline is cut short.

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -588,9 +589,41 @@ ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* gro
     return result;
 }
 
+RecordingDown RecordingDownNow(const std::vector<SaveContext*>& contexts) {
+    std::vector<DisplayState> displays;
+    std::string primary;  // the main display's device, asked for only once one is down
+    for (const SaveContext* ctx : contexts) {
+        if (!ctx->supervisor) continue;
+        DisplayState d;
+        d.waiting = ctx->supervisor->WaitingForTarget();
+        d.outage  = ctx->supervisor->CurrentOutage();
+        if (d.outage) {
+            if (primary.empty()) {
+                MONITORINFOEXW info{};
+                info.cbSize = sizeof(info);
+                if (GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &info))
+                    primary = NarrowUtf8(info.szDevice);
+            }
+            const std::string& device = ctx->monitor_device;
+            constexpr std::string_view kPrefix = "\\\\.\\DISPLAY";
+            d.primary = device == "primary" || device == primary;
+            if (device.starts_with(kPrefix))
+                d.number = static_cast<uint32_t>(std::strtoul(device.c_str() + kPrefix.size(), nullptr, 10));
+        }
+        displays.push_back(std::move(d));
+    }
+    return JudgeDisplays(displays, std::chrono::steady_clock::now());
+}
+
+DisplaysDown SomeDisplaysDown(const std::vector<SaveContext*>& contexts) {
+    const DisplaysDown displays = RecordingDownNow(contexts).displays;
+    return displays.Partial() ? displays : DisplaysDown{};
+}
+
 void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts) {
-    if (results.outcome != SaveOutcome::kNothingNew || contexts.empty() || !contexts.front()->supervisor) return;
-    if (const auto outage = contexts.front()->supervisor->ShownOutage()) results.down_seconds = outage->Seconds();
+    if (results.outcome != SaveOutcome::kNothingNew) return;
+    // Every display: one that still records can have nothing new right after another save.
+    if (const RecordingDown down = RecordingDownNow(contexts); down.displays.All()) results.down_seconds = down.Seconds();
 }
 
 std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& contexts,
@@ -611,6 +644,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
     op->contexts = contexts;
     if (!contexts.empty() && contexts.front()->controller)
         op->result.game = contexts.front()->controller->CurrentGameFolder();
+    op->result.displays_down = SomeDisplaysDown(contexts);
     std::wstring folder;
     if (contexts.size() > 1) folder = FormatFilename("{game} {date} {time}", op->result.game, L"");
     op->result.monitors.resize(contexts.size());

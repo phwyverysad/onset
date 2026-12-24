@@ -57,6 +57,70 @@ msgstr ""
 msgid "another theme has that name"
 msgstr ""
 
+#: src/ombra/displays_down.h
+msgid "Your main display isn't recording"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} isn't recording"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays isn't recording"
+msgid_plural "{0} of {1} displays aren't recording"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ombra/displays_down.h
+msgid "Your main display wasn't recording"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} wasn't recording"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays wasn't recording"
+msgid_plural "{0} of {1} displays weren't recording"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ombra/displays_down.h
+msgid "No picture from your main display"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from Display {0}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from {0} of {1} displays"
+msgid_plural "No picture from {0} of {1} displays"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ombra/displays_down.h
+msgid "Recording, except your main display"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except Display {0}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except {0} of {1} displays"
+msgid_plural "Recording, except {0} of {1} displays"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/ombra/engine_pipe.cpp
 msgid "Ombra — Instant Replay on"
 msgstr ""
@@ -1888,6 +1952,16 @@ msgid "Press {0} to save the last {1} second"
 msgid_plural "Press {0} to save the last {1} seconds"
 msgstr[0] ""
 msgstr[1] ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: the GPU stopped responding. Ombra keeps trying."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: capture keeps failing. Ombra keeps trying."
+msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Not recording: the GPU stopped responding. Ombra keeps trying."
@@ -4088,6 +4162,10 @@ msgstr ""
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Capture keeps failing"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Some displays aren't recording"
 msgstr ""
 
 #: src/ombra-ui/ui/containers.cpp

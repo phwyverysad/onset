@@ -337,6 +337,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
     const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id] {
         op->result.outcome = FoldOutcome(op->result.monitors);
         NoteOutage(op->result, contexts);
+        op->result.displays_down = SomeDisplaysDown(contexts);  // at its end: it took footage until now
         const bool saved = std::any_of(op->result.monitors.begin(), op->result.monitors.end(),
                                        [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
         if (saved) {
