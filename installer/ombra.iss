@@ -155,6 +155,8 @@ function GetWindowThreadProcessId(Wnd: HWND; var Pid: DWORD): DWORD;
 function MultiByteToWideChar(CodePage: UINT; Flags: DWORD; Str: AnsiString; Len: Integer; Wide: String;
   WideLen: Integer): Integer;
   external 'MultiByteToWideChar@kernel32.dll stdcall';
+function DeleteAppContainerProfile(Name: String): Integer;
+  external 'DeleteAppContainerProfile@userenv.dll stdcall';
 
 function EngineWasRunning: Boolean;
 begin
@@ -466,6 +468,39 @@ begin
   DeleteFile(RecordFile);
 end;
 
+// True for the sandbox name of an isolated instance's add-on, which ends in "." and 8 hex digits.
+// An add-on whose own id ends that way keeps its sandbox: better left behind than another instance's lost.
+function IsIsolatedSandbox(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(Name) < 9) or (Name[Length(Name) - 8] <> '.') then Exit;
+  for I := Length(Name) - 7 to Length(Name) do
+    if Pos(Name[I], '0123456789abcdef') = 0 then Exit;
+  Result := True;
+end;
+
+// The AppContainer profiles of Ombra's add-ons (AddonContainerName, addon_launch.cpp), with the data
+// the add-ons kept in them. Windows lists every profile of the user under Mappings.
+procedure DeleteAddonSandboxes;
+var
+  Mappings, Name: String;
+  Sids: TArrayOfString;
+  I, Hr: Integer;
+begin
+  Mappings := 'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings';
+  if not RegGetSubkeyNames(HKCU, Mappings, Sids) then Exit;
+  for I := 0 to GetArrayLength(Sids) - 1 do
+  begin
+    if not RegQueryStringValue(HKCU, Mappings + '\' + Sids[I], 'Moniker', Name) then Continue;
+    Name := Lowercase(Name);
+    if (Pos('ombra.addon.', Name) <> 1) or IsIsolatedSandbox(Name) then Continue;
+    Hr := DeleteAppContainerProfile(Name);
+    Log(Format('Removing the add-on sandbox %s: 0x%.8x', [Name, Hr]));
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RunValue, Home, ConfigDir, DataDir: String;
@@ -508,5 +543,6 @@ begin
   begin
     DelTree(ConfigDir, True, True, True);
     DelTree(DataDir, True, True, True);
+    if Home = '' then DeleteAddonSandboxes;
   end;
 end;
