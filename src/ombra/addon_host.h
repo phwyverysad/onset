@@ -144,6 +144,7 @@ struct AddonRunEnd {
     bool  game      = false;  // a game run: ends without a word unless it failed
     std::wstring written;     // the clip it made (clip_write), if it finished one
     std::string  name;        // the add-on's display name, for the toast
+    std::wstring icon;        // AddonIconPath in the folder it ran from, for the toast
     // Its `fail` sentence, kept only for a run that then exited non-zero, neither crashed nor
     // cancelled: a crash didn't end the way it said it would.
     std::string  reason;

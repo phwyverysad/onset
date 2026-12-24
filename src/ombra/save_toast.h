@@ -23,6 +23,8 @@ namespace ombra {
 inline constexpr size_t kToastAppUnits = 64;
 // An add-on's `fail` sentence is at most 120 bytes of UTF-8 (addon_host.h kAddonFailTextMaxBytes).
 inline constexpr size_t kToastReasonUnits = 120;
+// An add-on's picture file; a longer path goes without.
+inline constexpr size_t kToastIconUnits = 520;
 
 struct SaveToastInfo {
     uint32_t clips = 0;     // clips written (one per monitor saved, or its parts)
@@ -42,6 +44,9 @@ struct SaveToastInfo {
     // An add-on's failure in its own words (its `fail`), written before the toast starts; empty
     // for anything else. Read it through ToastReason.
     wchar_t  reason[kToastReasonUnits + 1] = {};
+    // An add-on's picture (AddonIconPath), written before the toast starts; empty for none or
+    // anything else. Read it through ToastIcon.
+    wchar_t  icon[kToastIconUnits + 1] = {};
     // The last-resort folder the file went to (last_resort.h), written with the result; empty
     // when a usual folder took it. Read it through ToastLastResort.
     wchar_t  folder[kToastAppUnits + 1] = {};
@@ -81,6 +86,20 @@ inline std::wstring ToastReason(const SaveToastInfo& info) {
     size_t n = 0;
     while (n < kToastReasonUnits && info.reason[n]) ++n;
     return std::wstring(info.reason, n);
+}
+
+// A path is no use cut short: one that doesn't fit leaves none. Engine side, before the spawn.
+inline void SetToastIcon(SaveToastInfo& info, std::wstring_view path) {
+    const size_t n = path.size() <= kToastIconUnits ? path.size() : 0;
+    std::copy_n(path.data(), n, info.icon);
+    info.icon[n] = L'\0';
+}
+
+// From a mapping another process wrote: bounded even if it isn't terminated.
+inline std::wstring ToastIcon(const SaveToastInfo& info) {
+    size_t n = 0;
+    while (n < kToastIconUnits && info.icon[n]) ++n;
+    return std::wstring(info.icon, n);
 }
 
 // Copies a game name in, cut to the buffer on a code-point boundary. Engine side, before the signal.

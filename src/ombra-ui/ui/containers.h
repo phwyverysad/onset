@@ -590,6 +590,9 @@ public:
     // The brand mark (brand_mark.h, ring in the picked colour) in place of the icon's disc: a save
     // and its pending state.
     bool brand = false;
+    // An add-on's picture in place of the icon's disc, the result a small badge of the tone on its
+    // corner (a check, or the alert for a failure). Without one: the icon.
+    PictureBox picture;
     // ui.toast_style compact: a pill as wide as its content, against the trailing edge (the leading
     // one for a toast on the left of the screen): the headline and the stat's chip.
     bool compact = false;
@@ -624,6 +627,9 @@ public:
     D2D1_COLOR_F Hue(const Theme& theme) const;
     // The line under the headline as shown: the app first, then the detail if the line is on.
     std::wstring ShownDetail() const;
+    bool HasPicture() const { return picture.picture && !picture.picture->bgra.empty(); }
+    // The mark's width on the card at 100%: the brand's and a picture's is larger than an icon's disc.
+    float GlyphDip(const Theme& theme) const;
 
 private:
     // The brand mark rasterised at one size and colour on one device: Settings' sample redraws on

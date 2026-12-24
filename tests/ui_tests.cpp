@@ -3607,6 +3607,27 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     CHECK_FALSE(ombra_ui::ToastCardFor(L"not_an_event", {}, &plain));
 }
 
+TEST_CASE("ui: an add-on's picture takes the save mark's place on its toast, one that can't be read doesn't") {
+    ombra_ui::Theme t;
+    ombra_ui::ToastCard card, brand;
+    ombra::NoticeParams p;
+    p.app = L"Motion blur";
+    p.reason = L"This clip has no rounds in it. Pick one from a match.";
+    REQUIRE(ombra_ui::ToastCardFor(L"addon_failed", p, &card));
+    const float plain = card.GlyphDip(t);
+    CHECK(plain == t.size.control());
+    card.picture.picture = std::make_shared<const FileIcon>(FileIcon{L"gone.png"});
+    CHECK(card.GlyphDip(t) == plain);
+    card.picture.picture = std::make_shared<const FileIcon>(FileIcon{L"blur.png", 1, 1, {0, 0, 0, 255}});
+    brand.brand = true;
+    CHECK(card.GlyphDip(t) == brand.GlyphDip(t));
+    CHECK(card.GlyphDip(t) > plain);
+    CHECK(card.NoteTextW(t, 1.0f) == brand.NoteTextW(t, 1.0f));  // the reason wraps beside it
+    // A card worded again for another event keeps no picture.
+    REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &card));
+    CHECK_FALSE(card.HasPicture());
+}
+
 TEST_CASE("ui: an Earlier row links to where the file went, else the log for a failure") {
     ombra::Notice n;
     n.id = 7;

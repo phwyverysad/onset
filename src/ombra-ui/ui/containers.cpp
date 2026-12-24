@@ -2202,7 +2202,9 @@ void StatusStrip::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
 namespace {
 constexpr float kToastWidthDip   = 300.0f;
-constexpr float kToastBrandDip   = 40.0f;  // the brand mark, larger than an icon's disc
+constexpr float kToastBrandDip   = 40.0f;  // the brand mark or an add-on's picture, larger than an icon's disc
+constexpr float kToastBadgeDip   = 16.0f;  // the result on that picture's corner
+constexpr float kToastPillBadgeDip = 12.0f;
 constexpr float kToastBarDip     = 3.0f;   // the time bar's thickness
 constexpr float kToastBarInsetDip = 2.0f;  // and its gap from the card's foot
 }  // namespace
@@ -2230,10 +2232,11 @@ float ToastCard::FitHeight(const Theme& t, float s, bool gains_detail) const {
     return body + (time_bar && !compact ? (kToastBarDip + kToastBarInsetDip) * s : 0.0f);
 }
 
+float ToastCard::GlyphDip(const Theme& t) const { return brand || HasPicture() ? kToastBrandDip : t.size.control(); }
+
 float ToastCard::NoteTextW(const Theme& t, float s) const {
     const Sizes& z = t.size;
-    const float glyph = brand ? kToastBrandDip * s : z.control() * s;
-    return Width(t, s) - 2 * z.space_md() * s - glyph - z.space_md() * s;
+    return Width(t, s) - 2 * z.space_md() * s - GlyphDip(t) * s - z.space_md() * s;
 }
 
 float ToastCard::NoteHeight(const Theme& t, float s) const {
@@ -2266,7 +2269,8 @@ D2D1_RECT_F ToastCard::BarTrack(const Theme& t, float s) const {
 
 std::wstring ToastCard::ShownDetail() const { return ombra::AppToastDetail(app, detail, details); }
 
-// The icon in its tone on a soft disc of it; a save shows the brand mark instead. The card: the
+// The icon in its tone on a soft disc of it; a save shows the brand mark instead, an add-on its
+// picture. The card: the
 // headline over the detail line (centred alone when there is none), the time bar along the foot.
 // Compact: a pill as wide as its content against the screen edge, the headline then the stat on a
 // soft chip of the tone; an app's name on a caption line above (it fits the pill's height). A
@@ -2278,7 +2282,7 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Sizes& z = t.size;
     const float pad = z.space_md() * s, d = z.control() * s;
     const D2D1_COLOR_F hue = Hue(t);
-    const auto glyph_at = [&](float cx, float cy, float g) {
+    const auto glyph_at = [&](float cx, float cy, float g, bool pill) {
         if (brand) {
             const uint32_t rgb = t.PickedRgb();
             const int px = (std::max)(16, static_cast<int>(std::ceil(g)) * 2);
@@ -2298,6 +2302,17 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             if (brand_bmp_)
                 dc->DrawBitmap(brand_bmp_.Get(), D2D1::RectF(cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2), p.op,
                                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        } else if (HasPicture()) {
+            // A pill's is inset, so the square's corners clear the round end.
+            const float half = pill ? g * 0.39f : g / 2;
+            const auto  box = D2D1::RectF(cx - half, cy - half, cx + half, cy + half);
+            picture.Draw(dc, t, s, box, c.raised);
+            // Mostly on the corner, cut out of the picture by a ring of the card.
+            const float rad = (pill ? kToastPillBadgeDip : kToastBadgeDip) / 2 * s;
+            const float bx = box.right - rad * 0.55f, by = box.bottom - rad * 0.55f;
+            p.Circle(bx, by, rad + 2 * s, c.raised);
+            p.Circle(bx, by, rad, hue);
+            DrawIcon(dc, t, tone == Tone::Success ? IconType::Check : IconType::Alert, bx, by, rad * 1.35f, p.B(c.raised).Get());
         } else {
             p.Circle(cx, cy, g / 2, Faded(hue, c.soft_a));
             DrawIcon(dc, t, icon, cx, cy, g * 0.6f, p.B(hue).Get());
@@ -2325,7 +2340,7 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             p.Fill(r, h / 2, c.raised);
             p.Stroke(r, h / 2, c.line_strong);
             const float cx = r.left + lead + d / 2, cy = Cy(r);
-            glyph_at(cx, cy, d);
+            glyph_at(cx, cy, d, /*pill=*/true);
             const float tx = cx + d / 2 + gap;
             float title_top = r.top, title_bottom = r.bottom;
             if (!app.empty()) {  // the asking app above: where it came from, then what happened
@@ -2355,9 +2370,9 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Stroke(r, rad, c.line_strong);
     const bool bar = time_bar && !compact;
     const float body_bottom = bar ? r.bottom - (kToastBarDip + kToastBarInsetDip) * s : r.bottom;
-    const float glyph = brand ? kToastBrandDip * s : d;
+    const float glyph = GlyphDip(t) * s;
     const float cx = r.left + pad + glyph / 2, cy = (r.top + body_bottom) / 2;
-    glyph_at(cx, cy, glyph);
+    glyph_at(cx, cy, glyph, /*pill=*/false);
     const float tx = cx + glyph / 2 + z.space_md() * s, right = r.right - pad;
     const std::wstring line2 = ShownDetail();
     if (!note.empty()) {

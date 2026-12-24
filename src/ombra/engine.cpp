@@ -575,10 +575,10 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
 // the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
-// toast names.
+// toast names. `icon`: an add-on's picture.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
                    const std::wstring& reason = {}, const LastResort& last_resort = {},
-                   const DisplaysDown& displays_down = {}) {
+                   const DisplaysDown& displays_down = {}, const std::wstring& icon = {}) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE info = CreateFileMappingW(INVALID_HANDLE_VALUE, &inheritable, PAGE_READWRITE, 0,
                                      sizeof(SaveToastInfo), nullptr);
@@ -592,6 +592,7 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         static_cast<SaveToastInfo*>(view)->clips   = count;
         static_cast<SaveToastInfo*>(view)->displays_down = displays_down;
         SetToastReason(*static_cast<SaveToastInfo*>(view), reason);
+        SetToastIcon(*static_cast<SaveToastInfo*>(view), icon);
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
         UnmapViewOfFile(view);
     }
@@ -1861,7 +1862,8 @@ int RunEngine(int argc, wchar_t** argv) {
                 p.reason = WideFromUtf8(end.reason);
                 NoteIfProblem(event, p);
                 const ToastShow show = ReadLiveConfig(cfg, [event](const Config& c) { return ToastShowFor(c, event); });
-                if (show == ToastShow::kPopup) SpawnAppToast(event, WideFromUtf8(end.name), 0, 0, WideFromUtf8(end.reason));
+                if (show == ToastShow::kPopup)
+                    SpawnAppToast(event, WideFromUtf8(end.name), 0, 0, WideFromUtf8(end.reason), {}, {}, end.icon);
                 else SpawnToast(event, show);
             });
         addon_host->SetDevEnabled([&cfg] { return ReadLiveConfig(cfg, [](const Config& c) { return c.developer_addons; }); });

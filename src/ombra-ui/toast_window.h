@@ -49,11 +49,12 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits = {}, HAN
 // "save" with `seconds`: an app's clip with that much footage still to come (its countdown).
 // `title`, when set, replaces the headline (wording trials); `game` names a save_ok's game.
 // `reason` is the note wrapped under the lines; `detail`, when set, replaces the detail line.
+// `picture` is an add-on's picture file.
 // Drawn as the defaults are: the detail line and a time bar, `bar_fill` (0..1) of it left.
 int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bool compact = false,
                  double seconds = 0, bool alpha = false, float scale = 1.0f,
                  const std::wstring& app = {}, uint32_t clips = 1, const std::wstring& title = {},
                  const std::wstring& game = {}, float bar_fill = 0.6f, const std::wstring& reason = {},
-                 const std::wstring& detail = {});
+                 const std::wstring& detail = {}, const std::wstring& picture = {});
 
 }  // namespace ombra_ui

@@ -1522,12 +1522,20 @@ TEST_CASE("addons host: a failure's sentence goes with a non-zero exit only") {
     REQUIRE(end);
     CHECK(end->exit_code == 3);  // 20-23: a sentence was refused or taken wrongly
     CHECK(end->reason == "Este clipe tem 60 fps; o desfoque precisa de 120.");
+    CHECK(end->icon.empty());  // it has no picture
 
+    // The end names the picture the manifest declares, for the toast.
+    WriteText(fs::path(addon.dir) / "icon.png",
+              std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0", 29));
+    WriteText(fs::path(addon.dir) / "addon.json",
+              std::string(R"({"id":"stub-fail","name":"Stub","version":"1.0.0","author":"Tests","api":1,)") +
+                  R"("entry":"stub.exe","icon":"icon.png",)" + kClipActionTriggers + "}");
     WriteText(fs::path(addon.dir) / "stub.txt", "fail\n0\n");
     end = RunToEnd(rig, addon, clip, 1);
     REQUIRE(end);
     CHECK(end->exit_code == 0);
     CHECK(end->reason.empty());
+    CHECK(end->icon == addon.dir + L"\\icon.png");
 }
 
 TEST_CASE("addons host: a derived clip appears beside its source only once finished and valid") {

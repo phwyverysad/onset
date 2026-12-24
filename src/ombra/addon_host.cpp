@@ -334,6 +334,7 @@ struct AddonHost::RunState {
     std::mutex                  mutex;  // the clip requests' (disk work under it)
     std::atomic<bool>           ended = false;  // set under `mutex`
     std::string                 id, name, action;
+    std::wstring                icon;      // AddonRunEnd::icon
     AddonManifest               manifest;  // as the run started (its settings' declarations)
     std::wstring                clip;  // ClipInsideRoot's path
     std::wstring                asked;  // the path the run was started with (Runs reports it)
@@ -1728,6 +1729,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         addon->dir        = slot;
         addon->entry_path = slot + L"\\" + WideFromUtf8(m.entry);
     }
+    state->icon = AddonIconPath(addon->dir, m);
 
     std::optional<AddonProcess> process = LaunchAddon(*addon, approval->entry_sha256, error);
     if (!process) return failed();
@@ -1849,6 +1851,7 @@ void AddonHost::Exited(Run* run) {
     owned->process.Close();
     end.written = EndState(*owned->state);
     end.name    = owned->state->name;
+    end.icon    = owned->state->icon;
     if (!end.cancelled && !end.crashed && end.exit_code != 0) {
         std::lock_guard<std::mutex> lock(owned->state->progress_mutex);  // ended now: no fail changes it
         end.reason = owned->state->reason;

@@ -349,6 +349,7 @@ public:
                 info_seconds = saved->seconds;
                 info_count   = saved->clips;
                 info_reason  = ombra::ToastReason(*saved);
+                info_icon    = ombra::ToastIcon(*saved);
                 last_resort  = ombra::ToastLastResort(*saved);
                 displays_down = saved->displays_down;
                 UnmapViewOfFile(view);
@@ -359,6 +360,12 @@ public:
     float info_seconds = 0;  // the length a one-shot toast's mapping names (a recording's); 0: none
     uint32_t info_count = 0;  // and how many files it covers (recovered recordings)
     std::wstring info_reason;  // an add-on's failure in its own words; empty: none
+    std::wstring info_icon;    // an add-on's picture file; empty: none
+    // Reads `path` for the card, sharp up to 320%. One that is gone or can't be read leaves the
+    // event's icon.
+    void LoadPicture(const std::wstring& path) {
+        if (!path.empty()) picture_ = std::make_shared<const FileIcon>(LoadFileIcon(path, 128));
+    }
     ombra::LastResort last_resort;  // where a one-shot toast's file went if its usual folders refused it
     ombra::DisplaysDown displays_down;  // the displays a "recording is down" toast names
     std::wstring note;         // what the card wraps under its lines (ToastCard::note)
@@ -401,6 +408,7 @@ private:
     HWND hwnd_ = nullptr;
     std::vector<HANDLE> waits_;
     HANDLE info_ = nullptr;
+    std::shared_ptr<const FileIcon> picture_;  // LoadPicture
     bool compact_ = false;
     bool details_ = true;
     bool time_bar_ = true;
@@ -625,6 +633,7 @@ ToastCard ToastWindow::MakeCard(float width, float height) const {
     card.icon = info.icon;
     card.tone = info.tone;
     card.brand = info.brand;
+    card.picture.picture = picture_;
     card.app = app;
     card.details = details_;
     card.note = note;
@@ -1069,6 +1078,7 @@ bool ToastCardFor(const std::wstring& event, const ombra::NoticeParams& params, 
     out->icon = info.icon;
     out->tone = info.tone;
     out->brand = info.brand;
+    out->picture = {};
     return true;
 }
 
@@ -1111,6 +1121,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.last_resort = toast.last_resort;
     params.displays_down = toast.displays_down;
     ApplyEventParams(event, params, &toast.info, &toast.note);
+    toast.LoadPicture(toast.info_icon);
     toast.SetSlideFromRight(from_right);
     toast.SetCompact(cfg.ui_toast_style == "compact");
     toast.SetDetails(cfg.ui_toast_details);
@@ -1169,7 +1180,8 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
 
 int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bool compact, double seconds, bool alpha,
                  float scale, const std::wstring& app, uint32_t clips, const std::wstring& title,
-                 const std::wstring& game, float bar_fill, const std::wstring& reason, const std::wstring& detail) {
+                 const std::wstring& game, float bar_fill, const std::wstring& reason, const std::wstring& detail,
+                 const std::wstring& picture) {
     ToastInfo info{};
     if (!LookupToastInfo(event, &info)) {
         ombra::Log::Error("RunToastTest: unrecognized event \"%ls\"", event.c_str());
@@ -1195,6 +1207,7 @@ int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bo
     if (!detail.empty()) info.text.detail = detail;
     toast.info = info;
     toast.app = app;
+    toast.LoadPicture(picture);
     toast.SetCompact(compact);
     toast.test_bar_fill = std::clamp(bar_fill, 0.0f, 1.0f);
     toast.test_pending = event == L"save";

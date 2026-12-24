@@ -422,6 +422,18 @@ TEST_CASE("save: the toast carries the asking app's name, bounded") {
     CHECK(ToastApp(info) == std::wstring(kToastAppUnits, L'a'));
 }
 
+TEST_CASE("save: a toast carries an add-on's picture path whole or not at all") {
+    SaveToastInfo info;
+    CHECK(ToastIcon(info).empty());
+    const std::wstring longest(kToastIconUnits, L'p');
+    SetToastIcon(info, longest);
+    CHECK(ToastIcon(info) == longest);
+    SetToastIcon(info, longest + L"p");  // cut short it would name another file
+    CHECK(ToastIcon(info).empty());
+    std::fill(std::begin(info.icon), std::end(info.icon), L'a');  // no terminator: read in bounds
+    CHECK(ToastIcon(info) == std::wstring(kToastIconUnits, L'a'));
+}
+
 TEST_CASE("save: an app's pending clip counts down to its end, then gives up past it") {
     constexpr int64_t f = 1000;
     const auto line = [](const ToastText& t) { return t.detail.empty() ? t.title : t.title + L", " + t.detail; };
