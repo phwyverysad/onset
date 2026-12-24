@@ -541,11 +541,17 @@ AddonBrowseEntry BrowseAddonEntry(const AddonCatalog& catalog, const std::string
     if (const AddonCatalogEntry* runs = NewestAddonEntry(catalog, id, platform)) return {runs, AddonFit::kRuns};
     const AddonCatalogEntry* too_new  = nullptr;
     const AddonCatalogEntry* outdated = nullptr;
+    // One naming the Ombra it needs is first: its row can say which to get.
+    const auto sooner = [&](const AddonCatalogEntry& a, const AddonCatalogEntry& b) {
+        const bool a_unnamed = AddonNeedsOmbra(a.min_ombra, platform).empty();
+        const bool b_unnamed = AddonNeedsOmbra(b.min_ombra, platform).empty();
+        return std::tie(a_unnamed, a.min_ombra, a.api, b.version) < std::tie(b_unnamed, b.min_ombra, b.api, a.version);
+    };
     for (const AddonCatalogEntry& e : catalog.entries) {
         if (e.id != id) continue;
         if (AddonOutdated(e.api, platform)) {
             if (!outdated || e.version > outdated->version) outdated = &e;
-        } else if (!too_new || std::tie(e.api, e.min_ombra, too_new->version) < std::tie(too_new->api, too_new->min_ombra, e.version)) {
+        } else if (!too_new || sooner(e, *too_new)) {
             too_new = &e;
         }
     }

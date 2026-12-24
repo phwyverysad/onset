@@ -151,9 +151,11 @@ TEST_CASE("addon catalog: a version for an API Ombra no longer speaks is never t
         Entry("old", "1.0.0", "", 1) + "," + Entry("old", "1.1.0", "", 1) + "," +
         Entry("gap", "1.0.0", "", 1) + "," + Entry("gap", "3.0.0", "", 5) + "," + Entry("gap", "2.0.0", "", 4) + "," +
         Entry("soon", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 3) + "," + Entry("soon", "1.0.0", ",\"min_ombra\":\"1.0.0\"", 3) + "," +
-        Entry("tie", "1.0.0", "", 4) + "," + Entry("tie", "1.2.0", "", 4) + "," + Entry("tie", "1.1.0", "", 4)));
+        Entry("tie", "1.0.0", "", 4) + "," + Entry("tie", "1.2.0", "", 4) + "," + Entry("tie", "1.1.0", "", 4) + "," +
+        Entry("near", "1.0.0", ",\"min_ombra\":\"2.0.0\"", 4) + "," + Entry("near", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 5) + "," +
+        Entry("named", "1.0.0", ",\"min_ombra\":\"0.8.0\"", 4) + "," + Entry("named", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 5)));
     REQUIRE(c);
-    REQUIRE(c->entries.size() == 13);
+    REQUIRE(c->entries.size() == 17);
     CHECK(NewestAddonEntry(*c, "mixed", platform)->version == AddonVersion{1, 1, 0});
     CHECK_FALSE(NewestAddonEntry(*c, "old", platform));
 
@@ -169,6 +171,8 @@ TEST_CASE("addon catalog: a version for an API Ombra no longer speaks is never t
     browse("gap", AddonFit::kTooNew, {2, 0, 0});  // updating Ombra helps, so that is what it says
     browse("soon", AddonFit::kTooNew, {1, 0, 0});
     browse("tie", AddonFit::kTooNew, {1, 2, 0});
+    browse("near", AddonFit::kTooNew, {1, 1, 0});   // Ombra 1.1.0 runs it, whatever API that speaks
+    browse("named", AddonFit::kTooNew, {1, 1, 0});  // the other names an Ombra older than this one
     CHECK_FALSE(BrowseAddonEntry(*c, "none", platform).entry);
 }
 

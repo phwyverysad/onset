@@ -87,7 +87,8 @@ const AddonCatalogEntry* NewestAddonEntry(const AddonCatalog& catalog, const std
 
 enum class AddonFit { kRuns, kTooNew, kOutdated };
 // The version of `id` Browse lists and how it fits `platform`: NewestAddonEntry's; else, of the too
-// new ones, the newest a small Ombra update may reach; else the newest outdated one. Null: no such id.
+// new ones, the one the smallest Ombra update reaches, as far as they say which; else the newest
+// outdated one. Null: no such id.
 struct AddonBrowseEntry {
     const AddonCatalogEntry* entry = nullptr;
     AddonFit                 fit   = AddonFit::kRuns;
