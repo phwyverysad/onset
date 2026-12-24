@@ -22,8 +22,13 @@ AMD or Intel GPU or on the CPU. One key turns the buffer into a clip, another re
 stop, even from before you pressed it, and the overlay lets you watch, trim and copy clips without
 leaving the game.
 
+Very light by default, without missing out on features: [add-ons](#add-ons) bring the rest, and you
+pick which.
+
 ## Why Ombra
 
+- **Very light, without missing out.** Ombra does recording and clips. Anything else, from motion blur
+  to cloud uploads, can be an [add-on](#add-ons), and you install only what you use.
 - **Small.** A native C++ app in a 5 MB installer, with no browser engine, .NET or OBS runtime
   inside. While it buffers a game it uses about 0.4% of the CPU (median over 16 hours of play:
   NVENC, AV1, 1080p at 30 fps).
@@ -54,6 +59,17 @@ The first run picks settings for your PC. Keep them or change any row.
 <a href="#preview"><img src="docs/img/readme/capture.jpg" alt="Capture settings: record each checked display, always or only in games, over three displays laid out as on the desktop"></a>
 
 Pick the displays to record, laid out as they sit on your desk.
+
+## Add-ons
+
+Get them in Settings > Add-ons, or install anyone's from its GitHub link.
+
+- **Game events** (included) marks your best moments and can clip them for you.
+  Supported games: Counter-Strike 2, with more to come.
+- **Motion blur** adds motion blur to clips recorded at 120 fps or more.
+
+Something missing? [Make your own](sdk/README.md), or see how the
+[official ones](https://github.com/Zyrecx/ombra-addons) are built.
 
 ## Make it yours
 
@@ -181,12 +197,13 @@ Pausing the buffer has no key until you set one. Clips are saved to
 
 ## Privacy
 
-Clips never leave your PC, and there's no account. During setup you choose what Ombra may report:
-nothing, error reports (crashes and failures, with paths and names removed), or error reports plus
+Ombra never sends your clips anywhere, and there's no account. During setup you choose what it
+may report: nothing, error reports (crashes and failures, with paths and names removed), or error reports plus
 daily performance numbers and the games you recorded. Nothing is sent before setup finishes, and a
 crash before then only if you say so. Logs go to the developer only when you press Send. Twice a day
 Ombra asks GitHub whether a new version is out; nothing about you or your PC goes with it, and
-Settings > Advanced turns it off. [What exactly is sent](PRIVACY.md).
+Settings > Advanced turns it off. An add-on can use the internet only if you allow it.
+[What exactly is sent](PRIVACY.md).
 
 ## How it works
 
@@ -203,13 +220,13 @@ Ombra is two programs:
 
 - [ ] **Ombra as a library:** other apps can offer replay and recording without their users
       installing Ombra, and use the installed Ombra when there is one
-- [ ] **Add-ons:** developers can change how Ombra looks and add features of their own
+- [ ] **More add-ons:** a performance overlay, and more games in Game events
 
 **Not done yet** (ideas, open to suggestions and pull requests)
 
 Linux · several clip lengths and a bookmark key · per-game quality profiles ·
 the desktop at a lower frame rate than games · export as H.264 for players without AV1 · smaller
-exports for Discord · crop · GIF · automatic clips on game events
+exports for Discord · crop · GIF
 
 ## Contributing
 
@@ -218,7 +235,8 @@ Bug reports, ideas and pull requests are welcome.
 - **Found a bug?** [Open a bug report](../../issues/new?template=bug_report.yml) and attach the
   logs: right-click the tray icon, **Get logs**.
 - **Have an idea?** [Suggest a feature](../../issues/new?template=feature_request.yml).
-- **Want to code?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+- **Want to add a feature?** [Make an add-on](sdk/README.md) in your own repo.
+- **Want to work on Ombra itself?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 <details>
 <summary><b>Build from source</b></summary>
