@@ -1022,6 +1022,57 @@ TEST_CASE("addons host: a crashing game add-on starts again until it is turned o
     CHECK(rig.ends.size() == 1);
 }
 
+TEST_CASE("addons host: a game add-on that couldn't be started is tried again for the same game") {
+    const ContainerCleanup cleanup{"stub-held"};
+    const InstalledAddon   addon = InstallStub("stub-held", "game-deaf\n", false,
+        std::string(kGameTriggers) + R"(,"settings":[{"id":"key","type":"text","title":"API key","required":true}])");
+    HostRig     rig;
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    const JsonValue with_key = ParseJson(R"({"stub-held":{"key":"abc"}})");
+    const auto      hold     = [&] {
+        const HANDLE h = CreateFileW(addon.entry_path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(h != INVALID_HANDLE_VALUE);
+        return h;
+    };
+    FakeGame game;
+
+    SUBCASE("starts once its exe is free") {
+        rig.host.SetGameStartRetryMs(500);
+        rig.host.SetStoredSettings(with_key);
+        const HANDLE held = hold();
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        Sleep(200);
+        CHECK(rig.host.Running() == 0);
+        CloseHandle(held);
+        CHECK(RunningSoon(rig.host, 1));
+    }
+    SUBCASE("only so many times") {
+        rig.host.SetGameStartRetryMs(20);  // then 100
+        rig.host.SetStoredSettings(with_key);
+        const HANDLE held = hold();
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        Sleep(700);
+        CloseHandle(held);
+        Sleep(700);
+        CHECK(rig.host.Running() == 0);
+        REQUIRE(rig.host.SetEnabled("stub-held", false, error));
+        REQUIRE(rig.host.SetEnabled("stub-held", true, error));  // the user's switch tries afresh
+        CHECK(RunningSoon(rig.host, 1));
+    }
+    SUBCASE("not when it waits for the user") {
+        rig.host.SetGameStartRetryMs(100);
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        Sleep(50);
+        rig.host.SetStoredSettings(with_key);  // read at a next try, which nothing makes
+        Sleep(700);
+        CHECK(rig.host.Running() == 0);
+        rig.host.SettingsSaved("stub-held", ParseJson(R"({"key":"abc"})"));
+        CHECK(RunningSoon(rig.host, 1));
+    }
+}
+
 namespace {
 
 constexpr char kCs2Triggers[] = R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["cs2_data"])";

@@ -71,9 +71,10 @@ bool AddonNeedsFolderCopy(const InstalledAddon& addon);
 // Starts the add-on's entry. On failure `error` says why in one sentence and nothing is left
 // running. Creates the AppContainer profile on first use. With `entry_sha256` (lowercase hex), it
 // starts only an entry with that hash, held unwritable from the hash to the start; empty skips
-// the check (tests).
+// the check (tests). `changed`, if given, is set when the entry has another hash: trying again
+// won't help, as it may after any other failure.
 std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::string& entry_sha256,
-                                        std::string& error);
+                                        std::string& error, bool* changed = nullptr);
 
 // A connected pipe pair only its two ends reach (the add-on's own connection is one): `server`
 // overlapped, not inheritable; `client` synchronous and inheritable. Both the caller's.

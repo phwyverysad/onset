@@ -249,9 +249,9 @@ bool AddonNeedsFolderCopy(const InstalledAddon& addon) {
 }
 
 std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::string& entry_sha256,
-                                        std::string& error) {
+                                        std::string& error, bool* changed) {
     const AddonManifest& m = addon.manifest;
-    const bool confined    = m.access == AddonAccess::kConfined;
+    const bool confined   = m.access == AddonAccess::kConfined;
 
     // Hashed through a handle that shares read only and stays open until the process exists, so
     // the file that starts is the one hashed (the image section opens under that sharing). The
@@ -270,6 +270,7 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
         }
         if (sha256 != entry_sha256) {
             error = "the add-on changed since it was allowed";
+            if (changed) *changed = true;
             Log::Warn("addons: %s: the entry %ls isn't the one approved", m.id.c_str(), addon.entry_path.c_str());
             return std::nullopt;
         }

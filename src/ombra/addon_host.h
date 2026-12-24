@@ -51,6 +51,11 @@ inline constexpr size_t    kMaxRunningAddons    = 4;  // at once and per trigger
 inline constexpr DWORD     kAddonStopGraceMs    = 3000;
 // How often at most to look whether Counter-Strike 2 was installed meanwhile.
 inline constexpr ULONGLONG kCs2RetryMs          = 30 * 1000;
+// A game add-on that couldn't be started (its exe held open by a virus scanner, say) is tried this
+// often for one game, the first wait this long and each next one kGameStartBackoff times longer.
+inline constexpr int       kGameStartAttempts   = 3;
+inline constexpr ULONGLONG kGameStartRetryMs    = 2000;
+inline constexpr ULONGLONG kGameStartBackoff    = 5;
 inline constexpr size_t    kAddonLabelMaxBytes  = 32;   // clip_write's "label"
 inline constexpr size_t    kAddonProgressTextMaxBytes = 128;
 // `fail`'s sentence, which the failure toast shows in full (save_toast.h kToastReasonUnits).
@@ -384,6 +389,8 @@ public:
     void SetExporter(std::wstring exe) { exporter_ = std::move(exe); }
     // kCs2RetryMs by default; tests don't wait that long. Before Scan.
     void SetCs2RetryMs(ULONGLONG ms) { cs2_retry_ms_ = ms; }
+    // kGameStartRetryMs by default; for tests too, before SetGame.
+    void SetGameStartRetryMs(ULONGLONG ms) { game_start_retry_ms_ = ms; }
 
     // Settings (config "addons", AddonSetting). Each add-on gets its values in its hello reply
     // ("settings", AddonSettingValues: stored over defaults) and a `settings` event when they are
@@ -418,7 +425,9 @@ private:
         std::wstring        clip;
         std::optional<Game> game;
     };
-    bool Start(const std::string& id, const StartFor& what, std::string& error);
+    // `may_retry`, if given, is set on a failure that may pass by itself (a file held open), not on
+    // one that waits for the user; never for a developer's add-on.
+    bool Start(const std::string& id, const StartFor& what, std::string& error, bool* may_retry = nullptr);
     // Starts and ends game runs so the add-ons running are the ones the game calls for. One at a
     // time, on a thread-pool thread (QueueSyncLocked).
     void SyncGames();
@@ -432,11 +441,11 @@ private:
     void CloseGame();
     // Asks a game run to end ("stopping"), and ends it kAddonStopGraceMs later (under mutex_).
     void EndGameRunLocked(Run& run);
-    void ArmStopTimerLocked();  // for the first run due
+    void ArmTimerLocked();  // for the first run to end or start to try again
     static constexpr ULONGLONG kStopDone = UINT64_MAX;  // Run::stop_at once its process was ended
     static void CALLBACK OnSync(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK);
     static void CALLBACK OnGameExit(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT);
-    static void CALLBACK OnStopTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER);
+    static void CALLBACK OnTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER);
     static void CALLBACK OnProcessExit(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT);
     void Exited(Run* run);
     // Counts a crash of `id`; true when that turned it off.
@@ -492,8 +501,14 @@ private:
     std::optional<Game>      game_;            // under mutex_
     std::optional<Game>      cs2_game_;        // the last CS2 seen: it may run on behind another game
     uint64_t                 game_sessions_ = 0;
-    // Add-ons whose run for game_ ended by itself: not started again for it.
-    std::vector<std::string> game_done_;
+    // How starting each add-on for game_ went, by id; one without trouble has none.
+    struct GameTry {
+        bool      done     = false;  // its run ended by itself, or it can't start: not again for game_
+        int       attempts = 0;      // failed starts
+        ULONGLONG retry_at = 0;      // GetTickCount64 of the next one; 0: none waits
+    };
+    std::map<std::string, GameTry> game_tries_;
+    ULONGLONG                game_start_retry_ms_ = kGameStartRetryMs;
     std::mutex               sync_mutex_;      // held across SyncGames; guards the three below
     HANDLE                   game_process_ = nullptr;  // held only while an add-on covers the game
     uint64_t                 game_process_session_ = 0;
@@ -505,7 +520,7 @@ private:
     PTP_WAIT                 game_wait_  = nullptr;
     // Thread-pool objects: no thread and no handle of their own until used.
     PTP_WORK                 sync_work_  = nullptr;
-    PTP_TIMER                stop_timer_ = nullptr;
+    PTP_TIMER                timer_      = nullptr;
 };
 
 }  // namespace ombra

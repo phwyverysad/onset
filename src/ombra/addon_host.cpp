@@ -457,7 +457,7 @@ AddonHost::~AddonHost() {
     Stop();
     if (sync_work_) CloseThreadpoolWork(sync_work_);
     if (game_wait_) CloseThreadpoolWait(game_wait_);
-    if (stop_timer_) CloseThreadpoolTimer(stop_timer_);
+    if (timer_) CloseThreadpoolTimer(timer_);
 }
 
 std::wstring AddonStagingRoot() {
@@ -589,7 +589,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
         return false;
     }
     dev_links_ = std::move(links);
-    std::erase(game_done_, m->id);
+    game_tries_.erase(m->id);
     QueueSyncLocked();
     Log::Info("addons: dev: linked %s from %ls", m->id.c_str(), dir.c_str());
     manifest = std::move(*m);
@@ -688,7 +688,7 @@ void AddonHost::SettingsSaved(const std::string& id, const JsonValue& values) {
             if (state->id == id && !state->ended) running.push_back(state);
         // A game add-on that gave up (a required setting was empty, say) gets another go, and one
         // whose game's switch changed starts or ends.
-        std::erase(game_done_, id);
+        game_tries_.erase(id);
         QueueSyncLocked();
     }
     if (!events_) return;
@@ -873,7 +873,7 @@ bool AddonHost::SetEnabled(const std::string& id, bool enabled, std::string& err
         std::lock_guard<std::mutex> lock(mutex_);
         if (enabled) {
             strikes_.erase(id);  // a fresh count of crashes
-            std::erase(game_done_, id);
+            game_tries_.erase(id);
         }
         QueueSyncLocked();
     }
@@ -1128,7 +1128,7 @@ bool AddonHost::Install(const std::string& token, std::string& id, std::string& 
                                       std::move(addon));
                 }
                 strikes_.erase(m.id);
-                std::erase(game_done_, m.id);
+                game_tries_.erase(m.id);
                 QueueSyncLocked();
                 id = m.id;
                 ok = true;
@@ -1561,7 +1561,7 @@ bool AddonHost::RunForGame(const std::string& id, const std::string& exe, std::s
     return Start(id, {{}, {}, Game{name, NarrowUtf8(name.substr(0, name.find_last_of(L'.'))), 0, kNoGameSession}}, error);
 }
 
-bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& error) {
+bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& error, bool* may_retry) {
     const bool          for_game = what.game.has_value();
     const std::wstring& clip     = what.clip;
     std::string         action   = what.action;  // a developer's add-on: empty picks its first
@@ -1721,6 +1721,8 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         Log::Info("addons: %s not started: %s", id.c_str(), problem);
         return failed();
     }
+    // What fails from here on is no answer of the user's, except a changed entry below.
+    if (may_retry) *may_retry = !dev;
     // A developer's add-on runs from a fresh copy of its folder, its entry unhashed.
     if (dev && !CopyAddonFolder(addon->dev_source, addon->dir, AddonFolderSource::kDeveloper, error)) return failed();
     // One that comes with Ombra sits wherever Ombra was put, where its sandbox may not be let in.
@@ -1736,8 +1738,12 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     }
     state->icon = AddonIconPath(addon->dir, m);
 
-    std::optional<AddonProcess> process = LaunchAddon(*addon, approval->entry_sha256, error);
-    if (!process) return failed();
+    bool                        changed = false;
+    std::optional<AddonProcess> process = LaunchAddon(*addon, approval->entry_sha256, error, &changed);
+    if (!process) {
+        if (may_retry && changed) *may_retry = false;
+        return failed();
+    }
 
     auto run     = std::make_unique<Run>();
     run->host    = this;
@@ -1820,7 +1826,7 @@ void AddonHost::Exited(Run* run) {
         ++ending_;
         // Not started again for this game, until a crash below says it may be.
         if (owned->game_session && !owned->stop_at && game_ && game_->session == owned->game_session)
-            game_done_.push_back(owned->id);
+            game_tries_[owned->id].done = true;
     }
     // Stop waits for this: past here the run is no longer in runs_, but `this` is still used.
     struct Done {
@@ -1877,7 +1883,7 @@ void AddonHost::Exited(Run* run) {
     const bool again = end.game && end.crashed && !end.disabled && !dev;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (again) std::erase(game_done_, owned->id);
+        if (again) game_tries_.erase(owned->id);
         QueueSyncLocked();  // also a clip action's end: its add-on may be one the game waits for
     }
     if (on_end_ && !again) on_end_(owned->id, end);
@@ -1895,7 +1901,7 @@ void AddonHost::SetGame(const std::wstring& exe, const std::string& name, DWORD 
     if (game_ && game_->pid == pid && SameText(game_->exe, exe)) return;
     game_ = Game{exe, name, pid, ++game_sessions_};
     if (SameText(ExeNameOf(exe), WideFromUtf8(kCs2Exe))) cs2_game_ = game_;
-    game_done_.clear();
+    game_tries_.clear();
     QueueSyncLocked();
 }
 
@@ -1917,8 +1923,8 @@ void AddonHost::QueueSyncLocked() {
     if (!any) return;
     if (!sync_work_) sync_work_ = CreateThreadpoolWork(&AddonHost::OnSync, this, nullptr);
     if (!game_wait_) game_wait_ = CreateThreadpoolWait(&AddonHost::OnGameExit, this, nullptr);
-    if (!stop_timer_) stop_timer_ = CreateThreadpoolTimer(&AddonHost::OnStopTimer, this, nullptr);
-    if (!sync_work_ || !game_wait_ || !stop_timer_) {
+    if (!timer_) timer_ = CreateThreadpoolTimer(&AddonHost::OnTimer, this, nullptr);
+    if (!sync_work_ || !game_wait_ || !timer_) {
         Log::Warn("addons: no thread pool: game add-ons won't start");
         return;
     }
@@ -2034,7 +2040,7 @@ void AddonHost::SyncGames() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (game_ && game_->session == game->session) {
             game_.reset();
-            game_done_.clear();
+            game_tries_.clear();
         }
     }
     if (covering.empty()) CloseGame();
@@ -2061,20 +2067,32 @@ void AddonHost::SyncGames() {
                               std::find(wanted.begin(), wanted.end(), run->id) != wanted.end();
             if (!keep) EndGameRunLocked(*run);
         }
-        for (const std::string& id : wanted)  // one that is still ending starts from its Exited
-            if (!BusyLocked(id) && std::find(game_done_.begin(), game_done_.end(), id) == game_done_.end())
+        for (const std::string& id : wanted) {  // one that is still ending starts from its Exited
+            const auto it = game_tries_.find(id);
+            if (!BusyLocked(id) && (it == game_tries_.end() || (!it->second.done && !it->second.retry_at)))
                 start.push_back(id);
+        }
     }
     for (const std::string& id : start) {
         std::string error;
-        if (Start(id, {{}, {}, game}, error)) {
+        bool        may_retry = false;
+        if (Start(id, {{}, {}, game}, error, &may_retry)) {
             Log::Info("addons: %s started for %ls", id.c_str(), ExeNameOf(game->exe).c_str());
             continue;
         }
         Log::Warn("addons: %s not started for %ls: %s", id.c_str(), ExeNameOf(game->exe).c_str(), error.c_str());
         if (error == kTooManyRunningError) continue;  // the next one to end makes room
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!BusyLocked(id) && game_ && game_->session == game->session) game_done_.push_back(id);
+        if (BusyLocked(id) || !game_ || game_->session != game->session) continue;
+        GameTry& tried = game_tries_[id];
+        if (!may_retry || ++tried.attempts >= kGameStartAttempts) {
+            tried.done = true;
+            continue;
+        }
+        ULONGLONG wait = game_start_retry_ms_;
+        for (int i = 1; i < tried.attempts; ++i) wait *= kGameStartBackoff;
+        tried.retry_at = GetTickCount64() + wait;
+        ArmTimerLocked();
     }
 }
 
@@ -2082,23 +2100,25 @@ void AddonHost::EndGameRunLocked(Run& run) {
     if (run.stop_at) return;
     run.stop_at = GetTickCount64() + kAddonStopGraceMs;
     if (events_) events_->PublishToAddon(run.id, "stopping", JsonValue::MakeObject());
-    ArmStopTimerLocked();
+    ArmTimerLocked();
 }
 
-void AddonHost::ArmStopTimerLocked() {
+void AddonHost::ArmTimerLocked() {
     ULONGLONG first = kStopDone;
     for (const std::unique_ptr<Run>& run : runs_)
         if (run->stop_at) first = (std::min)(first, run->stop_at);
+    for (const auto& [id, tried] : game_tries_)
+        if (tried.retry_at) first = (std::min)(first, tried.retry_at);
     if (first == kStopDone) return;
     const ULONGLONG now = GetTickCount64();
     const ULONGLONG ms  = first > now ? first - now : 0;
     ULARGE_INTEGER  due{};
     due.QuadPart = static_cast<ULONGLONG>(-(static_cast<LONGLONG>(ms) * 10000));
     FILETIME at{due.LowPart, due.HighPart};
-    SetThreadpoolTimer(stop_timer_, &at, 0, 0);
+    SetThreadpoolTimer(timer_, &at, 0, 0);
 }
 
-void CALLBACK AddonHost::OnStopTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) {
+void CALLBACK AddonHost::OnTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) {
     AddonHost*                  host = static_cast<AddonHost*>(context);
     std::lock_guard<std::mutex> lock(host->mutex_);
     if (host->stopped_) return;
@@ -2108,7 +2128,14 @@ void CALLBACK AddonHost::OnStopTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_T
         run->process.Terminate(kAddonCancelledExit);
         run->stop_at = kStopDone;
     }
-    host->ArmStopTimerLocked();
+    bool retry = false;
+    for (auto& [id, tried] : host->game_tries_) {
+        if (!tried.retry_at || now + 16 < tried.retry_at) continue;
+        tried.retry_at = 0;  // SyncGames may start it now
+        retry          = true;
+    }
+    if (retry) host->QueueSyncLocked();
+    host->ArmTimerLocked();
 }
 
 bool AddonHost::Strike(const std::string& id) {
@@ -2157,9 +2184,9 @@ void AddonHost::Stop() {
     }
     // stopped_ lets nothing be queued any more; what already was finds it set.
     if (sync_work_) WaitForThreadpoolWorkCallbacks(sync_work_, TRUE);
-    if (stop_timer_) {
-        SetThreadpoolTimer(stop_timer_, nullptr, 0, 0);
-        WaitForThreadpoolTimerCallbacks(stop_timer_, TRUE);
+    if (timer_) {
+        SetThreadpoolTimer(timer_, nullptr, 0, 0);
+        WaitForThreadpoolTimerCallbacks(timer_, TRUE);
     }
     {
         std::lock_guard<std::mutex> sync(sync_mutex_);
