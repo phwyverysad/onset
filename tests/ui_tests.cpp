@@ -7615,6 +7615,28 @@ TEST_CASE("ui: Browse lists the catalog by group and opens the access card under
     screen.SetActiveSubTab(1);
     REQUIRE(button(row(L"While you play", L"Blur")));
     CHECK(button(row(L"While you play", L"Blur"))->label == L"Install");
+
+    // The next version needs a newer Ombra: an installed one that works says both, as on Installed;
+    // one that doesn't run says only what it needs.
+    auto next_needs = [&](const char* state, const char* needs) {
+        const JsonValue has = ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"blur","name":"Blur","version":"1.0.0",)") +
+                                               R"("settings":[],"state":")" + state + R"("}]})");
+        const JsonValue next = ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"blur","version":"1.1.0",)") +
+                                                R"("group":"playing","name":"Blur","needs_ombra":")" + needs + R"("}]})");
+        screen.ApplyAddonsReply(&has);
+        screen.ApplyCatalogReply(&next);
+        screen.SetActiveSubTab(0);
+        screen.SetActiveSubTab(1);
+        const auto r = row(L"While you play", L"Blur");
+        REQUIRE(r);
+        CHECK(r->controls.empty());
+        return std::pair(r->status, r->tone == AddonRow::Tone::Warning);
+    };
+    CHECK(next_needs("ready", "9.0.0") == std::pair(std::wstring(L"1.0.0 installed  \u00b7  1.1.0 needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), false));
+    CHECK(next_needs("off", "") == std::pair(std::wstring(L"1.0.0 installed  \u00b7  1.1.0 needs a newer " OMBRA_PRODUCT_NAME), false));
+    CHECK(next_needs("outdated", "9.0.0") == std::pair(std::wstring(L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), true));
+    CHECK(next_needs("broken", "9.0.0") == std::pair(std::wstring(L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), true));
+    screen.ApplyCatalogReply(&catalog);
     screen.ApplyAddonsReply(&installed);
     screen.SetActiveSubTab(0);
     screen.SetActiveSubTab(1);

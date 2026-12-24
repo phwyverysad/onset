@@ -87,6 +87,13 @@ std::wstring NeedsOmbraText(const std::wstring& version) {
                            : ombra::TrF(L"Needs " OMBRA_PRODUCT_NAME " {0} or newer", {version});
 }
 
+// The same for an installed add-on that works: only its `next` version is too new.
+std::wstring NextNeedsOmbraText(const std::wstring& installed, const std::wstring& next, const std::wstring& version) {
+    return version.empty()
+               ? ombra::TrF(L"{0} installed  ·  {1} needs a newer " OMBRA_PRODUCT_NAME, {installed, next})
+               : ombra::TrF(L"{0} installed  ·  {1} needs " OMBRA_PRODUCT_NAME " {2} or newer", {installed, next, version});
+}
+
 // Whether the engine takes `v` for `s`: addon_manifest.cpp's FitsSetting, over the reply's declarations.
 bool Fits(const AddonView::Setting& s, const JsonValue& v) {
     if (s.type == "checkbox") return v.type == JsonValue::Type::Bool;
@@ -670,10 +677,7 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     } else if (!a.newer.empty()) {
         row->status = ombra::TrF(L"{0} installed  ·  {1} is out", {a.version, a.newer});
     } else if (!a.blocked.empty()) {
-        row->status = a.needs_ombra.empty()
-                          ? ombra::TrF(L"{0} installed  ·  {1} needs a newer " OMBRA_PRODUCT_NAME, {a.version, a.blocked})
-                          : ombra::TrF(L"{0} installed  ·  {1} needs " OMBRA_PRODUCT_NAME " {2} or newer",
-                                       {a.version, a.blocked, a.needs_ombra});
+        row->status = NextNeedsOmbraText(a.version, a.blocked, a.needs_ombra);
     } else if (!on) {
         row->status = Tr(L"Off");
     } else if (!a.clip_actions.empty()) {
@@ -1856,8 +1860,12 @@ void SettingsScreen::BuildAddonsBrowsePage() {
                 button->label = Tr(L"Cancel");
                 button->on_click = [this, refresh] { CancelCatalogFetch(); refresh(); };
             } else if (c.needs_ombra && (installed == addons_.end() || newer)) {
-                row->status = NeedsOmbraText(*c.needs_ombra);
-                row->tone = Tone::Warning;
+                if (installed != addons_.end() && installed->FitsOmbra() && installed->state != "broken") {
+                    row->status = NextNeedsOmbraText(installed->version, version, *c.needs_ombra);
+                } else {
+                    row->status = NeedsOmbraText(*c.needs_ombra);
+                    row->tone = Tone::Warning;
+                }
                 button = nullptr;
             } else if (c.outdated && (installed == addons_.end() || newer || installed->state == "outdated")) {
                 row->status = Tr(L"Needs an update from its author");
@@ -2297,7 +2305,8 @@ bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
         entry("motion-blur", "1.1.0", "playing", "Motion blur", "Smooths fast pans in saved clips.");
         entry("session-notes", "0.2.0", "", "Session notes", "A note per play session, kept beside its clips.");
         for (JsonValue& e : list.arr) {
-            if (Narrow(e, "addon") == "callout-captions") e.Set("needs_ombra", JsonValue::MakeStr("0.4.2"));
+            // One not installed, one whose installed version works.
+            if (Narrow(e, "addon") == "callout-captions" || Narrow(e, "addon") == "clip-uploader") e.Set("needs_ombra", JsonValue::MakeStr("0.4.2"));
             if (Narrow(e, "addon") == "session-notes") e.Set("outdated", JsonValue::MakeBool(true));
         }
         if (state.rfind("listed", 0) == 0) {
