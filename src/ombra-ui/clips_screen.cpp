@@ -527,6 +527,7 @@ void ClipsScreen::RequestAddonActions() {
             return f && f->type == ombra::JsonValue::Type::String ? &f->str : nullptr;
         };
         std::vector<ClipAddonActions> list;
+        std::vector<std::wstring>     load;  // pictures that are new or have changed
         for (const ombra::JsonValue& a : arr->arr) {
             const std::string*      id      = str(a, "addon");
             const std::string*      name    = str(a, "name");
@@ -541,9 +542,31 @@ void ClipsScreen::RequestAddonActions() {
                 const std::string* title = str(c, "title");
                 if (aid && title) entry.actions.emplace_back(*aid, ombra::WideFromUtf8(*title));
             }
-            if (!entry.actions.empty()) list.push_back(std::move(entry));
+            if (entry.actions.empty()) continue;
+            if (const std::string* icon = str(a, "icon"); icon && !icon->empty()) {
+                entry.icon = ombra::WideFromUtf8(*icon);
+                const ombra::JsonValue* t = a.Find("icon_time");
+                const double time = t && t->type == ombra::JsonValue::Type::Number ? t->num : 0;
+                AddonPicture& have = addon_pictures_[entry.icon];
+                if (!have.image || have.time != time) load.push_back(entry.icon);
+                have.time = time;
+            }
+            list.push_back(std::move(entry));
         }
         addon_actions_ = std::move(list);
+        if (load.empty()) return;
+        std::map<std::wstring, double> times;
+        for (const std::wstring& path : load) times[path] = addon_pictures_[path].time;
+        // 48 px: the menu's icon size up to 300%, scaled down as it is drawn.
+        host_->RequestFileIconsAsync(std::move(load), 48, [this, times](std::vector<FileIcon> icons) {
+            for (FileIcon& icon : icons) {
+                const auto it = addon_pictures_.find(icon.path);
+                const auto asked = times.find(icon.path);
+                // Changed again since: the reply that said so asked for the new one.
+                if (it == addon_pictures_.end() || asked == times.end() || it->second.time != asked->second) continue;
+                it->second.image = std::make_shared<const FileIcon>(std::move(icon));
+            }
+        });
     });
 }
 
@@ -1468,10 +1491,18 @@ bool ClipsScreen::OnContextMenu(std::optional<D2D1_POINT_2F> pt) {
     if (!addon_actions_.empty()) {
         add(AddOns, N_(L"Add-ons"), IconType::Puzzle, true, false);
         std::vector<MenuItem>& children = items.back().children;
+        const auto picture = [this](const ClipAddonActions& a) -> std::shared_ptr<const FileIcon> {
+            const auto it = addon_pictures_.find(a.icon);
+            return it != addon_pictures_.end() && it->second.image && !it->second.image->bgra.empty() ? it->second.image : nullptr;
+        };
+        // Once one add-on has a picture, the others get the puzzle, so the names line up.
+        const bool pictures = std::any_of(addon_actions_.begin(), addon_actions_.end(), picture);
         for (const ClipAddonActions& a : addon_actions_) {
             MenuItem heading;
             heading.kind = MenuItem::Kind::Heading;
             heading.label = a.name;
+            heading.enabled = a.state == "ready" || a.state == "needs_setting";
+            if (pictures) heading.picture.emplace(picture(a), IconType::Puzzle, AddonTint(a.addon));
             children.push_back(std::move(heading));
             child_acts.emplace_back();
             const ClipAddonRun* run = nullptr;

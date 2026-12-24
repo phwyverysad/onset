@@ -10,6 +10,13 @@ namespace ombra_ui {
 using namespace paint;
 using Microsoft::WRL::ComPtr;
 
+D2D1_COLOR_F AddonTint(const std::string& id) {
+    static constexpr uint32_t kTints[] = {0x8F7FF5, 0xD4A94E, 0x5FB3E0, 0xE8685F, 0x3FBFB2, 0x7CC97A, 0xC98BD9, 0xE39B4A};
+    uint32_t h = 2166136261u;
+    for (const unsigned char ch : id) h = (h ^ ch) * 16777619u;
+    return D2D1::ColorF(kTints[h % (sizeof(kTints) / sizeof(kTints[0]))]);
+}
+
 bool NeedsTile(float luminance, const D2D1_COLOR_F& surface) {
     if (luminance < 0) return false;
     const float behind = Luminance(Rgb{surface.r, surface.g, surface.b});

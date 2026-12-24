@@ -1,13 +1,18 @@
 #pragma once
 
-// An add-on's picture in its box: the Add-ons page's rows and its access card.
+// An add-on's picture in its box: the Add-ons page's rows and its access card, and the clip menu's
+// headings.
 
-#include "ombra-ui/ui/controls.h"
 #include "ombra-ui/ui/file_icon.h"
+#include "ombra-ui/ui/widget.h"
 
 #include <memory>
+#include <string>
 
 namespace ombra_ui {
+
+// Stands in for an add-on's picture when it has none: a colour per add-on, the same every time.
+D2D1_COLOR_F AddonTint(const std::string& id);
 
 struct PictureBox {
     PictureBox() = default;

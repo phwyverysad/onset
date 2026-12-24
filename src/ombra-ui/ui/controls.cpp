@@ -763,7 +763,7 @@ float MenuPopup::MeasureRows(const Theme& t, float s) {
     rows_ = items;
     if (rows_.empty())
         for (const auto& o : options) rows_.emplace_back().label = o;
-    icons_ = std::any_of(rows_.begin(), rows_.end(), [](const MenuItem& r) { return r.icon != IconType::None; });
+    icons_ = std::any_of(rows_.begin(), rows_.end(), [](const MenuItem& r) { return r.icon != IconType::None || r.picture; });
 
     // Widths: label weight (the current item draws in it, and it's the wider of the two), the
     // icon lane, and the detail after a gap.
@@ -777,7 +777,7 @@ float MenuPopup::MeasureRows(const Theme& t, float s) {
         case MenuItem::Kind::Separator: y += z.space_sm() * s; break;
         case MenuItem::Kind::Heading:
             y += item_h_ * 0.75f;
-            rw = t.MeasureText(t.Font(TypeRole::Caption), r.label).width;
+            rw = (r.picture ? lane : 0.0f) + t.MeasureText(t.Font(TypeRole::Caption), r.label).width;
             break;
         case MenuItem::Kind::Action:
             y += item_h_;
@@ -1043,7 +1043,7 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float irad = (std::max)(0.0f, rad - pad_ * 0.5f);
     const float inset = z.space_sm() * s, ic = z.icon() * s;
     for (size_t i = 0; i < rows_.size(); ++i) {
-        const MenuItem& r = rows_[i];
+        MenuItem& r = rows_[i];
         const float y = inner.top + tops_[i] - scroll_y, bottom = inner.top + tops_[i + 1] - scroll_y;
         if (bottom < inner.top || y > inner.bottom) continue;
         const auto item = D2D1::RectF(inner.left, y, inner.right, bottom);
@@ -1053,8 +1053,13 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             continue;
         }
         if (r.kind == MenuItem::Kind::Heading) {  // sits on the rows under it
-            p.Text(r.label, TypeRole::Caption, D2D1::RectF(item.left + inset, item.top + z.space_xxs() * s, item.right - inset, item.bottom),
-                   c.text3, {TextAlign::Leading, false, true});
+            auto text = D2D1::RectF(item.left + inset, item.top + z.space_xxs() * s, item.right - inset, item.bottom);
+            if (r.picture) {
+                const float top = std::round(Cy(text) - ic * 0.5f);
+                r.picture->Draw(dc, t, s, D2D1::RectF(text.left, top, text.left + ic, top + ic), c.raised, r.enabled ? 1.0f : 0.5f);
+                text.left += ic + inset;
+            }
+            p.Text(r.label, TypeRole::Caption, text, c.text3, {TextAlign::Leading, false, true});
             continue;
         }
         const bool sel = static_cast<int>(i) == selected;

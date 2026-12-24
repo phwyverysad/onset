@@ -80,8 +80,9 @@
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
 //                    PCT% with TEXT, the rest without progress)
-//   fixture addonactions: the tile menu's Add-ons submenu lists sample add-ons (one ready, one
-//                    needing a setting, one turned off, one crashed, one outdated)
+//   fixture addonactions [plain]: the tile menu's Add-ons submenu lists sample add-ons (one ready, one
+//                    needing a setting, one turned off, one crashed, one outdated), the first three
+//                    with a picture (plain: none)
 //   fixture markers [few]: the open clip gets a sample match's markers (few: two)
 //   fixture sent [empty]: nine made-up records of what was sent (every kind; failed, unconfirmed)
 //     in the sandbox's sent_reports, then Settings; `empty` leaves none
@@ -531,7 +532,14 @@ private:
                 list[2] = {"test.addon2", L"Watermark", {{"stamp", L"Add watermark"}}, "off"};
                 list[3] = {"test.addon3", L"GIF maker", {{"gif", L"Make a GIF"}}, "crashed"};
                 list[4] = {"test.addon4", L"Captions", {{"captions", L"Add captions"}}, "outdated"};
-                cs->SetAddonActionsForTest(std::move(list));
+                list[0].icon = L"sample:full";
+                list[1].icon = L"sample:dark";
+                list[2].icon = L"sample:white";
+                std::vector<FileIcon> pictures;
+                if (arg(2) != "plain")
+                    for (const auto& a : list)
+                        if (!a.icon.empty()) pictures.push_back(SampleAddonPicture(a.icon, 48));
+                cs->SetAddonActionsForTest(std::move(list), std::move(pictures));
                 return Settle();
             }
             if (arg(1) == "markers") {  // fixture markers [few]: the open clip gets a sample match's markers

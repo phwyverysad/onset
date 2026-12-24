@@ -6159,6 +6159,7 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
 
     struct ActionsHost : FakeScreenHost {
         std::vector<JsonValue> runs_asked;  // addon_run requests
+        double                 icon_time = 7;
         bool                   list = false;
         bool                   refuse = false;
         void RequestAsync(JsonValue req, DWORD, std::function<void(std::optional<JsonValue>)> cb) override {
@@ -6167,13 +6168,15 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
             resp.Set("ok", JsonValue::MakeBool(true));
             if (type == "addon_clip_actions") {
                 resp.Set("addons", list ? ombra::ParseJson(R"([
-                    {"addon":"a.blur","name":"Motion blur","actions":[{"id":"blur","title":"Blur motion"}],"dev":false,"state":"ready"},
+                    {"addon":"a.blur","name":"Motion blur","actions":[{"id":"blur","title":"Blur motion"}],"dev":false,"state":"ready",
+                     "icon":"C:\\Windows\\explorer.exe"},
                     {"addon":"a.up","name":"Upscale","actions":[{"id":"x2","title":"Upscale 2x"},{"id":"x4","title":"Upscale 4x"}],"dev":false,"state":"needs_setting"},
                     {"addon":"a.none","name":"Empty","actions":[],"dev":false,"state":"ready"},
                     {"addon":"a.off","name":"Off","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"off"},
                     {"addon":"a.crash","name":"Crashed","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"crashed"},
                     {"addon":"a.old","name":"Old","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"outdated"}])")
                                         : JsonValue::MakeArray());
+                if (list) resp.obj.back().second.arr[0].Set("icon_time", JsonValue::MakeNum(icon_time));
             } else if (type == "addon_run") {
                 runs_asked.push_back(req);
                 if (refuse) {
@@ -6232,6 +6235,47 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
         CHECK_FALSE(r.children[i].enabled);
         CHECK(r.children[i].detail == L"Needs a setting");
     }
+
+    // No picture loaded yet: the headings are plain. Then each has one, the puzzle where there is none.
+    CHECK_FALSE(r.children[0].picture);
+    REQUIRE(host.file_icon_requests.size() == 1);
+    const std::wstring icon = L"C:\\Windows\\explorer.exe";  // any file that has a picture
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{icon});
+    // The picture changed while its first load was on its way: that load is dropped, the second kept.
+    host.icon_time = 8;
+    clips.Open(L"");
+    REQUIRE(host.pending_file_icons.size() == 2);
+    const auto loaded = [&] {
+        open_menu();
+        return host.menu_items[row(L"Add-ons")].children[0].picture.has_value();
+    };
+    host.pending_file_icons[0]();
+    CHECK_FALSE(loaded());
+    host.pending_file_icons[1]();
+    CHECK(loaded());
+    // Loaded and unchanged: not asked for again. Changed: asked for.
+    clips.Open(L"");
+    CHECK(host.file_icon_requests.size() == 2);
+    host.icon_time = 9;
+    clips.Open(L"");
+    CHECK(host.file_icon_requests.size() == 3);
+
+    clips.SetAddonActionsForTest({{"a.blur", L"Motion blur", {{"blur", L"Blur motion"}}, "ready", icon},
+                                  {"a.off", L"Off", {{"go", L"Go"}}, "off"}},
+                                 {FileIcon{icon, 1, 1, {0, 0, 0, 255}}});
+    open_menu();
+    {
+        const std::vector<MenuItem>& c = host.menu_items[row(L"Add-ons")].children;
+        REQUIRE(c.size() == 4);
+        REQUIRE((c[0].picture && c[2].picture));
+        CHECK(c[0].picture->picture);
+        CHECK(c[0].enabled);
+        CHECK_FALSE(c[2].picture->picture);
+        CHECK_FALSE(c[2].enabled);  // pale, as its row on the Add-ons page
+        CHECK_FALSE(c[1].picture);
+    }
+    clips.Open(L"");
+    open_menu();
 
     // Picking it asks the engine to run that action on that clip.
     host.menu_pick(addons, 1);

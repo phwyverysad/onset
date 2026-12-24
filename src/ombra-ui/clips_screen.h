@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,6 +99,7 @@ struct ClipAddonActions {
     std::wstring name;
     std::vector<std::pair<std::string, std::wstring>> actions;  // id, title
     std::string  state = "ready";  // else why addon_run would refuse it (protocol.h, addon_clip_actions)
+    std::wstring icon = {};  // its picture's path; may be empty
 };
 
 class ClipsScreen {
@@ -171,8 +173,14 @@ public:
     }
     // As if addon_runs had answered `runs`.
     void SetAddonRunsForTest(std::vector<ClipAddonRun> runs) { ApplyRuns(std::move(runs), runs_ended_); }
-    // As if addon_clip_actions had answered `actions`.
-    void SetAddonActionsForTest(std::vector<ClipAddonActions> actions) { addon_actions_ = std::move(actions); }
+    // As if addon_clip_actions had answered `actions`, their pictures loaded as `pictures`.
+    void SetAddonActionsForTest(std::vector<ClipAddonActions> actions, std::vector<FileIcon> pictures = {}) {
+        addon_actions_ = std::move(actions);
+        for (FileIcon& p : pictures) {
+            const std::wstring path = p.path;
+            addon_pictures_[path].image = std::make_shared<const FileIcon>(std::move(p));
+        }
+    }
     // `--drive` record mode: every listed clip has its details and thumbnail, and an open clip has
     // loaded, so a filmed frame never shows a half-loaded grid.
     bool SettledForDriver() const {
@@ -281,6 +289,11 @@ private:
     std::optional<uint64_t> runs_ended_;        // the engine's count at the last answer
     std::vector<std::string> cancelling_;       // add-on ids whose cancel was sent
     std::vector<ClipAddonActions> addon_actions_;
+    struct AddonPicture {
+        double                          time = 0;  // the engine's icon_time for it
+        std::shared_ptr<const FileIcon> image;     // null until loaded
+    };
+    std::map<std::wstring, AddonPicture> addon_pictures_;  // by path
     bool         actions_pending_ = false;
     std::vector<std::string> starting_;         // add-on ids whose addon_run was sent, unanswered
     // One ✕ per run (in runs_ order), placed on its tile by Draw; hidden when the tile isn't drawn.

@@ -51,9 +51,10 @@ std::vector<std::wstring> Strings(const JsonValue& o, const char* key) {
             if (s.type == JsonValue::Type::String) out.push_back(ombra::WideFromUtf8(s.str));
     return out;
 }
-// The add-ons fixture's pictures, drawn here so that it needs no files: "sample:full" fills its square,
-// "sample:dark" and "sample:white" are a ring and a dot in that colour on nothing.
-FileIcon SamplePicture(const std::wstring& path, UINT px) {
+
+}  // namespace
+
+FileIcon SampleAddonPicture(const std::wstring& path, UINT px) {
     FileIcon out{path, px, px, std::vector<uint8_t>(static_cast<size_t>(px) * px * 4)};
     const bool  full = path == L"sample:full";
     const float ink = path == L"sample:white" ? 255.0f : 24.0f, mid = px * 0.5f;
@@ -72,6 +73,9 @@ FileIcon SamplePicture(const std::wstring& path, UINT px) {
     out.luminance = PictureLuminance(out.bgra);
     return out;
 }
+
+namespace {
+
 bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
     if (resp && Flag(*resp, "ok")) return true;
     if (error) {
@@ -79,15 +83,6 @@ bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
         if (error->empty()) *error = Tr(L"" OMBRA_PRODUCT_NAME "'s engine didn't answer.");
     }
     return false;
-}
-
-// Stands in for an add-on's picture when it has none: a colour per add-on, the same every time.
-D2D1_COLOR_F AddonTint(const std::string& id) {
-    static constexpr uint32_t kTints[] = {0x8F7FF5, 0xD4A94E, 0x5FB3E0, 0xE8685F, 0x3FBFB2, 0x7CC97A, 0xC98BD9, 0xE39B4A};
-    uint32_t h = 2166136261u;
-    for (const unsigned char ch : id) h = (h ^ ch) * 16777619u;
-    const uint32_t v = kTints[h % (sizeof(kTints) / sizeof(kTints[0]))];
-    return D2D1::ColorF(((v >> 16) & 255) / 255.0f, ((v >> 8) & 255) / 255.0f, (v & 255) / 255.0f, 1.0f);
 }
 
 // addon_manifest.h kAddonAnyGame.
@@ -2299,7 +2294,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
         game_icons_[{L"C:\\Windows\\explorer.exe", px}] =
             std::make_shared<const FileIcon>(LoadFileIcon(L"C:\\Windows\\explorer.exe", px));
         for (const wchar_t* sample : {L"sample:full", L"sample:dark", L"sample:white"})
-            game_icons_[{sample, px}] = std::make_shared<const FileIcon>(SamplePicture(sample, px));
+            game_icons_[{sample, px}] = std::make_shared<const FileIcon>(SampleAddonPicture(sample, px));
         JsonValue games = JsonValue::MakeArray();
         games.arr.push_back(cs2);
         events.Set("game_settings", games);

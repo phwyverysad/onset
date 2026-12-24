@@ -513,6 +513,10 @@ private:
     uint64_t    record_changed_ms_ = 0;   // the last click's start or stop, answered
 };
 
+// The driver fixtures' add-on pictures, drawn in code so that they need no files: "sample:full" fills
+// its square, "sample:dark" and "sample:white" are a ring and a dot in that colour on nothing.
+FileIcon SampleAddonPicture(const std::wstring& path, UINT px);
+
 // One add-on as addon_list reports it (protocol.h), for the Add-ons page.
 struct AddonView {
     struct Setting {

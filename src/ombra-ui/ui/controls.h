@@ -8,6 +8,7 @@
 // act on mouse down; `pressed` lasts until mouse up.
 
 #include "ombra-ui/ui/motion.h"
+#include "ombra-ui/ui/picture_box.h"
 #include "ombra-ui/ui/widget.h"
 #include "ombra/ui_palette.h"
 
@@ -306,6 +307,7 @@ struct MenuItem {
     Kind kind = Kind::Action;
     std::wstring label;
     IconType icon = IconType::None;
+    std::optional<PictureBox> picture;  // a heading's, in the icon lane; pale when the heading isn't `enabled`
     std::wstring detail;  // quiet text at the row's end: a key, a run's progress
     bool enabled = true;
     bool danger = false;  // label and icon in the danger colour (Delete)
