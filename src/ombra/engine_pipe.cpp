@@ -2124,13 +2124,18 @@ JsonValue PipeRequest::OnAddonInstall() {
 }
 
 // The catalog's add-ons, the newest version of each this Ombra runs, its text in Ombra's language;
-// {"refresh": true} fetches it first (seconds). "missing": nothing is published at its address.
+// {"refresh": true} fetches it first (seconds), {"icons": true} the pictures an earlier reply's
+// "icons_missing" said aren't here yet. "missing": nothing is published at its address.
 JsonValue PipeRequest::OnAddonCatalog() {
     if (!api || !api->addons || !api->addon_catalog) return InternalResult(false, "this engine has no add-on catalog");
-    const JsonValue*                    refresh = req.Find("refresh");
-    const AddonCatalogService::Listing  listing =
-        api->addon_catalog->List(refresh && refresh->type == JsonValue::Type::Bool && refresh->b);
-    JsonValue resp = InternalResult(true);
+    const auto asked = [&](const char* key) {
+        const JsonValue* v = req.Find(key);
+        return v && v->type == JsonValue::Type::Bool && v->b;
+    };
+    if (asked("icons")) api->addon_catalog->FetchIcons();
+    const AddonCatalogService::Listing listing = api->addon_catalog->List(asked("refresh"));
+    bool      icons_missing = false;
+    JsonValue resp          = InternalResult(true);
     if (!listing.fetch.ok) resp.Set("fetch_error", JsonValue::MakeStr(listing.fetch.error));
     if (listing.fetch.missing) resp.Set("missing", JsonValue::MakeBool(true));
     JsonValue         list     = JsonValue::MakeArray();
@@ -2147,6 +2152,13 @@ JsonValue PipeRequest::OnAddonCatalog() {
             const AddonCatalogText text = LocalizedCatalogText(*newest, language);
             JsonValue              item = JsonValue::MakeObject();
             if (!source.empty()) item.Set("source", JsonValue::MakeStr(source));
+            // A shared list's pictures are never fetched.
+            if (const std::wstring icon = source.empty() ? AddonCatalogIconPath(*newest) : std::wstring(); !icon.empty()) {
+                if (GetFileAttributesW(icon.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    item.Set("icon", JsonValue::MakeStr(NarrowUtf8(icon)));
+                else
+                    icons_missing = true;
+            }
             if (!newest->access.empty()) item.Set("access", JsonValue::MakeStr(newest->access));
             item.Set("addon", JsonValue::MakeStr(newest->id));
             item.Set("version", JsonValue::MakeStr(AddonVersionText(newest->version)));
@@ -2167,6 +2179,7 @@ JsonValue PipeRequest::OnAddonCatalog() {
     if (listing.catalog) {
         resp.Set("fetched", JsonValue::MakeNum(static_cast<double>(listing.fetched_unix)));
         add(*listing.catalog, {});
+        if (icons_missing) resp.Set("icons_missing", JsonValue::MakeBool(true));
     }
     // The kept lists: "url" as people know it, a list in a GitHub repo by its repo.
     JsonValue sources = JsonValue::MakeArray();

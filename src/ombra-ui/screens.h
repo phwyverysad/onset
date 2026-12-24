@@ -1056,6 +1056,7 @@ private:
     struct CatalogAddon {
         std::string  id, version, group;  // group: games | clips | playing; anything else shows under More
         std::wstring name, author, description;
+        std::wstring icon;                // its picture's file, once the engine has it
         std::string  source;              // "" the official catalog, else the list it came from
         bool         full_access = false; // what the list says; the downloaded manifest decides
         std::optional<std::wstring> needs_ombra;  // too new for this Ombra: the version it needs, "" unsaid
@@ -1068,6 +1069,8 @@ private:
     };
     void BuildAddonsBrowsePage();
     void FetchCatalogAsync(bool refresh);
+    // The catalog's pictures the engine doesn't have yet, onto the rows already listed.
+    void FetchCatalogIconsAsync();
     void InstallFromCatalog(const CatalogAddon& c, bool on_installed = false);
     void CancelCatalogFetch();
     // Add from a link: an add-on's GitHub page opens its access card; a list becomes a run.

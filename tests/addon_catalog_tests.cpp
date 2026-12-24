@@ -117,6 +117,21 @@ TEST_CASE("addon catalog: entry fields are checked") {
     REQUIRE(odd);
     REQUIRE(odd->entries.size() == 1);
     CHECK(odd->entries[0].group.empty());
+    // Nor is a malformed picture: both its address and its hash, or none.
+    const auto icon = [&](const std::string& value) {
+        const auto c = Parse(Catalog(with("}", ",\"icon\":" + value + "}")));
+        REQUIRE(c);
+        REQUIRE(c->entries.size() == 1);
+        return std::pair(c->entries[0].icon_url, c->entries[0].icon_sha256);
+    };
+    const std::pair<std::string, std::string> none;
+    const std::string at = "\"url\":\"https://example.com/a.png\"", hash = "\"sha256\":\"" + kHash + "\"";
+    CHECK(icon("{" + at + "," + hash + "}") == std::pair(std::string("https://example.com/a.png"), kHash));
+    CHECK(icon("{" + at + "}") == none);
+    CHECK(icon("{" + hash + "}") == none);
+    CHECK(icon("{" + at + ",\"sha256\":\"../../x\"}") == none);
+    CHECK(icon("{\"url\":\"https://example.com/a b.png\"," + hash + "}") == none);
+    CHECK(icon("\"https://example.com/a.png\"") == none);
     // Uppercase hex is taken, lowercased.
     std::string upper = kHash;
     for (char& ch : upper) ch = 'A';

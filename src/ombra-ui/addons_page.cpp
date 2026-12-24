@@ -1509,6 +1509,7 @@ void SettingsScreen::ApplyCatalogReply(const JsonValue* resp) {
             c.author = Wide(o, "author");
             c.description = Wide(o, "description");
             c.source = Narrow(o, "source");
+            c.icon = Wide(o, "icon");
             c.full_access = Narrow(o, "access") == "full";
             if (o.Find("needs_ombra")) c.needs_ombra = Wide(o, "needs_ombra");
             c.outdated = Flag(o, "outdated");
@@ -1544,6 +1545,32 @@ void SettingsScreen::FetchCatalogAsync(bool refresh) {
     host_->RequestAsync(std::move(req), 60000, [this, gen](std::optional<JsonValue> resp) {
         if (gen != catalog_generation_) return;
         ApplyCatalogReply(resp ? &*resp : nullptr);
+        if (resp && Flag(*resp, "icons_missing")) FetchCatalogIconsAsync();
+        RebuildGroupRows(current_dpi_scale_);
+        if (host_) host_->RequestRepaint();
+    });
+}
+
+void SettingsScreen::FetchCatalogIconsAsync() {
+    if (!host_) return;
+    JsonValue req = JsonValue::MakeObject();
+    req.Set("type", JsonValue::MakeStr("addon_catalog"));
+    req.Set("icons", JsonValue::MakeBool(true));
+    // Only the pictures: this reply knows nothing of how the refresh went. Those that failed wait
+    // for the next listing.
+    host_->RequestAsync(std::move(req), 65000, [this, gen = catalog_generation_](std::optional<JsonValue> resp) {
+        if (gen != catalog_generation_ || !resp || !Flag(*resp, "ok")) return;
+        const auto* arr = resp->Find("addons");
+        if (!arr || arr->type != JsonValue::Type::Array) return;
+        bool any = false;
+        for (const auto& o : arr->arr)
+            for (CatalogAddon& c : catalog_)
+                if (const std::wstring icon = Wide(o, "icon"); !icon.empty() && c.icon != icon && c.source.empty() &&
+                                                               c.id == Narrow(o, "addon") && c.version == Narrow(o, "version")) {
+                    c.icon = icon;
+                    any = true;
+                }
+        if (!any) return;
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     });
@@ -1979,6 +2006,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             auto row = std::make_shared<AddonRow>();
             row->name = c.name;
             row->icon.tint = AddonTint(c.id);
+            row->icon.picture = AddonPicture(c.icon);
             row->official = c.source.empty();
             if (!row->official && !c.author.empty()) row->by = ombra::TrF(L"by {0}", {c.author});
             if (c.full_access) row->tag = Tr(L"Full access");
@@ -2474,6 +2502,9 @@ bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
             // One not installed, one whose installed version works.
             if (Narrow(e, "addon") == "callout-captions" || Narrow(e, "addon") == "clip-uploader") e.Set("needs_ombra", JsonValue::MakeStr("0.4.2"));
             if (Narrow(e, "addon") == "session-notes") e.Set("outdated", JsonValue::MakeBool(true));
+            const std::string id = Narrow(e, "addon");
+            if (const char* icon = id == "lol-events" ? "sample:full" : id == "cs2-events" ? "sample:dark" : id == "clip-uploader" ? "sample:white" : nullptr)
+                e.Set("icon", JsonValue::MakeStr(icon));
         }
         if (state.rfind("listed", 0) == 0) {
             entry("valorant-rounds", "1.0.0", "", "VALORANT round markers", "Marks each round's start and result on the clip timeline.");

@@ -7806,6 +7806,51 @@ TEST_CASE("ui: Add-ons install asks with the access card and uninstall asks in p
     CHECK_FALSE(ask());
 }
 
+TEST_CASE("ui: Browse lists before its pictures are downloaded, and asks for them once") {
+    struct IconHost : FakeScreenHost {
+        std::vector<std::pair<JsonValue, std::function<void(std::optional<JsonValue>)>>> asked;  // addon_catalog
+        void RequestAsync(JsonValue req, DWORD timeout, std::function<void(std::optional<JsonValue>)> cb) override {
+            const JsonValue* t = req.Find("type");
+            if (t && t->str == "addon_list") return;
+            if (t && t->str == "addon_catalog") { asked.emplace_back(std::move(req), std::move(cb)); return; }
+            FakeScreenHost::RequestAsync(std::move(req), timeout, std::move(cb));
+        }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    screen.SetActiveRail(kRailAddons);
+    screen.SetActiveSubTab(1);
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    REQUIRE(host.asked.size() == 1);
+    CHECK(host.asked[0].first.Find("refresh")->b);
+
+    const auto row = [&](const wchar_t* name) -> std::shared_ptr<AddonRow> {
+        for (const wchar_t* title : {L"Clips", L"Kairo"})
+            if (auto card = PageCard(screen, title))
+                for (const auto& r : card->rows)
+                    if (auto a = std::dynamic_pointer_cast<AddonRow>(r); a && a->name == name) return a;
+        return nullptr;
+    };
+    host.asked[0].second(ombra::ParseJson(R"({"ok":true,"fetch_error":"offline","icons_missing":true,"addons":[
+        {"addon":"up","version":"1.0.0","group":"clips","name":"Uploader"},
+        {"addon":"cap","version":"1.0.0","group":"clips","name":"Captions"}]})"));
+    REQUIRE(row(L"Uploader"));
+    CHECK_FALSE(row(L"Uploader")->icon.picture);
+    REQUIRE(host.asked.size() == 2);
+    CHECK(host.asked[1].first.Find("icons")->b);
+    CHECK_FALSE(host.asked[1].first.Find("refresh"));
+
+    // One came, one didn't: it is shown, and nothing asks again. A row that changed version meanwhile
+    // keeps its own.
+    host.asked[1].second(ombra::ParseJson(R"({"ok":true,"icons_missing":true,"addons":[
+        {"addon":"up","version":"1.0.0","group":"clips","name":"Uploader","icon":"sample:full"},
+        {"addon":"cap","version":"2.0.0","group":"clips","name":"Captions","icon":"sample:dark"}]})"));
+    REQUIRE(host.file_icon_requests.size() == 1);
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{L"sample:full"});
+    CHECK(host.asked.size() == 2);
+}
+
 TEST_CASE("ui: Browse lists the catalog by group and opens the access card under its row") {
     struct CatalogHost : FakeScreenHost {
         std::vector<JsonValue> sent;  // addon_install_offer, addon_fetch_cancel

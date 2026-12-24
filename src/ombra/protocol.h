@@ -366,11 +366,12 @@
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      Ends a developer's link (a "broken" one too): the link, its permission, its
 //                      last run's log and copy; its sandbox and settings stay. Refused while it runs.
-//   addon_catalog   -> {"refresh"?:bool}
+//   addon_catalog   -> {"refresh"?:bool, "icons"?:bool}
 //                   <- {"ok":true, "addons":[{"addon", "version", "name", "author", "description",
 //                       "group"?, "size", "published"?, "source"?, "access"?, "needs_ombra"?,
-//                       "outdated"?:true}],
+//                       "outdated"?:true, "icon"?:path}],
 //                       "sources":[{"id", "name", "author", "url"}], "fetched"?:number,
+//                       "icons_missing"?:true,
 //                       "fetch_error"?:string, "missing"?:true} | {"ok":false, "error":string}
 //                      The cached catalog's and the kept lists' newest runnable version of each
 //                      add-on, else one with why it can't run, text in ui.language; "refresh"
@@ -381,6 +382,8 @@
 //                      "needs_ombra": every version of it is too new for this Ombra; the version
 //                      it needs, "" when the list doesn't say. "outdated": this Ombra runs none of
 //                      them and only its author's update helps (an API version no longer spoken).
+//                      "icon": its picture, once downloaded. "icons_missing": some of the catalog's
+//                      aren't; "icons" downloads them first (a child; seconds).
 //   addon_link      -> {"link":string, "addon"?:string}
 //                   <- addon_install_offer's reply plus "release" (the tag) | {"ok":true} (a list
 //                      kept) | {"ok":false, "error":string}

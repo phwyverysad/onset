@@ -7,10 +7,13 @@
 //   {"catalog": 1, "addons": [{"id": "motion-blur", "version": "1.0.0", "api": 1, "type": "addon",
 //     "url": "https://github.com/.../motion-blur-1.0.0.zip", "size": 123456, "sha256": "<hex>",
 //     "min_ombra": "0.4.2", "published": "2026-12-20T12:00:00Z", "group": "playing", "name": "Motion blur", "author": "Ombra",
-//     "description": "...", "access": "confined", "l10n": {"pt-BR": {"name": "...", "description": "..."}}}]}
+//     "description": "...", "access": "confined", "l10n": {"pt-BR": {"name": "...", "description": "..."}},
+//     "icon": {"url": "https://....png", "sha256": "<hex>"}}]}
 //
-// Name, author, description, access and l10n are only for browsing; the manifest inside the zip is
-// what installs. A malformed entry is skipped with a warning, so one bad line hides one version only.
+// Name, author, description, access, l10n and icon are only for browsing; the manifest inside the
+// zip is what installs. The icon is a copy of the zip's (CheckAddonIcon's limits); only the
+// catalog's own are fetched, never a shared list's, whose addresses nobody checked. A malformed
+// entry is skipped with a warning, so one bad line hides one version only.
 //
 // Links: anyone's add-on also installs from its own GitHub repo, the latest
 // release's zip (`addon-fetch link`, through GitHub's REST API: 60 unauthenticated requests an hour
@@ -70,6 +73,7 @@ struct AddonCatalogEntry {
     std::string  access;
     std::string  name, author, description;
     std::map<std::string, AddonCatalogText> l10n;
+    std::string  icon_url, icon_sha256;  // its picture, both or neither
 };
 
 struct AddonCatalog {
@@ -136,6 +140,9 @@ bool IsAddonListLink(const std::string& link);
 // ---- Child side ----
 
 // `ombra.exe addon-fetch catalog`: the catalog into AddonCatalogCachePath.
+// `ombra.exe addon-fetch icons`: the pictures the cached catalog's Browse rows name and
+// AddonCatalogIconPath doesn't hold yet, each checked; drops those no entry names any more. One
+// that fails adds failed=<id>: <why>, and doesn't stop the rest.
 // `ombra.exe addon-fetch list <url> <file>`: a shared list into <file>, kept only when it parses.
 // `ombra.exe addon-fetch package <url> <sha256> <size> <folder>`: the zip, checked, unpacked into
 // <folder> (created; must not exist).
@@ -155,6 +162,9 @@ std::wstring AddonCatalogSource();
 bool AddonCatalogAllowed();
 // <data_dir>\addon-catalog.json, the last catalog fetched.
 std::wstring AddonCatalogCachePath();
+// <data_dir>\addon-icons\<sha256>.png, where the entry's picture is kept once fetched (another
+// picture is another path); empty when it names none.
+std::wstring AddonCatalogIconPath(const AddonCatalogEntry& entry);
 // The cached catalog and when it was fetched (the file's time), or nullopt when none was.
 std::optional<AddonCatalog> LoadCachedAddonCatalog(int64_t* fetched_unix);
 
@@ -207,6 +217,9 @@ public:
     // The cached catalog and the kept lists; with `refresh`, fetched again first, and the link
     // add-ons' latest releases looked up.
     Listing List(bool refresh);
+    // Fetches the pictures of the cached catalog's rows that aren't kept yet (`addon-fetch icons`);
+    // apart from List, so the list never waits for them.
+    void FetchIcons();
     // Downloads `id` `version` as the cached catalog (or, with `list`, that kept list) lists it and
     // offers it as a folder install is (AddonHost::OfferInstall), its source the catalog's (the
     // list's) URL. Refused unless the manifest inside names that id and version.
@@ -267,6 +280,7 @@ private:
     std::vector<HANDLE> stops_;  // one per fetch in flight
     bool                stopped_ = false;
     std::mutex          refresh_mutex_;   // one catalog fetch at a time: they share the cache file
+    std::mutex          icons_mutex_;     // one FetchIcons at a time
     std::mutex          lists_mutex_;     // addon-lists.json and its copies
     std::mutex          releases_mutex_;  // addon-link-releases.json
     std::mutex          updates_mutex_;   // one CheckUpdates at a time, and waits_for_user_

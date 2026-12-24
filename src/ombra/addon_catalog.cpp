@@ -139,6 +139,16 @@ std::optional<AddonCatalogEntry> ParseEntry(const JsonValue& v, std::string& why
     if (const JsonValue* access = Member(v, "access", JsonValue::Type::String);
         access && (access->str == "confined" || access->str == "full"))
         e.access = access->str;
+    // Half a picture is none; the add-on still lists.
+    if (const JsonValue* icon = Member(v, "icon", JsonValue::Type::Object)) {
+        const JsonValue*  at     = Member(*icon, "url", JsonValue::Type::String);
+        const JsonValue*  sum    = Member(*icon, "sha256", JsonValue::Type::String);
+        const std::string digest = sum ? Sha256Text(sum->str) : std::string();
+        if (at && ValidUrlText(at->str) && !digest.empty()) {
+            e.icon_url    = at->str;
+            e.icon_sha256 = digest;
+        }
+    }
     if (!ShownText(v, "name", kAppNameMaxBytes, e.name) || !ShownText(v, "author", kAppNameMaxBytes, e.author) ||
         !ShownText(v, "description", kDescriptionMaxBytes, e.description)) {
         why = "has a \"name\", \"author\" or \"description\" that isn't valid text";
@@ -284,8 +294,10 @@ bool UnpackInto(const std::string& zip, const std::wstring& folder, std::string&
     return true;
 }
 
-// `url` (https, or a local path where LocalSourcesAllowed) into `out`, at most `max_bytes`.
-bool Download(const std::string& url, uint64_t max_bytes, std::string& out, std::string& error) {
+// `url` (https, or a local path where LocalSourcesAllowed) into `out`, at most `max_bytes`. `what`
+// names it in errors.
+bool Download(const std::string& url, uint64_t max_bytes, std::string& out, std::string& error,
+              const char* what = "the add-on") {
     std::wstring wide = WideFromUtf8(url);
     // The GitHub stand-in serves a release asset from <owner>\<repo>\<file name>.
     if (const std::wstring stand_in = GithubStandIn(); !stand_in.empty())
@@ -294,13 +306,13 @@ bool Download(const std::string& url, uint64_t max_bytes, std::string& out, std:
                    WideFromUtf8(url.substr(url.rfind('/') + 1));
     if (IsLocalSource(wide)) {
         if (LocalSourcesAllowed() && ReadLocalFile(wide, max_bytes, out, nullptr)) return true;
-        error = "couldn't read the add-on's zip";
+        error = std::string("couldn't read ") + what;
         return false;
     }
     if (HttpGet(wide, L"application/octet-stream", max_bytes,
                 [&](const char* p, size_t n) { out.append(p, n); return true; }, &error, nullptr))
         return true;
-    error = "couldn't download the add-on: " + error;
+    error = std::string("couldn't download ") + what + ": " + error;
     return false;
 }
 
@@ -422,6 +434,40 @@ int FetchPackageChild(const std::wstring& url, const std::string& want_sha256, c
     if (!Download(NarrowUtf8(url), size, zip, error)) return Report(error);
     if (zip.size() != size || Sha256Hex(zip) != sha256) return Report("the download doesn't match the catalog's checksum");
     if (!UnpackInto(zip, folder, error)) return Report(error);
+    std::printf("ok=1\n");
+    std::fflush(stdout);
+    return 0;
+}
+
+std::wstring AddonCatalogIconDir() {
+    return Instance().data_dir + L"\\addon-icons";
+}
+
+int FetchIconsChild() {
+    const std::optional<AddonCatalog> catalog = LoadCachedAddonCatalog(nullptr);
+    if (!catalog) return Report("no catalog to fetch pictures for");
+    std::set<std::string>  seen;
+    std::set<std::wstring> named;
+    for (const AddonCatalogEntry& listed : catalog->entries) {
+        if (const fs::path path = AddonCatalogIconPath(listed); !path.empty()) named.insert(path.filename().wstring());
+        if (!seen.insert(listed.id).second) continue;
+        const AddonCatalogEntry& e    = *BrowseAddonEntry(*catalog, listed.id).entry;
+        const std::wstring       path = AddonCatalogIconPath(e);
+        std::error_code          ec;
+        if (path.empty() || fs::exists(path, ec)) continue;
+        std::string png, error;
+        if (Download(e.icon_url, kAddonIconMaxBytes, png, error, "the picture")) {
+            if (Sha256Hex(png) != e.icon_sha256) error = "the picture doesn't match the catalog's checksum";
+            else if (CheckAddonIcon(png.substr(0, kAddonIconHeadBytes), png.size(), error) && !SaveWhole(path, png))
+                error = "couldn't save the picture";
+        }
+        if (!error.empty()) std::printf("failed=%s: %s\n", e.id.c_str(), OneLine(error).c_str());
+    }
+    std::error_code       ec;
+    std::vector<fs::path> old;
+    for (const fs::directory_entry& f : fs::directory_iterator(AddonCatalogIconDir(), ec))
+        if (f.path().extension() == L".png" && !named.contains(f.path().filename().wstring())) old.push_back(f.path());
+    for (const fs::path& path : old) DeleteFileW(path.c_str());
     std::printf("ok=1\n");
     std::fflush(stdout);
     return 0;
@@ -590,11 +636,12 @@ std::wstring AddonPackageFolder(const std::wstring& dir, std::string& error) {
 int RunAddonFetchChild(int argc, wchar_t** argv) {
     const std::wstring what = argc > 2 ? argv[2] : L"";
     if (what == L"catalog" && argc == 3) return FetchCatalogChild();
+    if (what == L"icons" && argc == 3) return FetchIconsChild();
     if (what == L"package" && argc == 7) return FetchPackageChild(argv[3], NarrowUtf8(argv[4]), argv[5], argv[6]);
     if (what == L"list" && argc == 5) return FetchListChild(argv[3], argv[4]);
     if (what == L"link" && argc == 7) return FetchLinkChild(NarrowUtf8(argv[3]), NarrowUtf8(argv[4]), NarrowUtf8(argv[5]), argv[6]);
     if (what == L"latest" && argc > 3) return FetchLatestChild(argc, argv);
-    return Report("usage: addon-fetch catalog | list <url> <file> | package <url> <sha256> <size> <folder> | "
+    return Report("usage: addon-fetch catalog | icons | list <url> <file> | package <url> <sha256> <size> <folder> | "
                   "link <owner> <repo> <id|-> <folder> | latest <owner/repo>...");
 }
 
@@ -677,6 +724,11 @@ bool AddonCatalogAllowed() {
 std::wstring AddonCatalogCachePath() {
     const std::wstring& data = Instance().data_dir;
     return data.empty() ? std::wstring() : data + L"\\addon-catalog.json";
+}
+
+std::wstring AddonCatalogIconPath(const AddonCatalogEntry& entry) {
+    if (Instance().data_dir.empty() || entry.icon_sha256.empty()) return {};
+    return AddonCatalogIconDir() + L"\\" + WideFromUtf8(entry.icon_sha256) + L".png";
 }
 
 std::optional<AddonCatalog> LoadCachedAddonCatalog(int64_t* fetched_unix) {
@@ -771,6 +823,20 @@ AddonCatalogService::Listing AddonCatalogService::List(bool refresh) {
     std::lock_guard<std::mutex> lock(lists_mutex_);
     out.lists = LoadAddonSharedLists();
     return out;
+}
+
+void AddonCatalogService::FetchIcons() {
+    if (!AddonCatalogAllowed()) return;
+    std::lock_guard<std::mutex> lock(icons_mutex_);
+    HANDLE stop = Begin();
+    if (!stop) return;
+    std::string            error;
+    const std::string      out = RunOmbraChild(L"addon-fetch icons", stop, kCatalogTimeoutMs, &error);
+    const AddonFetchResult r   = ParseFetchOutput(out, error);
+    End(stop);
+    if (!r.ok) Log::Warn("addons: catalog: pictures: %s", r.error.c_str());
+    for (const auto& [key, value] : r.values)
+        if (key == "failed") Log::Warn("addons: catalog: %s", value.c_str());
 }
 
 std::optional<AddonInstallOffer> AddonCatalogService::Offer(const std::string& id, const std::string& version,

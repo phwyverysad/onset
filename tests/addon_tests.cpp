@@ -2572,6 +2572,87 @@ TEST_CASE("addons install: from the catalog, only the zip its hash names and onl
     fs::remove(AddonCatalogCachePath());
 }
 
+TEST_CASE("addons catalog: its pictures are fetched once, checked, and dropped when no entry names them") {
+    const fs::path src = fs::path(Instance().data_dir) / "icons-src";
+    const fs::path kept = fs::path(Instance().data_dir) / "addon-icons";
+    fs::remove_all(src);
+    fs::remove_all(kept);
+    fs::create_directories(src);
+    const auto png = [](uint32_t side, char fill) {
+        std::string s("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+        for (int n = 0; n < 2; ++n)
+            for (int shift = 24; shift >= 0; shift -= 8) s += static_cast<char>(side >> shift);
+        return s + std::string(60, fill);
+    };
+    const std::string good = png(64, 'a'), next = png(64, 'b'), large = png(kAddonIconMaxPx + 1, 'c');
+    WriteText(src / "good.png", good);
+    WriteText(src / "next.png", next);
+    WriteText(src / "large.png", large);
+    const auto entry = [&](const std::string& id, const char* file, const std::string& bytes) {
+        JsonValue icon = JsonValue::MakeObject();
+        icon.Set("url", JsonValue::MakeStr(NarrowUtf8((src / file).wstring())));
+        icon.Set("sha256", JsonValue::MakeStr(Sha256Hex(bytes)));
+        JsonValue e = JsonValue::MakeObject();
+        e.Set("id", JsonValue::MakeStr(id));
+        e.Set("version", JsonValue::MakeStr("1.0.0"));
+        e.Set("api", JsonValue::MakeNum(1));
+        e.Set("type", JsonValue::MakeStr("addon"));
+        e.Set("url", JsonValue::MakeStr("https://example.com/a.zip"));
+        e.Set("size", JsonValue::MakeNum(1));
+        e.Set("sha256", JsonValue::MakeStr(std::string(64, '0')));
+        e.Set("icon", std::move(icon));
+        return e;
+    };
+    const auto publish = [&](std::vector<JsonValue> entries) {
+        JsonValue list = JsonValue::MakeArray();
+        list.arr = std::move(entries);
+        JsonValue catalog = JsonValue::MakeObject();
+        catalog.Set("catalog", JsonValue::MakeNum(1));
+        catalog.Set("addons", std::move(list));
+        std::ofstream out(src / "catalog.json", std::ios::binary);
+        WriteJson(out, catalog);
+    };
+    const auto files = [&] {
+        std::set<std::string> names;
+        std::error_code       ec;
+        for (const fs::directory_entry& f : fs::directory_iterator(kept, ec)) names.insert(f.path().filename().string());
+        return names;
+    };
+    SetEnvironmentVariableW(L"OMBRA_ADDON_CATALOG", (src / "catalog.json").wstring().c_str());
+    struct EnvReset {
+        ~EnvReset() { SetEnvironmentVariableW(L"OMBRA_ADDON_CATALOG", nullptr); }
+    } env_reset;
+
+    DevRig              rig;
+    AddonCatalogService catalogs(rig.host);
+    // One whose file isn't what the catalog says, one past the limits, one that isn't there: the
+    // good one after them still comes.
+    publish({entry("wrong", "good.png", next), entry("large", "large.png", large), entry("gone", "gone.png", good),
+             entry("good", "good.png", good)});
+    REQUIRE(catalogs.List(true).fetch.ok);
+    CHECK(files().empty());  // the listing never waits for pictures
+    catalogs.FetchIcons();
+    CHECK(files() == std::set<std::string>{Sha256Hex(good) + ".png"});
+    const std::optional<AddonCatalog> cached = LoadCachedAddonCatalog(nullptr);
+    REQUIRE(cached);
+    CHECK(fs::path(AddonCatalogIconPath(cached->entries[3])).filename().string() == Sha256Hex(good) + ".png");
+
+    // Kept, not fetched again: its source can be gone.
+    fs::remove(src / "good.png");
+    catalogs.FetchIcons();
+    CHECK(files() == std::set<std::string>{Sha256Hex(good) + ".png"});
+
+    // Another picture for it replaces the old one, once the catalog says so.
+    publish({entry("good", "next.png", next)});
+    REQUIRE(catalogs.List(true).fetch.ok);
+    catalogs.FetchIcons();
+    CHECK(files() == std::set<std::string>{Sha256Hex(next) + ".png"});
+
+    fs::remove_all(src);
+    fs::remove_all(kept);
+    fs::remove(AddonCatalogCachePath());
+}
+
 TEST_CASE("addons updates: only a confined catalog add-on's old enough update installs by itself") {
     AddonApproval a;
     a.id     = "x";
