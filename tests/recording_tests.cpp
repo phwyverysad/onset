@@ -432,6 +432,67 @@ TEST_CASE("recording: with no footage within the start time it gives up and writ
     CHECK(GetFileAttributesW(rig.ctx.out_path.c_str()) == INVALID_FILE_ATTRIBUTES);
 }
 
+TEST_CASE("recording: started while the picture is gone it waits for it, without the footage from before") {
+    for (const double before : {0.0, 5.0}) {
+        CAPTURE(before);
+        RecordRig rig(L"outage");
+        rig.FeedTo(120);  // 0..2 s, then nothing until 60 s
+        rig.now_s = 40.0;
+        rig.video = false;
+        rig.FeedTo(2400);
+        auto rec = rig.Open(40.0, before);
+        REQUIRE(rec);
+        bool cut = false, told_early = false;
+        const auto r = rig.Run(*rec, 64.0, [&](double now) {
+            const bool on = now > 60.0 + 1e-9;
+            told_early |= !on && !rig.started.empty();  // "Recording started" waits for the picture too
+            if (on && !cut) {
+                cut = true;
+                rig.ring.Barrier(rig.At(60.0), FixtureParams());
+            }
+            return on;
+        });
+        CHECK_FALSE(told_early);
+        CHECK(r.end == RecordEnd::kStopped);
+        CHECK(rig.started == std::vector<bool>{true});
+        REQUIRE(r.paths.size() == 1);
+        CHECK(ProbeVideoFrames(r.paths[0]).count == 240);  // 60..64 s
+    }
+}
+
+TEST_CASE("recording: with nothing buffered it waits out an outage, then its start time for a frame") {
+    RecordRig rig(L"outage-empty");
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now(), true});
+    auto rec = rig.Open(0.0, 0.0);
+    REQUIRE(rec);
+    const auto r = rig.Run(*rec, 1000.0, [&](double now) {
+        if (now > 30.0) supervisor.TestSetOutage(std::nullopt);
+        return false;
+    });
+    CHECK(r.end == RecordEnd::kNoFootage);
+    CHECK(rig.now_s == doctest::Approx(30.0 + kRecordStartSeconds).epsilon(0.02));
+    rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("recording: stopped before the picture is back it writes nothing") {
+    RecordRig rig(L"outage-stopped");
+    rig.FeedTo(120);
+    rig.now_s = 40.0;
+    rig.video = false;
+    rig.FeedTo(2400);
+    auto rec = rig.Open(40.0, 5.0);
+    REQUIRE(rec);
+    const auto r = rig.Run(*rec, 55.0, [](double) { return false; });
+    CHECK(r.end == RecordEnd::kStopped);
+    CHECK(r.outcome == SaveOutcome::kNothingNew);
+    CHECK(r.paths.empty());
+    CHECK(rig.started == std::vector<bool>{false});
+    CHECK(GetFileAttributesW(rig.ctx.out_path.c_str()) == INVALID_FILE_ATTRIBUTES);
+}
+
 TEST_CASE("recording: a buffer reallocation is refused until it stops, and one in progress refuses it") {
     RecordRig rig(L"realloc");
     PipelineSupervisor sup(60, 10000, 2, &rig.ring);

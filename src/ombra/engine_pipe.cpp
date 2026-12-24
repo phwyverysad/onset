@@ -1135,7 +1135,8 @@ Recordings::Started StartHeldRecording(Recordings& recordings, BufferController&
 }
 
 // The public API's recording (protocol.h, recording.h): only Ombra's command line until consent
-// exists. Answers once the first file opens, or with why none did (at most kRecordStartSeconds).
+// exists. Answers once the first file opens, or with why none did, or after record_answer_seconds for
+// one still waiting for the picture to come back: it runs, and record_stop ends it as any other.
 // It runs with Instant Replay off too: then it starts now, and the ring keeps only its tail.
 JsonValue PipeRequest::OnApiRecordStart() {
     const int64_t start_qpc = QpcNow();
@@ -1167,7 +1168,10 @@ JsonValue PipeRequest::OnApiRecordStart() {
         return resp;
     }
     // Outside the registry's lock: another app's start or stop doesn't wait out this one's footage.
-    if (!started.group->Started().get()) {
+    const auto first_file = started.group->Started();
+    const bool answered = first_file.wait_for(std::chrono::duration<double>(api->record_answer_seconds)) ==
+                          std::future_status::ready;
+    if (answered && !first_file.get()) {
         // Answered here, so forgotten here: a later record_stop says not_recording, not this again.
         api->recordings->Stop(kCommandLineApp, started.id);
         JsonValue resp = RecordFailure(started.group->Done().get());

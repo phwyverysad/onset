@@ -49,6 +49,9 @@ struct PipeApi {
     std::function<void(const std::string& app, bool on)> replay_toast;
     // A recording's toasts, naming the app that started it. Empty shows nothing.
     std::function<RecordFeedback(const std::string& app)> record_feedback;
+    // How long record_start waits for the first file before answering for one that still waits for
+    // the picture: past the point where a recording with none coming has given up.
+    double record_answer_seconds = kRecordStartSeconds + 2;
     // The user's own recording's toasts (the overlay's Record and its hotkey). Empty shows nothing.
     std::function<RecordFeedback()> user_record_feedback;
     AddonHost* addons = nullptr;  // addon_host.h; nullptr refuses `addon_run`

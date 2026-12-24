@@ -83,7 +83,8 @@
 //                   <- {"recording":number (this engine run's id)}
 //                      Records every monitor until record_stop (or the disk runs low), a file each
 //                      (a new "part" after a resolution change); answered once the first file
-//                      opens. Runs with Instant Replay off too: then nothing before the start.
+//                      opens, or after 12 s if the picture is gone for now: it then starts by itself
+//                      once that is back. Runs with Instant Replay off too: then nothing before the start.
 //                      Errors: bad_request, not_allowed (only Ombra's command line until consent
 //                      exists), already_recording (one per app; "recording" names it),
 //                      nothing_new (no footage within 10 s), busy, failed.

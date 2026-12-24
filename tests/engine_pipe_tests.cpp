@@ -629,6 +629,36 @@ TEST_CASE("engine pipe api: record_start and record_stop: the gate, fields, one 
                                  &cli)) == "not_recording");
 }
 
+TEST_CASE("engine pipe api: record_start while recording is down answers with the id and keeps waiting") {
+    HandlerRig rig;
+    rig.save_ctx.out_path    = L"out\\ombra.mp4";
+    rig.save_ctx.output_root = NarrowUtf8(TestOutputPath(L"engine-pipe\\record-down"));
+    rig.save_ctx.supervisor  = &rig.supervisor;
+    rig.supervisor.SetArmed(true);
+    rig.supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now(), true});
+    Recordings recordings;
+    rig.api.recordings            = &recordings;
+    rig.api.record_answer_seconds = 0.3;
+    struct Finish {
+        Recordings& r;
+        SaveContext& ctx;
+        ~Finish() { r.Close(); StopClipsAndWait(&ctx); }
+    } finish{recordings, rig.save_ctx};
+    PipeCaller cli;
+    cli.app          = "Command line";
+    cli.command_line = true;
+    const JsonValue start = rig.ApiRequest("record_start", JsonValue::MakeObject(), &cli);
+    CHECK(ErrorOf(start) == "");
+    const JsonValue* id = start.Find("recording");
+    REQUIRE((id && id->type == JsonValue::Type::Number));
+    // Still its recording: a second start is refused, and stop finds it.
+    CHECK(ErrorOf(rig.ApiRequest("record_start", JsonValue::MakeObject(), &cli)) == "already_recording");
+    const JsonValue stop = rig.ApiRequest("record_stop", JsonValue::MakeObject(), &cli);
+    CHECK(ErrorOf(stop) == "nothing_new");
+    const JsonValue* end = stop.Find("end");
+    CHECK((end && end->str == "stopped"));
+}
+
 // The overlay's side: the user's own recording, every app's in get_status, and the user's Stop on one.
 TEST_CASE("engine pipe: my_record_start/stop, get_status's recordings, stop_app_recording") {
     HandlerRig rig;

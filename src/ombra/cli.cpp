@@ -38,7 +38,7 @@ constexpr DWORD  kRequestTimeoutMs = 15000;
 constexpr DWORD  kStopTimeoutMs    = 30000;  // `stop`: the engine's exit, after it agreed
 constexpr double kClipMaxAfterS    = 120;    // the engine's cap on "after" (protocol.h)
 constexpr double kClipWaitMarginS  = 120;    // past "after": the clip's tail, then writing the file
-// record start waits for the first footage (the engine gives up after 10 s, kRecordStartSeconds);
+// record start waits for the first footage (the engine answers within 12 s, record_answer_seconds);
 // record stop for the last of it, then each file's index.
 constexpr DWORD  kRecordStartTimeoutMs = 30000;
 constexpr DWORD  kRecordStopTimeoutMs  = 300000;

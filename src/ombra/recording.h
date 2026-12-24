@@ -30,7 +30,9 @@ namespace ombra {
 struct AuDescriptor;
 
 // A recording that finds no footage for this long after it was asked for gives up (kNoFootage):
-// capture never armed (no display on, the window gone).
+// capture never armed (no display on, the window gone). One asked for while the picture is gone but
+// was there (an outage, or footage older than its start still held) waits until it's back or it's
+// stopped.
 inline constexpr double kRecordStartSeconds = 10.0;
 // How often a recording asks the disk for room, and how much it wants: it stops while the disk can
 // still take this many seconds more at the rate it records, the file's index included.

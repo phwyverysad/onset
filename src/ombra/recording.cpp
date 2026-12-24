@@ -339,6 +339,7 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
     int64_t last_disk = now();
     size_t  cuts = 0;
     bool    rebuilding = false;  // the last cut was kClosing: an Init waits for every pin to go
+    int64_t no_footage_since = start_qpc_;  // kRecordStartSeconds counts from here
     const auto cut = [&](const char* why) {
         if (part->written) after_qpc = (std::max)(after_qpc, part->written->qpc);
         const bool ok = FinishPart(*part);
@@ -372,9 +373,15 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
             rebuilding = false;
             RingPin pin = ctx_->ring->PinCovering(paths_.empty() ? first_floor_qpc_ : after_qpc + 1,
                                                   (std::numeric_limits<int64_t>::max)(), TruncateFloor::kIgnore);
-            if (pin.empty()) {
+            // PinCovering answers with the last keyframe before the floor however old it is: with the
+            // picture gone, footage nobody asked for. A live stream passes the floor a frame later.
+            const bool stale = paths_.empty() && !pin.empty() && pin.back().qpc < first_floor_qpc_;
+            if (pin.empty() || stale) {
+                pin.Unpin();  // not across the wait: Ring::Init waits for every pin
                 if (grace_over) break;
-                if (paths_.empty() && t - start_qpc_ > SecondsToQpc(kRecordStartSeconds, qpc_freq_)) {
+                // The picture was there and comes back (an outage, a dark display): wait for it.
+                if (stale || (ctx_->supervisor && ctx_->supervisor->CurrentOutage())) no_footage_since = t;
+                if (paths_.empty() && t - no_footage_since > SecondsToQpc(kRecordStartSeconds, qpc_freq_)) {
                     end = RecordEnd::kNoFootage;
                     break;
                 }
