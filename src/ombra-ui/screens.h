@@ -537,7 +537,8 @@ struct AddonView {
     bool         dev = false;
     std::wstring folder, error;  // a developer's link; error: why it is broken or outdated
     std::wstring name, author, version, description, missing_setting;
-    std::wstring link;   // installed from a link: its repo
+    std::wstring icon;   // its picture's path; may be empty
+    std::wstring link;  // installed from a link: its repo
     std::wstring newer;  // a newer version waiting: its repo's latest release, or the catalog's
     std::wstring blocked;      // instead: one too new for this Ombra
     std::wstring needs_ombra;  // what that one needs ("" unsaid); too_new: what the installed one needs
@@ -1005,8 +1006,11 @@ private:
     // One declared setting's row, `mine` the add-on's staged values. `enabled` false: shown, not changed.
     std::shared_ptr<Widget> MakeAddonSettingRow(const std::string& addon, const AddonView::Setting& s,
                                                 const ombra::JsonValue& mine, bool enabled);
-    std::shared_ptr<Widget> MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const ombra::JsonValue& mine,
-                                             std::vector<std::wstring>& missing_icons);
+    std::shared_ptr<Widget> MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const ombra::JsonValue& mine);
+    // An add-on's picture, once loaded; what isn't goes on missing_addon_icons_, which the page
+    // build fetches at its end. ForgetOldPicture drops the loaded one when its file has changed.
+    std::shared_ptr<const FileIcon> AddonPicture(const std::wstring& path);
+    void ForgetOldPicture(const std::wstring& path, double time);
     void FetchAddonsAsync();
     // "addons" as staged, else as saved: {id: {setting: value}}.
     ombra::JsonValue StagedAddonValues() const;
@@ -1087,6 +1091,7 @@ private:
         std::string catalog_id;  // from the catalog: the card opens under that add-on's row on Browse,
         bool        on_installed = false;  // or on Installed when its Update was pressed there
         std::wstring name, author, version, folder, replaces;
+        std::wstring icon;  // its picture's path; may be empty
         std::wstring link, release;  // from a link: the repo and the release it was taken from
         bool full_access = false, new_full_access = false;
         std::vector<std::string> scopes, new_scopes;
@@ -1159,6 +1164,9 @@ private:
     // fetch in flight; rows that miss it set `game_icons_skipped_`, and its reply rebuilds the page
     // so they are asked for then.
     std::map<std::pair<std::wstring, UINT>, std::shared_ptr<const FileIcon>> game_icons_;
+    std::vector<std::wstring> missing_addon_icons_;  // what the Add-ons page being built still has to load
+    std::map<std::wstring, double> addon_icon_times_;  // each picture's `icon_time` in the last reply naming it
+    std::set<std::wstring> outdated_icons_;  // changed since the fetch in flight began: its copy is dropped
     bool game_icons_pending_ = false;
     bool game_icons_skipped_ = false;
     UINT IconPixels(float dip) const;

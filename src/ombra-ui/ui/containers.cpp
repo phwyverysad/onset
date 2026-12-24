@@ -396,12 +396,10 @@ void AddonRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Paint p{dc, t, s, on ? 1.0f : 0.5f};
     if (divider_above) full.Line(r.left, r.top + 0.5f * s, r.right, r.top + 0.5f * s, c.line, 1.0f);
 
-    const float pad = z.card_padding() * s, ib = AddonIconBox(z, s), rad = z.radius_control() * s;
+    const float pad = z.card_padding() * s, ib = AddonIconBox(z, s);
     const float bx = r.left + pad, by_ = Cy(r) - ib * 0.5f;
     const auto box = D2D1::RectF(bx, by_, bx + ib, by_ + ib);
-    p.Fill(box, rad, Faded(tint, 0.16f));
-    p.Stroke(box, rad, Faded(tint, 0.30f));
-    DrawIcon(dc, t, glyph, bx + ib * 0.5f, by_ + ib * 0.5f, ib * 0.5f, p.B(tint).Get());
+    icon.Draw(dc, t, s, box, c.card, p.op);
 
     const LayoutContext ctx{s, &t};
     const float x = bx + ib + z.space_md() * s;
@@ -2912,9 +2910,7 @@ void AccessCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     // Header.
     const float ib = z.control_lg() * s;
     const auto box = D2D1::RectF(header_.left, Cy(header_) - ib * 0.5f, header_.left + ib, Cy(header_) + ib * 0.5f);
-    p.Fill(box, z.radius_control() * s, Faded(tint, 0.16f));
-    p.Stroke(box, z.radius_control() * s, Faded(tint, 0.30f));
-    DrawIcon(dc, t, glyph, (box.left + box.right) * 0.5f, Cy(box), ib * 0.5f, p.B(tint).Get());
+    icon.Draw(dc, t, s, box, c.card);
     const float lh_label = LineHeight(TypeRole::Label) * s, lh_cap = LineHeight(TypeRole::Caption) * s;
     const float x = box.right + z.space_md() * s;
     float y = Cy(header_) - (lh_label + z.space_xxs() * s + 2 * lh_cap) * 0.5f;

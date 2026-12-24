@@ -6909,6 +6909,85 @@ TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon
     CHECK(screen.AddonsPatchForTest(staged2).obj.empty());
 }
 
+TEST_CASE("ui: an add-on's picture is loaded once, and again when its file changes") {
+    ombra::ComInit com;
+    const std::wstring path = ombra::test::TestOutputPath(L"addon-picture.png");
+    REQUIRE(ombra::EnsureParentDir(path));
+    REQUIRE(ombra::WriteBgraPng(path, 64, 64, 64 * 4, std::vector<uint8_t>(64 * 64 * 4, 0x80)));
+
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const auto apply = [&](double time) {
+        JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+            {"addon":"a","state":"ready","name":"A","settings":[]},
+            {"addon":"b","state":"ready","name":"B","settings":[]}]})");
+        JsonValue& a = const_cast<JsonValue*>(reply.Find("addons"))->arr[0];
+        a.Set("icon", JsonValue::MakeStr(ombra::NarrowUtf8(path)));
+        a.Set("icon_time", JsonValue::MakeNum(time));
+        screen.ApplyAddonsReply(&reply);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        screen.SetActiveRail(kRailCapture);  // the page is built again
+        screen.SetActiveRail(kRailAddons);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    };
+    const auto picture = [&](const wchar_t* name) -> std::shared_ptr<const FileIcon> {
+        std::vector<std::shared_ptr<AddonRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<AddonRow>(w, rows);
+        for (const auto& r : rows)
+            if (r->name == name) return r->icon.picture;
+        FAIL("no such row");
+        return nullptr;
+    };
+    apply(1);
+    REQUIRE(host.file_icon_requests.size() == 1);
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{path});
+    CHECK_FALSE(picture(L"A"));
+    host.pending_file_icons[0]();
+    REQUIRE(picture(L"A"));
+    CHECK_FALSE(picture(L"A")->bgra.empty());
+    CHECK_FALSE(picture(L"B"));
+
+    apply(1);
+    CHECK(host.file_icon_requests.size() == 1);
+    CHECK(picture(L"A"));
+    apply(2);
+    CHECK(host.file_icon_requests.size() == 2);
+    // Changed again while that load runs: what it brings is already old.
+    apply(3);
+    CHECK(host.file_icon_requests.size() == 2);
+    host.pending_file_icons[1]();
+    REQUIRE(host.file_icon_requests.size() == 3);
+    CHECK_FALSE(picture(L"A"));
+    host.pending_file_icons[2]();
+    CHECK(picture(L"A"));
+    CHECK(host.file_icon_requests.size() == 3);
+}
+
+TEST_CASE("ui: a see-through picture that would vanish into what it sits on gets a tile") {
+    const auto flat = [](uint8_t premultiplied, uint8_t alpha, size_t painted) {
+        std::vector<uint8_t> px(100 * 4);
+        for (size_t i = 0; i < painted; ++i) {
+            for (size_t c = 0; c < 3; ++c) px[i * 4 + c] = premultiplied;
+            px[i * 4 + 3] = alpha;
+        }
+        return PictureLuminance(px);
+    };
+    const D2D1_COLOR_F dark = D2D1::ColorF(0x1C1C21), light = D2D1::ColorF(0xFFFFFF);
+    const float black = flat(0, 255, 40), white = flat(255, 255, 40), faint_white = flat(128, 128, 40);
+    CHECK(black == doctest::Approx(0));
+    CHECK(white == doctest::Approx(1));
+    CHECK(faint_white == doctest::Approx(1));
+    CHECK(NeedsTile(black, dark));
+    CHECK_FALSE(NeedsTile(black, light));
+    CHECK(NeedsTile(white, light));
+    CHECK_FALSE(NeedsTile(white, dark));
+    // Opaque all over, or nothing there at all.
+    CHECK_FALSE(NeedsTile(flat(0, 255, 100), dark));
+    CHECK_FALSE(NeedsTile(flat(0, 0, 100), dark));
+}
+
 TEST_CASE("ui: an add-on that comes with Ombra is tagged Official and offers no Uninstall") {
     FakeScreenHost host;
     SettingsScreen screen(&host);

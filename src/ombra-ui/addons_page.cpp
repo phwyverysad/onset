@@ -18,6 +18,7 @@
 #include "ombra/util.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ombra_ui {
@@ -50,6 +51,27 @@ std::vector<std::wstring> Strings(const JsonValue& o, const char* key) {
             if (s.type == JsonValue::Type::String) out.push_back(ombra::WideFromUtf8(s.str));
     return out;
 }
+// The add-ons fixture's pictures, drawn here so that it needs no files: "sample:full" fills its square,
+// "sample:dark" and "sample:white" are a ring and a dot in that colour on nothing.
+FileIcon SamplePicture(const std::wstring& path, UINT px) {
+    FileIcon out{path, px, px, std::vector<uint8_t>(static_cast<size_t>(px) * px * 4)};
+    const bool  full = path == L"sample:full";
+    const float ink = path == L"sample:white" ? 255.0f : 24.0f, mid = px * 0.5f;
+    for (UINT y = 0; y < px; ++y)
+        for (UINT x = 0; x < px; ++x) {
+            const float d = std::hypot(x + 0.5f - mid, y + 0.5f - mid) / mid;  // 1 at the edge's middle
+            const auto  disc = [&](float r) { return std::clamp((r - d) * mid + 0.5f, 0.0f, 1.0f); };
+            const float a = disc(0.95f) - disc(0.65f) + disc(0.3f), k = static_cast<float>(x + y) / (2 * px);
+            uint8_t*    p = &out.bgra[(static_cast<size_t>(y) * px + x) * 4];
+            for (int c = 0; c < 3; ++c) {
+                const float under = full ? std::array{230.0f - 90 * k, 70.0f + 60 * k, 60.0f + 180 * k}[c] : 0.0f;
+                p[c] = static_cast<uint8_t>(under * (1 - a) + (full ? 255.0f : ink) * a);
+            }
+            p[3] = full ? 255 : static_cast<uint8_t>(255 * a);
+        }
+    out.luminance = PictureLuminance(out.bgra);
+    return out;
+}
 bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
     if (resp && Flag(*resp, "ok")) return true;
     if (error) {
@@ -59,8 +81,7 @@ bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
     return false;
 }
 
-// Stands in for the add-on's own picture until manifests carry one: a colour per add-on, the same
-// every time.
+// Stands in for an add-on's picture when it has none: a colour per add-on, the same every time.
 D2D1_COLOR_F AddonTint(const std::string& id) {
     static constexpr uint32_t kTints[] = {0x8F7FF5, 0xD4A94E, 0x5FB3E0, 0xE8685F, 0x3FBFB2, 0x7CC97A, 0xC98BD9, 0xE39B4A};
     uint32_t h = 2166136261u;
@@ -161,6 +182,19 @@ std::wstring MissingSetting(const AddonView& a, const JsonValue& values) {
 
 // --- Data ---------------------------------------------------------------------------------------
 
+std::shared_ptr<const FileIcon> SettingsScreen::AddonPicture(const std::wstring& path) {
+    return GameIcon(path, IconPixels(Sizes{}.control_lg()), missing_addon_icons_);
+}
+
+void SettingsScreen::ForgetOldPicture(const std::wstring& path, double time) {
+    if (path.empty()) return;
+    const auto [it, first] = addon_icon_times_.try_emplace(path, time);
+    if (first || it->second == time) return;
+    it->second = time;
+    if (game_icons_pending_) outdated_icons_.insert(path);
+    std::erase_if(game_icons_, [&](const auto& kv) { return kv.first.first == path; });
+}
+
 void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
     addons_pending_ = false;
     addons_fetched_ = true;
@@ -182,6 +216,8 @@ void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
             a.author = Wide(o, "author");
             a.version = Wide(o, "version");
             a.description = Wide(o, "description");
+            a.icon = Wide(o, "icon");
+            ForgetOldPicture(a.icon, Num(o, "icon_time"));
             a.missing_setting = Wide(o, "missing_setting");
             a.link = Wide(o, "link");
             a.newer = Wide(o, "newer");
@@ -476,6 +512,8 @@ void SettingsScreen::ApplyAddonOfferReply(const JsonValue* resp) {
     o.author = Wide(*resp, "author");
     o.version = Wide(*resp, "version");
     o.folder = Wide(*resp, "folder");
+    o.icon = Wide(*resp, "icon");
+    ForgetOldPicture(o.icon, Num(*resp, "icon_time"));
     o.replaces = Wide(*resp, "replaces");
     o.full_access = Narrow(*resp, "access") == "full";
     o.new_full_access = Flag(*resp, "new_full_access");
@@ -638,11 +676,11 @@ namespace {
 
 // The row an add-on gets in the list and atop its own page: its switch as staged, its status from
 // the staged settings (a required one just filled in stops asking).
-std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& values, const std::map<std::string, bool>& staged) {
+std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& values, const std::map<std::string, bool>& staged,
+                                       std::shared_ptr<const FileIcon> picture) {
     auto row = std::make_shared<AddonRow>();
     row->name = a.name;
-    row->tint = AddonTint(a.id);
-    row->glyph = a.dev ? IconType::Folder : IconType::Puzzle;
+    row->icon = {std::move(picture), a.dev ? IconType::Folder : IconType::Puzzle, AddonTint(a.id)};
     row->official = a.bundled || a.catalog;  // the flags, never the author its manifest claims
     if (a.dev) row->by = Tr(L"From a folder");
     else if (!row->official && !a.author.empty()) row->by = ombra::TrF(L"by {0}", {a.author});
@@ -790,8 +828,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     // An update warns about full access only when it newly asks for it.
     const bool warn = o.full_access && (!update || o.new_full_access);
     auto card = std::make_shared<AccessCard>();
-    card->glyph = IconType::Puzzle;
-    card->tint = AddonTint(o.id);
+    card->icon = {AddonPicture(o.icon), IconType::Puzzle, AddonTint(o.id)};
     card->title = update ? ombra::TrF(L"Update {0}?", {o.name}) : ombra::TrF(L"Install {0}?", {o.name});
     const std::wstring version = update ? o.replaces + L" → " + o.version : o.version;
     card->by = o.author.empty() ? version : ombra::TrF(L"by {0}", {o.author}) + L"  ·  " + version;
@@ -920,7 +957,7 @@ void SettingsScreen::BuildAddonsPage() {
             if (a.dev) continue;
             ++n;
             const JsonValue* mine = values.Find(a.id);
-            auto row = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_);
+            auto row = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
             if (std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
                 auto link = std::make_shared<LinkControl>();
                 link->id = "addon-settings:" + a.id;
@@ -1165,7 +1202,7 @@ void SettingsScreen::BuildAddonsPage() {
             for (const auto& a : addons_) {
                 if (!a.dev) continue;
                 const JsonValue* mine = values.Find(a.id);
-                auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_);
+                auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
                 r->by = a.folder;
                 if (a.state != "broken" && std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
                     auto link = std::make_shared<LinkControl>();
@@ -1218,7 +1255,7 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
 
     {
         auto card = std::make_shared<CardContainer>();
-        auto row = MakeAddonRow(a, mine, addon_switches_);
+        auto row = MakeAddonRow(a, mine, addon_switches_, AddonPicture(a.icon));
         row->chevron_gap = !a.game_settings.empty();
         if (a.Switchable()) {
             auto sw = std::make_shared<SwitchControl>();
@@ -1246,16 +1283,14 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
         sec.AddRow(card);
     }
 
-    std::vector<std::wstring> missing_icons;
     std::set<std::string> in_a_game;
     for (const AddonView::Game& g : a.game_settings) {
         in_a_game.insert(g.switch_id);
         in_a_game.insert(g.settings.begin(), g.settings.end());
         auto card = std::make_shared<CardContainer>();
-        card->rows.push_back(MakeAddonGameRow(a, g, mine, missing_icons));
+        card->rows.push_back(MakeAddonGameRow(a, g, mine));
         sec.AddRow(card);
     }
-    FetchGameIcons(std::move(missing_icons), IconPixels(Sizes{}.control_lg()));
 
     // The settings no game has.
     auto card = std::make_shared<CardContainer>();
@@ -1292,13 +1327,12 @@ void SettingsScreen::ResetAddonValues(const std::string& addon,
     StageAddonValues(staged);
 }
 
-std::shared_ptr<Widget> SettingsScreen::MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const JsonValue& mine,
-                                                         std::vector<std::wstring>& missing_icons) {
+std::shared_ptr<Widget> SettingsScreen::MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const JsonValue& mine) {
     auto row = std::make_shared<GameSettingsRow>();
     row->name = g.title;
     row->summary = EventSummary(a, g, mine);
     row->help = g.description;
-    row->icon = GameIcon(g.icon, IconPixels(Sizes{}.control_lg()), missing_icons);
+    row->icon = AddonPicture(g.icon);
     const bool on = GameOn(a, g, mine);
     row->on = std::make_shared<SwitchControl>();
     row->on->id = "addon:" + a.id + ":" + g.switch_id;
@@ -1949,7 +1983,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
     auto add_row = [&](CardContainer& card, const CatalogAddon& c) {
             auto row = std::make_shared<AddonRow>();
             row->name = c.name;
-            row->tint = AddonTint(c.id);
+            row->icon.tint = AddonTint(c.id);
             row->official = c.source.empty();
             if (!row->official && !c.author.empty()) row->by = ombra::TrF(L"by {0}", {c.author});
             if (c.full_access) row->tag = Tr(L"Full access");
@@ -2136,6 +2170,7 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
     if (kind == "confined") {
         r.Set("addon", JsonValue::MakeStr("callout-captions"));
         r.Set("name", JsonValue::MakeStr("Callout captions"));
+        r.Set("icon", JsonValue::MakeStr("sample:dark"));
         r.Set("author", JsonValue::MakeStr("mira"));
         r.Set("version", JsonValue::MakeStr("0.3.1"));
         r.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
@@ -2229,6 +2264,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     JsonValue events = addon("game-events", "ready", "Game events", "Ombra",
                              "Marks your kills, deaths and wins in what you record, and can save a clip of the big ones. "
                              "Counter-Strike 2 for now.");
+    events.Set("icon", JsonValue::MakeStr("sample:full"));
     events.Set("bundled", JsonValue::MakeBool(true));
     events.Set("scopes", strs({"clips", "cs2_data"}));
     events.Set("games", strs({"Counter-Strike 2"}));
@@ -2262,6 +2298,8 @@ void SettingsScreen::SeedAddonsForSnapshot() {
         const UINT px = IconPixels(Sizes{}.control_lg());
         game_icons_[{L"C:\\Windows\\explorer.exe", px}] =
             std::make_shared<const FileIcon>(LoadFileIcon(L"C:\\Windows\\explorer.exe", px));
+        for (const wchar_t* sample : {L"sample:full", L"sample:dark", L"sample:white"})
+            game_icons_[{sample, px}] = std::make_shared<const FileIcon>(SamplePicture(sample, px));
         JsonValue games = JsonValue::MakeArray();
         games.arr.push_back(cs2);
         events.Set("game_settings", games);
@@ -2311,6 +2349,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
 
     JsonValue val = addon("valorant-highlights", "ready", "VALORANT highlights", "kairo-dev",
                           "Clips aces, clutches and round wins from the game's events.");
+    val.Set("icon", JsonValue::MakeStr("sample:white"));
     val.Set("version", JsonValue::MakeStr("0.4.0"));
     val.Set("games", strs({"VALORANT"}));
     val.Set("link", JsonValue::MakeStr("github.com/kairo-dev/ombra-valorant"));
@@ -2319,6 +2358,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
 
     JsonValue up = addon("clip-uploader", "needs_setting", "Clip uploader", "tidyfox",
                          "Sends each clip you mark to your channel as a draft.");
+    up.Set("icon", JsonValue::MakeStr("sample:dark"));
     up.Set("missing_setting", JsonValue::MakeStr("Channel key"));
     up.Set("clip_actions", strs({"Upload"}));
     {
@@ -2337,6 +2377,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     list.arr.push_back(up);
 
     JsonValue feed = addon("kill-feed", "crashed", "Kill-feed overlay", "nightowl", "A bigger kill feed, drawn over any game.");
+    feed.Set("icon", JsonValue::MakeStr("sample:full"));
     feed.Set("access", JsonValue::MakeStr("full"));
     list.arr.push_back(feed);
 
@@ -2357,6 +2398,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     JsonValue dev = addon("my-trimmer", "off", "My trimmer", "", "Cuts the quiet start off a clip.");
     dev.Set("dev", JsonValue::MakeBool(true));
     dev.Set("folder", JsonValue::MakeStr("E:\\Projects\\ombra-addons\\my-trimmer"));
+    dev.Set("icon", JsonValue::MakeStr("sample:dark"));
     list.arr.push_back(dev);
     JsonValue broken = JsonValue::MakeObject();
     broken.Set("addon", JsonValue::MakeStr("half-done"));

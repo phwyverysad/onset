@@ -10,6 +10,7 @@
 
 #include "ombra-ui/ui/controls.h"
 #include "ombra-ui/ui/file_icon.h"
+#include "ombra-ui/ui/picture_box.h"
 #include "ombra/i18n.h"
 
 #include <memory>
@@ -150,15 +151,14 @@ private:
     float ActionsWidth(const LayoutContext& ctx) const;
 };
 
-// One add-on in a card: its picture (a glyph in a box tinted for that add-on), the name, who made it
-// and a squared tag ("Full access"), what it does, then a status line with a dot in its tone. The
+// One add-on in a card: its picture (or a glyph in a box tinted for that add-on), the name, who made
+// it and a squared tag ("Full access"), what it does, then a status line with a dot in its tone. The
 // trailing controls (a link to its page, its switch) stay centred on the row. Off: all but the
 // controls and a warning or danger status pale, so what needs doing stays readable.
 class AddonRow : public Widget {
 public:
     enum class Tone { Neutral, Good, Warning, Danger };
-    IconType glyph = IconType::Puzzle;
-    D2D1_COLOR_F tint{};
+    PictureBox icon;
     std::wstring name, by, description, tag, status;
     Tone tone = Tone::Neutral;
     bool on = true;
@@ -265,8 +265,7 @@ class AccessCard : public Widget {
 public:
     struct Line { IconType icon = IconType::None; std::wstring text; };
     struct Section { std::wstring head; std::vector<Line> lines; bool quiet = false; };
-    IconType glyph = IconType::Puzzle;
-    D2D1_COLOR_F tint{};
+    PictureBox icon;
     std::wstring title, by, source;
     std::wstring warn_title, warn_body;  // empty: no warning
     std::vector<Section> sections;

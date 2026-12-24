@@ -2100,7 +2100,9 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
         case kRailAddons:
             // An add-on's own page drops the tab row: its back link is the way out.
             tabs_.tabs = addon_page_.empty() ? SettingsTabNames(kRailAddons) : std::vector<std::wstring>{};
+            missing_addon_icons_.clear();
             sub == 1 && addon_page_.empty() ? BuildAddonsBrowsePage() : BuildAddonsPage();
+            FetchGameIcons(std::move(missing_addon_icons_), IconPixels(Sizes{}.control_lg()));
             break;
         default: break;
     }
@@ -3681,10 +3683,15 @@ void SettingsScreen::FetchGameIcons(std::vector<std::wstring> missing, UINT px) 
         game_icons_pending_ = false;
         bool any = false;
         for (auto& icon : icons) {
+            if (outdated_icons_.count(icon.path)) {  // the rebuild asks for it again
+                game_icons_skipped_ = true;
+                continue;
+            }
             any = any || !icon.bgra.empty();
             std::wstring path = icon.path;
             game_icons_[{std::move(path), px}] = std::make_shared<const FileIcon>(std::move(icon));
         }
+        outdated_icons_.clear();
         if (any || game_icons_skipped_) {
             game_icons_skipped_ = false;
             RebuildGroupRows(current_dpi_scale_);
