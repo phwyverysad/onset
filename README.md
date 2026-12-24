@@ -83,8 +83,9 @@ out in a row or a column.
 
 <a href="#make-it-yours"><img src="docs/img/readme/home.webp" alt="Home cycling five looks: Dark floating in the middle, Gruvbox attached to the right edge, Latte to the top, Nord to the left, Catppuccin floating as a column"></a>
 
-Notifications sit in any corner, as a card or a compact line, with or without details and a time
-bar. Each event, from a saved clip to a problem, has its own popup and sound switch.
+Notifications sit in any corner or at the middle of the top or bottom edge, floating or attached to
+it, as a card or a compact line, with or without details and a time bar. Each
+event, from a saved clip to a problem, has its own popup and sound switch.
 
 <a href="#make-it-yours"><img src="docs/img/readme/notifications.jpg" alt="Six notifications: a clip saving and saved, a recording saved and nothing new to save, as cards with a details line and time bar and as compact pills"></a>
 
@@ -127,7 +128,7 @@ bar. Each event, from a saved clip to a problem, has its own popup and sound swi
 **Looks**
 - Twelve themes or your own, accent colour, font, corners, density
 - Panel position, floating or attached, an optional screen frame, Home in a row or a column
-- Notifications: corner, style, details, time bar, length, and a popup and sound switch per event
+- Notifications: position, floating or attached, style, details, time bar, length, and a popup and sound switch per event
 
 **Automation**
 - The `ombra` command line: clips, recordings, markers, status, live events, `--json` output

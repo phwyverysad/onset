@@ -104,21 +104,37 @@ TEST_CASE("colour and position pickers: hit tests follow density and DPI") {
             cp.OnMouseMove(D2D1::Point2F(custom_x + z.control_xs() * s, cy));  // the hex text
             CHECK(cp.hovered_index == -1);
 
-            // The toast's corner: each other corner's outline hovers, the chosen one and the middle don't.
-            ToastCornerControl tc;
-            tc.selected = 3;
-            const D2D1_SIZE_F tm = tc.Measure(LayoutConstraints::Available(700 * s), ctx);
-            tc.Arrange(D2D1::RectF(10, 10, 10 + tm.width, 10 + tm.height), ctx);
-            const float pad = t.size.card_padding() * s, mid_y = 10 + tm.height / 2;
-            const float near_x = 10 + pad + 20 * s, far_x = 10 + tm.width - pad - 20 * s;
-            const float top_y = 10 + t.size.space_md() * s * 2 + 4 * s, low_y = 10 + tm.height - t.size.space_md() * s * 2 - 4 * s;
-            const D2D1_POINT_2F corners[4] = {{near_x, top_y}, {far_x, top_y}, {near_x, low_y}, {far_x, low_y}};
-            for (int i = 0; i < 4; ++i) {
-                tc.OnMouseMove(corners[i]);
-                CHECK(tc.hovered_index == (i == 3 ? -1 : i));
+            // The toast's place: each other place's outline hovers, the chosen one and the middle don't.
+            for (const bool attached : {false, true}) {
+                ToastPositionControl tc;
+                tc.card.attached = attached;
+                tc.selected = static_cast<int>(ToastSpot::BottomRight);
+                const D2D1_SIZE_F tm = tc.Measure(LayoutConstraints::Available(700 * s), ctx);
+                tc.Arrange(D2D1::RectF(10, 10, 10 + tm.width, 10 + tm.height), ctx);
+                const float pad = t.size.card_padding() * s, mid_x = 10 + tm.width / 2, mid_y = 10 + tm.height / 2;
+                const float near_x = 10 + pad + 20 * s, far_x = 10 + tm.width - pad - 20 * s;
+                const float top_y = 10 + t.size.space_md() * s * 2 + 4 * s, low_y = 10 + tm.height - t.size.space_md() * s * 2 - 4 * s;
+                const D2D1_POINT_2F spots[kToastSpots] = {{near_x, top_y}, {far_x, top_y}, {near_x, low_y},
+                                                          {far_x, low_y},  {mid_x, top_y}, {mid_x, low_y}};  // ToastSpot's order
+                for (int i = 0; i < kToastSpots; ++i) {
+                    tc.OnMouseMove(spots[i]);
+                    CHECK(tc.hovered_index == (i == tc.selected ? -1 : i));
+                }
+                tc.OnMouseMove(D2D1::Point2F(mid_x, mid_y));
+                CHECK(tc.hovered_index == -1);
+
+                // The arrows walk the 3 x 2 grid and stop at its ends.
+                tc.focused = true;
+                const std::pair<UINT, ToastSpot> walk[] = {{VK_LEFT, ToastSpot::BottomCenter}, {VK_UP, ToastSpot::TopCenter},
+                                                           {VK_LEFT, ToastSpot::TopLeft},      {VK_DOWN, ToastSpot::BottomLeft},
+                                                           {VK_RIGHT, ToastSpot::BottomCenter}, {VK_RIGHT, ToastSpot::BottomRight}};
+                for (const auto& [key, spot] : walk) {
+                    CHECK(tc.OnKeyDown(key));
+                    CHECK(tc.selected == static_cast<int>(spot));
+                    CHECK(tc.card.spot == spot);
+                }
+                CHECK_FALSE(tc.OnKeyDown(VK_RIGHT));
             }
-            tc.OnMouseMove(D2D1::Point2F(10 + tm.width / 2, mid_y));
-            CHECK(tc.hovered_index == -1);
         }
     }
 }

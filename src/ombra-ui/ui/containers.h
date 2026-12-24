@@ -15,6 +15,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ombra_ui {
@@ -579,6 +580,16 @@ private:
     bool more_hovered_ = false;
 };
 
+// ui.toast_position. The corners' values are bits (0 right, 1 bottom); the centres follow them.
+enum class ToastSpot { TopLeft, TopRight, BottomLeft, BottomRight, TopCenter, BottomCenter };
+inline constexpr int kToastSpots = 6;
+inline bool ToastSpotCenter(ToastSpot p) { return p >= ToastSpot::TopCenter; }
+inline bool ToastSpotRight(ToastSpot p) { return p == ToastSpot::TopRight || p == ToastSpot::BottomRight; }
+inline bool ToastSpotTop(ToastSpot p) {
+    return p == ToastSpot::TopLeft || p == ToastSpot::TopRight || p == ToastSpot::TopCenter;
+}
+ToastSpot ParseToastSpot(std::string_view key);  // an unknown one: the default, top right
+
 // A toast (ombra-ui --toast): a headline over
 // a detail line, opaque so the game doesn't bleed through. The icon's disc carries the tone; the
 // card and text stay neutral. Not interactive: the toast window is click-through.
@@ -596,10 +607,13 @@ public:
     // An add-on's picture in place of the icon's disc, the result a small badge of the tone on its
     // corner (a check, or the alert for a failure). Without one: the icon.
     PictureBox picture;
-    // ui.toast_style compact: a pill as wide as its content, against the trailing edge (the leading
-    // one for a toast on the left of the screen): the headline and the stat's chip.
+    // ui.toast_style compact: a pill as wide as its content, against `spot`'s side of the bounds (for
+    // a centre, in the middle of its edge): the headline and the stat's chip.
     bool compact = false;
-    bool trailing = true;
+    ToastSpot spot = ToastSpot::TopRight;
+    // ui.toast_attach attached: the overlay panel's silhouette grown out of the edges `spot` touches
+    // (ui/attached_panel.h), which `bounds` must sit on. It overhangs them by EdgeRadius.
+    bool attached = false;
     // The API app whose action this is, so a tool's action is never anonymous: it leads the detail
     // line, and a pill's caption; empty for the user's own.
     std::wstring app;
@@ -628,6 +642,8 @@ public:
     // Where the time bar runs, and its colour (the tone's): set `bounds` first.
     D2D1_RECT_F BarTrack(const Theme& theme, float s) const;
     D2D1_COLOR_F Hue(const Theme& theme) const;
+    // An attached card's corners and fillets.
+    static float EdgeRadius(const Theme& theme, float s) { return theme.size.radius_panel() * s; }
     // The line under the headline as shown: the app first, then the detail if the line is on.
     std::wstring ShownDetail() const;
     bool HasPicture() const { return picture.picture && !picture.picture->bgra.empty(); }
@@ -645,13 +661,13 @@ private:
 
 // ui.toast_position as the toast itself (Appearance > Notifications): a screen-like stage with a
 // real ToastCard, as the staged ui.* options draw it and still at mid-hold, docked in the chosen
-// corner as the live one docks; the other three corners are outlines that pick theirs. Corner
-// index: bit 0 right, bit 1 bottom (0 top left .. 3 bottom right). Arrows move between corners.
-class ToastCornerControl : public Control {
+// place as the live one docks; the other five are outlines that pick theirs. Indexed by ToastSpot.
+// Arrows move between places.
+class ToastPositionControl : public Control {
 public:
-    ToastCard card;                    // its `trailing` follows `selected`
-    std::wstring names[4];             // read in the outlines
-    int selected = 1;
+    ToastCard card;                    // its `spot` follows `selected`
+    std::wstring names[kToastSpots];   // read in the outlines
+    int selected = static_cast<int>(ToastSpot::TopRight);
     int hovered_index = -1;
     std::function<void(int)> on_change;
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
@@ -663,10 +679,10 @@ public:
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
-    int IndexAt(D2D1_POINT_2F pt) const;  // an outline under `pt`; -1 for none or the chosen corner
+    int IndexAt(D2D1_POINT_2F pt) const;  // an outline under `pt`; -1 for none or the chosen place
     void Select(int i);
     D2D1_RECT_F stage_{};
-    D2D1_RECT_F slots_[4]{};  // each corner's card, in pixels
+    D2D1_RECT_F slots_[kToastSpots]{};  // each place's card, in pixels
 };
 
 // A confirm dialog over the whole overlay (ScreenHost::ShowModal): a dimmed backdrop, a card sized

@@ -2522,6 +2522,64 @@ TEST_CASE("ui: attached-panel path is concave on the edge side and convex away f
     }
 }
 
+TEST_CASE("ui: a corner panel fills its screen corner, with a fillet on both edges") {
+    auto factory = MakeD2DFactory();
+    REQUIRE(factory);
+    const float b = 12.0f, w = 300.0f, h = 60.0f;
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        const bool right = (i & 1) != 0, bottom = (i & 2) != 0;
+        const D2D1_RECT_F c = D2D1::RectF(right ? 1000 - w : 0, bottom ? 600 - h : 0, right ? 1000 : w, bottom ? 600 : h);
+        auto path = BuildCornerPanelPath(factory.Get(), c, right, bottom, b, b);
+        REQUIRE(path);
+        const auto filled = [&](float u, float v) {  // from the screen's corner inwards
+            return Filled(path.Get(), right ? 1000 - u : u, bottom ? 600 - v : v);
+        };
+        CHECK(filled(0.5f, 0.5f));                 // the screen's corner itself, square
+        CHECK(filled(w / 2, h / 2));
+        CHECK(filled(w + 0.5f, 0.5f));             // both fillets, concave
+        CHECK_FALSE(filled(w + b - 1, b - 1));
+        CHECK(filled(0.5f, h + 0.5f));
+        CHECK_FALSE(filled(b - 1, h + b - 1));
+        CHECK_FALSE(filled(w - 0.5f, h - 0.5f));   // the free corner, convex
+    }
+}
+
+TEST_CASE("ui: a toast's window holds its card, its gap or its fillets, on the chosen edge") {
+    const RECT area{100, 50, 2020, 1090};
+    for (int i = 0; i < kToastSpots; ++i) {
+        for (const bool attached : {false, true}) {
+            CAPTURE(i);
+            CAPTURE(attached);
+            const auto spot = static_cast<ToastSpot>(i);
+            const ToastPlacement p = PlaceToast(spot, attached, area, 300, 64, 11.5f, 1.0f);
+            CHECK(p.card.right - p.card.left == 300);
+            CHECK(p.card.bottom - p.card.top == 64);
+            CHECK(p.x >= area.left);
+            CHECK(p.y >= area.top);
+            CHECK(p.x + p.w <= area.right);
+            CHECK(p.y + p.h <= area.bottom);
+            // The card's gap to the area's edges, on screen.
+            const float left = p.x + p.card.left - area.left, right = area.right - (p.x + p.card.right);
+            const float top = p.y + p.card.top - area.top, bottom = area.bottom - (p.y + p.card.bottom);
+            if (ToastSpotCenter(spot)) CHECK(left == right);
+            else CHECK((ToastSpotRight(spot) ? right : left) == (attached ? 0.0f : 4.0f));
+            CHECK((ToastSpotTop(spot) ? top : bottom) == (attached ? 0.0f : 24.0f));
+            if (!attached) continue;
+            // Room for the fillets: along the edge, and down the side in a corner.
+            if (ToastSpotCenter(spot) || ToastSpotRight(spot)) CHECK(p.card.left == 12.0f);
+            if (ToastSpotCenter(spot) || !ToastSpotRight(spot)) CHECK(p.w - p.card.right == 12.0f);
+            CHECK(p.h == (ToastSpotCenter(spot) ? 64 : 76));
+        }
+    }
+}
+
+TEST_CASE("ui: every notification position in the config has its own place") {
+    const char* const keys[kToastSpots] = {"top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center"};
+    for (int i = 0; i < kToastSpots; ++i) CHECK(ParseToastSpot(keys[i]) == static_cast<ToastSpot>(i));
+    CHECK(ParseToastSpot("nonsense") == ToastSpot::TopRight);
+}
+
 TEST_CASE("ui: screen frame is a ring with rounded inner corners") {
     auto factory = MakeD2DFactory();
     REQUIRE(factory);
@@ -3580,7 +3638,8 @@ TEST_CASE("ui: Appearance shows a setting's dependents only while they apply") {
         CAPTURE(key);
         CHECK(screen.ControlForTest(key));  // the event table's Popup and Sound columns
     }
-    CHECK(screen.ControlForTest("ui.toast_position"));       // its own corner picture
+    CHECK(screen.ControlForTest("ui.toast_position"));       // its own picture
+    CHECK(screen.ControlForTest("ui.toast_attach"));
     CHECK(screen.ControlForTest("ui.toast_style"));
     screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(false));
     CHECK(screen.ControlForTest("ui.toast_enabled"));
@@ -3958,7 +4017,7 @@ TEST_CASE("ui: the cursor is a hand over controls and an arrow elsewhere") {
     screen.Layout(D2D1::RectF(0, 0, 1280, 450), 1.0f);
     const float sy = 40.0f;
     REQUIRE(screen.MaxScrollForTest() >= sy);
-    sw = screen.ControlForTest("ui.toast_style");  // lower down: still in view once scrolled
+    sw = screen.ControlForTest("ui.toast_attach");  // lower down: still in view once scrolled
     REQUIRE(sw);
     const D2D1_RECT_F hs = sw->bounds;
     REQUIRE(hs.top - sy > 0.0f);
@@ -5847,8 +5906,8 @@ TEST_CASE("ui: a segmented row stages the option under a real click, first and l
     CHECK(checked >= 3);
 }
 
-// Notifications' own corner picture stages the corner a click lands on.
-TEST_CASE("ui: a click on a corner of the notifications picture stages that corner") {
+// Notifications' own picture stages the place a click lands on.
+TEST_CASE("ui: a click on a place in the notifications picture stages it") {
     DrawnSettings d;
     REQUIRE(d.h.ok);
     d.screen.SetActiveRail(kRailAppearance);
@@ -5862,6 +5921,11 @@ TEST_CASE("ui: a click on a corner of the notifications picture stages that corn
     const JsonValue* staged = d.screen.StagedValueForTest("ui.toast_position");
     REQUIRE(staged);
     CHECK(staged->str == "top_left");
+    d.Frame();
+    d.Click(D2D1::Point2F((b.left + b.right) * 0.5f, b.bottom - (b.bottom - b.top) * 0.2f));
+    staged = d.screen.StagedValueForTest("ui.toast_position");
+    REQUIRE(staged);
+    CHECK(staged->str == "bottom_center");
 }
 
 // The Clips screen lists only the sandbox in an isolated instance (tests, --drive), whatever

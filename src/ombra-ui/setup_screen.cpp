@@ -911,20 +911,20 @@ void SetupScreen::DrawNotifyPicture(float x, float y, float w, float h) {
     const float r = theme_->size.radius_control() * s_;
     p.Fill(screen, r, c.panel);
     p.Stroke(screen, r, c.line_strong);
-    const float m = 10, sw = 84, sh = 22, tw = 124, th = 36;
-    struct Corner { const char* key; bool right, bottom; };
-    static const Corner kCorners[] = {{"top_left", false, false}, {"top_right", true, false}, {"bottom_left", false, true}, {"bottom_right", true, true}};
-    for (const Corner& corner : kCorners) {
-        const bool chosen = plan_.toast_position == corner.key;
+    // The chosen one clears a centre slot beside it at this picture's width (about 317).
+    const float m = 8, sw = 48, sh = 18, tw = 120, th = 36;
+    static const char* const kPlaces[] = {"top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"};
+    for (int i = 0; i < 6; ++i) {
+        const int col = i % 3;
+        const bool bottom = i >= 3, chosen = plan_.toast_position == kPlaces[i];
         const float bw = chosen ? tw : sw, bh = chosen ? th : sh;
-        const float bx = corner.right ? x + w - m - bw : x + m, by = corner.bottom ? y + h - m - bh : y + m;
+        const float bx = col == 0 ? x + m : col == 1 ? x + (w - bw) / 2 : x + w - m - bw, by = bottom ? y + h - m - bh : y + m;
         const auto box = R(bx, by, bw, bh);
-        // The whole quadrant is the click target, not just the small slot.
-        const auto quad = R(corner.right ? x + w * 0.5f : x, corner.bottom ? y + h * 0.5f : y, w * 0.5f, h * 0.5f);
-        const std::string key = corner.key;
-        zones_.push_back({quad, [this, key] { plan_.toast_position = key; }});
+        // The whole sixth is the click target, not just the small slot.
+        const auto cell = R(x + w * col / 3, bottom ? y + h * 0.5f : y, w / 3, h * 0.5f);
+        zones_.push_back({cell, [this, key = std::string(kPlaces[i])] { plan_.toast_position = key; }});
         if (!chosen) {
-            if (Hovering(quad)) p.Fill(box, theme_->size.radius_inner() * s_, c.HoverLayer(1.0f));
+            if (Hovering(cell)) p.Fill(box, theme_->size.radius_inner() * s_, c.HoverLayer(1.0f));
             p.Stroke(box, theme_->size.radius_inner() * s_, c.line_strong);
             continue;
         }
@@ -1081,7 +1081,7 @@ void SetupScreen::DrawClips() {
     p.Text(Tr(L"When a clip saves"), TypeRole::Caption, R(rx + 52, top + 31, rw - 110, 16), c.text2);
     PutMid(Switch("toasts", plan_.toasts, [this](bool on) { plan_.toasts = on; }), rx + rw - 16 - 36, top + 8, 44);
     DrawNotifyPicture(rx + 16, top + 60, rw - 32, rh - 60 - 38);
-    p.Text(Tr(L"Click a corner to move it."), TypeRole::Caption, R(rx + 16, top + rh - 34, rw - 32, 26), c.text2, TextOpts{TextAlign::Center});
+    p.Text(Tr(L"Click a place to move it."), TypeRole::Caption, R(rx + 16, top + rh - 34, rw - 32, 26), c.text2, TextOpts{TextAlign::Center});
 
     DrawFootButtons(Tr(L"Next"), [this] { step_ = 2; open_row_ = -1; }, true);
 }

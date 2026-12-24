@@ -176,6 +176,10 @@ const OptionLabel kOptionLabels[] = {
     { "ui.toast_position",  "bottom_right", N_(L"Bottom right") },
     { "ui.toast_position",  "top_left",     N_(L"Top left") },
     { "ui.toast_position",  "bottom_left",  N_(L"Bottom left") },
+    { "ui.toast_position",  "top_center",    N_(L"Top center") },
+    { "ui.toast_position",  "bottom_center", N_(L"Bottom center") },
+    { "ui.toast_attach",    "floating",     N_(L"Floating") },
+    { "ui.toast_attach",    "attached",     N_(L"Attached") },
     { "ui.toast_style",     "card",         N_(L"Card") },
     { "ui.toast_style",     "compact",      N_(L"Compact") },
     { "ui.density",         "compact",      N_(L"Compact") },
@@ -291,7 +295,8 @@ const FieldFormEntry kFieldForms[] = {
     { "ui.toast_sound_on_bookmark",      FieldForm::Custom },
     { "ui.toast_sound_on_buffer_toggle", FieldForm::Custom },
     { "ui.toast_sound_on_problem",       FieldForm::Custom },
-    { "ui.toast_position",         FieldForm::Custom },     // a corner is spatial: a 2x2 picture
+    { "ui.toast_position",         FieldForm::Custom },     // a place is spatial: a picture
+    { "ui.toast_attach",           FieldForm::Custom },
     { "ui.toast_style",            FieldForm::Custom },
     { "ui.toast_details",          FieldForm::Custom },
     { "ui.toast_time_bar",         FieldForm::Custom },
@@ -2860,13 +2865,13 @@ void SettingsScreen::BuildAppearanceLayoutPage() {
     groups_.push_back(std::move(sec));
 }
 
-// ui.toast_position as a saved clip's toast in its corner, drawn as the staged options draw it:
+// ui.toast_position as a saved clip's toast in its place, drawn as the staged options draw it:
 // its look follows the host theme, which SyncUiTheme keeps on the staged ui.* values, and the clip
 // is as long as the staged replay.
-std::shared_ptr<ToastCornerControl> SettingsScreen::MakeToastCorner(const FieldSpec& spec) {
-    auto corner = std::make_shared<ToastCornerControl>();
-    corner->id = spec.key;
-    ToastCard& card = corner->card;
+std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const FieldSpec& spec) {
+    auto picture = std::make_shared<ToastPositionControl>();
+    picture->id = spec.key;
+    ToastCard& card = picture->card;
     ToastCardFor(L"save_ok", {}, &card);
     ombra::SaveToastInfo saved;
     saved.clips = 1;
@@ -2889,21 +2894,21 @@ std::shared_ptr<ToastCornerControl> SettingsScreen::MakeToastCorner(const FieldS
     card.time_bar = bool_of("ui.toast_time_bar", true);
     card.bar_fill = 0.6f;  // a still from mid-hold, as --toasttest draws it
 
-    // Each option's corner index from its name (bit 0 right, bit 1 bottom).
-    std::vector<std::string> options(4);
-    const std::string at = str_of(spec.key, "top_right");
+    card.attached = str_of("ui.toast_attach", "floating") == "attached";
+
+    std::vector<std::string> options(kToastSpots);
     for (const auto& opt : spec.enum_options) {
-        const int i = (opt.find("right") != std::string::npos ? 1 : 0) | (opt.find("bottom") != std::string::npos ? 2 : 0);
+        const int i = static_cast<int>(ParseToastSpot(opt));
         options[i] = opt;
-        corner->names[i] = OptionLabelFor(spec.key, opt);
-        if (opt == at) corner->selected = i;
+        picture->names[i] = OptionLabelFor(spec.key, opt);
     }
+    picture->selected = static_cast<int>(ParseToastSpot(str_of(spec.key, "top_right")));
     const FieldSpec s = spec;
-    corner->on_change = [this, s, options](int i) {
-        if (i >= 0 && i < 4 && !options[i].empty()) ApplySettingChange(s, ombra::JsonValue::MakeStr(options[i]));
+    picture->on_change = [this, s, options](int i) {
+        if (i >= 0 && i < kToastSpots && !options[i].empty()) ApplySettingChange(s, ombra::JsonValue::MakeStr(options[i]));
     };
-    controls_by_key_[spec.key] = corner;
-    return corner;
+    controls_by_key_[spec.key] = picture;
+    return picture;
 }
 
 // One row per toast row (ombra/toast_events.h), a Popup and a Sound switch each. Sound shows once
@@ -2954,7 +2959,10 @@ void SettingsScreen::BuildAppearanceNotificationsPage() {
     card->title = ombra::Tr(L"Notifications");
     if (const FieldSpec* s = FindSpec("ui.toast_enabled")) card->actions.push_back(MakeSwitch(*s));
     if (toasts_on) {
-        if (const FieldSpec* s = FindSpec("ui.toast_position")) card->rows.push_back(MakeToastCorner(*s));
+        if (const FieldSpec* s = FindSpec("ui.toast_position")) card->rows.push_back(MakeToastPosition(*s));
+        if (const FieldSpec* s = FindSpec("ui.toast_attach"))
+            AddRow(*card, AppearanceRow(L"Edge", L"Attached grows out of the screen's edge. Floating sits just inside it.",
+                                        MakeSegmented(*s, [k = s->key](const std::string& v) { return OptionLabelFor(k, v); })));
         if (const FieldSpec* s = FindSpec("ui.toast_style"))
             AddRow(*card, AppearanceRow(L"Style", L"A card, or a pill as wide as its text.",
                                         MakeSegmented(*s, [k = s->key](const std::string& v) { return OptionLabelFor(k, v); })));

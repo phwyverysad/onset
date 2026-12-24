@@ -89,21 +89,15 @@ int64_t QpcNow() {
 
 constexpr float kTestMarginPx  = 28.0f;  // --toasttest backdrop around the card
 
-enum class ToastPosition { TopRight, BottomRight, TopLeft, BottomLeft };
-
-ToastPosition ParseToastPosition(const std::string& s) {
-    if (s == "top_right")    return ToastPosition::TopRight;
-    if (s == "top_left")     return ToastPosition::TopLeft;
-    if (s == "bottom_left")  return ToastPosition::BottomLeft;
-    return ToastPosition::BottomRight;  // default, matches config.h's default
-}
-
-bool ToastPositionIsRight(ToastPosition p) {
-    return p == ToastPosition::TopRight || p == ToastPosition::BottomRight;
-}
-
-bool ToastPositionIsTop(ToastPosition p) {
-    return p == ToastPosition::TopRight || p == ToastPosition::TopLeft;
+// Does `w` cover all of `monitor`, taskbar included: a fullscreen or borderless game, not the desktop.
+bool CoversMonitor(HWND w, const RECT& monitor) {
+    if (!w || w == GetShellWindow()) return false;
+    wchar_t cls[16]{};
+    GetClassNameW(w, cls, ARRAYSIZE(cls));
+    if (wcscmp(cls, L"WorkerW") == 0) return false;  // the desktop too, once a wallpaper slideshow ran
+    RECT r{};
+    return GetWindowRect(w, &r) && r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right &&
+           r.bottom >= monitor.bottom;
 }
 
 using ToastTone = ToastCard::Tone;
@@ -324,11 +318,11 @@ public:
     Theme& GetTheme() { return theme_; }
     HWND Hwnd() const { return hwnd_; }
 
-    // The card's window never moves after creation -- see the comment above DrawCard for
-    // why. This only records which way the *content* slides.
-    void SetSlideFromRight(bool from_right) { slide_from_right_ = from_right; }
-    // Space between the card and the window's edge-side border (kEdgeGapDip, physical px).
-    void SetEdgeGap(float px) { edge_gap_ = px; }
+    // ui.toast_position and ui.toast_attach: the card's shape, and the edge its content slides from
+    // (the window itself never moves, see RunToast).
+    void SetSpot(ToastSpot spot, bool attached) { spot_ = spot; attached_ = attached; }
+    // The card's place in the window (ToastPlacement::card).
+    void SetCardRect(const D2D1_RECT_F& card) { card_ = card; }
 
     // A "save" toast: shown at the hotkey press, pending until one of the result handles is
     // signalled (ok, nothing_new, failed events, the engine process exiting, elsewhere), then it
@@ -388,13 +382,15 @@ public:
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-    ToastCard MakeCard(float width, float height) const;
-    void DrawCard(float width, float height);
+    ToastCard MakeCard() const;
+    void DrawCard();
     bool PollSaveResult();  // true once a pending save's result has replaced the card's content
     // A pending card's countdown, and its end and names re-read when the engine `changed` them;
     // true if the card needs drawing again.
     bool RefreshPending(bool changed);
-    bool Animate(float x_from, float x_to, float op_from, float op_to, bool ease_out);
+    // The slide in from the spot's edge, or back out. An attached card comes out of the edge whole,
+    // solid; a floating one travels a little and fades.
+    bool Animate(bool enter);
     // The time bar's fill as a child visual whose clip DWM drains over the hold, after `delay_sec`
     // (what is left of the enter): no frame drawn in this process while it runs.
     bool StartBar(double delay_sec);
@@ -419,8 +415,9 @@ private:
     std::wstring sound_event_;
     ULONGLONG start_tick_ = 0;
     int64_t start_qpc_ = 0, end_qpc_ = 0, qpc_freq_ = 1;
-    bool slide_from_right_ = true;
-    float edge_gap_ = 0.0f;
+    ToastSpot spot_ = ToastSpot::TopRight;
+    bool attached_ = false;
+    D2D1_RECT_F card_{};
     std::wstring adapter_name_;
 
     ComPtr<ID3D11Device>        d3d_device_;
@@ -620,12 +617,12 @@ bool ToastWindow::CreateSwapchainAndDComp(int width, int height) {
 }
 
 float ToastWindow::CardHeight(bool save) const {
-    return MakeCard(0, 0).FitHeight(theme_, dpi_scale, save);
+    return MakeCard().FitHeight(theme_, dpi_scale, save);
 }
 
-// The card is ToastCard (ui/containers.h), at (0, 0) and `width` x `height`. A pending save shows
-// no track: its bar starts with the result.
-ToastCard ToastWindow::MakeCard(float width, float height) const {
+// The card is ToastCard (ui/containers.h), at `card_`. A pending save shows no track: its bar
+// starts with the result.
+ToastCard ToastWindow::MakeCard() const {
     ToastCard card;
     card.title = info.text.title;
     card.detail = info.text.detail;
@@ -638,27 +635,25 @@ ToastCard ToastWindow::MakeCard(float width, float height) const {
     card.details = details_;
     card.note = note;
     card.compact = compact_;
-    card.trailing = slide_from_right_;
+    card.spot = spot_;
+    card.attached = attached_;
     card.time_bar = time_bar_;
     card.bar_track = !pending_ && !test_pending;
     card.bar_fill = test_bar_fill;
-    card.bounds = D2D1::RectF(0, 0, width, height);
+    card.bounds = card_;
     return card;
 }
 
-void ToastWindow::DrawCard(float width, float height) {
+void ToastWindow::DrawCard() {
     d2d_context_->SetTextRenderingParams(theme_.TextRendering());  // ui.font's grid-fit (Theme::TextRendering)
-    MakeCard(width, height).Draw(d2d_context_.Get(), theme_, dpi_scale);
+    MakeCard().Draw(d2d_context_.Get(), theme_, dpi_scale);
 }
 
 void ToastWindow::RenderCard() {
     if (!d2d_context_ || !d2d_target_bitmap_) return;
     d2d_context_->BeginDraw();
     d2d_context_->Clear(D2D1::ColorF(0, 0, 0, 0));
-    const D2D1_SIZE_F sz = d2d_target_bitmap_->GetSize();
-    d2d_context_->SetTransform(D2D1::Matrix3x2F::Translation(slide_from_right_ ? 0.0f : edge_gap_, 0.0f));
-    DrawCard(sz.width - edge_gap_, sz.height);
-    d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+    DrawCard();
     HRESULT hr = d2d_context_->EndDraw();
     // Present(0): nothing is paced by this present any more, so don't block on a vsync.
     if (SUCCEEDED(hr) && swapchain_) swapchain_->Present(0, 0);
@@ -677,15 +672,22 @@ static ComPtr<IDCompositionAnimation> MakeCurve(IDCompositionDevice* dev, float 
     return anim;
 }
 
-bool ToastWindow::Animate(float x_from, float x_to, float op_from, float op_to, bool ease_out) {
-    if (!dcomp_device_ || !dcomp_visual_ || !dcomp_effect_) return false;
+bool ToastWindow::Animate(bool enter) {
+    if (!dcomp_device_ || !dcomp_visual_ || !dcomp_effect_ || !d2d_target_bitmap_) return false;
     IDCompositionDevice* dev = dcomp_device_.Get();
-    const double slide_sec = ease_out ? kEnterSlideSec : kLeaveSec;
-    const double fade_sec  = ease_out ? kEnterFadeSec  : kLeaveSec;
-    ComPtr<IDCompositionAnimation> x  = MakeCurve(dev, x_from, x_to, slide_sec, ease_out);
-    ComPtr<IDCompositionAnimation> op = MakeCurve(dev, op_from, op_to, fade_sec, ease_out);
-    if (!x || !op) return false;
-    if (FAILED(dcomp_visual_->SetOffsetX(x.Get())) || FAILED(dcomp_effect_->SetOpacity(op.Get()))) return false;
+    const bool vertical = attached_ || ToastSpotCenter(spot_);
+    const float sign = vertical ? (ToastSpotTop(spot_) ? -1.0f : 1.0f) : (ToastSpotRight(spot_) ? 1.0f : -1.0f);
+    const float away = sign * (attached_ ? d2d_target_bitmap_->GetSize().height
+                                         : (enter ? kEnterTravelDip : kLeaveTravelDip) * dpi_scale);
+    ComPtr<IDCompositionAnimation> slide = MakeCurve(dev, enter ? away : 0.0f, enter ? 0.0f : away,
+                                                     enter ? kEnterSlideSec : kLeaveSec, /*ease_out=*/enter);
+    if (!slide || FAILED(vertical ? dcomp_visual_->SetOffsetY(slide.Get()) : dcomp_visual_->SetOffsetX(slide.Get())))
+        return false;
+    if (!attached_) {
+        ComPtr<IDCompositionAnimation> op = MakeCurve(dev, enter ? 0.0f : 1.0f, enter ? 1.0f : 0.0f,
+                                                      enter ? kEnterFadeSec : kLeaveSec, /*ease_out=*/enter);
+        if (!op || FAILED(dcomp_effect_->SetOpacity(op.Get()))) return false;
+    }
     return SUCCEEDED(dcomp_device_->Commit());
 }
 
@@ -702,10 +704,8 @@ bool ToastWindow::StartBar(double delay_sec) {
 
 bool ToastWindow::StartBarOnce(double delay_sec) {
     if (!time_bar_ || compact_ || !dcomp_device_ || !dcomp_visual_ || !d2d_target_bitmap_) return false;
-    const D2D1_SIZE_F sz = d2d_target_bitmap_->GetSize();
-    const ToastCard card = MakeCard(sz.width - edge_gap_, sz.height);
+    const ToastCard card = MakeCard();
     const D2D1_RECT_F track = card.BarTrack(theme_, dpi_scale);
-    const float x0 = track.left + (slide_from_right_ ? 0.0f : edge_gap_);
     const UINT w = static_cast<UINT>(std::ceil(track.right - track.left));
     const UINT h = static_cast<UINT>(std::ceil(track.bottom - track.top));
     if (!w || !h) return false;
@@ -761,7 +761,7 @@ bool ToastWindow::StartBarOnce(double delay_sec) {
     right->End(delay + hold, 0.0f);
     bar_clip_->SetRight(right.Get());
     bar_visual_->SetContent(bar_surface_.Get());
-    bar_visual_->SetOffsetX(x0);
+    bar_visual_->SetOffsetX(track.left);
     bar_visual_->SetOffsetY(track.top);
     bar_visual_->SetClip(bar_clip_.Get());
     // A child: it rides the card's slide and fade.
@@ -826,9 +826,13 @@ bool ToastWindow::RenderOffscreenTest(int width, int height, const std::wstring&
         spot->SetColor(D2D1::ColorF(0.9f, 0.2f, 0.2f, 1.0f));
         d2d_context_->FillRectangle(D2D1::RectF(width - m - 90.0f, m + 30.0f, width - m - 30.0f, height - 6.0f), spot.Get());
         }
-        d2d_context_->SetTransform(D2D1::Matrix3x2F::Translation(m, m));
-        DrawCard(width - 2.0f * m, height - 2.0f * m);
-        d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+        // In the middle, moved onto the edges an attached one grows out of.
+        card_ = D2D1::RectF(m, m, width - m, height - m);
+        if (attached_) {
+            const float dx = ToastSpotCenter(spot_) ? 0.0f : ToastSpotRight(spot_) ? m : -m, dy = ToastSpotTop(spot_) ? -m : m;
+            card_ = D2D1::RectF(card_.left + dx, card_.top + dy, card_.right + dx, card_.bottom + dy);
+        }
+        DrawCard();
         d2d_context_->EndDraw();
     }
 
@@ -960,8 +964,7 @@ void ToastWindow::RunLoop() {
     // frame is already the animation's t=0 (transparent, offset), so nothing flashes and no glyph
     // rasterization lands mid-motion.
     RenderCard();
-    const float sign = slide_from_right_ ? 1.0f : -1.0f;
-    Animate(sign * kEnterTravelDip * dpi_scale, 0.0f, 0.0f, 1.0f, /*ease_out=*/true);
+    Animate(/*enter=*/true);
     if (!pending_) {
         StartBar(static_cast<double>(kEnterMs) / 1000.0);
         PlayCardSound();  // with the card's first frame; a pending save's waits for its result
@@ -988,7 +991,7 @@ void ToastWindow::RunLoop() {
         if (close_at) {
             if (t >= close_at) { Close(); break; }
         } else if (!pending_ && t >= leave_at) {
-            Animate(0.0f, sign * kLeaveTravelDip * dpi_scale, 1.0f, 0.0f, /*ease_out=*/false);
+            Animate(/*enter=*/false);
             close_at = t + kLeaveMs;
             continue;
         }
@@ -1082,6 +1085,34 @@ bool ToastCardFor(const std::wstring& event, const ombra::NoticeParams& params, 
     return true;
 }
 
+ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int card_w, int card_h, float radius, float s) {
+    const bool centre = ToastSpotCenter(spot), right = ToastSpotRight(spot), top = ToastSpotTop(spot);
+    const int fillet = attached ? static_cast<int>(std::ceil(radius)) : 0;
+    // The window reaches the edge its card slides from, so the card isn't cut short of it: a centre
+    // one's covers the margin a corner's leaves outside.
+    const int gap = attached ? 0 : static_cast<int>((centre ? kMarginDip : kEdgeGapDip) * s);
+    const int margin = attached || centre ? 0 : static_cast<int>(kMarginDip * s);
+    ToastPlacement p;
+    int left = 0, up = 0;  // the card in the window
+    if (centre) {
+        p.w = card_w + 2 * fillet;
+        p.h = card_h + gap;
+        p.x = area.left + (area.right - area.left - p.w) / 2;
+        left = fillet;
+        up = top ? gap : 0;
+    } else {
+        p.w = card_w + gap + fillet;
+        p.h = card_h + fillet;
+        p.x = right ? area.right - p.w : area.left;
+        left = right ? fillet : gap;
+        up = top ? 0 : fillet;
+    }
+    p.y = top ? area.top + margin : area.bottom - p.h - margin;
+    p.card = D2D1::RectF(static_cast<float>(left), static_cast<float>(up), static_cast<float>(left + card_w),
+                         static_cast<float>(up + card_h));
+    return p;
+}
+
 int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE save_info, bool sound_only) {
     ToastInfo info{};
     if (!LookupToastInfo(event, &info)) {
@@ -1098,9 +1129,8 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
         PlayToastSound(cfg, event, /*wait=*/true);
         return 0;
     }
-    const ToastPosition position = ParseToastPosition(cfg.ui_toast_position);
-    const bool from_right = ToastPositionIsRight(position);
-    const bool from_top = ToastPositionIsTop(position);
+    const ToastSpot spot = ParseToastSpot(cfg.ui_toast_position);
+    const bool attached = cfg.ui_toast_attach == "attached";
 
     // Anchor to whatever monitor the foreground app (the game, most of the time) is on -- a toast
     // that pops up on a monitor the user isn't looking at is worse than not showing one at all.
@@ -1122,7 +1152,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.displays_down = toast.displays_down;
     ApplyEventParams(event, params, &toast.info, &toast.note);
     toast.LoadPicture(toast.info_icon);
-    toast.SetSlideFromRight(from_right);
+    toast.SetSpot(spot, attached);
     toast.SetCompact(cfg.ui_toast_style == "compact");
     toast.SetDetails(cfg.ui_toast_details);
     toast.SetTimeBar(cfg.ui_toast_time_bar);
@@ -1145,30 +1175,27 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     // window travel out past the monitor's own edge could clip onto an adjacent monitor. The slide
     // is a DirectComposition offset animation on the visual (see Animate) --
     // free of both problems, since the window's screen footprint never changes.
-    // RestX/RestY use kEdgeGapDip (not kMarginDip) on the slide axis so the card reads as docked
-    // against the screen edge rather than floating inset from it, also per that feedback.
-    auto RestX = [&](int w, float) { return from_right ? mi.rcWork.right - w : mi.rcWork.left; };
-    auto RestY = [&](int h, float scale) { return from_top ? mi.rcWork.top + static_cast<int>(kMarginDip * scale)
-                                                             : mi.rcWork.bottom - h - static_cast<int>(kMarginDip * scale); };
+    // An attached toast grows out of an edge that is there to see: the screen's own under a
+    // fullscreen game, else the taskbar's.
+    const RECT area = attached && CoversMonitor(fg, mi.rcMonitor) ? mi.rcMonitor : mi.rcWork;
 
     // First pass: create at a 96-dpi guess so we have an HWND to query the real per-monitor DPI
     // from. Second pass corrects size/position and creates the swapchain at the real scale --
     // avoids adding a GetDpiForMonitor/shcore dependency this codebase doesn't otherwise use.
     // The card's size comes from the theme's density (ToastCard::Height), set above.
     const bool save = toast.IsPending() || event == L"save_ok";
-    const int guess_w = static_cast<int>(ToastCard::Width(toast.GetTheme(), 1.0f) + kEdgeGapDip);
-    const int guess_h = static_cast<int>(std::ceil(toast.CardHeight(save)));
-    if (!toast.CreateHostWindow(RestX(guess_w, 1.0f), RestY(guess_h, 1.0f), guess_w, guess_h)) return 1;
+    const auto place_at = [&](float scale) {
+        return PlaceToast(spot, attached, area, static_cast<int>(std::ceil(ToastCard::Width(toast.GetTheme(), scale))),
+                          static_cast<int>(std::ceil(toast.CardHeight(save))), ToastCard::EdgeRadius(toast.GetTheme(), scale), scale);
+    };
+    const ToastPlacement guess = place_at(1.0f);
+    if (!toast.CreateHostWindow(guess.x, guess.y, guess.w, guess.h)) return 1;
 
-    const int gap = static_cast<int>(kEdgeGapDip * toast.dpi_scale);
-    const int w = static_cast<int>(std::ceil(ToastCard::Width(toast.GetTheme(), toast.dpi_scale))) + gap;
-    const int h = static_cast<int>(std::ceil(toast.CardHeight(save)));
-    toast.SetEdgeGap(static_cast<float>(gap));
-    const int rest_x = RestX(w, toast.dpi_scale);
-    const int rest_y = RestY(h, toast.dpi_scale);
-    SetWindowPos(toast.Hwnd(), nullptr, rest_x, rest_y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+    const ToastPlacement at = place_at(toast.dpi_scale);
+    toast.SetCardRect(at.card);
+    SetWindowPos(toast.Hwnd(), nullptr, at.x, at.y, at.w, at.h, SWP_NOACTIVATE | SWP_NOZORDER);
 
-    if (!toast.CreateSwapchainAndDComp(w, h)) return 1;
+    if (!toast.CreateSwapchainAndDComp(at.w, at.h)) return 1;
 
     // SW_SHOWNOACTIVATE (not SW_SHOW): shows the window without activating it -- WS_EX_NOACTIVATE
     // already keeps it out of the foreground on click, but ShowWindow itself can still transfer
@@ -1181,7 +1208,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
 int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bool compact, double seconds, bool alpha,
                  float scale, const std::wstring& app, uint32_t clips, const std::wstring& title,
                  const std::wstring& game, float bar_fill, const std::wstring& reason, const std::wstring& detail,
-                 const std::wstring& picture) {
+                 const std::wstring& picture, ToastSpot spot, bool attached) {
     ToastInfo info{};
     if (!LookupToastInfo(event, &info)) {
         ombra::Log::Error("RunToastTest: unrecognized event \"%ls\"", event.c_str());
@@ -1209,6 +1236,7 @@ int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bo
     toast.app = app;
     toast.LoadPicture(picture);
     toast.SetCompact(compact);
+    toast.SetSpot(spot, attached);
     toast.test_bar_fill = std::clamp(bar_fill, 0.0f, 1.0f);
     toast.test_pending = event == L"save";
     // The card's size at `scale` (RenderOffscreenTest sets the font scale to it, as here).

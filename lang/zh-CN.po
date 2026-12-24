@@ -3677,8 +3677,8 @@ msgid "When a clip saves"
 msgstr "片段保存时"
 
 #: src/ombra-ui/setup_screen.cpp
-msgid "Click a corner to move it."
-msgstr "点击四角之一可移动位置。"
+msgid "Click a place to move it."
+msgstr "点击任一位置即可移动。"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Make it yours"

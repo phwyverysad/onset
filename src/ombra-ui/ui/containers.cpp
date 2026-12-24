@@ -1,5 +1,6 @@
 #include "ombra-ui/ui/containers.h"
 
+#include "ombra-ui/ui/attached_panel.h"
 #include "ombra-ui/ui/color.h"
 #include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/paint.h"
@@ -2236,6 +2237,25 @@ constexpr float kToastBarDip     = 3.0f;   // the time bar's thickness
 constexpr float kToastBarInsetDip = 2.0f;  // and its gap from the card's foot
 }  // namespace
 
+ToastSpot ParseToastSpot(std::string_view key) {
+    if (key == "top_left")      return ToastSpot::TopLeft;
+    if (key == "bottom_left")   return ToastSpot::BottomLeft;
+    if (key == "bottom_right")  return ToastSpot::BottomRight;
+    if (key == "top_center")    return ToastSpot::TopCenter;
+    if (key == "bottom_center") return ToastSpot::BottomCenter;
+    return ToastSpot::TopRight;
+}
+
+// An attached toast's silhouette for a card at `r`, on the edges `spot` touches.
+static ComPtr<ID2D1PathGeometry> AttachedToastPath(ID2D1DeviceContext* dc, ToastSpot spot, const D2D1_RECT_F& r, float radius) {
+    ComPtr<ID2D1Factory> factory;
+    dc->GetFactory(&factory);
+    if (!ToastSpotCenter(spot))
+        return BuildCornerPanelPath(factory.Get(), r, ToastSpotRight(spot), !ToastSpotTop(spot), radius, radius);
+    const PanelEdge edge = ToastSpotTop(spot) ? PanelEdge::Top : PanelEdge::Bottom;
+    return BuildAttachedPanelPath(factory.Get(), MakeAttachedGeometry(edge, r, radius, radius));
+}
+
 float ToastCard::Width(const Theme&, float s) { return kToastWidthDip * s; }
 
 float ToastCard::Height(const Theme& t, float s, bool details, bool time_bar) {
@@ -2289,7 +2309,7 @@ D2D1_COLOR_F ToastCard::Hue(const Theme& t) const {
 
 D2D1_RECT_F ToastCard::BarTrack(const Theme& t, float s) const {
     // Along the foot, inside the corners' curve.
-    const float rad = t.size.pill ? (bounds.bottom - bounds.top) / 2 : t.size.radius_panel() * s;
+    const float rad = t.size.pill && !attached ? (bounds.bottom - bounds.top) / 2 : EdgeRadius(t, s);
     const float foot = bounds.bottom - kToastBarInsetDip * s;
     return D2D1::RectF(bounds.left + rad, foot - kToastBarDip * s, bounds.right - rad, foot);
 }
@@ -2309,6 +2329,16 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Sizes& z = t.size;
     const float pad = z.space_md() * s, d = z.control() * s;
     const D2D1_COLOR_F hue = Hue(t);
+    // Attached, it is a piece of the screen's edge, as the overlay's panel is: its colour, no outline.
+    const D2D1_COLOR_F surface = attached ? c.panel : c.raised;
+    const auto fill_surface = [&](const D2D1_RECT_F& at, float rad) {
+        if (attached) {
+            if (const auto path = AttachedToastPath(dc, spot, at, EdgeRadius(t, s))) dc->FillGeometry(path.Get(), p.B(surface).Get());
+            return;
+        }
+        p.Fill(at, rad, surface);
+        p.Stroke(at, rad, c.line_strong);
+    };
     const auto glyph_at = [&](float cx, float cy, float g, bool pill) {
         if (brand) {
             const uint32_t rgb = t.PickedRgb();
@@ -2333,13 +2363,13 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             // A pill's is inset, so the square's corners clear the round end.
             const float half = pill ? g * 0.39f : g / 2;
             const auto  box = D2D1::RectF(cx - half, cy - half, cx + half, cy + half);
-            picture.Draw(dc, t, s, box, c.raised);
+            picture.Draw(dc, t, s, box, surface);
             // Mostly on the corner, cut out of the picture by a ring of the card.
             const float rad = (pill ? kToastPillBadgeDip : kToastBadgeDip) / 2 * s;
             const float bx = box.right - rad * 0.55f, by = box.bottom - rad * 0.55f;
-            p.Circle(bx, by, rad + 2 * s, c.raised);
+            p.Circle(bx, by, rad + 2 * s, surface);
             p.Circle(bx, by, rad, hue);
-            DrawIcon(dc, t, tone == Tone::Success ? IconType::Check : IconType::Alert, bx, by, rad * 1.35f, p.B(c.raised).Get());
+            DrawIcon(dc, t, tone == Tone::Success ? IconType::Check : IconType::Alert, bx, by, rad * 1.35f, p.B(surface).Get());
         } else {
             p.Circle(cx, cy, g / 2, Faded(hue, c.soft_a));
             DrawIcon(dc, t, icon, cx, cy, g * 0.6f, p.B(hue).Get());
@@ -2359,13 +2389,15 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const float w = fixed + (std::max)(title_w, name_w);
         if (w <= room) {
             D2D1_RECT_F r = bounds;
-            if (trailing) r.left = r.right - w;
-            else r.right = r.left + w;
+            if (ToastSpotCenter(spot)) r.left = std::round((bounds.left + bounds.right - w) / 2);
+            else if (ToastSpotRight(spot)) r.left = r.right - w;
+            r.right = r.left + w;
+            // A corner's floating pill sits halfway down the card's height, the others on their edge.
             const float h = d + 2 * lead;
-            r.top = Cy(bounds) - h / 2;
+            if (!attached && !ToastSpotCenter(spot)) r.top = Cy(bounds) - h / 2;
+            else if (!ToastSpotTop(spot)) r.top = r.bottom - h;
             r.bottom = r.top + h;
-            p.Fill(r, h / 2, c.raised);
-            p.Stroke(r, h / 2, c.line_strong);
+            fill_surface(r, h / 2);
             const float cx = r.left + lead + d / 2, cy = Cy(r);
             glyph_at(cx, cy, d, /*pill=*/true);
             const float tx = cx + d / 2 + gap;
@@ -2393,8 +2425,7 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const D2D1_RECT_F r = bounds;
     // ui.corners round: a stadium, its ends half circles, as the pill buttons are.
     const float rad = z.pill ? (r.bottom - r.top) / 2 : z.radius_panel() * s;
-    p.Fill(r, rad, c.raised);
-    p.Stroke(r, rad, c.line_strong);
+    fill_surface(r, rad);
     const bool bar = time_bar && !compact;
     const float body_bottom = bar ? r.bottom - (kToastBarDip + kToastBarInsetDip) * s : r.bottom;
     const float glyph = GlyphDip(t) * s;
@@ -2446,7 +2477,7 @@ constexpr float kStageEdgeDip = 4.0f;  // the live toast's gap from the screen e
 }  // namespace
 
 // Two cards' height and the stage's margins, inside the card's row padding.
-D2D1_SIZE_F ToastCornerControl::Measure(const LayoutConstraints& c, const LayoutContext& ctx) {
+D2D1_SIZE_F ToastPositionControl::Measure(const LayoutConstraints& c, const LayoutContext& ctx) {
     const float s = ctx.dpi_scale;
     const float w = c.BoundedWidth() ? c.max_w : 600 * s;
     if (!ctx.theme) return D2D1::SizeF(w, 200 * s);
@@ -2455,84 +2486,112 @@ D2D1_SIZE_F ToastCornerControl::Measure(const LayoutConstraints& c, const Layout
     return D2D1::SizeF(w, 2 * ch + (2 * z.space_md() + 2 * z.space_md() + z.space_xl()) * s);
 }
 
-// The slots are as wide as the live toast, or half the stage when that is narrower.
-void ToastCornerControl::Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) {
+// The slots are as wide as the live toast, or a third of the stage when that is narrower. Attached
+// ones sit on the stage's edges, with room between them for both neighbours' fillets.
+void ToastPositionControl::Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) {
     bounds = rect;
     const float s = ctx.dpi_scale;
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
     const float pad_x = z.card_padding() * s, pad_y = z.space_md() * s;
     stage_ = D2D1::RectF(rect.left + pad_x, rect.top + pad_y, rect.right - pad_x, rect.bottom - pad_y);
-    const float edge = kStageEdgeDip * s, m = z.space_md() * s;
-    const float room = (std::max)(0.0f, (stage_.right - stage_.left - 2 * edge - z.space_md() * s) / 2);
+    const float edge = card.attached ? 0.0f : kStageEdgeDip * s, m = card.attached ? 0.0f : z.space_md() * s;
+    const float fillet = card.attached && ctx.theme ? ToastCard::EdgeRadius(*ctx.theme, s) : 0.0f;
+    const float gap = (std::max)(z.space_md() * s, 2 * fillet);
+    const float room = std::floor((std::max)(0.0f, (stage_.right - stage_.left - 2 * edge - 2 * gap) / 3));
     const float w = ctx.theme ? (std::min)(ToastCard::Width(*ctx.theme, s), room) : room;
     const float h = ctx.theme ? card.FitHeight(*ctx.theme, s, false) : 0.0f;
-    for (int i = 0; i < 4; ++i) {
-        const float left = (i & 1) ? stage_.right - edge - w : stage_.left + edge;
-        const float top = (i & 2) ? stage_.bottom - m - h : stage_.top + m;
+    for (int i = 0; i < kToastSpots; ++i) {
+        const auto at = static_cast<ToastSpot>(i);
+        const float left = ToastSpotCenter(at)  ? std::round((stage_.left + stage_.right - w) / 2)
+                           : ToastSpotRight(at) ? stage_.right - edge - w
+                                                : stage_.left + edge;
+        const float top = ToastSpotTop(at) ? stage_.top + m : stage_.bottom - m - h;
         slots_[i] = D2D1::RectF(left, top, left + w, top + h);
     }
-    card.trailing = (selected & 1) != 0;
-    card.bounds = slots_[selected & 3];
+    card.spot = static_cast<ToastSpot>(selected);
+    card.bounds = slots_[selected];
 }
 
-int ToastCornerControl::IndexAt(D2D1_POINT_2F pt) const {
+int ToastPositionControl::IndexAt(D2D1_POINT_2F pt) const {
     if (!visible || !enabled) return -1;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kToastSpots; ++i) {
         const D2D1_RECT_F& r = slots_[i];
         if (i != selected && pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom) return i;
     }
     return -1;
 }
 
-void ToastCornerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
+void ToastPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible) return;
     const paint::Paint p{dc, t, s, enabled ? 1.0f : 0.4f};
     const ColorRoles& c = t.color;
     const float rad = t.size.radius_panel() * s;
-    p.Fill(stage_, rad, c.panel);
-    p.Stroke(stage_, rad, c.line);
+    // An attached card is the panel's colour, so the screen behind it is another one; the stage's
+    // round corners cut what sits in them.
+    p.Fill(stage_, rad, card.attached ? c.raised : c.panel);
+    ComPtr<ID2D1RoundedRectangleGeometry> screen;
+    if (card.attached) {
+        ComPtr<ID2D1Factory> factory;
+        dc->GetFactory(&factory);
+        factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(stage_, rad, rad), &screen);
+    }
+    if (screen) dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), screen.Get()), nullptr);
     TrackItems(hovered_index);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kToastSpots; ++i) {
         if (i == selected) continue;
         const D2D1_RECT_F& r = slots_[i];
-        const float sr = t.size.pill ? (r.bottom - r.top) / 2 : rad;
-        p.Fill(r, sr, pressed && i == hovered_index ? c.PressedLayer() : c.HoverLayer(item_hover_.Amount(i)));
-        p.Stroke(r, sr, c.line_strong);
+        const D2D1_COLOR_F fill = pressed && i == hovered_index ? c.PressedLayer() : c.HoverLayer(item_hover_.Amount(i));
+        if (card.attached) {
+            // A faint one of the card: outlines would run into the neighbours' where fillets meet.
+            const float a = pressed && i == hovered_index ? 0.9f : 0.5f + 0.25f * item_hover_.Amount(i);
+            if (const auto path = AttachedToastPath(dc, static_cast<ToastSpot>(i), r, ToastCard::EdgeRadius(t, s)))
+                dc->FillGeometry(path.Get(), p.B(paint::Faded(c.panel, a)).Get());
+        } else {
+            const float sr = t.size.pill ? (r.bottom - r.top) / 2 : rad;
+            p.Fill(r, sr, fill);
+            p.Stroke(r, sr, c.line_strong);
+        }
         p.Text(names[i], TypeRole::Caption, r, c.text3, {TextAlign::Center});
     }
     card.Draw(dc, t, s);
+    if (screen) dc->PopLayer();
+    p.Stroke(stage_, rad, card.attached ? c.line_strong : c.line);
     if (focus_visible) p.Focus(stage_, rad);
 }
 
-bool ToastCornerControl::OnMouseMove(D2D1_POINT_2F pt) {
+bool ToastPositionControl::OnMouseMove(D2D1_POINT_2F pt) {
     const int was = hovered_index;
     Widget::OnMouseMove(pt);
     hovered_index = IndexAt(pt);
     return was != hovered_index;
 }
 
-void ToastCornerControl::Select(int i) {
+void ToastPositionControl::Select(int i) {
     if (i == selected) return;
     selected = i;
     hovered_index = -1;
-    card.trailing = (i & 1) != 0;
+    card.spot = static_cast<ToastSpot>(i);
     card.bounds = slots_[i];
     if (on_change) on_change(i);
 }
 
-void ToastCornerControl::Press(D2D1_POINT_2F pt) {
+void ToastPositionControl::Press(D2D1_POINT_2F pt) {
     if (const int i = IndexAt(pt); i >= 0) Select(i);
 }
 
-// Left/Right pick the side, Up/Down the edge.
-bool ToastCornerControl::OnKeyDown(UINT vk) {
+// Left/Right step along the edge, Up/Down change it.
+bool ToastPositionControl::OnKeyDown(UINT vk) {
     if (!focused || !enabled) return false;
-    int i = selected;
-    if (vk == VK_LEFT) i &= ~1;
-    else if (vk == VK_RIGHT) i |= 1;
-    else if (vk == VK_UP) i &= ~2;
-    else if (vk == VK_DOWN) i |= 2;
+    static constexpr ToastSpot kGrid[2][3] = {{ToastSpot::TopLeft, ToastSpot::TopCenter, ToastSpot::TopRight},
+                                              {ToastSpot::BottomLeft, ToastSpot::BottomCenter, ToastSpot::BottomRight}};
+    const auto at = static_cast<ToastSpot>(selected);
+    int row = ToastSpotTop(at) ? 0 : 1, col = ToastSpotCenter(at) ? 1 : ToastSpotRight(at) ? 2 : 0;
+    if (vk == VK_LEFT) col = (std::max)(0, col - 1);
+    else if (vk == VK_RIGHT) col = (std::min)(2, col + 1);
+    else if (vk == VK_UP) row = 0;
+    else if (vk == VK_DOWN) row = 1;
     else return false;
+    const int i = static_cast<int>(kGrid[row][col]);
     if (i == selected) return false;
     Select(i);
     return true;

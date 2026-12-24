@@ -87,6 +87,40 @@ ComPtr<ID2D1PathGeometry> BuildAttachedPanelPath(ID2D1Factory* factory, const At
     return geo;
 }
 
+ComPtr<ID2D1PathGeometry> BuildCornerPanelPath(ID2D1Factory* factory, const D2D1_RECT_F& c, bool right, bool bottom,
+                                               float corner_radius, float bulge_radius) {
+    if (!factory) return nullptr;
+    ComPtr<ID2D1PathGeometry> geo;
+    if (FAILED(factory->CreatePathGeometry(&geo)) || !geo) return nullptr;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(geo->Open(&sink)) || !sink) return nullptr;
+
+    // Written for the top left corner, u and v running away from it; the others mirror it.
+    const float w = c.right - c.left, h = c.bottom - c.top;
+    const float cap = (std::max)(0.0f, (std::min)(w, h) * 0.5f);
+    const float r = std::clamp(corner_radius, 0.0f, cap), b = std::clamp(bulge_radius, 0.0f, cap);
+    const auto at = [&](float u, float v) {
+        return D2D1::Point2F(right ? c.right - u : c.left + u, bottom ? c.bottom - v : c.top + v);
+    };
+    const bool mirrored = right != bottom;
+    const auto arc = [&](float u, float v, float radius, bool clockwise) {
+        sink->AddArc(D2D1::ArcSegment(at(u, v), D2D1::SizeF(radius, radius), 0.0f,
+                                      clockwise != mirrored ? D2D1_SWEEP_DIRECTION_CLOCKWISE
+                                                            : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                      D2D1_ARC_SIZE_SMALL));
+    };
+    sink->BeginFigure(at(0.0f, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(at(w + b, 0.0f));  // along the horizontal edge to the fillet's foot
+    arc(w, b, b, false);
+    sink->AddLine(at(w, h - r));
+    arc(w - r, h, r, true);          // the free corner
+    sink->AddLine(at(b, h));
+    arc(0.0f, h + b, b, false);      // onto the vertical edge
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (FAILED(sink->Close())) return nullptr;
+    return geo;
+}
+
 ComPtr<ID2D1Geometry> BuildScreenFramePath(ID2D1Factory* factory, const D2D1_RECT_F& screen,
                                            float thickness, float radius) {
     if (!factory) return nullptr;

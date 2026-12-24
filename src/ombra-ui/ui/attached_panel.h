@@ -48,6 +48,13 @@ AttachedPanelGeometry MakeAttachedGeometry(PanelEdge edge, const D2D1_RECT_F& co
 Microsoft::WRL::ComPtr<ID2D1PathGeometry> BuildAttachedPanelPath(ID2D1Factory* factory,
                                                                  const AttachedPanelGeometry& g);
 
+// A panel filling one of the screen's corners (Ombra's own, not Noctalia's): a concave fillet where
+// it leaves each of the two edges it touches, its one free corner convex. `content` must touch both
+// edges; the silhouette overhangs it by the bulge along each. Radii are clamped as above. Null on failure.
+Microsoft::WRL::ComPtr<ID2D1PathGeometry> BuildCornerPanelPath(ID2D1Factory* factory, const D2D1_RECT_F& content,
+                                                               bool right, bool bottom, float corner_radius,
+                                                               float bulge_radius);
+
 // The screen frame (Noctalia's screen_corner_node, plus an optional border): everything inside
 // `screen` but outside a rounded rect inset by `thickness` with corner radius `radius`. With
 // thickness 0 this is just the four corner spandrels, i.e. the physical screen corners rounded off.

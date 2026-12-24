@@ -402,10 +402,13 @@ struct SettingMeta {
       "compact|default|comfortable", "", ApplyTier::Free, true, \
       "Density", "Spacing and control heights. Text size never changes.", "") \
     X(ui_toast_position, "ui.toast_position", "top_right", \
-      "top_right|bottom_right|top_left|bottom_left", Tier::Common, "Notifications", \
-      "top_right|bottom_right|top_left|bottom_left", "", ApplyTier::Free, true, \
+      "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", Tier::Common, "Notifications", \
+      "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", "", ApplyTier::Free, true, \
       "Notification position", "Where save/buffer popups appear on screen.", \
-      "Toasts slide in from the screen edge nearest their corner.") \
+      "Toasts slide in from the screen edge nearest their place.") \
+    X(ui_toast_attach, "ui.toast_attach", "floating", "floating|attached", Tier::Common, "Notifications", \
+      "floating|attached", "", ApplyTier::Free, true, \
+      "Notification edge", "Attached: popups grow out of the screen's edge. Floating: just inside it.", "") \
     X(ui_toast_style, "ui.toast_style", "card", "card|compact", Tier::Common, "Notifications", \
       "card|compact", "", ApplyTier::Free, true, \
       "Notification style", "Card: a full-width card. Compact: a pill as wide as its text.", "")

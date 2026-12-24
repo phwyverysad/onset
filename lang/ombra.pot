@@ -1860,6 +1860,14 @@ msgid "Bottom left"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
+msgid "Top center"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Bottom center"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
 msgid "Card"
 msgstr ""
 
@@ -2555,6 +2563,14 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Sound"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Edge"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Attached grows out of the screen's edge. Floating sits just inside it."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
@@ -4123,7 +4139,7 @@ msgid "When a clip saves"
 msgstr ""
 
 #: src/ombra-ui/setup_screen.cpp
-msgid "Click a corner to move it."
+msgid "Click a place to move it."
 msgstr ""
 
 #: src/ombra-ui/setup_screen.cpp

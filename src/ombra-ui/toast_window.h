@@ -9,6 +9,7 @@
 // ombra::LoadConfig() disk read (for ui.accent) — never PipeClient/EnsureEngineRunningAndConnect.
 #pragma once
 
+#include "ombra-ui/ui/containers.h"
 #include "ombra/notice_log.h"
 
 #include <windows.h>
@@ -17,8 +18,6 @@
 #include <vector>
 
 namespace ombra_ui {
-
-class ToastCard;
 
 // `event`'s card as the popup draws it with `params` filled in: headline, detail, app, note, icon,
 // tone; no geometry and no ui.* options. False for an unrecognized event. Settings' sample toast
@@ -38,6 +37,15 @@ std::vector<std::wstring> ToastEventNames();
 int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits = {}, HANDLE save_info = nullptr,
              bool sound_only = false);
 
+// Where a toast's window goes, in physical pixels, and the card inside it. The window covers all the
+// card ever draws at rest: a floating one's gap to the edge it slides from, an attached one's fillets.
+struct ToastPlacement {
+    int x = 0, y = 0, w = 0, h = 0;
+    D2D1_RECT_F card{};
+};
+// `area`: the part of the monitor the toast docks to. `radius`: ToastCard::EdgeRadius at scale `s`.
+ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int card_w, int card_h, float radius, float s);
+
 // Headless verification: renders one frame of the toast card (fully opaque, mid-hold) to an
 // offscreen D3D11 texture and saves it as a PNG, exactly like overlay_window.h's RunOverlayTest —
 // no window is ever created or shown. Used by --toasttest so the visual can be reviewed from a PNG
@@ -49,12 +57,14 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits = {}, HAN
 // "save" with `seconds`: an app's clip with that much footage still to come (its countdown).
 // `title`, when set, replaces the headline (wording trials); `game` names a save_ok's game.
 // `reason` is the note wrapped under the lines; `detail`, when set, replaces the detail line.
-// `picture` is an add-on's picture file.
+// `picture` is an add-on's picture file. `spot` matters to a pill and to an `attached` card, which
+// touches the PNG's own edges there.
 // Drawn as the defaults are: the detail line and a time bar, `bar_fill` (0..1) of it left.
 int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bool compact = false,
                  double seconds = 0, bool alpha = false, float scale = 1.0f,
                  const std::wstring& app = {}, uint32_t clips = 1, const std::wstring& title = {},
                  const std::wstring& game = {}, float bar_fill = 0.6f, const std::wstring& reason = {},
-                 const std::wstring& detail = {}, const std::wstring& picture = {});
+                 const std::wstring& detail = {}, const std::wstring& picture = {},
+                 ToastSpot spot = ToastSpot::TopRight, bool attached = false);
 
 }  // namespace ombra_ui

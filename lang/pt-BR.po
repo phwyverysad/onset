@@ -3595,8 +3595,8 @@ msgid "When a clip saves"
 msgstr "Quando um clipe é salvo"
 
 #: src/ombra-ui/setup_screen.cpp
-msgid "Click a corner to move it."
-msgstr "Clique em um canto para movê-lo."
+msgid "Click a place to move it."
+msgstr "Clique em um lugar para movê-lo."
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Make it yours"

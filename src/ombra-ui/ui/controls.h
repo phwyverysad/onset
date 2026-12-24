@@ -760,7 +760,7 @@ private:
 // it would sit, fused to the edge when `attached`, every other slot a dashed outline so it reads as
 // a choice. Five click zones: the middle and a band along each edge, each option's own text picking
 // its zone. Ported from the old ScreenPositionPickerWidget (same geometry), minus its toast corners
-// (Notifications places its toast with ToastCornerControl).
+// (Notifications places its toast with ToastPositionControl).
 class PanelPositionControl : public Control {
 public:
     std::vector<std::wstring> options;  // "center", "top", "bottom", "left", "right"
