@@ -381,8 +381,8 @@ int FetchLinkChild(const std::string& owner, const std::string& name, const std:
     if ((asset->size && zip.size() != asset->size) || (!asset->sha256.empty() && sha256 != asset->sha256))
         return Report("the download doesn't match what GitHub lists for it");
     if (!UnpackInto(zip, folder, error)) return Report(error);
-    std::printf("ok=1\ntag=%s\nurl=%s\nsha256=%s\n", OneLine(release->tag).c_str(), OneLine(asset->url).c_str(),
-                sha256.c_str());
+    std::printf("ok=1\ntag=%s\nurl=%s\nsha256=%s\nasset=%s\n", OneLine(release->tag).c_str(),
+                OneLine(asset->url).c_str(), sha256.c_str(), std::to_string(asset->id).c_str());
     std::fflush(stdout);
     return 0;
 }
@@ -397,7 +397,7 @@ int FetchLatestChild(int argc, wchar_t** argv) {
         if (release) {
             std::printf("latest=%s/%s %s\n", repo->owner.c_str(), repo->name.c_str(), OneLine(release->tag).c_str());
             for (const ReleaseAsset& a : release->assets)
-                if (!a.sha256.empty()) std::printf("asset=%s\n", a.sha256.c_str());  // of the "latest" above
+                std::printf("asset=%s\n", std::to_string(a.id).c_str());  // of the "latest" above
         } else if (error.find("60 lookups") != std::string::npos) {
             break;  // the rest would be refused too
         }
@@ -1181,17 +1181,17 @@ std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const s
     const AddonFetchResult fetched = ParseFetchOutput(RunOmbraChild(args, stop, kPackageTimeoutMs, &run_error), run_error);
     End(stop);
     LinkResult out;
-    std::string zip_sha256;
+    std::string asset;
     for (const auto& [key, value] : fetched.values) {
         if (key == "tag") out.release = value;
-        else if (key == "sha256") zip_sha256 = value;
+        else if (key == "asset") asset = value;
     }
     if (!fetched.ok) {
         error = fetched.error;
     } else if (const std::wstring folder = AddonPackageFolder(download, error); !folder.empty()) {
         // What the zip holds, whatever its tag says: NewerRelease goes by it from now on.
         const std::optional<AddonHeader> held = ReadAddonHeader(folder);
-        RememberReleases({{where, out.release, {}, held, zip_sha256}});
+        RememberReleases({{where, out.release, std::nullopt, held, asset}});
         out.offer = host_.OfferInstall(folder, error, {}, where);
         if (const auto tagged = ReleaseTagVersion(out.release); !out.offer && held && tagged) {
             for (const AddonListing& a : host_.List()) {
@@ -1260,9 +1260,9 @@ void AddonCatalogService::CheckLinkReleases(int64_t unless_within_s) {
     for (const auto& [key, value] : r.values) {
         const size_t space = value.find(' ');
         if (key == "latest" && space != std::string::npos)
-            found.push_back({"github.com/" + value.substr(0, space), value.substr(space + 1), {}, {}, {}});
+            found.push_back({"github.com/" + value.substr(0, space), value.substr(space + 1), std::vector<std::string>{}, {}, {}});
         else if (key == "asset" && !found.empty())
-            found.back().assets.push_back(value);
+            found.back().assets->push_back(value);
     }
     RememberReleases(found);
 }
@@ -1279,7 +1279,7 @@ void AddonCatalogService::CheckLinkReleasesInBackground(int64_t unless_within_s)
     });
 }
 
-// addon-link-releases.json: {"<lowercased link>": {"tag", "held": {"<add-on id>": {"version", "sha256",
+// addon-link-releases.json: {"<lowercased link>": {"tag", "held": {"<add-on id>": {"version", "asset",
 // "api", "min_ombra"?}}}}, "held" being what that release's downloaded zips turned out to hold.
 void AddonCatalogService::RememberReleases(const std::vector<LinkRelease>& releases) {
     if (releases.empty()) return;
@@ -1294,15 +1294,15 @@ void AddonCatalogService::RememberReleases(const std::vector<LinkRelease>& relea
         const JsonValue* tag  = old ? Member(*old, "tag", JsonValue::Type::String) : nullptr;
         if (const JsonValue* had = tag && tag->str == r.tag ? Member(*old, "held", JsonValue::Type::Object) : nullptr) {
             for (const auto& [id, h] : had->obj) {
-                const JsonValue* sha = h.type == JsonValue::Type::Object ? Member(h, "sha256", JsonValue::Type::String) : nullptr;
-                if (sha && (r.assets.empty() || std::find(r.assets.begin(), r.assets.end(), sha->str) != r.assets.end()))
+                const JsonValue* asset = h.type == JsonValue::Type::Object ? Member(h, "asset", JsonValue::Type::String) : nullptr;
+                if (asset && (!r.assets || std::find(r.assets->begin(), r.assets->end(), asset->str) != r.assets->end()))
                     held.Set(id, h);
             }
         }
         if (r.held) {
             JsonValue h = JsonValue::MakeObject();
             h.Set("version", JsonValue::MakeStr(AddonVersionText(r.held->version)));
-            h.Set("sha256", JsonValue::MakeStr(r.held_sha256));
+            h.Set("asset", JsonValue::MakeStr(r.held_asset));
             h.Set("api", JsonValue::MakeNum(r.held->api));
             if (r.held->min_ombra) h.Set("min_ombra", JsonValue::MakeStr(AddonVersionText(*r.held->min_ombra)));
             held.Set(r.held->id, std::move(h));

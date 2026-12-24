@@ -141,9 +141,9 @@ bool IsAddonListLink(const std::string& link);
 // <folder> (created; must not exist).
 // `ombra.exe addon-fetch link <owner> <repo> <id|-> <folder>`: the repo's latest release's add-on
 // zip (PickAddonReleaseZip), checked against GitHub's digest (or hashed here when it lists none),
-// unpacked into <folder>; adds tag=, url= and sha256=.
+// unpacked into <folder>; adds tag=, url=, sha256= and asset= (GitHub's id of it).
 // `ombra.exe addon-fetch latest <owner/repo>...`: one latest=<owner/repo> <tag> line for each repo
-// whose latest release could be read.
+// whose latest release could be read, then an asset=<id> line for each of its files.
 // All print ok=1, or ok=0 and error=<sentence>; a source that isn't there (HTTP 404) adds missing=1.
 int RunAddonFetchChild(int argc, wchar_t** argv);
 
@@ -254,11 +254,11 @@ private:
     void   End(HANDLE stop);
     void   RefreshLists(HANDLE stop);
     struct LinkRelease {
-        std::string              link, tag;
-        std::vector<std::string> assets;  // its files' SHA-256s, where GitHub lists them
+        std::string                             link, tag;
+        std::optional<std::vector<std::string>> assets;  // its files' ids; nullopt: not looked at
         // Once downloaded: the add-on its zip holds, whatever the tag says.
         std::optional<AddonHeader> held;
-        std::string                held_sha256;  // the zip's
+        std::string                held_asset;  // the zip's id
     };
     void RememberReleases(const std::vector<LinkRelease>& releases);
 

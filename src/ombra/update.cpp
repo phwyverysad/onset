@@ -156,6 +156,8 @@ std::optional<ReleaseInfo> ParseReleaseObject(const JsonValue& root, std::string
             if (digest.rfind("sha256:", 0) == 0 && IsHex64(digest.substr(7))) asset.sha256 = digest.substr(7);
             if (const JsonValue* sz = a.Find("size"); sz && sz->type == JsonValue::Type::Number && sz->num > 0)
                 asset.size = static_cast<uint64_t>(sz->num);
+            if (const JsonValue* id = a.Find("id"); id && id->type == JsonValue::Type::Number && id->num > 0)
+                asset.id = static_cast<uint64_t>(id->num);
             if (!asset.name.empty() && asset.url.rfind("https://", 0) == 0) r.assets.push_back(std::move(asset));
         }
     }

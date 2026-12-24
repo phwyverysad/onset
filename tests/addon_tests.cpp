@@ -2740,12 +2740,17 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
         REQUIRE(zip.Write((gh / "alice" / "stub-link" / "stub-link.zip").wstring()));
     };
     pack();
+    // GitHub gives each upload an id of its own, a replaced file included; an old one has no digest.
+    int        upload  = 1;
+    bool       digest  = true;
     const auto release = [&](const std::string& tag) {
+        const std::string url = R"("browser_download_url":"https://github.com/alice/stub-link/releases/download/)" + tag;
         WriteText(gh / "alice" / "stub-link.json",
-                  R"({"tag_name":")" + tag + R"(","assets":[{"name":"stub-link.zip","size":)" +
-                      std::to_string(zip.Bytes().size()) + R"(,"digest":"sha256:)" + Sha256Hex(zip.Bytes()) +
-                      R"(","browser_download_url":"https://github.com/alice/stub-link/releases/download/)" + tag +
-                      R"(/stub-link.zip"}]})");
+                  R"({"tag_name":")" + tag + R"(","assets":[{"name":"stub-link.zip","id":)" + std::to_string(upload) +
+                      R"(,"size":)" + std::to_string(zip.Bytes().size()) +
+                      (digest ? R"(,"digest":"sha256:)" + Sha256Hex(zip.Bytes()) + R"(",)" : std::string(",")) + url +
+                      R"(/stub-link.zip"},{"name":"notes.txt","id":900,"size":5,"digest":"sha256:)" + Sha256Hex("notes") +
+                      R"(",)" + url + R"(/notes.txt"}]})");
     };
     release("v0.1.0");
     SetEnvironmentVariableW(L"OMBRA_ADDON_GITHUB", gh.wstring().c_str());
@@ -2802,10 +2807,16 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
     catalogs.CheckLinkReleases();
     CHECK(newer("0.1.0").empty());
     CHECK(newer("0.1.0", "another") == "0.2.0");
+    // The same when only the release's other file has a digest.
+    digest = false;
+    release("v0.2.0");
+    catalogs.CheckLinkReleases();
+    CHECK(newer("0.1.0").empty());
 
     // The zip replaced under the same tag is news; still behind its tag, it installs and stays quiet.
     RewriteFile(folder / "addon.json", R"("version":"0.1.0")", R"("version":"0.1.5")");
     pack();
+    ++upload;
     release("v0.2.0");
     catalogs.CheckLinkReleases();
     CHECK(newer("0.1.0") == "0.2.0");
@@ -2825,6 +2836,7 @@ TEST_CASE("addons links: a repo's latest release installs, remembers its repo, a
     const AddonPlatform now = ThisAddonPlatform();
     const auto refused = [&](const std::string& why) {
         pack();
+        ++upload;
         release("v0.3.0");
         catalogs.CheckLinkReleases();
         CHECK(newer("0.1.5") == "0.3.0");
