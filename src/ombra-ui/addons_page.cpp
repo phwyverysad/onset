@@ -1208,6 +1208,7 @@ void SettingsScreen::BuildAddonsPage() {
                 const JsonValue* mine = values.Find(a.id);
                 auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
                 r->by = a.folder;
+                r->by_is_folder = true;
                 if (a.state != "broken" && std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
                     auto link = std::make_shared<LinkControl>();
                     link->id = "addon-settings:" + a.id;
@@ -2430,7 +2431,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
 
     JsonValue dev = addon("my-trimmer", "off", "My trimmer", "", "Cuts the quiet start off a clip.");
     dev.Set("dev", JsonValue::MakeBool(true));
-    dev.Set("folder", JsonValue::MakeStr("E:\\Projects\\ombra-addons\\my-trimmer"));
+    dev.Set("folder", JsonValue::MakeStr("E:\\Projects\\ombra-addons\\build\\Release\\addons\\my-trimmer"));
     dev.Set("icon", JsonValue::MakeStr("sample:dark"));
     list.arr.push_back(dev);
     JsonValue broken = JsonValue::MakeObject();

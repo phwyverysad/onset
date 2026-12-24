@@ -406,22 +406,37 @@ void AddonRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float text_w = r.right - pad - (controls_w_ > 0 ? controls_w_ + z.space_lg() * s : 0.0f) - x;
     float y = Cy(r) - TextHeight(text_w, ctx) * 0.5f;
 
-    // Name, then who made it and the tag on the same line; the name gives way first.
+    // Name, then who made it and the tags on the same line. The name gives way first, so a long one
+    // can't push out who made it, but keeps a third of the room. A folder gives way before the name,
+    // down to a third.
     const float lh = LineHeight(TypeRole::Body) * s, lh_cap = LineHeight(TypeRole::Caption) * s;
     const float tag_pad = z.space_sm() * s, tag_h = lh_cap + 2 * z.space_xxs() * s;
     const float tag_w = tag.empty() ? 0.0f : p.TextW(tag, TypeRole::Caption) + 2 * tag_pad;
-    const float by_w = by.empty() ? 0.0f : p.TextW(by, TypeRole::Caption) + 1;
     const std::wstring official_text = official ? ombra::Tr(L"Official") : std::wstring();
     const float check = z.glyph() * s, check_gap = z.space_xxs() * 2 * s;
     const float official_w = official ? 2 * tag_pad + check + check_gap + p.TextW(official_text, TypeRole::Caption) : 0.0f;
-    const float after = (by_w > 0 ? z.space_sm() * s + by_w : 0.0f) + (official_w > 0 ? z.space_sm() * s + official_w : 0.0f) +
-                        (tag_w > 0 ? z.space_sm() * s + tag_w : 0.0f);
-    const float name_w = (std::max)(0.0f, (std::min)(p.TextW(name, TypeRole::Body) + 1, text_w - after));
+    const float room = (std::max)(0.0f, text_w - (official_w > 0 ? z.space_sm() * s + official_w : 0.0f) -
+                                            (tag_w > 0 ? z.space_sm() * s + tag_w : 0.0f));
+    const float name_full = p.TextW(name, TypeRole::Body) + 1;
+    std::wstring by_shown = by;
+    float by_w = 0.0f;
+    if (!by.empty()) {
+        const float beside_name = (std::max)(0.0f, room - name_full - z.space_sm() * s);
+        const float most = (std::max)(beside_name, by_is_folder ? room / 3 : room * 2 / 3);
+        const auto width = [&](const std::wstring& text) { return p.TextW(text, TypeRole::Caption) + 1; };
+        if (by_is_folder) by_shown = ShortenPath(by, [&](const std::wstring& text) { return width(text) <= most; });
+        by_w = (std::min)(width(by_shown), most);
+    }
+    const float name_w = (std::max)(0.0f, (std::min)(name_full, room - (by_w > 0 ? z.space_sm() * s + by_w : 0.0f)));
     p.Text(name, TypeRole::Body, D2D1::RectF(x, y, x + name_w, y + lh), c.text, {TextAlign::Leading, false, true});
     float nx = x + name_w;
+    by_box_ = {};
     if (by_w > 0) {
         nx += z.space_sm() * s;
-        p.Text(by, TypeRole::Caption, D2D1::RectF(nx, y, nx + by_w, y + lh), c.text3, {TextAlign::Leading, false, true});
+        const auto box_by = D2D1::RectF(nx, y, nx + by_w, y + lh);
+        p.Text(by_shown, TypeRole::Caption, box_by, c.text3, {TextAlign::Leading, false, true});
+        // Not all of it shows: the tooltip has the rest.
+        if (by_shown != by || by_w < p.TextW(by_shown, TypeRole::Caption)) by_box_ = box_by;
         nx += by_w;
     }
     if (official_w > 0) {
@@ -465,12 +480,18 @@ void AddonRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 CursorKind AddonRow::CursorAt(D2D1_POINT_2F pt) const { return RouteCursor(controls, pt); }
 bool AddonRow::OnMouseMove(D2D1_POINT_2F pt) {
     const bool self = Widget::OnMouseMove(pt);
+    mouse_ = pt;
     return RouteMove(controls, pt) || self;
 }
 bool AddonRow::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(controls, pt); }
 bool AddonRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(controls, pt); }
 bool AddonRow::OnKeyDown(UINT vk) { return RouteKey(controls, vk); }
 bool AddonRow::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
+    if (visible && mouse_.x >= by_box_.left && mouse_.x < by_box_.right && mouse_.y >= by_box_.top && mouse_.y < by_box_.bottom) {
+        if (text) *text = by;
+        if (anchor) *anchor = D2D1::Point2F((by_box_.left + by_box_.right) * 0.5f, by_box_.top);
+        return true;
+    }
     return RouteTooltip(controls, text, anchor);
 }
 

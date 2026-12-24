@@ -162,6 +162,7 @@ public:
     std::wstring name, by, description, tag, status;
     Tone tone = Tone::Neutral;
     bool on = true;
+    bool by_is_folder = false;   // `by` is a path: shortened before the name gives way
     bool official = false;       // an "Official" tag in the accent, before `tag`
     bool divider_above = false;  // set by CardContainer between rows
     bool menu_gap = false;       // no menu button where the list's other rows have one: keeps its place
@@ -183,6 +184,8 @@ private:
     float TextWidth(float w, const LayoutContext& ctx) const;
     float TextHeight(float text_w, const LayoutContext& ctx) const;
     float controls_w_ = 0;  // last Arrange's, for Draw
+    D2D1_RECT_F by_box_ = {};  // last Draw's, empty when all of `by` shows: hovered, a tooltip has it whole
+    D2D1_POINT_2F mouse_ = {-1, -1};  // kept, not tested on the move: a rebuilt row hears it before its first Draw
 };
 
 // A muted line in a card with an (i) before it: what a page's settings come to, said once.

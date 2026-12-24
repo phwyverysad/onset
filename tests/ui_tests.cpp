@@ -7088,6 +7088,90 @@ TEST_CASE("ui: an add-on that comes with Ombra is tagged Official and offers no 
     CHECK(has_more(*row(L"Fake")));
 }
 
+TEST_CASE("ui: an add-on's name line fits its row: a linked folder shortens before the name") {
+    HeadlessDraw h(1200, 200);
+    REQUIRE(h.ok);
+    AddonRow row;
+    auto unlink = std::make_shared<ButtonControl>();
+    unlink->label = L"Unlink";
+    row.controls.push_back(unlink);
+
+    DrawProbe probe(h.theme.dwrite.Get());
+    auto draw = [&](float w) {  // probe.texts: the name, then `by`
+        const LayoutContext ctx{1.0f, &h.theme};
+        row.Arrange(D2D1::RectF(0, 0, w, row.Measure(LayoutConstraints::Available(w), ctx).height), ctx);
+        probe.Clear();
+        g_draw_probe = &probe;
+        h.dc->BeginDraw();
+        row.Draw(h.dc.Get(), h.theme, 1.0f);
+        const HRESULT hr = h.dc->EndDraw();
+        g_draw_probe = nullptr;
+        REQUIRE(SUCCEEDED(hr));
+        REQUIRE(probe.texts.size() >= 2);
+    };
+    auto hover = [&](const DrawnText& t) {
+        row.OnMouseMove(D2D1::Point2F(t.rect.left + 4, (t.rect.top + t.rect.bottom) * 0.5f));
+        std::wstring tip;
+        return row.QueryTooltip(&tip, nullptr) ? tip : std::wstring();
+    };
+
+    const std::wstring folder = L"E:\\Projects\\ombra-addons\\build\\Release\\addons\\motion-blur";
+    row.name = L"Motion blur";
+    row.by = folder;
+    row.by_is_folder = true;
+    draw(1100);
+    CHECK(probe.texts[1].text == folder);
+    CHECK(hover(probe.texts[1]).empty());  // all of it shows
+
+    draw(460);
+    CHECK_FALSE(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].text.starts_with(L"E:\\\x2026\\"));
+    CHECK(probe.texts[1].text.ends_with(L"\\motion-blur"));
+    CHECK_FALSE(probe.texts[1].trimmed);
+    CHECK(probe.texts[0].rect.right <= probe.texts[1].rect.left);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+    CHECK(hover(probe.texts[1]) == folder);
+    CHECK(hover(probe.texts[0]).empty());
+
+    // A rebuilt row hears where the mouse is before its first draw.
+    AddonRow rebuilt = row;
+    const D2D1_RECT_F by_at = probe.texts[1].rect;
+    row = AddonRow();
+    row.name = rebuilt.name;
+    row.by = folder;
+    row.by_is_folder = true;
+    row.controls = rebuilt.controls;
+    row.OnMouseMove(D2D1::Point2F(by_at.left + 4, (by_at.top + by_at.bottom) * 0.5f));
+    draw(460);
+    std::wstring tip;
+    CHECK(row.QueryTooltip(&tip, nullptr));
+    CHECK(tip == folder);
+
+    // A name that fills the line leaves the folder some of it.
+    row.name = L"An add-on whose name goes on for much longer than the row that it is in";
+    draw(460);
+    CHECK(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].rect.right - probe.texts[1].rect.left > 60);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+    CHECK(hover(probe.texts[1]) == folder);
+
+    // Whoever made it keeps their place over a long name...
+    row.by_is_folder = false;
+    row.name = L"An add-on whose name goes on for much longer than the row that it is in";
+    row.by = L"by mirelle";
+    draw(460);
+    CHECK(probe.texts[0].trimmed);
+    CHECK_FALSE(probe.texts[1].trimmed);
+    // ...but a link longer than the row is cut, and leaves the name room.
+    row.name = L"Motion blur";
+    row.by = L"by mirelle  \x00b7  github.com/someone-with-a-long-name/a-repository-with-a-long-name";
+    draw(460);
+    CHECK_FALSE(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].trimmed);
+    CHECK(probe.texts[0].rect.right <= probe.texts[1].rect.left);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+}
+
 TEST_CASE("ui: an add-on whose Counter-Strike 2 must restart says so, unless it or that game is off") {
     FakeScreenHost host;
     SettingsScreen screen(&host);
