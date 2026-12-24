@@ -7365,6 +7365,7 @@ TEST_CASE("ui: a linked add-on's Update that needs a newer Ombra says so in the 
             const JsonValue* t = req.Find("type");
             if (t && t->str == "addon_list") return cb(list_reply);
             if (t && t->str == "addon_link") return cb(link_reply);
+            if (t && (t->str == "addon_install" || t->str == "addon_uninstall")) return cb(ombra::ParseJson(R"({"ok":true})"));
             FakeScreenHost::RequestAsync(std::move(req), timeout, std::move(cb));
         }
     } host;
@@ -7372,8 +7373,9 @@ TEST_CASE("ui: a linked add-on's Update that needs a newer Ombra says so in the 
     JsonValue config = DefaultConfigJson();
     screen.InitSchema(RealSpecs(), &config);
     const auto list = [](const std::string& more) {
-        return ombra::ParseJson(R"({"ok":true,"addons":[{"addon":"blur","state":"ready","name":"Blur","version":"1.0.0",)"
-                                R"("link":"github.com/a/b","settings":[],)" + more + "}]}");
+        // The id of the offer SeedAddonOfferForSnapshot("confined") opens.
+        return ombra::ParseJson(R"({"ok":true,"addons":[{"addon":"callout-captions","state":"ready","name":"Blur",)"
+                                R"("version":"1.0.0","link":"github.com/a/b","settings":[],)" + more + "}]}");
     };
     const JsonValue offered = list(R"("newer":"1.1.0")");
     host.list_reply = offered;
@@ -7400,6 +7402,28 @@ TEST_CASE("ui: a linked add-on's Update that needs a newer Ombra says so in the 
     update()->on_click();
     CHECK(row()->status == L"the computer looks offline");
     CHECK(row()->tone == AddonRow::Tone::Danger);
+
+    // Gone once the add-on is installed another way, or uninstalled.
+    REQUIRE(screen.SeedAddonOfferForSnapshot("confined"));
+    std::shared_ptr<AccessCard> access;
+    for (const auto& r : PageCard(screen, L"Add-ons")->rows)
+        if (auto a = std::dynamic_pointer_cast<AccessCard>(r)) access = a;
+    REQUIRE(access);
+    access->install->on_click();
+    CHECK(row()->status != L"the computer looks offline");
+    REQUIRE(update());
+    update()->on_click();
+    CHECK(row()->status == L"the computer looks offline");
+    for (const auto& c : row()->controls)
+        if (auto more = std::dynamic_pointer_cast<IconButtonControl>(c)) more->on_click();
+    REQUIRE(host.menu_items.size() == 1);
+    host.menu_pick(0, -1);
+    std::shared_ptr<SettingRow> ask;
+    for (const auto& r : PageCard(screen, L"Add-ons")->rows)
+        if (auto s = std::dynamic_pointer_cast<SettingRow>(r); s && s->title == L"Uninstall Blur?") ask = s;
+    REQUIRE(ask);
+    std::dynamic_pointer_cast<ButtonControl>(ask->controls.back())->on_click();
+    CHECK(row()->status != L"the computer looks offline");
 
     host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"it needs Ombra 9.0.0 or newer"})");
     host.list_reply = list(R"("blocked":"1.1.0","needs_ombra":"9.0.0")");

@@ -524,9 +524,10 @@ void SettingsScreen::InstallAddonOffer() {
     JsonValue req = JsonValue::MakeObject();
     req.Set("type", JsonValue::MakeStr("addon_install"));
     req.Set("token", JsonValue::MakeStr(addon_offer_->token));
-    host_->RequestAsync(std::move(req), 30000, [this, token = addon_offer_->token](std::optional<JsonValue> resp) {
+    host_->RequestAsync(std::move(req), 30000, [this, token = addon_offer_->token, id = addon_offer_->id](std::optional<JsonValue> resp) {
         std::wstring error;
         const bool ok = ReplyOk(resp, &error);
+        if (ok) ForgetLinkUpdateError(id);
         if (!addon_offer_ || addon_offer_->token != token) {  // the page was left meanwhile
             if (ok) FetchAddonsAsync();                       // installed all the same
             return;
@@ -568,6 +569,13 @@ void SettingsScreen::OrphanLinkLookup() {
     link_busy_ = link_update_busy_ = false;
 }
 
+// The version its Update failed on is no longer the one installed.
+void SettingsScreen::ForgetLinkUpdateError(const std::string& id) {
+    if (link_update_ != id || link_update_busy_) return;
+    link_update_.clear();
+    link_update_error_.clear();
+}
+
 void SettingsScreen::UninstallAddon(const std::string& id) {
     if (!host_ || addon_uninstall_busy_) return;
     addon_uninstall_error_.clear();
@@ -584,6 +592,7 @@ void SettingsScreen::UninstallAddon(const std::string& id) {
             if (addon_page_ == id) addon_page_.clear();
             addon_switches_.erase(id);
             addon_updates_.erase(id);
+            ForgetLinkUpdateError(id);
         } else if (addon_uninstall_ask_ == id) {
             addon_uninstall_error_ = error;  // the question stays, with why
         }

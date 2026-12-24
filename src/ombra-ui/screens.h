@@ -1019,6 +1019,7 @@ private:
     void InstallAddonOffer();
     void DropAddonOffer();
     void OrphanLinkLookup();
+    void ForgetLinkUpdateError(const std::string& id);
     std::shared_ptr<Widget> MakeAddonAccessCard();
     // Uninstall asks first, in place; then addon_uninstall.
     void UninstallAddon(const std::string& id);
