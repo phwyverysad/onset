@@ -637,15 +637,17 @@ void HomeScreen::RefreshRecordTile() {
         return;
     }
     t.title = ombra::Tr(L"Record");
-    // "N s ago" reaches only into what Instant Replay holds: none while it is off or waiting, at
-    // most buffer.seconds.
+    // "N s ago" reaches only into what Instant Replay holds: none while it is off, waiting or down on
+    // every display, at most buffer.seconds.
     const int back = buffer_seconds_ > 0 ? (std::min)(kRecordBackSeconds, buffer_seconds_) : kRecordBackSeconds;
     t.from.options = {ombra::Tr(L"Now"), ombra::TrF(L"{0} s ago", {std::to_wstring(back)})};
     t.from_compact = {ombra::Tr(L"Now"), L"\x2212" + ombra::TrF(L"{0} s", {std::to_wstring(back)})};
-    const bool holding = !engine_unavailable_ && is_armed_ && waiting_text_.empty();
+    const bool holding = !engine_unavailable_ && is_armed_ && waiting_text_.empty() && !outage_;
     t.from.enabled = holding;
-    t.from.tooltip = holding ? L"" : !is_armed_ ? ombra::Tr(L"Instant Replay is off, so recording starts now")
-                                                 : ombra::Tr(L"Nothing held yet, so recording starts now");
+    t.from.tooltip = holding      ? L""
+                     : !is_armed_ ? ombra::Tr(L"Instant Replay is off, so recording starts now")
+                     : outage_    ? ombra::Tr(L"No picture right now")
+                                  : ombra::Tr(L"Nothing held yet, so recording starts now");
     t.from.selected = holding ? record_from_ : 0;
     t.detail = t.from.selected == 1 ? ombra::TrF(L"Starts {0} s back", {std::to_wstring(back)}) : std::wstring(ombra::Tr(L"Click to start"));
 }

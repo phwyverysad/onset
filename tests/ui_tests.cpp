@@ -2225,6 +2225,31 @@ TEST_CASE("ui: Home's Record tile starts from now or seconds back, and shows the
     status.Set("armed", JsonValue::MakeBool(true));
     screen.UpdateState(&status, nullptr);
     CHECK(screen.RecordTileForTest().from.selected == 1);  // the pick came back with the replay
+
+    // Recording is down: nothing new is held, so it starts now and says why.
+    const auto with_down = [&](const ombra::DisplaysDown& down) {
+        JsonValue conditions = JsonValue::MakeArray();
+        if (down.Any()) {
+            JsonValue c = JsonValue::MakeObject();
+            c.Set("kind", JsonValue::MakeStr("recording_down"));
+            if (down.Partial()) c.Set("displays", ombra::DisplaysDownToJson(down));
+            conditions.arr.push_back(std::move(c));
+        }
+        status.Set("conditions", std::move(conditions));
+        screen.UpdateState(&status, nullptr);
+    };
+    with_down({2, 2, 0, false});
+    CHECK_FALSE(screen.RecordTileForTest().from.enabled);
+    CHECK(screen.RecordTileForTest().from.selected == 0);
+    CHECK(screen.RecordTileForTest().from.tooltip == L"No picture right now");
+    tile.on_click();
+    REQUIRE(host.sent.size() == 4);
+    CHECK_FALSE(host.sent[3].Find("before"));
+    with_down({1, 2, 2, false});  // the other display still holds its last seconds
+    CHECK(screen.RecordTileForTest().from.enabled);
+    CHECK(screen.RecordTileForTest().from.selected == 1);
+    with_down({});
+    CHECK(screen.RecordTileForTest().from.selected == 1);
 }
 
 TEST_CASE("ui: Home's Record tile opens on the last pick, and a config older than a pick doesn't undo it") {
