@@ -376,8 +376,10 @@ public:
     // Runs ended since the engine started: a change means a clip may have been made (the overlay
     // relists), even by a run too short for any Runs() to see.
     uint64_t EndedRuns() const { return ended_runs_.load(); }
-    // Ends add-on `id`'s run at once; what it was writing is deleted. False when it isn't running.
-    bool Cancel(const std::string& id);
+    // Ends add-on `id`'s run at once; what it was writing is deleted, and the saved clips that wait
+    // for it are dropped. With `only_clip` (as AddonRunInfo::clip) it ends only a run on that clip,
+    // and those that wait still get theirs. False when no such run is going.
+    bool Cancel(const std::string& id, const std::wstring& only_clip = {});
     // Ends every running add-on and waits until none of its callbacks run. Further runs are refused.
     void Stop();
 

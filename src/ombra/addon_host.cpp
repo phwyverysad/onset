@@ -1229,15 +1229,16 @@ std::vector<AddonRunInfo> AddonHost::Runs() const {
     return out;
 }
 
-bool AddonHost::Cancel(const std::string& id) {
+bool AddonHost::Cancel(const std::string& id, const std::wstring& only_clip) {
     std::lock_guard<std::mutex> lock(mutex_);  // keeps the run (and its job) from Exited meanwhile
     for (const std::unique_ptr<Run>& run : runs_) {
-        if (run->id != id) continue;
+        if (run->id != id || (!only_clip.empty() && run->state->asked != only_clip)) continue;
         run->cancelled = true;
         run->process.Terminate(kAddonCancelledExit);
         // Or the next saved clip would start it again at once, up to kAddonSavedClipsMax times.
-        const size_t dropped = std::erase_if(saved_waiting_, [&](const SavedClip& s) { return s.id == id; });
-        Log::Info("addons: %s cancelled, with %zu saved clips that waited for it", id.c_str(), dropped);
+        const size_t dropped =
+            only_clip.empty() ? std::erase_if(saved_waiting_, [&](const SavedClip& s) { return s.id == id; }) : 0;
+        Log::Info("addons: %s cancelled, dropping %zu saved clips that waited for it", id.c_str(), dropped);
         return true;
     }
     return false;

@@ -2274,7 +2274,10 @@ JsonValue PipeRequest::OnAddonCancel() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon = req.Find("addon");
     if (!addon || addon->type != JsonValue::Type::String) return InternalResult(false, "expected {\"addon\"}");
-    const bool cancelled = api->addons->Cancel(addon->str);
+    const JsonValue* path = req.Find("path");
+    if (path && (path->type != JsonValue::Type::String || path->str.empty()))
+        return InternalResult(false, "\"path\" must be a clip's path");
+    const bool cancelled = api->addons->Cancel(addon->str, path ? WideFromUtf8(path->str) : std::wstring());
     return InternalResult(cancelled, cancelled ? nullptr : "that add-on isn't running");
 }
 

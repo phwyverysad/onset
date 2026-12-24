@@ -518,16 +518,19 @@ void ClipsScreen::AskCancelRun(const ClipAddonRun& asked) {
         const ClipAddonRun now = *it;
         run_cancel_btns_[static_cast<size_t>(it - runs_.begin())]->enabled = false;
         cancelling_.push_back(KeyOf(now));
-        CancelRun(now);
+        // A clip saved while the question was open waits unmentioned: it keeps its run, also when
+        // the add-on has gone on to it since the last answer.
+        CancelRun(now, !run.more_wait);
         host_->RequestRepaint();
     }, nullptr, ModalButtons{N_(L"Stop it"), N_(L"Let it finish")}, note);
 }
 
-void ClipsScreen::CancelRun(const ClipAddonRun& run) {
+void ClipsScreen::CancelRun(const ClipAddonRun& run, bool only_this) {
     if (!host_) return;
     ombra::JsonValue req = ombra::JsonValue::MakeObject();
     req.Set("type", ombra::JsonValue::MakeStr("addon_cancel"));
     req.Set("addon", ombra::JsonValue::MakeStr(run.addon));
+    if (only_this) req.Set("path", ombra::JsonValue::MakeStr(ombra::NarrowUtf8(run.path)));
     host_->RequestAsync(std::move(req), 3000, [this, key = KeyOf(run)](std::optional<ombra::JsonValue> resp) {
         // Refused or unanswered: its ✕ comes back with the next answer that still lists the run.
         const ombra::JsonValue* ok = resp ? resp->Find("ok") : nullptr;

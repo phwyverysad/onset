@@ -6311,6 +6311,7 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
     struct ActionsHost : FakeScreenHost {
         std::vector<JsonValue> runs_asked;  // addon_run requests
         std::vector<std::string> cancels;   // addon_cancel's add-ons
+        std::vector<std::string> cancel_paths;  // and its path, "" without one
         double                 icon_time = 7;
         bool                   list = false;
         bool                   refuse = false;
@@ -6337,6 +6338,7 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
                 }
             } else if (type == "addon_cancel") {
                 cancels.push_back(req.Find("addon")->str);
+                cancel_paths.push_back(req.Find("path") ? req.Find("path")->str : "");
                 resp.Set("ok", JsonValue::MakeBool(true));
             } else {
                 resp.Set("runs", JsonValue::MakeArray());
@@ -6461,25 +6463,41 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
         REQUIRE(host.cancels.size() == 1);
         CHECK(host.cancels[0] == "a.blur");
         CHECK(host.last_modal_note.empty());
+        CHECK(host.cancel_paths.back() == ombra::NarrowUtf8(run.path));
+        // One is saved while the question is open: it didn't say so, that clip still gets its run.
+        clips.SetAddonRunsForTest({});
+        clips.SetAddonRunsForTest({run});
+        host.while_modal_open = [&] {
+            ClipAddonRun queued = run;
+            queued.more_wait    = true;
+            clips.SetAddonRunsForTest({queued});
+        };
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        host.while_modal_open = nullptr;
+        CHECK(host.last_modal_note.empty());
+        REQUIRE(host.cancels.size() == 2);
+        CHECK(host.cancel_paths.back() == ombra::NarrowUtf8(run.path));
         // With other saved clips waiting for it, the question says they're skipped too.
         clips.SetAddonRunsForTest({});
         run.more_wait = true;
         clips.SetAddonRunsForTest({run});
         clips.OnMouseDown(clips.TileCenterForTest(0));
         CHECK_FALSE(host.last_modal_note.empty());
-        CHECK(host.cancels.size() == 2);
+        CHECK(host.cancels.size() == 3);
+        CHECK(host.cancel_paths.back().empty());
         // It goes on to one of those while the question is open: "Stop it" still stops it.
         ClipAddonRun next = run;
         next.path = sandbox + L"\\elsewhere.mp4";
         host.while_modal_open = [&] { clips.SetAddonRunsForTest({next}); };
         clips.SetAddonRunsForTest({run});
         clips.OnMouseDown(clips.TileCenterForTest(0));
-        CHECK(host.cancels.size() == 3);
+        CHECK(host.cancels.size() == 4);
+        CHECK(host.cancel_paths.back().empty());
         // Without any waiting, the run it's on now was started apart from the question: left alone.
         run.more_wait = false;
         clips.SetAddonRunsForTest({run});
         clips.OnMouseDown(clips.TileCenterForTest(0));
-        CHECK(host.cancels.size() == 3);
+        CHECK(host.cancels.size() == 4);
         host.while_modal_open = nullptr;
     }
     // On another clip: off, "Running".

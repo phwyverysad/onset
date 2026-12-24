@@ -203,7 +203,7 @@ private:
     void ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64_t> ended);
     const ClipAddonRun* RunOn(const ClipEntry& clip) const;
     void AskCancelRun(const ClipAddonRun& run);  // a copy is taken: runs_ changes under the question
-    void CancelRun(const ClipAddonRun& run);
+    void CancelRun(const ClipAddonRun& run, bool only_this);  // only_this: the clips waiting for it still run
     // The Add-ons submenu's list, asked on entering and after a run ends (a crash may turn one off).
     void RequestAddonActions();
     void StartAddonAction(const std::string& addon, const std::string& action, const std::wstring& path);

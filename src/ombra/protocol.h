@@ -431,10 +431,11 @@
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      Removes an installed add-on: its folder, permission, sandbox (with the data
 //                      it kept) and stored settings. Refused while it runs or a file of it is in use.
-//   addon_cancel    -> {"addon":string}
+//   addon_cancel    -> {"addon":string, "path"?:string}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      Ends that add-on's run at once; what it was writing is deleted, and the
-//                      saved clips waiting for the add-on are dropped.
+//                      saved clips waiting for the add-on are dropped. With "path" (addon_runs'),
+//                      ends only a run on that clip, and those waiting still get theirs.
 //
 //   shutdown        -> {}
 //                   <- {"ok":true} | {"ok":false, "error":string}

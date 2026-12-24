@@ -1133,6 +1133,26 @@ TEST_CASE("addons host: saved clips run one at a time, in order, and past the li
         rig.host.Cancel("stub-save-many");
         CHECK(rig.End(1));
     }
+    SUBCASE("cancelled keeping the clips that wait, the next one runs") {
+        const InstalledAddon addon = InstallStub("stub-save-many", "wait\n", false, kOnSave);
+        const std::wstring   clip  = AClip(L"addons-cancel-keep.mp4");
+        const std::wstring   next  = AClip(L"addons-cancel-next.mp4");
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.ClipSaved({clip, next});
+        REQUIRE(RunningSoon(rig.host, 1));
+        REQUIRE(SavedWaitingSoon(rig.host, 1));
+        const std::vector<AddonRunInfo> runs = rig.host.Runs();
+        REQUIRE(runs.size() == 1);
+        CHECK(rig.host.Cancel("stub-save-many", runs[0].clip));
+        REQUIRE(rig.End(0));
+        CHECK(SavedWaitingSoon(rig.host, 0));
+        REQUIRE(RunningSoon(rig.host, 1));
+        CHECK_FALSE(rig.host.Cancel("stub-save-many", runs[0].clip));  // it's on the next clip now: left alone
+        CHECK(rig.host.Running() == 1);
+        rig.host.Cancel("stub-save-many");
+        CHECK(rig.End(1));
+    }
     SUBCASE("cancelled in a clip action, the saved clips behind it go too") {
         const InstalledAddon addon = InstallStub(
             "stub-save-many", "wait\n", false,
