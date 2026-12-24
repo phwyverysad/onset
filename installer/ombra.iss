@@ -100,7 +100,7 @@ Source: "{#BuildDir}\ombra-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\ombra.com"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#AddonsDir}\game-events\*"; DestDir: "{app}\addons\game-events"; Flags: ignoreversion
+Source: "{#AddonsDir}\game-events\*"; DestDir: "{app}\addons\game-events"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 ; ombra-ui opens the overlay, starting the engine first if it isn't running.

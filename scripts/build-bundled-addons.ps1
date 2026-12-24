@@ -1,4 +1,4 @@
-# Builds the add-ons that ship with Ombra into build\bundled-addons\<id>\ (addon.json and the exe),
+# Builds the add-ons that ship with Ombra into build\bundled-addons\<id>\ (addon.json, its icon and the exe),
 # from a pinned commit of https://github.com/Zyrecx/ombra-addons. package.ps1 runs it.
 # To ship a newer one: push it there, then change $commit.
 $ErrorActionPreference = 'Stop'
@@ -30,6 +30,12 @@ foreach ($id in $ids) {
     $to = Join-Path $stage $id
     New-Item -ItemType Directory -Force $to | Out-Null
     # The manifest from the source: the build copies it only when the exe is linked again.
-    Copy-Item (Join-Path $source "$id\addon.json"), (Join-Path $dir "$id\$id.exe") $to
+    $manifest = Join-Path $source "$id\addon.json"
+    Copy-Item $manifest, (Join-Path $dir "$id\$id.exe") $to
+    $icon = (Get-Content -Raw -Encoding UTF8 $manifest | ConvertFrom-Json).icon
+    if ($icon) {
+        New-Item -ItemType Directory -Force (Split-Path (Join-Path $to $icon)) | Out-Null
+        Copy-Item (Join-Path $source "$id\$icon") (Join-Path $to $icon)
+    }
 }
 Write-Host "bundled add-ons: $($ids -join ', ') from $($commit.Substring(0, 7))"
