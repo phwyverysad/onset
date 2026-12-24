@@ -1933,7 +1933,7 @@ void OverlayHost::RenderFrame() {
         // A column too tall for the screen (a short display at a big scale) falls back to the row.
         home_screen_->SetColumn(theme_.home_layout == HomeLayout::Column &&
                                 home_screen_->ColumnHeight(dpi_scale_) <= MaxContentHeight(view_h));
-        const D2D1_SIZE_F box = home_screen_->Measure(row_w, row_h, dpi_scale_);
+        const D2D1_SIZE_F box = home_screen_->Measure(row_w, row_h, dpi_scale_, MaxContentHeight(view_h));
         const Placement place = ComputePlacement(box.width, box.height, view_w, view_h);
         if (place.attached) DrawAttachedPanel(place.panel);
 

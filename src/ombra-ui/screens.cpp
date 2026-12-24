@@ -1223,7 +1223,16 @@ float HomeScreen::RowTileMinWidth(float s) const {
     return (std::max)({foot, p.TextW(replay_card_.title, TypeRole::Title), why}) + 2 * z.card_padding() * s;
 }
 
-D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s) const {
+float HomeScreen::RowTileMinHeight(float s) const {
+    const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
+    // The live line counts even while there is none: the tiles keep their size when a game starts or stops.
+    const float words = z.space_md() + LineHeight(TypeRole::Title) + z.space_xxs() + LineHeight(TypeRole::Body) +
+                        z.space_xxs() + LineHeight(TypeRole::Caption);
+    const float foot = z.control_sm() + 2 * z.space_sm();
+    return (2 * z.card_padding() + z.control_sm() + words + foot) * s;
+}
+
+D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s, float fit_h) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     const float gap = z.space_lg() * s, below = BelowTiles(s);
     if (column_)
@@ -1231,9 +1240,11 @@ D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s) const {
     // The extra plates are added under the body rather than taken from the tiles: at 150% the
     // body is too short to give up their height, and the tiles' words would overlap.
     const float plates = ExtraPlatesHeight(s);
-    const float tile_h = (std::max)(0.0f, (std::min)((max_w - gap * 2) / 3, max_h - (below - plates)) * kTileShrink);
-    // A short screen leaves the tiles narrower than their words: they widen, up to the room there is.
-    const float tile_w = (std::max)(tile_h * kTileAspect, (std::min)(RowTileMinWidth(s), (max_w - gap * 2) / 3));
+    // A short body leaves the tiles smaller than their words: they grow, up to the room there is.
+    const float room_w = (std::max)(0.0f, (max_w - gap * 2) / 3);
+    const float body_h = (std::max)(0.0f, (std::min)(room_w, max_h - (below - plates)) * kTileShrink);
+    const float tile_h = (std::max)(body_h, (std::min)(RowTileMinHeight(s), fit_h - below));
+    const float tile_w = (std::min)((std::max)(tile_h * kTileAspect, RowTileMinWidth(s)), room_w);
     return D2D1::SizeF(tile_w * 3 + gap * 2, tile_h + below);
 }
 
@@ -1261,8 +1272,9 @@ void HomeScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
         record_card_.bounds = D2D1::RectF(x, top + full + gap, x + tiles_w, top + full * 2 + gap);
         clips_card_.bounds  = D2D1::RectF(x, top + (full + gap) * 2, x + tiles_w, top + (full + gap) * 2 + shrt);
     } else {
-        const float tile_h = (std::max)(0.0f, (std::min)((avail_w - gap * 2) / (3 * kTileAspect), avail_h - below));
-        const float tile_w = (std::max)(tile_h * kTileAspect, (std::min)(RowTileMinWidth(s), (avail_w - gap * 2) / 3));
+        const float room_w = (std::max)(0.0f, (avail_w - gap * 2) / 3);
+        const float tile_h = (std::max)(0.0f, (std::min)((std::max)(room_w / kTileAspect, RowTileMinHeight(s)), avail_h - below));
+        const float tile_w = (std::min)((std::max)(tile_h * kTileAspect, RowTileMinWidth(s)), room_w);
         tiles_w = tile_w * 3 + gap * 2;
         tiles_h = tile_h;
         const float x = area.left + (avail_w - tiles_w) * 0.5f, top = area.top + (avail_h - tiles_h - below) * 0.5f;

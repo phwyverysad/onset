@@ -2324,6 +2324,33 @@ TEST_CASE("ui: HomeScreen lays its three tiles on one centered row, stats clear 
     CHECK(stats.top > screen.HintBarBoundsForTest().bottom - 0.5f);
 }
 
+TEST_CASE("ui: HomeScreen's row tiles stay tall enough for their words in a short body") {
+    FakeScreenHost host;
+    HomeScreen screen(&host);
+    screen.UpdateState(nullptr, nullptr);
+    const auto& z = host.GetTheme().size;
+    // The smallest disc, title, state and live line above the foot, a card's padding at each end.
+    const float need = 2 * z.card_padding() + z.control_sm() + z.space_md() + LineHeight(TypeRole::Title) +
+                       2 * z.space_xxs() + LineHeight(TypeRole::Body) + LineHeight(TypeRole::Caption) +
+                       z.control_sm() + 2 * z.space_sm();
+    for (const float s : {1.0f, 1.5f}) {
+        for (const float w : {480.0f, 700.0f}) {
+            CAPTURE(s);
+            CAPTURE(w);
+            const D2D1_SIZE_F box = screen.Measure(w * s, 220.0f * s, s, 600.0f * s);
+            CHECK(box.width <= w * s + 0.01f);
+            screen.Layout(D2D1::RectF(0, 0, box.width, box.height), s);
+            const D2D1_RECT_F a = screen.ReplayCardBoundsForTest();
+            CHECK(a.bottom - a.top >= need * s - 0.01f);
+            CHECK(a.left >= -0.01f);
+            CHECK(screen.OpenRecordingsCardBoundsForTest().right <= box.width + 0.01f);
+            CHECK(screen.StatsBoundsForTest().bottom <= box.height + 0.01f);
+            // A screen with less height than that takes what there is.
+            CHECK(screen.Measure(w * s, 220.0f * s, s, box.height - 10 * s).height == doctest::Approx(box.height - 10 * s));
+        }
+    }
+}
+
 TEST_CASE("ui: HomeScreen's column layout stacks wide tiles and fills the box it measured") {
     FakeScreenHost host;
     HomeScreen screen(&host);
@@ -2331,7 +2358,7 @@ TEST_CASE("ui: HomeScreen's column layout stacks wide tiles and fills the box it
     screen.SetColumn(true);
     for (const float s : {1.0f, 1.5f}) {
         CAPTURE(s);
-        const D2D1_SIZE_F box = screen.Measure(1100.0f * s, 300.0f * s, s);
+        const D2D1_SIZE_F box = screen.Measure(1100.0f * s, 300.0f * s, s, 600.0f * s);
         CHECK(box.width < box.height);  // a column suits the panel on a side edge
         CHECK(box.height == doctest::Approx(screen.ColumnHeight(s)));  // what the overlay checks fits
         screen.Layout(D2D1::RectF(0, 0, box.width, box.height), s);
@@ -2869,7 +2896,7 @@ TEST_CASE("ui: Home's update plate opens the notes, which scroll and answer like
     HomeScreen screen(&host);
     screen.UpdateState(nullptr, nullptr);
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
-    const float plain = screen.Measure(1280, 800, 1.0f).height;
+    const float plain = screen.Measure(1280, 800, 1.0f, 1000).height;
 
     UpdateView v;
     v.state = "ready";
@@ -2880,7 +2907,7 @@ TEST_CASE("ui: Home's update plate opens the notes, which scroll and answer like
     for (int i = 0; i < 40; ++i) long_body += "- A change worth a line of its own, number " + std::to_string(i) + ".\n";
     v.notes = {{"0.2.9", long_body}, {"0.2.8", "### Fixed\n- One fix."}};
     screen.SeedUpdateForSnapshot(v);
-    CHECK(screen.Measure(1280, 800, 1.0f).height > plain);  // the plate's room under the tiles
+    CHECK(screen.Measure(1280, 800, 1.0f, 1000).height > plain);  // the plate's room under the tiles
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
 
     DrawProbe probe(h.theme.dwrite.Get());

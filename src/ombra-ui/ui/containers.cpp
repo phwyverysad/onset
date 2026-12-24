@@ -1532,13 +1532,13 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     }
 
     // Icon disc, title and state as one group, centred above the foot.
-    const float words = gap + lt + (detail.empty() ? 0.0f : z.space_xxs() * s + lb) +
-                        (live_line.empty() ? 0.0f : z.space_xxs() * s + lc);
-    // The disc gives way first on a small tile (720p, Comfortable), down to one control high.
-    const float room = r.bottom - foot_h - r.top - 2 * pad - words;
+    const float words = gap + lt + (detail.empty() ? 0.0f : z.space_xxs() * s + lb);
+    // The disc gives way first on a small tile (720p, Comfortable), down to one control high. Room is
+    // kept for a live line even without one: the row's discs are one size.
+    const float room = r.bottom - foot_h - r.top - 2 * pad - words - z.space_xxs() * s - lc;
     const float d = std::clamp(room, z.control_sm() * s, 2 * z.control_sm() * s);
     // Centred without the live line, which hangs below: the row's titles stay level.
-    const float group = d + words - (live_line.empty() ? 0.0f : z.space_xxs() * s + lc);
+    const float group = d + words;
     float y = r.top + (r.bottom - foot_h - r.top - group) * 0.5f;
     const float cx = (r.left + r.right) * 0.5f;
     if (primary) p.Circle(cx, y + d / 2, d / 2, pressed ? c.accent_pressed : Mix(c.accent, c.accent_hover, hv));
@@ -1556,9 +1556,10 @@ void ActionTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     } else {
         y += lt;
     }
-    if (!live_line.empty()) {
+    y += z.space_xxs() * s;
+    // A screen too short for the whole tile drops the line rather than run it into the foot.
+    if (!live_line.empty() && y + lc <= r.bottom - foot_h) {
         // The dot and the words centred as one; a long name trims inside the tile.
-        y += z.space_xxs() * s;
         const float dot = z.space_xs() * 0.75f * s, sp = z.space_xs() * s, lead = 2 * dot + sp;
         const float tw = (std::min)(p.TextW(live_line, TypeRole::Caption), r.right - r.left - 2 * pad - lead);
         const float x = cx - (lead + tw) / 2;
@@ -1634,12 +1635,16 @@ void RecordTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             m = from.Measure(LayoutConstraints{}, ctx);
         }
         m.width = (std::min)(m.width, row.right - row.left);
-        from.bounds = RowBox(row, row.right - m.width, m.width, m.height);
+        label_r = row.right - m.width - sp;
+        float x = row.right - m.width;
+        if (row.left + p.TextW(foot_label, TypeRole::Caption) > label_r) {
+            // A narrow tile drops the words and keeps the segment, centred under the title.
+            label_r = row.left;
+            x = (row.left + x) * 0.5f;
+        }
+        from.bounds = RowBox(row, x, m.width, m.height);
         from.Draw(dc, t, s);
         if (!full.empty()) from.options = std::move(full);
-        label_r = from.bounds.left - sp;
-        // A narrow tile keeps the segment and drops the words.
-        if (row.left + p.TextW(foot_label, TypeRole::Caption) > label_r) label_r = row.left;
     } else {
         // A narrow tile drops the keys and keeps the words.
         const std::vector<std::wstring> keys = SplitKeys(stop_keys);
@@ -1660,7 +1665,8 @@ void RecordTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     // Row: the disc at the leading edge and the words beside it, centred on the space above the foot.
     const float above = r.bottom - foot_h - r.top - 2 * pad;
     const float d = wide ? std::clamp(above, 0.0f, 2 * z.control_sm() * s)
-                        : std::clamp(above - words, z.control_sm() * s, 2 * z.control_sm() * s);
+                        : std::clamp(above - words - (z.space_xxs() + LineHeight(TypeRole::Caption)) * s,
+                                     z.control_sm() * s, 2 * z.control_sm() * s);
     float y = wide ?(r.top + r.bottom - foot_h - (words - gap)) * 0.5f : r.top + (r.bottom - foot_h - r.top - d - words) * 0.5f;
     const float cx = wide ?r.left + pad + d / 2 : (r.left + r.right) * 0.5f;
     const float dcy = wide ?(r.top + r.bottom - foot_h) * 0.5f : y + d / 2;

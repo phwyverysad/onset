@@ -384,9 +384,10 @@ public:
     void SetColumn(bool column) { column_ = column; }
     float ColumnHeight(float dpi_scale) const;
     // The box the tiles and the lines under them fill, given at most `max_w` x `max_h` (a column
-    // takes its own height). The overlay sizes its panel to it, then hands the box to Layout,
+    // takes its own height; row tiles too short for their words outgrow `max_h`, up to `fit_h` in all,
+    // the height the screen has). The overlay sizes its panel to it, then hands the box to Layout,
     // which fills it exactly.
-    D2D1_SIZE_F Measure(float max_w, float max_h, float dpi_scale) const;
+    D2D1_SIZE_F Measure(float max_w, float max_h, float dpi_scale, float fit_h) const;
     void Layout(const D2D1_RECT_F& bounds, float dpi_scale);
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale);
 
@@ -429,6 +430,7 @@ private:
     float HintPlateWidth(float s) const;   // the wider of the hint and stats lines, plate included
     float ColumnTileHeight(bool with_foot, float s) const;
     float RowTileMinWidth(float s) const;  // Replay's title, why it waits, and its foot label beside the switch, untrimmed
+    float RowTileMinHeight(float s) const;  // a disc, the words with a live line, and the foot, clear of each other
 
     // Instant Replay (its foot is the on/off switch), Record (the user's own recording) and Clips.
     // Screenshot was dropped from Home; its hotkey still works.
