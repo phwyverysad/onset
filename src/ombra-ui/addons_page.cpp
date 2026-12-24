@@ -427,11 +427,16 @@ void SettingsScreen::CheckAddonUpdates() {
             addon_check_failed_ = true;
         }
         FetchAddonsAsync();  // the versions now installed, and what waits
+        RequestUpdateStatus();  // for those that need a newer Ombra
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     });
     RebuildGroupRows(current_dpi_scale_);
     host_->RequestRepaint();
+}
+
+bool SettingsScreen::ShowsOmbraRow() const {
+    return addon_check_done_ && rail_.selected == kRailAddons && subtab_[kRailAddons] == 0 && addon_page_.empty();
 }
 
 void SettingsScreen::UnlinkAddon(const std::string& id) {
@@ -1088,25 +1093,59 @@ void SettingsScreen::BuildAddonsPage() {
             row->note = addon_check_note_;
             row->note_tone = SettingRow::Tone::Good;
         } else if (addon_check_done_ && !addons_pending_) {
-            // Each add-on counts once. One this Ombra can't run, or whose update needs a newer Ombra,
-            // isn't up to date: its row says what it waits for. A linked folder is its developer's.
-            size_t waiting = 0;
-            bool   behind  = false;
+            // Each add-on counts once. One that needs a newer Ombra has the row below, and isn't up
+            // to date. A linked folder is its developer's.
+            size_t waiting = 0, outdated = 0;
+            bool   behind = false;
+            std::wstring outdated_name;
             for (const AddonView& a : addons_) {
                 if (a.dev) continue;
-                if (!a.newer.empty()) ++waiting;
-                else if (!a.blocked.empty() || !a.FitsOmbra()) behind = true;
+                if (!a.newer.empty()) {
+                    ++waiting;
+                } else if (!a.blocked.empty() || a.state == "too_new") {
+                    behind = true;
+                } else if (a.state == "outdated") {
+                    ++outdated;
+                    outdated_name = a.name;
+                }
             }
             if (waiting == 1) {
                 row->note = Tr(L"An update waits for you above.");
             } else if (waiting > 1) {
                 row->note = ombra::TrF(L"{0} updates wait for you above.", {std::to_wstring(waiting)});
+            } else if (outdated == 1) {
+                row->note = ombra::TrF(L"{0} needs an update from its author.", {outdated_name});
+            } else if (outdated > 1) {
+                row->note = ombra::TrF(L"{0} add-ons need an update from their authors.", {std::to_wstring(outdated)});
             } else if (!behind) {
                 row->note = Tr(L"Every add-on is up to date.");
                 row->note_tone = SettingRow::Tone::Good;
             }
         }
         card->rows.push_back(row);
+        // Its own row, beside whatever the check itself had to say.
+        if (addon_check_done_ && !addon_check_busy_ && !addons_pending_) {
+            OmbraRowText text = AddonsNeedOmbra(addons_, update_, static_cast<int64_t>(std::time(nullptr)));
+            if (!text.title.empty()) {
+                auto needs = std::make_shared<SettingRow>();
+                needs->title = std::move(text.title);
+                needs->help = std::move(text.help);
+                if (text.button != OmbraRowText::Button::None) {
+                    const bool update = text.button == OmbraRowText::Button::Update;
+                    auto button = std::make_shared<ButtonControl>();
+                    button->id = "addon-update-ombra";
+                    button->label = update ? Tr(L"Update " OMBRA_PRODUCT_NAME) : Tr(L"Look for it");
+                    if (update) button->kind = ButtonControl::Kind::Primary;
+                    button->in_row = true;
+                    button->on_click = [this, update] {
+                        if (update) ShowWhatsNew(host_, update_, update_seeded_, [this] { RequestUpdateStatus(); });
+                        else SendUpdateCommand("update_check");
+                    };
+                    needs->controls.push_back(button);
+                }
+                card->rows.push_back(needs);
+            }
+        }
         sec.AddRow(card);
     }
 
@@ -1615,6 +1654,73 @@ bool Contains(const std::wstring& text, const std::wstring& lower_query) {
 
 }  // namespace
 
+OmbraRowText AddonsNeedOmbra(const std::vector<AddonView>& addons, const UpdateView& update, int64_t now_unix) {
+    // `latest`: a newer version needs it. A too_new one needs it to run, whatever waits behind that.
+    struct Need { const AddonView* a; bool latest; };
+    std::vector<Need> all, covered;
+    const bool offered = HomeUpdateOffer(update) != UpdateOffer::None;
+    const std::wstring latest = ombra::WideFromUtf8(update.latest);
+    for (const AddonView& a : addons) {
+        if (a.dev || !a.newer.empty() || (a.blocked.empty() && a.state != "too_new")) continue;
+        const Need need{&a, a.state != "too_new"};
+        all.push_back(need);
+        if (offered && !a.needs_ombra.empty() && CompareVersions(latest, a.needs_ombra) >= 0) covered.push_back(need);
+    }
+    OmbraRowText out;
+    if (all.empty()) return out;
+
+    const auto pick = [](const std::vector<Need>& needs, std::wstring for_latest, std::wstring to_run, std::wstring both) {
+        const auto latest_of = static_cast<size_t>(std::count_if(needs.begin(), needs.end(), [](const Need& n) { return n.latest; }));
+        return latest_of == needs.size() ? for_latest : latest_of == 0 ? to_run : both;
+    };
+    if (!covered.empty()) {
+        const std::wstring n = std::to_wstring(covered.size());
+        const std::wstring& name = covered[0].a->name;
+        out.title = covered.size() == 1
+                        ? pick(covered, ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to get the latest version of {0}", {name}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use {0}", {name}), {})
+                        : pick(covered, ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to get the latest version of {0} add-ons", {n}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use {0} add-ons", {n}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use or update {0} add-ons", {n}));
+        out.help = HomeUpdateOffer(update) == UpdateOffer::Install
+                       ? ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is ready to install.", {latest})
+                       : ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is out.", {latest});
+        out.button = OmbraRowText::Button::Update;
+        return out;
+    }
+
+    bool unsaid = false;
+    for (const Need& n : all) unsaid = unsaid || n.a->needs_ombra.empty();
+    if (all.size() == 1) {
+        const std::wstring &name = all[0].a->name, &version = all[0].a->needs_ombra;
+        out.title = version.empty()
+                        ? pick(all, ombra::TrF(L"The latest version of {0} needs a newer " OMBRA_PRODUCT_NAME, {name}),
+                               ombra::TrF(L"{0} needs a newer " OMBRA_PRODUCT_NAME, {name}), {})
+                        : pick(all, ombra::TrF(L"The latest version of {0} needs " OMBRA_PRODUCT_NAME " {1}", {name, version}),
+                               ombra::TrF(L"{0} needs " OMBRA_PRODUCT_NAME " {1}", {name, version}), {});
+    } else {
+        const std::wstring n = std::to_wstring(all.size());
+        out.title = pick(all, ombra::TrF(L"The latest versions of {0} add-ons need a newer " OMBRA_PRODUCT_NAME, {n}),
+                         ombra::TrF(L"{0} add-ons need a newer " OMBRA_PRODUCT_NAME, {n}),
+                         ombra::TrF(L"{0} add-ons need a newer " OMBRA_PRODUCT_NAME " to run or update", {n}));
+    }
+    const std::string& s = update.state;
+    if (offered && unsaid) {  // may be enough: the add-on doesn't say which it needs
+        out.help = ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is out and may be enough.", {latest});
+        out.button = OmbraRowText::Button::Update;
+    } else if (s == "up_to_date" || s == "ready" || s == "available") {
+        // Only a look from the last hour can say what isn't out.
+        const bool fresh = update.last_check_unix > 0 && now_unix - update.last_check_unix < 3600;
+        out.help = fresh ? Tr(L"It isn't out yet.") : Tr(L"It wasn't out when " OMBRA_PRODUCT_NAME " last looked.");
+        if (!fresh) out.button = OmbraRowText::Button::Look;
+    } else {
+        bool is_error = false;
+        out.help = UpdateStatusLine(update, false, now_unix, &is_error);
+        if (s == "idle" || s == "failed") out.button = OmbraRowText::Button::Look;
+    }
+    return out;
+}
+
 void SettingsScreen::AddFromLink() {
     if (!host_ || link_busy_) return;
     const std::wstring link = NormalizeAddonLink(link_text_);
@@ -1977,6 +2083,25 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
             a.newer.clear();
             if (!a.catalog) a.needs_ombra = L"0.6.0";  // the catalog's says only its API
         }
+        RebuildGroupRows(current_dpi_scale_);
+        return true;
+    }
+    // Check now has answered: what is left needs a newer Ombra to run (checkedrun), for its latest
+    // version (checkedlatest) or both (checkedboth), or needs its author (checkedauthor).
+    if (kind.rfind("checked", 0) == 0) {
+        const std::string left = kind.substr(7);
+        if (left != "run" && left != "latest" && left != "both" && left != "author") return false;
+        for (AddonView& a : addons_) {
+            if (a.link == L"github.com/kairo-dev/ombra-valorant" && (left == "latest" || left == "both")) {
+                a.blocked = a.newer;
+                a.needs_ombra = L"0.6.0";
+            }
+            a.newer.clear();
+        }
+        std::erase_if(addons_, [&](const AddonView& a) {
+            return !a.dev && ((a.state == "too_new" && left != "run" && left != "both") || (a.state == "outdated" && left != "author"));
+        });
+        addon_check_done_ = true;
         RebuildGroupRows(current_dpi_scale_);
         return true;
     }

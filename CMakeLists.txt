@@ -363,6 +363,7 @@ add_executable(ombra-tests
 set_source_files_properties(src/ombra-ui/fonts.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/inter/Inter-Regular.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/inter/Inter-SemiBold.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/geist/Geist-Regular.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/geist/Geist-SemiBold.ttf")
+set_source_files_properties(tests/ui_tests.cpp PROPERTIES COMPILE_OPTIONS /bigobj)  # more sections than an .obj holds by default
 target_include_directories(ombra-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_definitions(ombra-tests PRIVATE
     OMBRA_TEST_FIXTURE_DIR=L"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

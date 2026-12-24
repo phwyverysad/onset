@@ -42,7 +42,8 @@
 //     facts (a dGPU and an iGPU, 1080p 120 Hz, 15.3 GB); folder: as if check_folder refused the clip folder
 //     (blocked | full | missing | read_only), clips going to D:\Ombra unless instead: says otherwise
 //     (unchecked: the engine ran out of time looking); cfa: Controlled Folder Access is what blocks it
-//   fixture update STATE [KIND]: the Updates card (Advanced > Diagnostics) in one update_status state
+//   fixture update STATE [KIND [LATEST]]: the Updates card (Advanced > Diagnostics) in one update_status
+//     state, checked 2 hours ago; with LATEST (0.6.0), just now
 //   fixture monitors [plain] [IMAGE...]: three displays laid out as a desktop (one portrait, one left
 //     of the primary), with synthetic captures unless `plain`; each IMAGE (Primary, DISPLAY2,
 //     DISPLAY3) replaces that display's capture, drawn like a real grab (match its shape)
@@ -57,7 +58,8 @@
 //     updaterunning (the install refused) | refused (the folder refused); linkbehind: no card, an
 //     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
-//     newer Ombra
+//     newer Ombra; checkedrun | checkedlatest | checkedboth | checkedauthor: no card, after Check now
+//     (`fixture update` before it says whether Ombra 0.6.0, which they need, is out)
 //   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]:
 //     Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
 //     for spaces); down: recording is down, the GPU hung (other: another reason), on every display or
@@ -637,7 +639,8 @@ private:
             if (arg(1) == "addons") {  // fixture addons [confined|full|fullanon|cs2|update|catalogupdate|updaterunning|refused|linkbehind|cs2restart|blocked]
                 s->SeedAddonsForSnapshot();
                 if (!arg(2).empty() && !s->SeedAddonOfferForSnapshot(arg(2)))
-                    return Fail("fixture addons: confined | full | fullanon | cs2 | update | catalogupdate | updaterunning | refused | linkbehind | cs2restart | blocked");
+                    return Fail("fixture addons: confined | full | fullanon | cs2 | update | catalogupdate | updaterunning | refused | linkbehind | cs2restart | blocked | "
+                                "checkedrun | checkedlatest | checkedboth | checkedauthor");
                 return Settle();
             }
             if (arg(1) == "catalog") {  // fixture catalog STATE: Browse, over the add-ons fixture's installed list
@@ -647,7 +650,7 @@ private:
                 return Settle();
             }
             if (arg(1) == "update") {  // fixture update up_to_date|ready|available|failed|checking [installer|scoop|portable]
-                s->SeedUpdateForSnapshot(arg(2).empty() ? "up_to_date" : arg(2), arg(3));
+                s->SeedUpdateForSnapshot(arg(2).empty() ? "up_to_date" : arg(2), arg(3), arg(4));
                 return Settle();
             }
             // Reuse the snapshot seeds. Memory is illustrative, not an encode recommendation.

@@ -798,8 +798,26 @@ msgstr ""
 msgid "{0} updates wait for you above."
 msgstr ""
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs an update from its author."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need an update from their authors."
+msgstr ""
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Every add-on is up to date."
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Look for it"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
@@ -869,6 +887,89 @@ msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
 msgid "It couldn't be installed."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to get the latest version of {0}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use {0}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to get the latest version of {0} add-ons"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use {0} add-ons"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use or update {0} add-ons"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is ready to install."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is out."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs a newer Ombra"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs a newer Ombra"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs Ombra {1}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs Ombra {1}"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest versions of {0} add-ons need a newer Ombra"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Ombra"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Ombra to run or update"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is out and may be enough."
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It isn't out yet."
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It wasn't out when Ombra last looked."
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp

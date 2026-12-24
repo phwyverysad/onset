@@ -7206,9 +7206,11 @@ TEST_CASE("ui: a catalog add-on's Update by itself stages as addon_set_updates, 
         std::vector<JsonValue> sent;  // addon_set_updates, addon_check_updates, addon_fetch_cancel
         std::function<void(std::optional<JsonValue>)> check_cb;
         std::optional<JsonValue> list_reply;  // what addon_list answers, once set
+        std::optional<JsonValue> update_reply;
         int lists = 0;
         void RequestAsync(JsonValue req, DWORD timeout, std::function<void(std::optional<JsonValue>)> cb) override {
             const JsonValue* t = req.Find("type");
+            if (t && t->str == "update_status") return cb(update_reply);
             if (t && t->str == "addon_check_updates") {  // answered by the test
                 sent.push_back(req);
                 check_cb = std::move(cb);
@@ -7380,6 +7382,102 @@ TEST_CASE("ui: a catalog add-on's Update by itself stages as addon_set_updates, 
     CHECK(check()->label == L"Check now");
     late(ombra::ParseJson(R"({"ok":true,"installed":["blur 1.2.0"]})"));
     CHECK(note() != L"Updated Blur to 1.2.0.");
+
+    // Below the note, whatever it says: what needs a newer Ombra, its button following update_status.
+    auto needs = [&] {
+        auto card = updates_card();
+        REQUIRE(card);
+        return card->rows.size() > 1 ? std::dynamic_pointer_cast<SettingRow>(card->rows[1]) : nullptr;
+    };
+    CHECK_FALSE(needs());
+    host.list_reply = ombra::ParseJson(
+        R"({"ok":true,"addons":[{"addon":"blur","name":"Blur","version":"1.0.0","catalog":true,"settings":[],"state":"ready",)"
+        R"("blocked":"1.1.0","needs_ombra":"9.0.0"},{"addon":"mine","state":"ready","name":"Mine","settings":[]}]})");
+    check()->on_click();
+    CHECK_FALSE(needs());  // busy
+    host.update_reply = ombra::ParseJson(R"({"ok":true,"state":"ready","latest":"9.0.0","install_kind":"installer"})");
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":["mine 1.1.0"]})"));
+    CHECK(note() == L"Updated Mine to 1.1.0.");
+    REQUIRE(needs());
+    CHECK(needs()->title == L"Update " OMBRA_PRODUCT_NAME " to get the latest version of Blur");
+    REQUIRE(needs()->controls.size() == 1);
+    auto update = std::dynamic_pointer_cast<ButtonControl>(needs()->controls[0]);
+    REQUIRE(update);
+    CHECK(update->label == L"Update " OMBRA_PRODUCT_NAME);
+    update->on_click();
+    REQUIRE(host.sheet);
+    CHECK(host.sheet->title == L"What's new");
+}
+
+TEST_CASE("ui: add-ons that need a newer Ombra: the row says which and offers only an update that covers them") {
+    using Button = OmbraRowText::Button;
+    static constexpr int64_t now = 1'800'000'000;
+    const auto addon = [](const wchar_t* name, const char* state, const wchar_t* blocked, const wchar_t* needs) {
+        AddonView a;
+        a.name = name;
+        a.state = state;
+        a.blocked = blocked;
+        a.needs_ombra = needs;
+        return a;
+    };
+    const auto update = [](const char* state, const char* latest, int64_t checked = now) {
+        UpdateView u;
+        u.state = state;
+        u.latest = latest;
+        u.kind = "installer";
+        u.page_url = "https://example.com";
+        u.last_check_unix = checked;
+        return u;
+    };
+    const AddonView works = addon(L"Blur", "ready", L"2.0", L"0.10.0"), stuck = addon(L"Tagger", "too_new", L"", L"0.6.0");
+    const auto row = [&](std::vector<AddonView> addons, const UpdateView& u) { return AddonsNeedOmbra(addons, u, now); };
+    const std::wstring ombra = L"" OMBRA_PRODUCT_NAME;
+
+    // Nothing to say: up to date, its author's to fix, an update that can install, a linked folder.
+    AddonView newer = works, dev = stuck;
+    newer.newer = L"1.5";
+    dev.dev = true;
+    CHECK(row({addon(L"A", "ready", L"", L""), addon(L"B", "outdated", L"", L""), newer, dev}, update("ready", "0.10.0")).title.empty());
+
+    // Out: by what updating does for them. An installed version that can't run isn't "the latest" to get.
+    OmbraRowText r = row({works}, update("ready", "0.10.0"));
+    CHECK(r.title == L"Update " + ombra + L" to get the latest version of Blur");
+    CHECK(r.help == ombra + L" 0.10.0 is ready to install.");
+    CHECK(r.button == Button::Update);
+    r = row({stuck}, update("available", "0.10.0"));
+    CHECK(r.title == L"Update " + ombra + L" to use Tagger");
+    CHECK(r.help == ombra + L" 0.10.0 is out.");
+    // needs_ombra is the installed version's here, so the one blocked behind it is no promise.
+    CHECK(row({addon(L"Tagger", "too_new", L"2.0", L"0.6.0")}, update("ready", "0.6.0")).title == L"Update " + ombra + L" to use Tagger");
+    CHECK(row({works, works}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to get the latest version of 2 add-ons");
+    CHECK(row({stuck, stuck}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to use 2 add-ons");
+    CHECK(row({works, stuck}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to use or update 2 add-ons");
+    // Only those it covers ("0.9.0" is below "0.10.0").
+    CHECK(row({works, stuck}, update("ready", "0.9.0")).title == L"Update " + ombra + L" to use Tagger");
+
+    // Not out, or not enough: no Update. "Isn't out yet" only from a recent look.
+    r = row({works}, update("ready", "0.9.0"));
+    CHECK(r.title == L"The latest version of Blur needs " + ombra + L" 0.10.0");
+    CHECK(r.help == L"It isn't out yet.");
+    CHECK(r.button == Button::None);
+    r = row({stuck}, update("up_to_date", "0.5.0", now - 7200));
+    CHECK(r.title == L"Tagger needs " + ombra + L" 0.6.0");
+    CHECK(r.help == L"It wasn't out when " + ombra + L" last looked.");
+    CHECK(r.button == Button::Look);
+    CHECK(row({works, stuck}, update("up_to_date", "0.5.0")).title == L"2 add-ons need a newer " + ombra + L" to run or update");
+    for (const char* state : {"idle", "failed"}) CHECK(row({stuck}, update(state, "", 0)).button == Button::Look);
+    for (const char* state : {"", "off", "unreachable", "checking", "downloading", "installing"}) {
+        r = row({stuck}, update(state, "0.6.0"));
+        CHECK(r.button == Button::None);
+        CHECK(r.help != L"It isn't out yet.");
+    }
+
+    // It doesn't say which it needs: no promise.
+    const AddonView vague = addon(L"Blur", "ready", L"2.0", L"");
+    r = row({vague}, update("ready", "0.10.0"));
+    CHECK(r.title == L"The latest version of Blur needs a newer " + ombra);
+    CHECK(r.help == ombra + L" 0.10.0 is out and may be enough.");
+    CHECK(r.button == Button::Update);
 }
 
 TEST_CASE("ui: a linked add-on's Update that needs a newer Ombra says so in the row, other failures in red") {

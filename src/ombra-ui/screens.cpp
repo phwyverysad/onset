@@ -1127,43 +1127,46 @@ void HomeScreen::OpenExclusiveSheet(bool manual) {
 }
 
 void HomeScreen::OpenWhatsNew() {
-    if (!host_) return;
-    const UpdateOffer offer = HomeUpdateOffer(update_);
+    ShowWhatsNew(host_, update_, update_seeded_, [this] {
+        update_asked_ms_ = 0;
+        RequestUpdateStatus();
+    });
+}
+
+void ShowWhatsNew(ScreenHost* host, const UpdateView& update, bool seeded, std::function<void()> after_install) {
+    if (!host) return;
+    const UpdateOffer offer = HomeUpdateOffer(update);
     if (offer == UpdateOffer::None) return;
     auto sheet = std::make_unique<NotesSheet>();
     sheet->title = ombra::Tr(L"What's new");
-    const std::wstring current = Utf8ToWide(update_.current);
-    const size_t n = update_.notes.size();
+    const std::wstring current = Utf8ToWide(update.current);
+    const size_t n = update.notes.size();
     if (!current.empty())
         sheet->subtitle = n == 1 ? ombra::TrF(L"You have {0}. One release since.", {current})
                           : n > 1 ? ombra::TrF(L"You have {0}. {1} releases since.", {current, std::to_wstring(n)})
                                   : ombra::TrF(L"You have {0}.", {current});
-    for (const UpdateView::Note& note : update_.notes)
+    for (const UpdateView::Note& note : update.notes)
         sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(note.version), ParseReleaseNotes(note.body)});
     if (sheet->sections.empty())
-        sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(update_.latest), {}});
-    if (update_.notes_more) sheet->after = ombra::Tr(L"Notes for earlier releases are on the release page.");
-    const bool seeded = update_seeded_;
+        sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(update.latest), {}});
+    if (update.notes_more) sheet->after = ombra::Tr(L"Notes for earlier releases are on the release page.");
     if (offer == UpdateOffer::Install) {
         sheet->confirm_text = L"Update now";
         sheet->cancel_text = N_(L"Later");
         sheet->foot = ombra::Tr(L"" OMBRA_PRODUCT_NAME " restarts to update, which empties the replay buffer.");
-        sheet->on_confirm = [this, seeded]() {
-            if (!host_ || seeded) return;  // a --drive seed never reaches the engine
+        sheet->on_confirm = [host, seeded, after_install = std::move(after_install)]() {
+            if (seeded) return;  // a --drive seed never reaches the engine
             ombra::JsonValue req = ombra::JsonValue::MakeObject();
             req.Set("type", ombra::JsonValue::MakeStr("update_install"));
-            // The next status says "installing" (the plate steps aside) or why it couldn't.
-            host_->RequestAsync(std::move(req), 1000, [this](std::optional<ombra::JsonValue>) {
-                update_asked_ms_ = 0;
-                RequestUpdateStatus();
-            });
+            // The next status says "installing" (the offer steps aside) or why it couldn't.
+            host->RequestAsync(std::move(req), 1000, [after_install](std::optional<ombra::JsonValue>) { after_install(); });
         };
     } else if (offer == UpdateOffer::Download) {
         sheet->confirm_text = L"Download";
         sheet->cancel_text = N_(L"Later");
         sheet->foot = ombra::Tr(L"Opens the download page in your browser.");
-        sheet->on_confirm = [this, url = Utf8ToWide(update_.page_url)]() {
-            if (host_) host_->CloseOverlay();  // the browser takes the foreground
+        sheet->on_confirm = [host, url = Utf8ToWide(update.page_url)]() {
+            host->CloseOverlay();  // the browser takes the foreground
             if (!NativeWindowBlocked(L"the browser at " + url))
                 ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         };
@@ -1173,7 +1176,7 @@ void HomeScreen::OpenWhatsNew() {
         sheet->confirm_secondary = true;
         sheet->foot = ombra::TrF(L"Update it with: {0}", {kScoopUpdateCommand});
     }
-    host_->ShowSheet(std::move(sheet));
+    host->ShowSheet(std::move(sheet));
 }
 
 float HomeScreen::OutageWidth(const Theme& t, float s) const {
@@ -5805,7 +5808,7 @@ void SettingsScreen::ApplyUpdateStatus(const ombra::JsonValue* resp) {
                          next.error != update_.error || next.last_check_unix != update_.last_check_unix ||
                          next.kind != update_.kind || next.current != update_.current;
     update_ = std::move(next);
-    if (changed && system_page_built_) {
+    if (changed && (system_page_built_ || ShowsOmbraRow())) {
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     }
@@ -5822,15 +5825,15 @@ void SettingsScreen::SendUpdateCommand(const char* type) {
     host_->RequestAsync(std::move(req), 1000, [this](std::optional<ombra::JsonValue>) { RequestUpdateStatus(); });
 }
 
-void SettingsScreen::SeedUpdateForSnapshot(const std::string& state, const std::string& kind) {
+void SettingsScreen::SeedUpdateForSnapshot(const std::string& state, const std::string& kind, const std::string& latest) {
     update_seeded_ = true;
     update_ = {};
     update_.state = state;
     update_.current = "0.1.0";
     update_.kind = kind.empty() ? "installer" : kind;
-    update_.latest = state == "up_to_date" ? "0.1.0" : "0.2.0";
-    update_.page_url = "https://github.com/Zyrecx/ombra/releases/tag/v0.2.0";
-    update_.last_check_unix = static_cast<int64_t>(std::time(nullptr)) - 2 * 3600;
+    update_.latest = !latest.empty() ? latest : state == "up_to_date" ? "0.1.0" : "0.2.0";
+    update_.page_url = "https://github.com/Zyrecx/ombra/releases/tag/v" + update_.latest;
+    update_.last_check_unix = static_cast<int64_t>(std::time(nullptr)) - (latest.empty() ? 2 * 3600 : 0);
     if (state == "failed") update_.error = "no connection (12007)";
     rows_dirty_ = true;
 }
@@ -5923,8 +5926,8 @@ std::wstring UpdateStatusLine(const UpdateView& u, bool auto_install, int64_t no
 }
 
 void SettingsScreen::OnStatusTick() {
-    if (system_page_built_ && (update_.state == "checking" || update_.state == "downloading" ||
-                               update_.state == "installing"))
+    if ((system_page_built_ || ShowsOmbraRow()) &&
+        (update_.state == "checking" || update_.state == "downloading" || update_.state == "installing"))
         RequestUpdateStatus();
     if (!audio_page_built_ || audio_status_pending_ || !host_) return;
     audio_status_pending_ = true;

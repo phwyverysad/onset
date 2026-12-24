@@ -80,6 +80,11 @@ UpdateView ParseUpdateView(const ombra::JsonValue& resp);
 // installs (Scoop). Nothing while the engine checks, downloads or installs, or once a check failed.
 enum class UpdateOffer { None, Install, Download, Scoop };
 UpdateOffer HomeUpdateOffer(const UpdateView& u);
+class ScreenHost;
+// The "What's new" sheet for the update on offer: installs it, opens its download page or names
+// Scoop's command. Nothing without an offer. `after_install`: the engine answered update_install.
+// `seeded`: a snapshot's, never sent on.
+void ShowWhatsNew(ScreenHost* host, const UpdateView& update, bool seeded, std::function<void()> after_install);
 // get_status.exclusive_fullscreen: a game Ombra can't record in the fullscreen mode it runs in.
 struct ExclusiveView {
     std::wstring game;      // empty: none, or nothing is being recorded anyway
@@ -550,6 +555,14 @@ struct AddonView {
     bool Enabled() const { return state != "off" && state != "crashed"; }
 };
 
+// After Check now: the row about add-ons that need a newer Ombra, to run or for their latest version.
+struct OmbraRowText {
+    enum class Button { None, Update, Look };  // Update: ShowWhatsNew; Look: update_check
+    std::wstring title, help;  // title empty: no row
+    Button button = Button::None;
+};
+OmbraRowText AddonsNeedOmbra(const std::vector<AddonView>& addons, const UpdateView& update, int64_t now_unix);
+
 class SettingsScreen {
 public:
     explicit SettingsScreen(ScreenHost* host);
@@ -612,7 +625,7 @@ public:
     // preset dropdown names. Rebuilds the page only when that changed.
     void ApplyEncoderStatus(const ombra::JsonValue& status);
     // The Updates card in one state (update_status's fields), for --drive and tests.
-    void SeedUpdateForSnapshot(const std::string& state, const std::string& kind);
+    void SeedUpdateForSnapshot(const std::string& state, const std::string& kind, const std::string& latest = {});
     // A list_games reply, as FetchGamesAsync applies it. Public for tests.
     void ApplyGamesReply(const ombra::JsonValue* resp);
     // An addon_list reply, as FetchAddonsAsync applies it. Public for tests.
@@ -1014,6 +1027,8 @@ private:
                         std::map<std::string, bool> sent);
     // The Updates card's Check now: addon_check_updates, then the list again.
     void CheckAddonUpdates();
+    // The Installed tab is open after a Check now: its row on Ombra's own update follows update_.
+    bool ShowsOmbraRow() const;
     void UnlinkAddon(const std::string& id);
     // Install from a folder: the folder picker, then addon_install_offer; the offer opens the
     // access card, whose Install sends addon_install and Cancel addon_install_drop.
