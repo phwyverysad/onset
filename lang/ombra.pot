@@ -719,7 +719,7 @@ msgid "They add to what Ombra does, each in a process of its own."
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Install from a folder…"
+msgid "Install from a folder"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp

@@ -519,8 +519,8 @@ msgid "They add to what Ombra does, each in a process of its own."
 msgstr "Расширяют возможности Ombra, каждое в собственном процессе."
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Install from a folder…"
-msgstr "Установить из папки…"
+msgid "Install from a folder"
+msgstr "Установить из папки"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Its settings"

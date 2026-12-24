@@ -531,8 +531,8 @@ msgid "They add to what Ombra does, each in a process of its own."
 msgstr "它们为 Ombra 扩展功能，每个插件运行在独立进程中。"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Install from a folder…"
-msgstr "从文件夹安装…"
+msgid "Install from a folder"
+msgstr "从文件夹安装"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Its settings"

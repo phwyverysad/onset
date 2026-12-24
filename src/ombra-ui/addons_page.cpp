@@ -946,9 +946,10 @@ void SettingsScreen::BuildAddonsPage() {
         card->help = Tr(L"They add to what " OMBRA_PRODUCT_NAME " does, each in a process of its own.");
         // Install sits in the header, so it is there with or without Developer, and the access
         // card opens right under it.
-        auto install = std::make_shared<ButtonControl>();
-        install->label = Tr(L"Install from a folder…");
+        auto install = std::make_shared<IconButtonControl>();
+        install->glyph = IconButtonControl::Glyph::Icon;
         install->icon = IconType::Folder;
+        install->tooltip = Tr(L"Install from a folder");
         install->enabled = !addon_offer_busy_;
         install->on_click = [this] { PickAddonFolder(); };
         card->actions = {install};
