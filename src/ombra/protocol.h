@@ -242,7 +242,15 @@
 //                       "my_recording":{"recording", "seconds", "seconds_left":number|null (until
 //                       the disk runs low; null before the first disk check)}|null,
 //                       "app_recordings":[{"recording", "app" (its name), "exe":string|null,
-//                       "seconds"}, ...]}
+//                       "seconds"}, ...],
+//                       "conditions":[{"kind", "severity":"warning"|"danger", "seconds":number, ...},
+//                       ...] (what hurts clips now; empty: nothing)}
+//                      Conditions by kind: "recording_down" (seconds down so far) has "cause":
+//                      "gpu"|"other" and, only while other displays still record, "displays":{"down",
+//                      "total", "number"? (Windows' own), "primary"?:true}. At most one of the rest,
+//                      over the last "seconds" of footage: "frames_dropped" has "dropped_pct",
+//                      "source_fps" (the game renders below the output rate) "dropped_pct",
+//                      "sent_fps" and "fps", "preset_slow" "dropped_pct" and "preset":"p1".."p7".
 //
 //   untick_fullscreen_flag -> {"exe":string}   (exclusive_fullscreen.exe, when its flag is "user")
 //                   <- {"ok":bool, "error"?:string}
