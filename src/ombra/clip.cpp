@@ -86,6 +86,10 @@ std::shared_ptr<ClipSession> ClipSession::Open(SaveContext* ctx, const ClipReque
     s->pin_ = replay_floor > from ? ctx->ring->Pin(replay_floor, s->until_, TruncateFloor::kIgnore)
                                   : ctx->ring->PinCovering(from, s->until_, TruncateFloor::kIgnore);
     if (s->pin_.empty()) return refuse(SaveOutcome::kNothingNew);
+    // Recording is down and what's held ends before the clip begins: PinCovering's last keyframe,
+    // however old. Live, that keyframe is the clip's opening, its next frame on the way.
+    if (s->pin_.back().qpc < from && ctx->supervisor && ctx->supervisor->CurrentOutage())
+        return refuse(SaveOutcome::kNothingNew);
     // Held from the pin on, before the disk checks: a marker added meanwhile mustn't prune ours.
     s->first_qpc_ = s->pin_.front().qpc;
     if (ctx->markers) s->marker_hold_ = ctx->markers->HoldFrom(s->first_qpc_);

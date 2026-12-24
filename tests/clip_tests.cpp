@@ -580,4 +580,20 @@ TEST_CASE("clip: with no footage in reach a clip doesn't open") {
     CHECK_FALSE(ClipsOpen(&rig.ctx));
 }
 
+TEST_CASE("clip: with recording down, footage that ends before the clip begins isn't given as one") {
+    ClipRig rig(L"outage");
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    rig.FeedTo(180);  // 0..3 s
+    CHECK(rig.Open(3.0, 0.0, 2.0));  // live: the next frame is on its way
+    supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now(), true});
+    SaveOutcome why = SaveOutcome::kSaved;
+    CHECK_FALSE(rig.Open(40.0, 5.0, 2.0, &why));
+    CHECK(why == SaveOutcome::kNothingNew);
+    CHECK_FALSE(ClipsOpen(&rig.ctx));
+    CHECK(rig.Open(5.0, 4.0, 0.0));  // reaches the footage from before
+    rig.ctx.supervisor = nullptr;
+}
+
 }  // namespace ombra::test
