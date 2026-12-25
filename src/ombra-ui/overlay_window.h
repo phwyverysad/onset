@@ -136,7 +136,9 @@ public:
     // What to send after a request on its way, once its answer can't reach this window any more.
     struct RequestTail {
         std::mutex                      mutex;
+        std::condition_variable         changed;
         bool                            answered = false;
+        bool                            finished = false;  // `then` answered too, if there was one
         std::optional<ombra::JsonValue> then;
     };
     void RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
@@ -407,6 +409,7 @@ private:
     std::optional<bool> hud_on_;      // none: no add-on has panels, or no engine
     bool     hud_sending_ = false;
     bool     hud_sent_ = false;       // what the request on its way says
+    bool     hud_wanted_ = false;     // the last click's, also while a failed status hides the eye
     std::shared_ptr<RequestTail> hud_tail_;  // of the request on its way
     uint64_t hud_settled_ms_ = 0;     // the engine's last answer to a click
     bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }

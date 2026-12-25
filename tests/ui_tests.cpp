@@ -8317,6 +8317,11 @@ public:
         }
     }
 
+    std::vector<bool> PanelsSet() {  // each `ui.panels` it was sent, in order
+        std::lock_guard<std::mutex> lock(mutex_);
+        return panels_;
+    }
+
 private:
     void Serve() {
         HANDLE pipe = CreateNamedPipeW(ombra::Instance().pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
@@ -8340,6 +8345,11 @@ private:
                 ombra::JsonValue resp = ombra::JsonValue::MakeObject();
                 if (const auto* id = req.Find("id")) resp.Set("id", *id);
                 resp.Set("ok", ombra::JsonValue::MakeBool(true));
+                if (const auto* config = req.Find("config"))
+                    if (const auto* panels = config->Find("ui.panels")) {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        panels_.push_back(panels->b);
+                    }
                 if (const auto* type = req.Find("type"); type && type->str == "get_config") {
                     ombra::JsonValue config = ombra::JsonValue::MakeObject();
                     config.Set("buffer.seconds", ombra::JsonValue::MakeNum(30));
@@ -8354,6 +8364,8 @@ private:
         CloseHandle(pipe);
     }
     int delay_ms_;
+    std::mutex mutex_;
+    std::vector<bool> panels_;
     std::atomic<bool> stop_{false};
     std::vector<std::thread> threads_;
 };
@@ -8390,6 +8402,25 @@ TEST_CASE("overlay: opening on a stalled engine doesn't block, says so, and fill
     for (int i = 0; i < 100 && host.GetHomeScreen()->ReplayDetailForTest() == L"Not responding"; ++i)
         PumpHostMessages(50);
     CHECK(host.GetHomeScreen()->ReplayDetailForTest() == L"Last 30 s ready");
+}
+
+TEST_CASE("overlay: the last click on the eye reaches the engine when the overlay closes at once") {
+    for (const int clicks : {1, 2, 3}) {
+        CAPTURE(clicks);
+        SlowEngine engine(150);
+        Sleep(50);
+        PipeClient client;
+        REQUIRE(client.Connect(1000));
+        {
+            OverlayHost host;
+            REQUIRE(host.StartHeadless(1280, 720, 1.0f, &client));
+            host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":{"on":true}})"));
+            host.RenderForDriver();
+            for (int i = 0; i < clicks; ++i) ClickAt(host, host.HudBounds());
+            CHECK(host.HudOnForTest() == (clicks % 2 == 0));
+        }
+        CHECK(engine.PanelsSet() == (clicks == 2 ? std::vector<bool>{false, true} : std::vector<bool>{false}));
+    }
 }
 
 TEST_CASE("overlay: a healthy engine's answers are in the first frame, the setup's too") {

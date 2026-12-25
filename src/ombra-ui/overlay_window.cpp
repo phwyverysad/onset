@@ -296,7 +296,7 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     }
     hud_btn_.on_click = [this]() {
         if (!HudShown()) return;
-        SetHudOn(!*hud_on_);
+        SetHudOn(hud_wanted_ = !*hud_on_);
         if (!hud_sending_) SendHudOn();
     };
     bell_btn_.icon = IconType::Bell;
@@ -328,7 +328,12 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
 
 OverlayHost::~OverlayHost() {
     Hide();
-    // The process ends right after this: let a trim being written finish (it renames into place
+    // The process ends right after this: let the last click on the eye reach the engine.
+    if (hud_tail_) {
+        std::unique_lock<std::mutex> lock(hud_tail_->mutex);
+        hud_tail_->changed.wait_for(lock, std::chrono::seconds(3), [&] { return hud_tail_->finished; });
+    }
+    // Let a trim being written finish (it renames into place
     // only when complete, so a cut-off one leaves just a .part file).
     if (clips_screen_) clips_screen_->WaitForWrites(15000);
     {
@@ -908,19 +913,20 @@ static ombra::JsonValue HudRequest(bool on) {
 // One at a time: each request has a connection of its own, so two could arrive in either order. A
 // click meanwhile is sent after the answer.
 void OverlayHost::SendHudOn() {
-    if (!client_ || !hud_on_) return;
+    if (!client_) return;
     hud_sending_ = true;
     hud_tail_     = std::make_shared<RequestTail>();
-    const bool on = hud_sent_ = *hud_on_;
+    const bool on = hud_sent_ = hud_wanted_;
     RequestAsync(HudRequest(on), 3000, [this, on, gen = status_generation_](std::optional<ombra::JsonValue> set) {
         if (gen != status_generation_ || !hwnd_) return;
         hud_sending_ = false;
         hud_settled_ms_ = GetTickCount64();
         const auto* ok = set ? set->Find("ok") : nullptr;
-        if (ok && ok->type == ombra::JsonValue::Type::Bool && ok->b) {
-            if (settings_screen_) settings_screen_->AdoptSavedValue("ui.panels", ombra::JsonValue::MakeBool(on));
-            if (hud_on_ && *hud_on_ != on) return SendHudOn();
-        } else {
+        const bool done = ok && ok->type == ombra::JsonValue::Type::Bool && ok->b;
+        if (done && settings_screen_) settings_screen_->AdoptSavedValue("ui.panels", ombra::JsonValue::MakeBool(on));
+        // Unanswered, it may still be carried out: the later click goes after it all the same.
+        if ((done || !set) && hud_wanted_ != on) return SendHudOn();
+        if (!done) {
             ombra::Log::Warn("hud: switching it %s was refused", on ? "on" : "off");
             if (hud_on_) SetHudOn(!on);
         }
@@ -1667,7 +1673,14 @@ void OverlayHost::RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
                 tail->answered = true;
                 then           = std::move(tail->then);
             }
-            if (then && resp) worker_client.Request(std::move(*then), timeout_ms);
+            if (then && !resp) {  // unanswered: that connection is done for
+                worker_client.Close();
+                if (!worker_client.Connect(1500) || !worker_client.Hello(1500)) then.reset();
+            }
+            if (then) worker_client.Request(std::move(*then), timeout_ms);
+            std::lock_guard<std::mutex> lock(tail->mutex);
+            tail->finished = true;
+            tail->changed.notify_all();
         }
         worker_client.Close();
 
@@ -2572,10 +2585,10 @@ void OverlayHost::Hide() {
     external_left_ = false;
     // Replies still in flight are dropped with the window; the next open starts clean.
     events_.Stop();
-    if (hud_sending_ && hud_on_ && *hud_on_ != hud_sent_) {  // the last click still waits its turn
+    if (hud_sending_ && hud_wanted_ != hud_sent_) {  // the last click still waits its turn
         std::unique_lock<std::mutex> lock(hud_tail_->mutex);
         if (!hud_tail_->answered) {
-            hud_tail_->then = HudRequest(*hud_on_);
+            hud_tail_->then = HudRequest(hud_wanted_);
         } else {
             lock.unlock();
             SendHudOn();
