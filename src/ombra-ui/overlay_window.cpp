@@ -2716,8 +2716,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // Held, Space or Enter acts once: a switch would flip for as long as the key is down, and
             // the press that opened a modal or a menu would answer it too.
             if ((lp & (1 << 30)) && (vk == VK_SPACE || vk == VK_RETURN)) break;
+            space_used_ = false;
             if (active_modal_ && active_modal_->visible) {
                 if (active_modal_->OnKeyDown(vk)) {
+                    space_used_ = vk == VK_SPACE;
                     ProcessModalResult();
                     RenderFrame();
                     return 0;
@@ -2725,7 +2727,9 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 break;  // a key it has no use for doesn't act on what it covers
             }
             if (active_popup_ && active_popup_->visible) {
+                const bool menu = dynamic_cast<MenuPopup*>(active_popup_.get()) != nullptr;  // the others have a field
                 if (active_popup_->OnKeyDown(vk)) {
+                    space_used_ = vk == VK_SPACE && menu;
                     ReapClosedPopup();
                     RenderFrame();
                     return 0;
@@ -2739,6 +2743,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             } else if (active_screen_ == ActiveScreen::Settings && settings_screen_) {
                 if (settings_screen_->OnKeyDown(vk)) {
+                    space_used_ = vk == VK_SPACE;  // it may have opened a text field
                     RenderFrame();
                     return 0;
                 }
@@ -2751,7 +2756,12 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
 
+        case WM_KEYUP:
+            if (wp == VK_SPACE) space_used_ = false;
+            break;
+
         case WM_CHAR:
+            if (wp == L' ' && space_used_) return 0;
             if (!(active_modal_ && active_modal_->visible) && active_popup_ && active_popup_->visible) {
                 active_popup_->OnChar(static_cast<wchar_t>(wp));
                 RenderFrame();

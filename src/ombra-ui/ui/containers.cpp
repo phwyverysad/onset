@@ -597,6 +597,14 @@ bool RowList::OnWheel(D2D1_POINT_2F pt, float delta) {
     return SetScroll(scroll_y - delta * 40.0f * ctx_.dpi_scale);  // false at the end: the page takes it
 }
 
+void RowList::Reveal(const D2D1_RECT_F& r, float margin) {
+    float y = scroll_y;
+    if (r.bottom + margin > bounds.bottom) y += r.bottom + margin - bounds.bottom;
+    const float top = r.top - margin - (y - scroll_y);  // its top first when it is taller than the box
+    if (top < bounds.top) y += top - bounds.top;
+    SetScroll(y);
+}
+
 D2D1_POINT_2F RowList::Inside(D2D1_POINT_2F pt) const {
     return PointIn(bounds, pt) ? pt : D2D1::Point2F(-1e6f, -1e6f);
 }

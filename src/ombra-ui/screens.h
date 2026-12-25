@@ -816,6 +816,10 @@ public:
     const TabBar*  SubTabBarForTest() const { return tabs_.tabs.empty() ? nullptr : &tabs_; }
     const SaveBar& SettingsBarForTest() const { return save_bar_; }
     std::vector<Control*> KeyStopsForTest() { return KeyStops(); }
+    void EditAudioListForTest() { audio_edit_list_ = true; rows_dirty_ = true; }
+    void RebuildForTest() { RebuildGroupRows(current_dpi_scale_); }
+    D2D1_RECT_F PageViewForTest() const { return scroll_area_.bounds; }
+    float PageScrollForTest() const { return scroll_area_.scroll_y; }
     int ActiveSubTabForTest() const { return subtab_[static_cast<size_t>(rail_.selected)]; }
     // The page's view: below the sub-tabs, above the Save bar.
     const D2D1_RECT_F& ViewBoundsForTest() const { return scroll_area_.bounds; }
@@ -912,6 +916,13 @@ private:
     void RebuildGroupRows(float dpi_scale);
     // What the keys can be on, in Tab order: the rail, the tabs, the page, the Save bar.
     std::vector<Control*> KeyStops();
+    struct KeyPlace;
+    std::vector<Control*> PageStops() const;
+    // Moves the keys to `to` and takes them from everything else in Settings; null only takes them.
+    void FocusStop(Control* to);
+    bool MoveFocus(bool back);  // Tab, Shift+Tab
+    void RevealFocus();
+    std::optional<KeyPlace> PlaceOfFocus() const;
     // Appearance & Notifications: four section cards -- Look,
     // Panel, Screen frame, Notifications -- each with its dependents inside it.
     void BuildAppearanceLookPage();
@@ -1390,9 +1401,20 @@ private:
     struct BuiltPage {
         int rail = 0, sub = 0;
         std::string addon;
+        bool themes = false;  // the theme gallery
         bool operator==(const BuiltPage&) const = default;
     };
     std::optional<BuiltPage> built_page_;
+    // Where the keys were when their control went away, was disabled or let go: Tab goes on from here.
+    struct KeyPlace {
+        std::string id;
+        size_t index = 0;               // in `stops`
+        std::vector<std::string> stops;  // the page's then: with its row gone too, the nearest one left counts
+        bool ring = false;  // the keys were showing: a control that comes back takes the focus again
+        int cursor = -1;    // a picker's, on a part it hasn't chosen
+    };
+    std::optional<KeyPlace> key_place_;
+    bool follow_focus_ = false;  // a key moved the focus or changed its control: the next Layout scrolls to it
     std::map<std::string, std::weak_ptr<Widget>> controls_by_key_;  // ControlForTest; the page builders fill it
     size_t      rebuild_count_for_test_ = 0;
     // Replay length's Custom was picked: the stepper stays while it lands on a listed length.

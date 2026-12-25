@@ -1869,6 +1869,7 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
     // config_obj below since the flag is clear.
     audio_sources_dirty_ = false;
     // Same close/reopen boundary for every other staged-but-unsaved field edit, and the focus.
+    FocusStop(nullptr);
     built_page_.reset();
     pending_changes_.clear();
     replay_length_custom_ = false;
@@ -2107,10 +2108,101 @@ std::vector<Control*> SettingsScreen::KeyStops() {
     std::vector<Control*> stops;
     AppendStops(&rail_, stops);
     if (!tabs_.tabs.empty()) AppendStops(&tabs_, stops);
-    for (const auto& c : scroll_area_.children) AppendStops(c.get(), stops);
+    for (Control* c : PageStops()) stops.push_back(c);
     if (save_bar_.visible)
         for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save}) AppendStops(b, stops);
     return stops;
+}
+
+std::vector<Control*> SettingsScreen::PageStops() const {
+    std::vector<Control*> stops;
+    for (const auto& c : scroll_area_.children) AppendStops(c.get(), stops);
+    return stops;
+}
+
+// The page's focused control; nullopt when the keys are elsewhere.
+std::optional<SettingsScreen::KeyPlace> SettingsScreen::PlaceOfFocus() const {
+    const std::vector<Control*> stops = PageStops();
+    for (size_t i = 0; i < stops.size(); ++i) {
+        const Control* c = stops[i];
+        if (!c->focused) continue;
+        KeyPlace at{c->id, i, {}, c->focus_visible};
+        for (const Control* s : stops) at.stops.push_back(s->id);
+        if (auto* themes = dynamic_cast<const ThemePickerControl*>(c)) at.cursor = themes->cursor;
+        else if (auto* colors = dynamic_cast<const ColorPickerControl*>(c)) at.cursor = colors->cursor;
+        return at;
+    }
+    return std::nullopt;
+}
+
+void SettingsScreen::FocusStop(Control* to) {
+    // A text field's edit ends as a click elsewhere ends it: what was typed stays staged.
+    if (auto f = template_field_.lock(); f && f->focused && f.get() != to) EndTemplateEdit(false);
+    if (auto f = FocusedAddonTextField(); f && f.get() != to) addon_text_edit_.reset();
+    while (Widget* w = FindWidget(scroll_area_.children, HasFocus)) {
+        w->focused = false;
+        if (auto* c = dynamic_cast<Control*>(w)) c->focus_visible = false;
+    }
+    for (Control* c : std::initializer_list<Control*>{&rail_, &tabs_, &save_bar_.discard, &save_bar_.save})
+        c->focused = c->focus_visible = false;
+    key_place_.reset();
+    if (!to) return;
+    to->focused = to->focus_visible = true;
+    if (auto* field = dynamic_cast<TextFieldControl*>(to)) field->SetCaret(field->text.size());
+    else if (auto* pattern = dynamic_cast<TemplateFieldControl*>(to)) pattern->SetCaret(pattern->text.size());
+    follow_focus_ = true;
+}
+
+bool SettingsScreen::MoveFocus(bool back) {
+    const std::vector<Control*> stops = KeyStops();
+    if (stops.empty()) return false;
+    const int n = static_cast<int>(stops.size());
+    int at = -1;
+    for (int i = 0; i < n && at < 0; ++i)
+        if (stops[static_cast<size_t>(i)]->focused) at = i;
+    int to = back ? n - 1 : 0;
+    if (at < 0 && key_place_) {
+        for (int i = 0; i < n && at < 0; ++i)
+            if (stops[static_cast<size_t>(i)]->id == key_place_->id) at = i;
+        if (at < 0) {  // gone: on to the nearest of its neighbours that is left, else past the page
+            const int page = tabs_.tabs.empty() ? 1 : 2, page_end = page + static_cast<int>(PageStops().size());
+            const auto find = [&](const std::string& id) {
+                for (int i = page; i < page_end; ++i)
+                    if (stops[static_cast<size_t>(i)]->id == id) return i;
+                return -1;
+            };
+            const std::vector<std::string>& were = key_place_->stops;
+            int left = -1;
+            if (back) {
+                for (size_t i = key_place_->index; i-- > 0 && left < 0;) left = find(were[i]);
+                to = left >= 0 ? left : page - 1;
+            } else {
+                for (size_t i = key_place_->index + 1; i < were.size() && left < 0; ++i) left = find(were[i]);
+                to = left >= 0 ? left : page_end;
+            }
+        }
+    }
+    if (at >= 0) to = at + (back ? -1 : 1);
+    FocusStop(stops[static_cast<size_t>((to + n) % n)]);
+    if (host_) host_->RequestRepaint();
+    return true;
+}
+
+// Scrolls the list the focused part is in, then the page.
+void SettingsScreen::RevealFocus() {
+    const auto place = PlaceOfFocus();
+    if (!place) return;
+    Control* c = PageStops()[place->index];
+    const float margin = (host_ ? host_->GetTheme().size.space_md() : 12.0f) * current_dpi_scale_;  // the ring's room
+    if (auto list = games_list_.lock())
+        if (FindWidget({list}, [&](const Widget& w) { return &w == c; })) list->Reveal(c->FocusRect(), margin);
+    const D2D1_RECT_F r = c->FocusRect();
+    const float view_h = scroll_area_.bounds.bottom - scroll_area_.bounds.top;
+    const float top = r.top - scroll_area_.bounds.top - margin, bottom = r.bottom - scroll_area_.bounds.top + margin;
+    float& y = scroll_area_.scroll_y;
+    if (bottom - y > view_h) y = bottom - view_h;
+    if (top < y) y = top;  // its top first when it is taller than the view
+    y = std::clamp(y, 0.0f, (std::max)(0.0f, scroll_area_.content_height - view_h));
 }
 
 void SettingsScreen::RebuildGroupRows(float dpi_scale) {
@@ -2148,18 +2240,20 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     last_rebuild_dpi_scale_ = dpi_scale;
 
     // The focused control goes with the page; its successor, the one with its id, takes the focus.
-    const BuiltPage page_now{rail_.selected, ActiveSubTab(), addon_page_};
-    std::string focus_id;
-    bool focus_ring = false;
-    int focus_cursor = -1;  // a picker's, on a part it hasn't chosen
-    if (built_page_ == page_now) {
-        if (Widget* w = FindWidget(scroll_area_.children, HasFocus); w && KeepsFocusOverRebuild(w)) {
-            focus_id = w->id;
-            focus_ring = static_cast<Control*>(w)->focus_visible;
-            if (auto* themes = dynamic_cast<ThemePickerControl*>(w)) focus_cursor = themes->cursor;
-            else if (auto* colors = dynamic_cast<ColorPickerControl*>(w)) focus_cursor = colors->cursor;
-        }
+    // After a click only where a key would repeat it safely; with the ring showing, anywhere.
+    const BuiltPage page_now{rail_.selected, ActiveSubTab(), addon_page_,
+                             rail_.selected == kRailAppearance && theme_gallery_open_};
+    bool hand_over = false;
+    bool page_opened = false;  // from a control on the last page, by key
+    if (auto at = PlaceOfFocus()) {
+        hand_over = at->ring || KeepsFocusOverRebuild(PageStops()[at->index]);
+        page_opened = at->ring && built_page_ && built_page_ != page_now;
+        key_place_ = std::move(at);
+    } else if (key_place_) {
+        hand_over = key_place_->ring;
+        page_opened = key_place_->ring && built_page_ && built_page_ != page_now;  // a busy button's reply
     }
+    if (built_page_ != page_now) key_place_.reset();
     built_page_ = page_now;
 
     groups_.clear();
@@ -2226,14 +2320,24 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     page->Arrange(D2D1::RectF(scroll_area_.bounds.left, scroll_area_.bounds.top,
                               scroll_area_.bounds.left + area_w, scroll_area_.bounds.top + page_h), ctx);
     for (const auto& it : page->items) scroll_area_.children.push_back(it.widget);
-    // Not when the page opened a field focused.
-    if (!focus_id.empty() && !FindWidget(scroll_area_.children, HasFocus)) {
-        Widget* w = FindWidget(scroll_area_.children, [&](const Widget& c) { return c.id == focus_id; });
-        if (w && w->visible && w->enabled && KeepsFocusOverRebuild(w)) {
-            w->focused = true;
-            static_cast<Control*>(w)->focus_visible = focus_ring;
-            if (auto* themes = dynamic_cast<ThemePickerControl*>(w)) themes->cursor = focus_cursor;
-            else if (auto* colors = dynamic_cast<ColorPickerControl*>(w)) colors->cursor = focus_cursor;
+    if (tabs_.tabs.empty()) tabs_.focused = tabs_.focus_visible = false;
+    const std::vector<Control*> stops = PageStops();
+    const auto focused = std::find_if(stops.begin(), stops.end(), [](const Control* c) { return c->focused; });
+    if (focused != stops.end()) {  // the page opened a field focused
+        if (key_place_ && (*focused)->id == key_place_->id) (*focused)->focus_visible = key_place_->ring;
+        key_place_.reset();
+    } else if (page_opened) {
+        if (!stops.empty()) FocusStop(stops.front());
+    } else if (key_place_ && hand_over && !rail_.focused && !tabs_.focused && !save_bar_.discard.focused &&
+               !save_bar_.save.focused) {
+        const auto next = std::find_if(stops.begin(), stops.end(), [&](const Control* c) { return c->id == key_place_->id; });
+        if (next != stops.end()) {
+            Control* c = *next;
+            c->focused = true;
+            c->focus_visible = key_place_->ring;
+            if (auto* themes = dynamic_cast<ThemePickerControl*>(c)) themes->cursor = key_place_->cursor;
+            else if (auto* colors = dynamic_cast<ColorPickerControl*>(c)) colors->cursor = key_place_->cursor;
+            key_place_.reset();
         }
     }
 
@@ -7068,6 +7172,7 @@ void SettingsScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
     } else {
         current_dpi_scale_ = dpi_scale;
     }
+    if (std::exchange(follow_focus_, false)) RevealFocus();
 }
 
 void SettingsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
@@ -7155,6 +7260,7 @@ bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
         scrolled.y += scroll_area_.scroll_y;
         if (!row->HitTest(scrolled)) row->CancelRecording();
     }
+    key_place_.reset();
     // And for the page's other controls: after Save, Space would flip the last switch again.
     if (!PointIn(scroll_area_.bounds, pt)) {
         const auto keys_there = [](const Widget& c) {  // a text field ends its own edit
@@ -7165,8 +7271,8 @@ bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
             w->focused = static_cast<Control*>(w)->focus_visible = false;
     }
     // Nor may Enter save again from another page: the rail and the tabs return before the bar is asked.
-    for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save})
-        if (!b->HitTest(pt)) b->focused = b->focus_visible = false;
+    for (Control* c : std::initializer_list<Control*>{&rail_, &tabs_, &save_bar_.discard, &save_bar_.save})
+        if (!c->HitTest(pt)) c->focused = c->focus_visible = false;
     if (rail_.OnMouseDown(pt)) return true;
     if (!tabs_.tabs.empty() && tabs_.OnMouseDown(pt)) return true;
     if (save_bar_.OnMouseDown(pt)) return true;
@@ -7232,15 +7338,21 @@ bool SettingsScreen::OnChar(wchar_t ch) {
 }
 
 bool SettingsScreen::OnKeyDown(UINT vk) {
+    if (vk == VK_TAB && GetKeyState(VK_CONTROL) >= 0) return MoveFocus(GetKeyState(VK_SHIFT) < 0);
     if (auto tf = template_field_.lock(); tf && tf->focused) {
-        if (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_TAB) EndTemplateEdit(vk == VK_ESCAPE);
-        else if (!tf->OnKeyDown(vk)) return false;
+        if (vk == VK_RETURN || vk == VK_ESCAPE) {
+            key_place_ = PlaceOfFocus();  // Tab goes on from the field
+            if (key_place_) key_place_->ring = false;
+            EndTemplateEdit(vk == VK_ESCAPE);
+        } else if (!tf->OnKeyDown(vk)) return false;
         if (host_) host_->RequestRepaint();
         return true;
     }
     if (auto tf = FocusedAddonTextField()) {
-        // Enter, Esc and Tab leave the field; what was typed stays staged.
-        if (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_TAB) {
+        // Enter and Esc leave the field; what was typed stays staged.
+        if (vk == VK_RETURN || vk == VK_ESCAPE) {
+            key_place_ = PlaceOfFocus();
+            if (key_place_) key_place_->ring = false;
             tf->focused = tf->focus_visible = false;
             addon_text_edit_.reset();
         } else if (!tf->OnKeyDown(vk)) {
@@ -7253,7 +7365,13 @@ bool SettingsScreen::OnKeyDown(UINT vk) {
         if (host_) host_->SwitchScreen(ActiveScreen::Home);
         return true;
     }
-    return scroll_area_.OnKeyDown(vk) || save_bar_.OnKeyDown(vk);
+    if (vk == VK_SPACE || vk == VK_RETURN) RevealFocus();  // before a menu opens at the control
+    if (!rail_.OnKeyDown(vk) && !(!tabs_.tabs.empty() && tabs_.OnKeyDown(vk)) && !scroll_area_.OnKeyDown(vk) &&
+        !save_bar_.OnKeyDown(vk))
+        return false;
+    follow_focus_ = true;
+    ApplyQueuedNavigate();
+    return true;
 }
 
 void SettingsScreen::OnMouseWheel(float delta) {

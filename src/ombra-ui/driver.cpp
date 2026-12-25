@@ -934,9 +934,15 @@ private:
         }
         const bool alt = std::find(mods.begin(), mods.end(), static_cast<UINT>(VK_MENU)) != mods.end();
         const UINT down = alt ? WM_SYSKEYDOWN : WM_KEYDOWN, up = alt ? WM_SYSKEYUP : WM_KEYUP;
+        // Settings reads Shift from the key state, which this thread's messages don't set.
+        BYTE keys[256] = {};
+        for (UINT m : mods) keys[m] = 0x80;
+        SetKeyboardState(keys);
         for (UINT m : mods) host_.DispatchForDriver(down, m, 0);
         host_.DispatchForDriver(down, vk, 0);
         if (host_.HeadlessOpen()) host_.DispatchForDriver(up, vk, 0);
+        for (UINT m : mods) keys[m] = 0;
+        SetKeyboardState(keys);
         for (auto it = mods.rbegin(); it != mods.rend() && host_.HeadlessOpen(); ++it) host_.DispatchForDriver(up, *it, 0);
         if (host_.HeadlessOpen()) Settle();
     }

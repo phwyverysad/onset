@@ -4481,6 +4481,237 @@ TEST_CASE("ui: every stop on every Settings page has an id of its own") {
     for (const auto& p : problems) FAIL_CHECK(p);
 }
 
+namespace {
+void HoldShift(bool on) {  // this thread's key state, which GetKeyState reads
+    BYTE keys[256] = {};
+    if (on) keys[VK_SHIFT] = 0x80;
+    SetKeyboardState(keys);
+}
+}  // namespace
+
+TEST_CASE("ui: Tab goes round every stop of a Settings page and Shift+Tab back, each in view") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1100, 460), 1.0f); };
+    std::set<std::string> problems;
+    const auto round = [&](const std::string& where) {
+        layout();
+        std::vector<std::string> ids;
+        for (Control* c : screen.KeyStopsForTest()) ids.push_back(c->id);
+        REQUIRE(!ids.empty());
+        const auto at = [&]() -> Control* {
+            Control* on = nullptr;
+            for (Control* c : screen.KeyStopsForTest())
+                if (c->focused) {
+                    if (on) problems.insert(where + ": both " + on->id + " and " + c->id + " focused");
+                    on = c;
+                }
+            return on;
+        };
+        // From nothing to the last stop, so that the next Tab is on the first.
+        for (Control* c : screen.KeyStopsForTest()) c->focused = c->focus_visible = false;
+        screen.KeyStopsForTest().back()->focused = true;
+        const auto step = [&](const std::string& want) {
+            screen.OnKeyDown(VK_TAB);
+            screen.RebuildForTest();  // as a reply landing does
+            layout();
+            Control* on = at();
+            if (!on || on->id != want) {
+                problems.insert(where + ": on " + (on ? on->id : "nothing") + ", not " + want);
+                return;
+            }
+            if (!on->focus_visible) problems.insert(where + ": no ring on " + want);
+            bool in_page = false;
+            std::vector<Widget*> open;
+            for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+            while (!open.empty() && !in_page) {
+                Widget* w = open.back();
+                open.pop_back();
+                in_page = w == on;
+                w->AppendChildren(open);
+            }
+            if (!in_page) return;
+            const D2D1_RECT_F view = screen.PageViewForTest(), r = on->FocusRect();
+            const float y = screen.PageScrollForTest();
+            const bool top_in = r.top - y >= view.top - 0.5f && r.top - y < view.bottom;
+            const bool fits = r.bottom - r.top <= view.bottom - view.top;
+            if (!top_in || (fits && r.bottom - y > view.bottom + 0.5f)) problems.insert(where + ": out of view: " + want);
+        };
+        for (const auto& id : ids) step(id);
+        step(ids.front());
+        HoldShift(true);
+        for (size_t i = ids.size(); i-- > 0;) step(ids[i]);
+        HoldShift(false);
+    };
+    screen.SeedGamesForSnapshot();
+    screen.SeedAddonsForSnapshot();
+    for (int rail = kRailCapture; rail <= kRailAddons; ++rail) {
+        screen.SetActiveRail(rail);
+        layout();
+        const auto* tabs = screen.SubTabBarForTest();
+        const int n = tabs ? static_cast<int>(tabs->tabs.size()) : 1;
+        for (int sub = 0; sub < n; ++sub) {
+            screen.SetActiveSubTab(sub);
+            round("page " + std::to_string(rail) + "/" + std::to_string(sub));
+        }
+    }
+    screen.SetActiveRail(kRailAppearance);
+    screen.SetActiveSubTab(kLook);
+    screen.OpenThemeGalleryForTest(true);
+    round("themes");
+    screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+    round("themes, Save bar up");
+    for (const auto& p : problems) FAIL_CHECK(p);
+}
+
+TEST_CASE("ui: the keys stay where they were when Settings changes under them") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f); };
+    const auto key = [&](UINT vk) {
+        const bool took = screen.OnKeyDown(vk);
+        layout();
+        return took;
+    };
+    const auto on = [&] {
+        std::string id;
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->focused) id += c->id + ";";
+        return id;
+    };
+    const auto tab_to = [&](const std::string& id) {
+        for (int i = 0; i < 200 && on() != id + ";"; ++i) key(VK_TAB);
+        REQUIRE(on() == id + ";");
+    };
+    layout();
+
+    SUBCASE("the rail keeps them while its arrows change the page") {
+        key(VK_TAB);
+        CHECK(on() == "rail;");
+        CHECK(key(VK_DOWN));
+        CHECK(key(VK_DOWN));
+        CHECK(on() == "rail;");
+    }
+    SUBCASE("a page opened by key takes them on its first stop, and so does the page it goes back to") {
+        screen.SetActiveRail(kRailAppearance);
+        screen.SetActiveSubTab(kLook);
+        layout();
+        tab_to("themes-open");
+        CHECK(key(VK_RETURN));
+        CHECK(on() == "themes-back;");
+        CHECK(key(VK_RETURN));
+        CHECK(on() != "");
+    }
+    SUBCASE("the file name: Tab leaves it with the edit kept, Esc then Tab goes on after it") {
+        screen.SetActiveRail(kRailReplay);
+        screen.SetActiveSubTab(1);
+        layout();
+        std::string field;
+        for (Control* c : screen.KeyStopsForTest())
+            if (dynamic_cast<TemplateFieldControl*>(c)) field = c->id;
+        REQUIRE(!field.empty());
+        tab_to(field);
+        CHECK(screen.OnChar(L'x'));
+        layout();
+        CHECK(on() == field + ";");
+        key(VK_TAB);
+        const std::string after = on();
+        CHECK(after != field + ";");
+        CHECK(after != "");
+        CHECK(screen.KeyStopsForTest().back()->id == "save");  // staged
+        HoldShift(true);
+        key(VK_TAB);
+        HoldShift(false);
+        CHECK(on() == field + ";");
+        key(VK_ESCAPE);
+        CHECK(on() == "");
+        key(VK_TAB);
+        CHECK(on() == after);
+    }
+    SUBCASE("a link to another page goes there on the key, onto its first stop") {
+        screen.SeedRecordingGpusForSnapshot();
+        screen.SetActiveRail(kRailReplay);
+        screen.SetActiveSubTab(0);
+        layout();
+        tab_to("gpu-change");
+        CHECK(key(VK_RETURN));
+        for (Control* c : screen.KeyStopsForTest())
+            if (auto* r = dynamic_cast<NavRail*>(c)) CHECK(r->selected == kRailAdvanced);
+        CHECK(on() != "");
+    }
+    SUBCASE("a row removed by key: Tab goes on to the next row, Shift+Tab to the one before") {
+        screen.SeedAudioForSnapshot(0.0f);
+        screen.SetActiveRail(kRailCapture);
+        screen.SetActiveSubTab(1);
+        layout();
+        screen.EditAudioListForTest();  // every source but the first gets its Remove
+        layout();
+        std::vector<std::string> ids, removes;
+        const auto stops = [&] {
+            ids.clear();
+            removes.clear();
+            for (Control* c : screen.KeyStopsForTest()) {
+                ids.push_back(c->id);
+                if (c->id.starts_with("audio.remove:")) removes.push_back(c->id);
+            }
+        };
+        stops();
+        REQUIRE(removes.size() >= 2);
+        const std::string gone = removes[0];
+        const std::vector<std::string> before = ids;
+        for (const bool back : {false, true}) {
+            tab_to(back ? removes[1] : gone);
+            const std::string from = back ? removes[1] : gone;
+            CHECK(key(VK_RETURN));
+            stops();
+            // The nearest stop on that side that is still there.
+            std::string want;
+            const auto at = std::find(before.begin(), before.end(), from);
+            const auto left = [&](const std::string& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+            if (back) {
+                for (auto it = at; it != before.begin() && want.empty();) if (left(*--it)) want = *it;
+            } else {
+                for (auto it = at + 1; it != before.end() && want.empty(); ++it) if (left(*it)) want = *it;
+            }
+            REQUIRE(!left(from));
+            HoldShift(back);
+            key(VK_TAB);
+            HoldShift(false);
+            CHECK(on() == want + ";");
+        }
+    }
+    SUBCASE("a control scrolled away is back in view before its menu opens") {
+        screen.SetActiveRail(kRailAppearance);
+        screen.SetActiveSubTab(kLook);
+        screen.Layout(D2D1::RectF(0, 0, 1100, 300), 1.0f);
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->id == "ui.language") c->focused = true;
+        REQUIRE(on() == "ui.language;");
+        screen.OnMouseWheel(-40.0f);
+        const float away = screen.PageScrollForTest();
+        REQUIRE(away > 0.0f);
+        screen.OnKeyDown(VK_SPACE);
+        CHECK(screen.PageScrollForTest() < away);  // at once, not at the next Layout
+    }
+    SUBCASE("a click takes them from the rail, and a reopen from everything") {
+        key(VK_TAB);
+        const D2D1_RECT_F v = screen.PageViewForTest();
+        screen.OnMouseDown(D2D1::Point2F(v.left + 1, v.bottom - 1));
+        CHECK(on() == "");
+        key(VK_TAB);
+        CHECK(on() == "rail;");
+        screen.InitSchema(RealSpecs(), &config);
+        layout();
+        CHECK(on() == "");
+    }
+}
+
 // Every staged change rebuilds the page's widgets, so a second arrow key used to go nowhere.
 TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild its change causes") {
     FakeScreenHost host;
@@ -7401,6 +7632,49 @@ TEST_CASE("overlay: the Enter that starts a shortcut's recording isn't taken as 
     host.DispatchForDriver(WM_KEYUP, VK_F13, 0);
     CHECK_FALSE(screen->IsRecordingShortcut());
     CHECK(screen->StagedValueForTest("hotkeys.save_replay"));
+}
+
+TEST_CASE("overlay: the Space that opens a name field types nothing into it, the next one does") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(kLook);
+    screen->OpenThemeGalleryForTest(true);
+    host.RenderForDriver();
+    const auto rename = [&]() -> Control* {
+        for (Control* c : screen->KeyStopsForTest())
+            if (c->id == "theme-rename") return c;
+        return nullptr;
+    };
+    REQUIRE(rename());
+    rename()->focused = true;
+    const auto space = [&](LPARAM lp) {  // as TranslateMessage queues it
+        host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, lp);
+        host.DispatchForDriver(WM_CHAR, L' ', lp);
+    };
+    const auto press = [&](WPARAM vk, wchar_t ch) {
+        host.DispatchForDriver(WM_KEYDOWN, vk, 0);
+        host.DispatchForDriver(WM_CHAR, ch, 0);
+        host.DispatchForDriver(WM_KEYUP, vk, 0);
+    };
+    space(0);
+    REQUIRE(host.PopupOpen());
+    space(1 << 30);  // auto-repeat
+    host.DispatchForDriver(WM_KEYUP, VK_SPACE, 0);
+    press(VK_SPACE, L' ');
+    press('B', L'b');
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    CHECK_FALSE(host.PopupOpen());
+    const auto staged = screen->StagedValueForTest("ui.themes");
+    REQUIRE(staged);
+    CHECK(ombra::WriteJsonCompact(*staged).find("Mine b") != std::string::npos);
 }
 
 TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it") {

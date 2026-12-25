@@ -370,6 +370,8 @@ public:
     float LeadHeight(size_t n) const;
     // A wheel over the box with somewhere to go; false leaves it to the page.
     bool OnWheel(D2D1_POINT_2F pt, float delta);
+    // Scrolls just enough to bring `r`, a part of a row, into the box with `margin` around it.
+    void Reveal(const D2D1_RECT_F& r, float margin);
 
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) override;

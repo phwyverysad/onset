@@ -31,6 +31,8 @@ public:
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     CursorKind CursorAt(D2D1_POINT_2F pt) const override { return HitTest(pt) ? CursorKind::Hand : CursorKind::Arrow; }
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
+    // The part the keys are on, in the space of `bounds`: what scrolls into view.
+    virtual D2D1_RECT_F FocusRect() const { return bounds; }
 
 protected:
     // Called from OnMouseDown when the press lands on the control.
@@ -667,6 +669,7 @@ void SetAccentSwatches(ColorPickerControl& cp, const Theme& theme);
 // line of small tiles without names or colours, for a row beside its label.
 class ThemePickerControl : public Control {
 public:
+    D2D1_RECT_F FocusRect() const override { return tile_rects_.empty() ? bounds : PartRect(KeyIndex()); }
     enum class Kind { Palette, System, User, New };
     struct Tile {
         Kind kind = Kind::Palette;

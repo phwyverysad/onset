@@ -319,6 +319,7 @@ private:
     std::vector<PendingForeground> pending_foreground_;
     void DecideForegroundChanges();
     void NoteInput(UINT msg, WPARAM wp, LPARAM lp);
+    bool space_used_ = false;  // the Space that is down pressed a control: its characters type nothing
     bool switch_key_down_ = false;  // an Alt/Win press reached this window, its release hasn't
     bool has_switch_key_ = false;
     DWORD switch_key_ms_ = 0;
