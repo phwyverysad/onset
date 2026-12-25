@@ -497,7 +497,14 @@ InstalledAddon InstallStub(const std::string& id, const std::string& instruction
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const fs::path stub = fs::path(self).parent_path() / L"ombra-addon-stub.exe";
     const fs::path dir  = fs::path(AddonsRoot()) / id / "1.0.0";
-    fs::remove_all(dir);
+    // The run a subcase before this one ended may still be exiting, which keeps its exe in use.
+    std::error_code ec;
+    for (int i = 0; i < 500; ++i) {
+        fs::remove_all(dir, ec);
+        if (!ec) break;
+        Sleep(10);
+    }
+    REQUIRE_MESSAGE(!ec, ec.message());
     fs::create_directories(dir);
     fs::copy_file(stub, dir / L"stub.exe");
     WriteText(dir / "stub.txt", instructions);
