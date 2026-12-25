@@ -815,6 +815,7 @@ public:
     const NavRail& RailForTest() const { return rail_; }
     const TabBar*  SubTabBarForTest() const { return tabs_.tabs.empty() ? nullptr : &tabs_; }
     const SaveBar& SettingsBarForTest() const { return save_bar_; }
+    std::vector<Control*> KeyStopsForTest() { return KeyStops(); }
     int ActiveSubTabForTest() const { return subtab_[static_cast<size_t>(rail_.selected)]; }
     // The page's view: below the sub-tabs, above the Save bar.
     const D2D1_RECT_F& ViewBoundsForTest() const { return scroll_area_.bounds; }
@@ -909,6 +910,8 @@ private:
     // Parses preview_config + get_status replies into preview_*.
     void ApplyPreviewReplies(const ombra::JsonValue* resp, const ombra::JsonValue* status_resp);
     void RebuildGroupRows(float dpi_scale);
+    // What the keys can be on, in Tab order: the rail, the tabs, the page, the Save bar.
+    std::vector<Control*> KeyStops();
     // Appearance & Notifications: four section cards -- Look,
     // Panel, Screen frame, Notifications -- each with its dependents inside it.
     void BuildAppearanceLookPage();

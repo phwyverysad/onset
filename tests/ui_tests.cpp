@@ -33,6 +33,7 @@
 #include "ombra/json.h"
 #include "ombra/paths.h"
 #include "ombra/screenshot.h"
+#include "ombra/sent_records.h"
 #include "ombra/toast_events.h"
 #include "ombra/util.h"
 
@@ -51,6 +52,7 @@
 #include <map>
 #include <typeinfo>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -4377,6 +4379,106 @@ TEST_CASE("ui: the displays beside a game tile take keys; the game tile doesn't"
     kids.clear();
     alone.AppendChildren(kids);
     CHECK(kids.empty());
+}
+
+// Tab, and the focus kept over a rebuild, find a control by its id.
+TEST_CASE("ui: every stop on every Settings page has an id of its own") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen.InitSchema(RealSpecs(), &config);
+    std::set<std::string> problems;
+    const auto check = [&](const std::string& where) {
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        std::map<std::string, int> seen;
+        for (Control* c : screen.KeyStopsForTest()) {
+            std::string what = where + ": " + typeid(*c).name();
+            if (auto* b = dynamic_cast<ButtonControl*>(c)) what += " " + ombra::NarrowUtf8(b->label);
+            if (c->id.empty()) problems.insert(what + " has no id");
+            else if (++seen[c->id] == 2) problems.insert(what + " repeats " + c->id);
+        }
+    };
+    screen.SeedGamesForSnapshot();
+    screen.SeedRecordingGpusForSnapshot();
+    screen.SeedAddonsForSnapshot();
+    for (int rail = kRailCapture; rail <= kRailAddons; ++rail) {
+        screen.SetActiveRail(rail);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto* tabs = screen.SubTabBarForTest();
+        const int n = tabs ? static_cast<int>(tabs->tabs.size()) : 1;
+        for (int sub = 0; sub < n; ++sub) {
+            screen.SetActiveSubTab(sub);
+            check("page " + std::to_string(rail) + "/" + std::to_string(sub));
+        }
+    }
+    screen.SetActiveRail(kRailCapture);
+    screen.SetActiveSubTab(0);
+    screen.SeedMonitorsForSnapshot(3, true);
+    check("monitors");
+    screen.SeedWindowsForSnapshot(4, "");
+    check("windows");
+    screen.SetActiveSubTab(1);
+    screen.SeedAudioForSnapshot(0.0f);
+    check("audio");
+    screen.SetActiveRail(kRailAdvanced);
+    screen.SetActiveSubTab(1);
+    for (const char* state : {"idle", "checking", "downloading", "available", "ready", "installing", "failed"})
+        for (const char* kind : {"installer", "portable"}) {
+            screen.SeedUpdateForSnapshot(state, kind, "9.9.9");
+            check(std::string("update ") + state + " " + kind);
+        }
+    screen.SetActiveRail(kRailAppearance);
+    screen.SetActiveSubTab(kLook);
+    screen.OpenThemeGalleryForTest(true);
+    check("themes");
+    screen.SetActiveRail(kRailAddons);
+    for (const auto& a : screen.AddonsForTest()) {
+        screen.OpenAddonPage(a.id);
+        check("add-on " + a.id);
+        // Every game row open.
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->id.ends_with(":fold")) {
+                c->focused = true;
+                c->OnKeyDown(VK_RETURN);
+                break;
+            }
+        check("add-on " + a.id + " unfolded");
+    }
+    screen.OpenAddonPage("");
+    screen.SetActiveSubTab(0);
+    for (const char* kind : {"confined", "full", "update", "refused"}) {
+        screen.SeedAddonOfferForSnapshot(kind);
+        check(std::string("offer ") + kind);
+    }
+    for (const char* state : {"list", "missing", "offline", "stale", "downloading", "refused", "offer"}) {
+        screen.SeedCatalogForSnapshot(state);
+        check(std::string("browse ") + state);
+    }
+    screen.SetActiveRail(kRailCapture);
+    screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+    check("save bar");
+    // One sent record, open.
+    namespace fs = std::filesystem;
+    const fs::path dir = ombra::sent_records::Dir();
+    fs::create_directories(dir);
+    const fs::path record = dir / L"9c0d1e2f.txt";
+    std::ofstream(record) << ombra::sent_records::kErrorTitle << "9c0d1e2f\n\nEvent:\n{}\n";
+    screen.SetActiveRail(kRailAdvanced);
+    screen.SetActiveSubTab(1);
+    screen.ReloadSentRecords();
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    for (Control* c : screen.KeyStopsForTest())
+        if (c->id.starts_with("sent:")) {
+            c->focused = true;
+            c->OnKeyDown(VK_RETURN);
+            break;
+        }
+    check("sent record");
+    CHECK(screen.SentListForTest()->open == 0);
+    fs::remove(record);
+    for (const auto& p : problems) FAIL_CHECK(p);
 }
 
 // Every staged change rebuilds the page's widgets, so a second arrow key used to go nowhere.

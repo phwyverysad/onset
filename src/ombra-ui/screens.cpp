@@ -1473,7 +1473,10 @@ SettingsScreen::SettingsScreen(ScreenHost* host) : host_(host) {
     };
     save_bar_.discard.on_click = [this]() { DiscardAll(); };
     save_bar_.save.on_click = [this]() { SaveAll(); };
-
+    rail_.id = "rail";
+    tabs_.id = "tabs";
+    save_bar_.discard.id = "discard";
+    save_bar_.save.id = "save";
 }
 
 void SettingsScreen::ShowPage(int rail, int subtab) {
@@ -2090,7 +2093,25 @@ template <class Pred> Widget* FindWidget(const std::vector<std::shared_ptr<Widge
     return nullptr;
 }
 bool HasFocus(const Widget& w) { return w.focused; }
+
+void AppendStops(Widget* w, std::vector<Control*>& out) {
+    if (!w || !w->visible || !w->enabled) return;  // nor anything inside it
+    if (auto* c = dynamic_cast<Control*>(w)) out.push_back(c);
+    std::vector<Widget*> kids;
+    w->AppendChildren(kids);
+    for (Widget* k : kids) AppendStops(k, out);
+}
 }  // namespace
+
+std::vector<Control*> SettingsScreen::KeyStops() {
+    std::vector<Control*> stops;
+    AppendStops(&rail_, stops);
+    if (!tabs_.tabs.empty()) AppendStops(&tabs_, stops);
+    for (const auto& c : scroll_area_.children) AppendStops(c.get(), stops);
+    if (save_bar_.visible)
+        for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save}) AppendStops(b, stops);
+    return stops;
+}
 
 void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     // A row-panel builder below (BuildDisplaysCard/BuildAudioSourceRows/BuildExclusionRows) can fire
@@ -2726,6 +2747,7 @@ void SettingsScreen::BuildAppearanceLookPage() {
         const int sel = chips->selected;
         const std::wstring name = sel >= 0 && sel < static_cast<int>(chips->tiles.size()) ? chips->tiles[sel].name : L"";
         auto more = std::make_shared<ButtonControl>();
+        more->id = "themes-open";
         more->label = ombra::Tr(L"All themes");
         more->in_row = true;
         more->on_click = [this] { OpenThemeGallery(true); };
@@ -2766,6 +2788,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
     auto presets = std::make_shared<CardContainer>();
     presets->title = ombra::Tr(L"Themes");
     auto back = std::make_shared<ButtonControl>();
+    back->id = "themes-back";
     back->label = ombra::Tr(L"Back");
     back->icon = IconType::Back;
     back->on_click = [this] { OpenThemeGallery(false); };
@@ -2784,6 +2807,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
         const std::string id = StagedThemeKey();
         if (own) {
             auto rename = std::make_shared<ButtonControl>();
+            rename->id = "theme-rename";
             rename->label = ombra::Tr(L"Rename");
             std::weak_ptr<ButtonControl> weak = rename;
             rename->on_click = [this, id, weak] {
@@ -2795,6 +2819,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
                 OpenThemeNamePrompt(id, at);
             };
             auto del = std::make_shared<ButtonControl>();
+            del->id = "theme-delete";
             del->label = ombra::Tr(L"Delete");
             del->kind = ButtonControl::Kind::Danger;
             del->on_click = [this, id] { DeleteUserTheme(id); };
@@ -3313,6 +3338,7 @@ void SettingsScreen::BuildReplayQualityPage() {
                 where = ombra::Tr(L"Chosen on Advanced > Encoder");
             }
             auto change = std::make_shared<ButtonControl>();
+            change->id = "gpu-change";
             change->label = ombra::Tr(L"Change");
             change->in_row = true;
             change->on_click = [this]() { QueueNavigate(kRailAdvanced, 0); };
@@ -3933,6 +3959,7 @@ void SettingsScreen::BuildGamesPage() {
             if (g.decide) {
                 for (const bool yes : {true, false}) {
                     auto b = std::make_shared<ButtonControl>();
+                    b->id = (yes ? "game-yes:" : "game-no:") + WideToUtf8(g.detail);
                     b->label = ombra::Tr(yes ? L"It's a game" : L"Not a game");
                     b->in_row = true;
                     b->on_click = [f = g.on_decide, yes] { if (f) f(yes); };
@@ -3944,6 +3971,7 @@ void SettingsScreen::BuildGamesPage() {
                     auto remove = std::make_shared<IconButtonControl>();
                     remove->glyph = IconButtonControl::Glyph::Remove;
                     remove->tooltip = ombra::Tr(L"Remove");
+                    remove->id = "game-remove:" + WideToUtf8(g.detail);
                     remove->on_click = [f = g.on_remove] { if (f) f(); };
                     row->controls.push_back(remove);
                 }
@@ -3963,6 +3991,7 @@ void SettingsScreen::BuildGamesPage() {
         // ⋯: Add game, Rescan, Edit list; Done while editing.
         if (games_edit_list_) {
             auto done = std::make_shared<ButtonControl>();
+            done->id = "games-menu";  // the ⋯ it stands in for
             done->label = ombra::Tr(L"Done");
             done->on_click = [this] {
                 games_edit_list_ = false;
@@ -3972,6 +4001,7 @@ void SettingsScreen::BuildGamesPage() {
             card->actions = {done};
         } else {
             auto more = std::make_shared<IconButtonControl>();
+            more->id = "games-menu";
             more->glyph = IconButtonControl::Glyph::More;
             IconButtonControl* raw = more.get();
             more->on_click = [this, raw, any_removable] {
@@ -4357,6 +4387,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         std::vector<std::shared_ptr<Widget>> buttons;
         const auto button = [&](const wchar_t* label, std::function<void()> click, bool enabled = true) {
             auto b = std::make_shared<ButtonControl>();
+            b->id = "update:" + WideToUtf8(label);
             b->label = ombra::Tr(label);
             b->in_row = true;
             b->enabled = enabled;
@@ -4405,6 +4436,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         auto card = std::make_shared<CardContainer>();
         card->title = ombra::Tr(L"Setup");
         auto again = std::make_shared<ButtonControl>();
+        again->id = "setup-again";
         again->label = ombra::Tr(L"Run setup again");
         again->in_row = true;
         again->on_click = [this]() { if (host_) host_->SwitchScreen(ActiveScreen::Setup); };
@@ -4515,6 +4547,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
                                     {switch_for(*spec, true)}));
     }
     auto open_logs = std::make_shared<ButtonControl>();
+    open_logs->id = "logs-folder";
     open_logs->label = ombra::Tr(L"Open folder");
     open_logs->in_row = true;
     open_logs->on_click = [this]() {
@@ -4779,6 +4812,7 @@ std::shared_ptr<SentList> SettingsScreen::BuildSentList() {
         list->items.push_back(SentItem(sent_[i]));
         if (!sent_open_.empty() && sent_[i].file_name == sent_open_) list->open = static_cast<int>(i);
     }
+    list->folder->id = "sent-folder";
     list->folder->label = ombra::Tr(L"Open folder");
     list->folder->icon = IconType::Folder;
     list->folder->in_row = true;
@@ -4801,10 +4835,12 @@ std::shared_ptr<SentList> SettingsScreen::BuildSentList() {
                                          {SizeText(r.bytes)});
         }
     }
+    list->copy->id = "sent-copy";
     list->copy->label = ombra::Tr(L"Copy");
     list->copy->icon = IconType::Copy;
     list->copy->in_row = true;
     list->copy->on_click = [this]() { CopySentRecord(); };
+    list->notepad->id = "sent-notepad";
     list->notepad->label = ombra::Tr(L"Open in Notepad");
     list->notepad->in_row = true;
     list->notepad->on_click = [this]() { OpenSentRecord(); };
@@ -5095,6 +5131,7 @@ void SettingsScreen::BuildShortcutsPage() {
         // Back to the default: commits it, or records with the reason when another action has it.
         // A shortcut with none by default goes back to none.
         auto reset = std::make_shared<IconButtonControl>();
+        reset->id = "reset:" + key;
         reset->glyph = IconButtonControl::Glyph::Reset;
         reset->tooltip = refs.default_spec.empty() ? std::wstring(ombra::Tr(L"Remove this shortcut"))
                                                    : ombra::TrF(L"Reset to {0}", {refs.default_spec});
@@ -5495,6 +5532,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildDisplaysCard(std::shared_ptr
     for (size_t i = 0; i < monitor_rows_.size(); ++i) {
         if (!monitor_rows_[i].hidden) continue;
         auto show = std::make_shared<ButtonControl>();
+        show->id = "display-show:" + monitor_rows_[i].device;
         show->label = ombra::Tr(L"Show");
         show->in_row = true;
         show->on_click = [this, i]() {
@@ -5579,6 +5617,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     const bool saved_absent = !saved.empty() && match_index < 0;
     if (saved_absent) {
         auto tile = std::make_shared<TileControl>();
+        tile->id = "window:saved";
         tile->title = app_name(saved);
         tile->detail = ombra::Tr(L"Not running");
         tile->picture = true;
@@ -5597,6 +5636,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     const size_t shown = windows_show_all_ ? order.size() : (std::min)(order.size(), room);
     if (order.size() > room) {
         auto toggle = std::make_shared<ButtonControl>();
+        toggle->id = "windows-all";
         toggle->label = windows_show_all_ ? std::wstring(ombra::Tr(L"Show fewer"))
                                           : ombra::TrF(L"Show all {0}", {std::to_wstring(order.size())});
         toggle->in_row = true;
@@ -5649,6 +5689,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     for (size_t k = 0; k < shown; ++k) {
         const WindowEntry& w = window_list_[order[k]];
         auto tile = std::make_shared<TileControl>();
+        tile->id = "window:" + std::to_string(w.hwnd);
         tile->title = w.process.empty() ? w.title : app_name(w.process);
         tile->detail = w.title;
         tile->picture = true;
@@ -6181,8 +6222,9 @@ void SettingsScreen::BuildAudioPage() {
     };
     // A ⋯ button whose menu runs `actions[i]` for option i.
     struct MenuItem { std::wstring label; std::function<void(const D2D1_RECT_F&)> run; };
-    auto more_button = [this, anchor_of](std::vector<MenuItem> items) {
+    auto more_button = [this, anchor_of](std::string id, std::vector<MenuItem> items) {
         auto b = std::make_shared<IconButtonControl>();
+        b->id = std::move(id);
         b->glyph = IconButtonControl::Glyph::More;
         IconButtonControl* raw = b.get();
         b->on_click = [this, raw, items, anchor_of] {
@@ -6248,6 +6290,7 @@ void SettingsScreen::BuildAudioPage() {
         if (audio_edit_list_ && !any_removable) audio_edit_list_ = false;
         if (audio_edit_list_) {
             auto done = std::make_shared<ButtonControl>();
+            done->id = "audio.menu";  // the ⋯ it stands in for
             done->label = ombra::Tr(L"Done");
             done->on_click = [this] {
                 audio_edit_list_ = false;
@@ -6276,7 +6319,7 @@ void SettingsScreen::BuildAudioPage() {
                     if (host_) host_->RequestRepaint();
                 }});
             }
-            if (!items.empty()) card->actions = {more_button(std::move(items))};
+            if (!items.empty()) card->actions = {more_button("audio.menu", std::move(items))};
         }
         sec.AddRow(card);
     }
@@ -6333,7 +6376,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (idx >= 0) pick_app(at, EnsureAudioGroup(idx));
             }});
         }
-        if (!items.empty() && !audio_edit_list_) card->actions = {more_button(std::move(items))};
+        if (!items.empty() && !audio_edit_list_) card->actions = {more_button("audio.track:" + first_id, std::move(items))};
 
         for (size_t i : t.members) {
             const ombra::JsonValue& src = audio_sources_ui_[i];
@@ -6451,6 +6494,7 @@ void SettingsScreen::BuildAudioPage() {
                 auto remove = std::make_shared<IconButtonControl>();
                 remove->glyph = IconButtonControl::Glyph::Remove;
                 remove->tooltip = ombra::Tr(L"Remove");
+                remove->id = "audio.remove:" + id;
                 remove->on_click = [this, id, primary_id, str_field] {
                     const int idx = FindAudioSourceIndexById(id);
                     if (idx < 0) return;
@@ -6535,11 +6579,13 @@ void SettingsScreen::BuildAudioPage() {
             row->lifted = dragging_audio_ && drag_audio_id_ == id;
             row->on_grip = [this, id] { StartAudioDrag(id); };
             auto own = std::make_shared<ButtonControl>();
+            own->id = "audio.own:" + exe;
             own->label = ombra::Tr(L"Own track");
             own->in_row = true;
             own->enabled = !desktop_excluding;
             own->on_click = [this, exe] { PopOutAudioApp(exe); };
             auto mix = std::make_shared<ButtonControl>();
+            mix->id = "audio.mix:" + exe;
             mix->label = ombra::Tr(L"Mix into\x2026");
             mix->in_row = true;
             ButtonControl* mix_raw = mix.get();

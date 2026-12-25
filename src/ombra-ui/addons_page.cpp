@@ -827,6 +827,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
         row->note = addon_folder_error_;
         row->note_tone = SettingRow::Tone::Error;
         auto close = std::make_shared<ButtonControl>();
+        close->id = "addon-folder-error-ok";
         close->label = Tr(L"OK");
         close->in_row = true;
         close->on_click = [this] {
@@ -900,6 +901,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     }
 
     card->install = std::make_shared<ButtonControl>();
+    card->install->id = "addon-offer-install";
     card->install->kind = ButtonControl::Kind::Primary;
     card->install->in_row = true;
     card->install->label = addon_offer_busy_ && update ? Tr(L"Updating…")
@@ -910,6 +912,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     card->install->enabled = !addon_offer_busy_ && (!warn || addon_offer_trust_);
     card->install->on_click = [this] { InstallAddonOffer(); };
     card->cancel = std::make_shared<ButtonControl>();
+    card->cancel->id = "addon-offer-cancel";
     card->cancel->label = Tr(L"Cancel");
     card->cancel->in_row = true;
     card->cancel->enabled = !addon_offer_busy_;  // the install is already under way
@@ -966,6 +969,7 @@ void SettingsScreen::BuildAddonsPage() {
         // Install sits in the header, so it is there with or without Developer, and the access
         // card opens right under it.
         auto install = std::make_shared<IconButtonControl>();
+        install->id = "addon-from-folder";
         install->glyph = IconButtonControl::Glyph::Icon;
         install->icon = IconType::Folder;
         install->tooltip = Tr(L"Install from a folder");
@@ -1041,6 +1045,7 @@ void SettingsScreen::BuildAddonsPage() {
             // Uninstall: from the row's menu, then a question in place under the row.
             auto more = std::make_shared<IconButtonControl>();
             more->glyph = IconButtonControl::Glyph::More;
+            more->id = "addon-menu:" + a.id;
             more->tooltip = Tr(L"More");
             IconButtonControl* raw = more.get();
             more->on_click = [this, raw, id = a.id, catalog = a.catalog] {
@@ -1238,6 +1243,7 @@ void SettingsScreen::BuildAddonsPage() {
                     r->controls.push_back(link);
                 }
                 auto unlink = std::make_shared<ButtonControl>();
+                unlink->id = "addon-unlink:" + a.id;
                 unlink->label = Tr(L"Unlink");
                 unlink->in_row = true;
                 unlink->on_click = [this, id = a.id] { UnlinkAddon(id); };
@@ -1330,6 +1336,7 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
     if (!card->rows.empty()) {
         const auto ours = [in_a_game](const auto& kv) { return !in_a_game.count(kv.first); };
         auto reset = std::make_shared<ButtonControl>();
+        reset->id = "addon-reset:" + a.id;
         reset->label = Tr(L"Reset to defaults");
         reset->enabled = std::any_of(mine.obj.begin(), mine.obj.end(), ours);
         reset->on_click = [this, id = a.id, ours] { ResetAddonValues(id, ours); };
@@ -1376,6 +1383,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonGameRow(const AddonView& a, con
     // Only what is under it: the switch stays as the user put it, and so do the other games.
     const auto ours = [ids = g.settings](const auto& kv) { return std::find(ids.begin(), ids.end(), kv.first) != ids.end(); };
     row->reset = std::make_shared<ButtonControl>();
+    row->reset->id = row->on->id + ":reset";
     row->reset->label = Tr(L"Reset to defaults");
     row->reset->in_row = true;
     row->reset->enabled = on && std::any_of(mine.obj.begin(), mine.obj.end(), ours);
@@ -1495,6 +1503,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeUninstallAsk(const AddonView& a) {
         row->note_tone = SettingRow::Tone::Error;
     }
     auto cancel = std::make_shared<ButtonControl>();
+    cancel->id = "addon-uninstall-cancel";
     cancel->label = Tr(L"Cancel");
     cancel->in_row = true;
     cancel->on_click = [this] {
@@ -1504,6 +1513,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeUninstallAsk(const AddonView& a) {
         if (host_) host_->RequestRepaint();
     };
     auto go = std::make_shared<ButtonControl>();
+    go->id = "addon-uninstall";
     go->label = addon_uninstall_busy_ ? Tr(L"Uninstalling…") : Tr(L"Uninstall");
     go->kind = ButtonControl::Kind::Danger;
     go->in_row = true;
@@ -1960,6 +1970,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
         field->on_commit = [this](const std::wstring&) { AddFromLink(); };
         panel->field = field;
         panel->cancel = std::make_shared<ButtonControl>();
+        panel->cancel->id = "addon-link-cancel";
         panel->cancel->label = Tr(L"Cancel");
         panel->cancel->in_row = true;
         panel->cancel->on_click = [this, refresh] {
@@ -1970,6 +1981,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             refresh();
         };
         panel->add = std::make_shared<ButtonControl>();
+        panel->add->id = "addon-link-add";
         panel->add->kind = ButtonControl::Kind::Primary;
         panel->add->in_row = true;
         panel->add->label = Tr(L"Add");  // the busy line says it's checking; the field keeps its width
@@ -2000,6 +2012,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             row->note = catalog_error_;
             row->note_tone = SettingRow::Tone::Error;
             auto again = std::make_shared<ButtonControl>();
+            again->id = "catalog-retry";
             again->label = Tr(L"Try again");
             again->in_row = true;
             again->on_click = [this] { FetchCatalogAsync(true); RebuildGroupRows(current_dpi_scale_); if (host_) host_->RequestRepaint(); };
@@ -2052,7 +2065,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             // One that comes with Ombra updates with it.
             const bool newer = installed != addons_.end() && !installed->bundled && CompareVersions(version, installed->version) > 0;
             auto button = std::make_shared<ButtonControl>();
-            button->id = "catalog:" + c.id;
+            button->id = "catalog:" + (c.source.empty() ? c.id : c.source + "/" + c.id);  // two lists can have the same one
             button->in_row = true;
             if (catalog_fetching_ == c.id) {
                 row->status = Tr(L"Downloading and checking it…");
@@ -2116,6 +2129,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
                                         : ombra::TrF(L"A list shared by {0}  ·  not checked by " OMBRA_PRODUCT_NAME, {src.author});
         auto more = std::make_shared<IconButtonControl>();
         more->glyph = IconButtonControl::Glyph::More;
+        more->id = "catalog-source:" + src.id;
         more->tooltip = Tr(L"More");
         IconButtonControl* raw = more.get();
         more->on_click = [this, raw, id = src.id] {
