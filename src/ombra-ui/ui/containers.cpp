@@ -2246,8 +2246,7 @@ ToastSpot ParseToastSpot(std::string_view key) {
     return ToastSpot::TopRight;
 }
 
-// An attached toast's silhouette for a card at `r`, on the edges `spot` touches.
-static ComPtr<ID2D1PathGeometry> AttachedToastPath(ID2D1DeviceContext* dc, ToastSpot spot, const D2D1_RECT_F& r, float radius) {
+ComPtr<ID2D1PathGeometry> AttachedToastPath(ID2D1DeviceContext* dc, ToastSpot spot, const D2D1_RECT_F& r, float radius) {
     ComPtr<ID2D1Factory> factory;
     dc->GetFactory(&factory);
     if (!ToastSpotCenter(spot))

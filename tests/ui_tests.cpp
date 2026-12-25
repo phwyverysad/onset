@@ -534,6 +534,21 @@ TEST_CASE("ui: setup asks the engine about the clip folder and keeps its answer"
     CHECK(setup.FolderState().writable);
 }
 
+TEST_CASE("ui: the setup's notification places never touch each other") {
+    for (const bool attached : {true, false})
+        for (const float w : {234.0f, 386.0f, 520.0f}) {
+            const auto slots = SetupScreen::NotifySlots(w, 160, attached);
+            for (size_t i = 0; i < slots.size(); ++i) {
+                CHECK(slots[i].left >= 0);
+                CHECK(slots[i].right <= w);
+                for (size_t j = i + 1; j < slots.size(); ++j) {
+                    const auto &a = slots[i], &b = slots[j];
+                    CHECK((a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top));
+                }
+            }
+        }
+}
+
 TEST_CASE("ui: a long path keeps its drive and as many of its last folders as fit") {
     const std::wstring path = L"C:\\Users\\Someone\\Videos\\Ombra";
     const auto upto = [](size_t n) { return [n](const std::wstring& s) { return s.size() <= n; }; };

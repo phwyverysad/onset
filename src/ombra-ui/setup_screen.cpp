@@ -1,5 +1,6 @@
 #include "ombra-ui/setup_screen.h"
 
+#include "ombra-ui/ui/containers.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra/brand.h"
 #include "ombra/hotkey_spec.h"
@@ -565,14 +566,20 @@ void SetupScreen::DrawDisc(float cx, float cy, float r, IconType icon, bool acce
 constexpr float kRowH = 56, kOpenH = 48;
 // The clip folder's warning strip: its padding, and the gap below it.
 constexpr float kWarnPad = 12;
-// What the "Keep the replay in" card gives back while the strip shows, so the Clips step still
-// fits a 1080p panel at 100% unscaled (it has 40 DIPs spare, the strip takes 66).
-constexpr float kWarnTrim = 26;
+// The Clips step: the folder's row, the two cards under it, and the disk replay's path with its note.
+constexpr float kFolderRowH = 64, kClipsCardsH = 304, kRingPathH = 56;
+
+// The cards give the warning strip its room, so the step still fits a 1080p panel at 100% unscaled;
+// with the disk's path showing too they keep enough for the tiles' text, and the step scales a little.
+float SetupScreen::ClipsCardsHeight() const {
+    const float give = plan_.storage == "file" ? 40.0f : 66.0f;
+    return kClipsCardsH - (std::min)(give, FolderWarnHeight());
+}
 
 float SetupScreen::FitScale(const Theme& theme, float panel_height, float dpi_scale) const {
     // Each step's lowest card, in DrawRecording/DrawClips/DrawAppearance, then its gap and footer.
     const float content = step_ == 0 ? 102 + 6 * kRowH + (open_row_ >= 0 ? kOpenH : 0.0f)
-                        : step_ == 1 ? 108.0f + 64 + FolderWarnHeight() + 52 + 12 + 212 - (folder_.writable ? 0.0f : kWarnTrim)
+                        : step_ == 1 ? 108.0f + kFolderRowH + FolderWarnHeight() + 12 + ClipsCardsHeight()
                         : step_ == 2 ? 112.0f + 360
                                      : 112.0f + 208;
     const float needed = content + 16 + theme.size.control() + 24;
@@ -750,14 +757,17 @@ void SetupScreen::DrawStoreTile(float x, float y, float w, float h, IconType ico
     else if (Hovering(box)) p.Fill(box, r, c.HoverLayer(1.0f));
     p.Stroke(box, r, selected ? c.accent_line : c.line, selected ? 1.5f : 1.0f);
     DrawDisc(x + 30, y + h * 0.5f, 18, icon, selected);
-    const float ty = y + h * 0.5f - 28;  // name and two lines of fact, centred on the disc
+    // The name and the fact's lines, centred on the disc.
+    const TextOpts wrap{TextAlign::Leading, true, false, false};
+    const float fact_h = (std::min)(48.0f, theme_->MeasureText(theme_->Font(TypeRole::Caption, wrap), fact, (w - 66) * s_).height / s_ + 1);
+    const float ty = y + (h - 20 - fact_h) * 0.5f;
     p.Text(name, TypeRole::Label, R(x + 58, ty, w - 66, 18), c.text);
     if (recommended) {
         const std::wstring tag = Tr(L"Recommended");
         const float tw = p.TextW(tag, TypeRole::Caption) / s_ + 1;
         p.Text(tag, TypeRole::Caption, R(x + w - 10 - tw, ty, tw, 18), c.success);
     }
-    p.Text(fact, TypeRole::Caption, R(x + 58, ty + 20, w - 66, 48), c.text2, TextOpts{TextAlign::Leading, true, false, false});
+    p.Text(fact, TypeRole::Caption, R(x + 58, ty + 20, w - 66, fact_h), c.text2, wrap);
     zones_.push_back({box, std::move(fn)});
 }
 
@@ -907,38 +917,71 @@ void SetupScreen::DrawRecording() {
 
 // -- Step 2 ---------------------------------------------------------------------------------------
 
+std::array<D2D1_RECT_F, 6> SetupScreen::NotifySlots(float w, float h, bool attached) {
+    // One size for all six, so no choice can reach its neighbour; the gap holds two attached fillets.
+    const float m = attached ? 0.0f : 8.0f, gap = 20, sh = 36, sw = (std::min)(w * 0.28f, (w - 2 * m - 2 * gap) / 3);
+    std::array<D2D1_RECT_F, 6> slots;
+    for (int i = 0; i < 6; ++i) {
+        const int col = i % 3;
+        const float x = col == 0 ? m : col == 1 ? (w - sw) / 2 : w - m - sw, y = i < 3 ? m : h - m - sh;
+        slots[i] = D2D1::RectF(x, y, x + sw, y + sh);
+    }
+    return slots;
+}
+
+// A small screen with the notification where it will show, attached or floating as the config has it.
 void SetupScreen::DrawNotifyPicture(float x, float y, float w, float h) {
     const paint::Paint p{dc_, *theme_, s_};
     const auto& c = theme_->color;
+    const bool attached = StrOf(&ui_config_, "ui.toast_attach", "attached") == "attached";
     const auto screen = R(x, y, w, h);
     const float r = theme_->size.radius_control() * s_;
-    p.Fill(screen, r, c.panel);
-    p.Stroke(screen, r, c.line_strong);
-    // The chosen one clears a centre slot beside it at this picture's width (about 317).
-    const float m = 8, sw = 48, sh = 18, tw = 120, th = 36;
+    const float edge_r = (std::min)(ToastCard::EdgeRadius(*theme_, s_), 9 * s_);
+    // As in Settings: an attached card is the panel's colour, so the screen behind it is another
+    // one, and the screen's round corners cut what sits in them.
+    p.Fill(screen, r, attached ? c.raised : c.panel);
+    ComPtr<ID2D1RoundedRectangleGeometry> clip;
+    if (attached) {
+        ComPtr<ID2D1Factory> factory;
+        dc_->GetFactory(&factory);
+        factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(screen, r, r), &clip);
+    }
+    if (clip) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), clip.Get()), nullptr);
     static const char* const kPlaces[] = {"top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"};
+    const auto slots = NotifySlots(w, h, attached);
     for (int i = 0; i < 6; ++i) {
-        const int col = i % 3;
-        const bool bottom = i >= 3, chosen = plan_.toast_position == kPlaces[i];
-        const float bw = chosen ? tw : sw, bh = chosen ? th : sh;
-        const float bx = col == 0 ? x + m : col == 1 ? x + (w - bw) / 2 : x + w - m - bw, by = bottom ? y + h - m - bh : y + m;
+        const auto& slot = slots[i];
+        const float bx = x + slot.left, by = y + slot.top, bw = slot.right - slot.left, bh = slot.bottom - slot.top;
         const auto box = R(bx, by, bw, bh);
-        // The whole sixth is the click target, not just the small slot.
-        const auto cell = R(x + w * col / 3, bottom ? y + h * 0.5f : y, w / 3, h * 0.5f);
+        const bool chosen = plan_.toast_position == kPlaces[i];
+        // The whole sixth is the click target, not just the slot.
+        const auto cell = R(x + w * (i % 3) / 3, i < 3 ? y : y + h * 0.5f, w / 3, h * 0.5f);
         zones_.push_back({cell, [this, key = std::string(kPlaces[i])] { plan_.toast_position = key; }});
-        if (!chosen) {
-            if (Hovering(cell)) p.Fill(box, theme_->size.radius_inner() * s_, c.HoverLayer(1.0f));
-            p.Stroke(box, theme_->size.radius_inner() * s_, c.line_strong);
+        const float a = plan_.toasts ? 1.0f : 0.4f;
+        const float fill = chosen ? a : a * (Hovering(cell) ? 0.75f : 0.45f);
+        if (attached) {
+            if (const auto path = AttachedToastPath(dc_, ParseToastSpot(kPlaces[i]), box, edge_r))
+                dc_->FillGeometry(path.Get(), p.B(paint::Faded(c.panel, fill)).Get());
+        } else if (chosen) {
+            p.Fill(box, r, paint::Faded(c.raised, a));
+            p.Stroke(box, r, paint::Faded(c.line_strong, a));
+        } else {
+            if (Hovering(cell)) p.Fill(box, r, c.HoverLayer(1.0f));
+            p.Stroke(box, r, paint::Faded(c.line_strong, a));
+        }
+        if (!chosen) continue;
+        const std::wstring saved = Tr(L"Clip saved");
+        if (p.TextW(saved, TypeRole::Caption) > (bw - 42) * s_) {  // no room beside the check mark: the words alone
+            p.Text(saved, TypeRole::Caption, R(bx + 6, by, bw - 12, bh), paint::Faded(c.text, a), TextOpts{TextAlign::Center, false, true});
             continue;
         }
-        const float a = plan_.toasts ? 1.0f : 0.4f;
-        p.Fill(box, theme_->size.radius_control() * s_, paint::Faded(c.raised, a));
-        p.Stroke(box, theme_->size.radius_control() * s_, paint::Faded(c.accent_line, a), 1.5f);
-        const auto mid = R(bx + 18, by + th * 0.5f, 0, 0);
+        const auto mid = R(bx + 20, by + bh * 0.5f, 0, 0);
         p.Circle(mid.left, mid.top, 10 * s_, paint::Faded(c.accent_soft, a));
         p.Check(mid.left, mid.top, paint::Faded(c.accent_text, a));
-        p.Text(Tr(L"Clip saved"), TypeRole::Caption, R(bx + 34, by, tw - 38, th), paint::Faded(c.text, a));
+        p.Text(saved, TypeRole::Caption, R(bx + 36, by, bw - 42, bh), paint::Faded(c.text, a), TextOpts{TextAlign::Leading, false, true});
     }
+    if (clip) dc_->PopLayer();
+    p.Stroke(screen, r, c.line_strong);
 }
 
 namespace {
@@ -1017,18 +1060,26 @@ void SetupScreen::DrawFolderWarn(float x, float y, float w) {
 void SetupScreen::DrawClips() {
     const paint::Paint p{dc_, *theme_, s_};
     const auto& c = theme_->color;
-    const float W = (bounds_.right - bounds_.left) / s_, cw = W - 48, gap = 12, lw = cw * 0.62f, rw = cw - lw - gap;
+    const float W = (bounds_.right - bounds_.left) / s_, cw = W - 48, gap = 12;
     DrawTitle(Tr(L"Your clips"), Tr(L"Where they go, and where the replay waits until you save."), 54);
     const float top = 108;
     const bool disk = plan_.storage == "file";
-    const float folder_h = 64, game_h = 52, warn_h = FolderWarnHeight(), h1 = folder_h + warn_h + game_h;
-    DrawCard(24, top, lw, h1);
-    DrawDisc(24 + 30, top + folder_h * 0.5f, 16, IconType::Folder);
-    p.Text(Tr(L"Clip folder"), TypeRole::Label, R(24 + 56, top + 14, 150, 18), c.text);
-    p.Text(output_free_, TypeRole::Caption, R(24 + 56, top + 33, 150, 16), c.text2);
+    const float warn_h = FolderWarnHeight(), h1 = kFolderRowH + warn_h;
+    DrawCard(24, top, cw, h1);
+    DrawDisc(24 + 34, top + kFolderRowH * 0.5f, 18, IconType::Folder);
+    const TextOpts one_line{TextAlign::Leading, false, true};
+    const std::wstring folder_name = Tr(L"Clip folder");
+    const float name_w = (std::min)(160.0f, (std::max)(p.TextW(folder_name, TypeRole::Label), p.TextW(output_free_, TypeRole::Caption)) / s_ + 1);
+    const float path_x = 24 + 64 + name_w + 20;
+    p.Text(folder_name, TypeRole::Label, R(24 + 64, top + 14, name_w, 18), c.text, one_line);
+    p.Text(output_free_, TypeRole::Caption, R(24 + 64, top + 33, name_w, 16), c.text2, one_line);
+    // The switch sits at the row's end with its label beside it; the path takes what is left.
+    const std::wstring per_game = Tr(L"A folder per game");
+    const float label_w = (std::min)(190.0f, p.TextW(per_game, TypeRole::Label) / s_ + 1);
+    const float switch_x = 24 + cw - 16 - 36, label_x = switch_x - 12 - label_w, line_x = label_x - 16;
     auto& folder = Get<PathControl>("folder");
     folder.path = output_root_shown_;
-    folder.width_dip = (std::min)(270.0f, lw - 56 - 150 - 16);
+    folder.width_dip = line_x - 16 - path_x;
     folder.on_browse = [this] {
         const std::wstring picked = PickFolderDialog(host_->OwnerWindow(), output_root_shown_);
         if (picked.empty()) return;
@@ -1037,22 +1088,20 @@ void SetupScreen::DrawClips() {
         output_free_ = FreeOn(picked);
         CheckFolderAsync(true);
     };
-    PutMid(folder, 24 + lw - 16 - folder.width_dip, top, folder_h);
-    if (warn_h > 0) DrawFolderWarn(24 + 16, top + folder_h, lw - 32);
-    const float gy = top + folder_h + warn_h;
+    PutMid(folder, path_x, top, kFolderRowH);
     {
-        const auto a = R(24 + 16, gy, lw - 32, 0);
-        p.Line(a.left, a.top, a.right, a.top, c.line, 1.0f);
+        const auto a = R(line_x, top + 16, 0, kFolderRowH - 32);
+        p.Line(a.left, a.top, a.left, a.bottom, c.line, 1.0f);
     }
-    DrawDisc(24 + 30, gy + game_h * 0.5f, 14, IconType::Gamepad2);
-    p.Text(Tr(L"A folder per game"), TypeRole::Label, R(24 + 56, gy, 300, game_h), c.text);
-    PutMid(Switch("per_game", plan_.per_game_folders, [this](bool on) { plan_.per_game_folders = on; }), 24 + lw - 16 - 36, gy, game_h);
+    p.Text(per_game, TypeRole::Label, R(label_x, top, label_w, kFolderRowH), c.text, one_line);
+    PutMid(Switch("per_game", plan_.per_game_folders, [this](bool on) { plan_.per_game_folders = on; }), switch_x, top, kFolderRowH);
+    if (warn_h > 0) DrawFolderWarn(24 + 16, top + kFolderRowH, cw - 32);
 
-    const float trim = warn_h > 0 ? kWarnTrim : 0.0f;
-    const float sy = top + h1 + gap, sh = 212.0f - trim, th = (disk ? 116.0f : 156.0f) - trim, ty = sy + 40;
+    // The right card's picture is a screen wide enough for three notifications side by side.
+    const float lw = cw * 0.42f, rw = cw - lw - gap, sy = top + h1 + gap, sh = ClipsCardsHeight();
+    const float ty = sy + 40, tw = lw - 32, th = (sh - 40 - 16 - 8 - (disk ? kRingPathH : 0.0f)) * 0.5f;
     DrawCard(24, sy, lw, sh);
-    p.Text(Tr(L"Keep the replay in"), TypeRole::Label, R(24 + 16, sy + 14, lw - 32, 18), c.text);
-    const float tw = (lw - 32 - 8) * 0.5f;
+    p.Text(Tr(L"Keep the replay in"), TypeRole::Label, R(24 + 16, sy + 14, tw, 18), c.text);
     ombra::SetupPlan in_memory = plan_;
     in_memory.storage = "ram";
     DrawStoreTile(24 + 16, ty, tw, th, IconType::Zap, Tr(L"Memory"),
@@ -1061,12 +1110,12 @@ void SetupScreen::DrawClips() {
     wchar_t gb_hour[32];
     swprintf_s(gb_hour, L"%.0f", ombra::SetupBitrateKbps(plan_, facts_) * 1000.0 / 8.0 * 3600.0 / 1e9);
     const std::wstring fact = TrF(L"For very long replays. Writes about {0} GB an hour, all the time.", {gb_hour});
-    DrawStoreTile(24 + 16 + tw + 8, ty, tw, th, IconType::Save, Tr(L"Disk"), fact, disk, false, [this] { SetStorage("file"); });
+    DrawStoreTile(24 + 16, ty + th + 8, tw, th, IconType::Save, Tr(L"Disk"), fact, disk, false, [this] { SetStorage("file"); });
     if (disk) {
-        const float py = ty + th + 4, pw = (std::min)(270.0f, lw - 32 - 200);
+        const float py = ty + 2 * th + 8 + 8;
         auto& ring = Get<PathControl>("ring");
         ring.path = Wide(plan_.file_path);
-        ring.width_dip = pw;
+        ring.width_dip = tw;
         ring.on_browse = [this] {
             const std::wstring picked = PickFolderDialog(host_->OwnerWindow(), L"");
             if (picked.empty()) return;
@@ -1074,17 +1123,18 @@ void SetupScreen::DrawClips() {
             disk_note_.clear();
         };
         PutMid(ring, 24 + 16, py, 32);
-        p.Text(disk_note_, TypeRole::Caption, R(24 + 16 + pw + 12, py, lw - 32 - pw - 12, 32), c.text2, TextOpts{TextAlign::Leading, true, false, true});
+        p.Text(disk_note_, TypeRole::Caption, R(24 + 16, py + 34, tw, 16), c.text2, one_line);
     }
 
-    const float rx = 24 + lw + gap, rh = h1 + gap + sh;
-    DrawCard(rx, top, rw, rh);
-    DrawDisc(rx + 30, top + 30, 14, IconType::Bell);
-    p.Text(Tr(L"Notifications"), TypeRole::Label, R(rx + 52, top + 12, rw - 110, 18), c.text);
-    p.Text(Tr(L"When a clip saves"), TypeRole::Caption, R(rx + 52, top + 31, rw - 110, 16), c.text2);
-    PutMid(Switch("toasts", plan_.toasts, [this](bool on) { plan_.toasts = on; }), rx + rw - 16 - 36, top + 8, 44);
-    DrawNotifyPicture(rx + 16, top + 60, rw - 32, rh - 60 - 38);
-    p.Text(Tr(L"Click a place to move it."), TypeRole::Caption, R(rx + 16, top + rh - 34, rw - 32, 26), c.text2, TextOpts{TextAlign::Center});
+    const float rx = 24 + lw + gap;
+    DrawCard(rx, sy, rw, sh);
+    DrawDisc(rx + 30, sy + 28, 14, IconType::Bell);
+    p.Text(Tr(L"Notifications"), TypeRole::Label, R(rx + 52, sy + 10, rw - 110, 18), c.text, one_line);
+    p.Text(Tr(L"When a clip saves"), TypeRole::Caption, R(rx + 52, sy + 29, rw - 110, 16), c.text2, one_line);
+    PutMid(Switch("toasts", plan_.toasts, [this](bool on) { plan_.toasts = on; }), rx + rw - 16 - 36, sy + 6, 44);
+    const float screen_h = sh - 56 - 30, screen_w = (std::min)(rw - 32, screen_h * 3.0f);
+    DrawNotifyPicture(rx + (rw - screen_w) * 0.5f, sy + 56, screen_w, screen_h);
+    p.Text(Tr(L"Click a place to move it."), TypeRole::Caption, R(rx + 16, sy + sh - 28, rw - 32, 24), c.text2, TextOpts{TextAlign::Center});
 
     DrawFootButtons(Tr(L"Next"), [this] { step_ = 2; open_row_ = -1; }, true);
 }

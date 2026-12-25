@@ -15,6 +15,7 @@
 #include "ombra/setup_plan.h"
 
 #include <d2d1_1.h>
+#include <array>
 
 #include <functional>
 #include <memory>
@@ -81,6 +82,10 @@ public:
     const FolderCheck& FolderState() const { return folder_; }
     // --drive and tests: an answer as if the engine gave it (cancels one on its way).
     void SetFolderCheckForTest(const FolderCheck& check);
+
+    // Where the notification picture's six places sit in a screen of w x h (DIPs): the top row's
+    // left, centre and right, then the bottom's.
+    static std::array<D2D1_RECT_F, 6> NotifySlots(float w, float h, bool attached);
 private:
     struct Zone { D2D1_RECT_F rect; std::function<void()> fn; };
 
@@ -88,6 +93,7 @@ private:
     void Finish();
     void CheckFolderAsync(bool keep_shown = false);  // keep_shown: the old answer stays until the new one
     float FolderWarnHeight() const;
+    float ClipsCardsHeight() const;
     void DrawFolderWarn(float x, float y, float w);
     void OpenWindowsSecurity();
     void SetStorage(const std::string& storage);

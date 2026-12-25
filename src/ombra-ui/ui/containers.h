@@ -589,6 +589,8 @@ inline bool ToastSpotTop(ToastSpot p) {
     return p == ToastSpot::TopLeft || p == ToastSpot::TopRight || p == ToastSpot::TopCenter;
 }
 ToastSpot ParseToastSpot(std::string_view key);  // an unknown one: the default, top right
+// An attached toast's silhouette for a card at `r`, on the edges `spot` touches. Null on failure.
+ComPtr<ID2D1PathGeometry> AttachedToastPath(ID2D1DeviceContext* dc, ToastSpot spot, const D2D1_RECT_F& r, float radius);
 
 // A toast (ombra-ui --toast): a headline over
 // a detail line, opaque so the game doesn't bleed through. The icon's disc carries the tone; the

@@ -38,10 +38,11 @@
 //     recorded display is 1920x1080, not 2560x1440)
 //   fixture windows [SAVED]: eight fake windows and One window, SAVED the saved one (chrome.exe)
 //   fixture audio [perapp]: Desktop, Mic (off), three app tracks (two mixed), three apps playing
-//   fixture setup [folder:REASON] [instead:PATH|none|unchecked] [cfa]: the setup screen with fixed sample
+//   fixture setup [folder:REASON] [instead:PATH|none|unchecked] [cfa] [floating]: the setup screen with fixed sample
 //     facts (a dGPU and an iGPU, 1080p 120 Hz, 15.3 GB); folder: as if check_folder refused the clip folder
 //     (blocked | full | missing | read_only), clips going to D:\Ombra unless instead: says otherwise
-//     (unchecked: the engine ran out of time looking); cfa: Controlled Folder Access is what blocks it
+//     (unchecked: the engine ran out of time looking); cfa: Controlled Folder Access is what blocks it;
+//     floating: the config's notifications float instead of sitting on the edge
 //   fixture update STATE [KIND [LATEST]]: the Updates card (Advanced > Diagnostics) in one update_status
 //     state, checked 2 hours ago; with LATEST (0.6.0), just now
 //   fixture monitors [plain] [IMAGE...]: three displays laid out as a desktop (one portrait, one left
@@ -573,6 +574,15 @@ private:
             }
             if (arg(1) == "setup") {
                 host_.SwitchScreen(ActiveScreen::Setup);
+                bool floating = false;
+                for (size_t i = 2; !arg(i).empty(); ++i) floating |= arg(i) == "floating";
+                if (floating) {
+                    ombra::JsonValue flat = ombra::SerializeConfigFlat(ombra::Config{});
+                    flat.Set("ui.toast_attach", ombra::JsonValue::MakeStr("floating"));
+                    ombra::JsonValue reply = ombra::JsonValue::MakeObject();
+                    reply.Set("config", std::move(flat));
+                    host_.GetSetupScreen()->Open(nullptr, &reply);
+                }
                 ombra::SetupFacts facts;
                 facts.display_hz = 120;
                 facts.gpus = {{"nvidia", true, 1, 1, false, true, true}, {"amd", true, 64, 16, false, true, true},
@@ -594,8 +604,8 @@ private:
                         folder.instead_known = a != "instead:unchecked";
                     } else if (a == "cfa") {
                         folder.cfa = true;
-                    } else {
-                        return Fail("fixture setup: [folder:REASON] [instead:PATH|none|unchecked] [cfa]");
+                    } else if (a != "floating") {
+                        return Fail("fixture setup: [folder:REASON] [instead:PATH|none|unchecked] [cfa] [floating]");
                     }
                 }
                 if (!folder.writable) folder.instead = ombra::WideFromUtf8(instead);
