@@ -25,12 +25,14 @@
 //   click T | rclick T | hover T | drag T T2|dx,dy [hold] | release | scroll T NOTCHES | key [ctrl+|alt+|shift+]NAME
 //     (NAME: any case; a letter, f1-f12, esc, enter, tab, space, arrows, home, end, pageup, comma, period,
 //     apps (the menu key), ...; rclick presses and releases, so its release opens a context menu)
+//     (key esc closes an open menu, popup or dialog; with none open it leaves the screen)
 //     ("hold" keeps the button down so a snap shows the drag in progress; release lets go there)
 //     (scroll: positive NOTCHES scroll down, negative up)
 //   type "text" | retype "text" (empties the focused field first) | wait MS | waitfor "text" [MS]
 //   set KEY JSON | commit KEY JSON (set, as if saved; no engine)
 //     (set/commit fail on a key Settings doesn't know or before Settings loaded: `fixture settings`
 //     first. A quoted JSON arg is unescaped once before parsing, so a path needs "C:\\\\x\\\\y".)
+//   A fixture opens the page or screen it fills (`fixture settings` stays on the page shown).
 //   fixture settings [panel] [game] [intel|intel-only] [1080p]: seeds illustrative devices/memory, two
 //     displays and 60 fps, no engine (panel: the iGPU drives the display and records, not the RTX;
 //     intel: an Iris Xe instead of the AMD iGPU; intel-only: an Intel Arc iGPU alone, so panel and
@@ -634,6 +636,15 @@ private:
             host_.SwitchScreen(ActiveScreen::Settings);
             auto* s = host_.GetSettingsScreen();
             if (!s) return Fail("no settings screen");
+            // Each fixture opens the page it fills; `settings` leaves the page as it is.
+            static const std::map<std::string, std::pair<const wchar_t*, int>> kPages = {
+                {"windows", {L"capture", 0}}, {"monitors", {L"capture", 0}}, {"audio", {L"capture", 1}},
+                {"games", {L"games", 0}},     {"update", {L"advanced", 1}},  {"addons", {L"add-ons", 0}},
+                {"catalog", {L"add-ons", 1}}};
+            if (const auto page = kPages.find(arg(1)); page != kPages.end()) {
+                s->SetActiveRail(SettingsRailByName(page->second.first));
+                s->SetActiveSubTab(page->second.second);
+            }
             if (arg(1) == "windows") {
                 // Eight fake windows, One window chosen (committed), SAVED (default chrome.exe) saved.
                 s->SeedWindowsForSnapshot(8, arg(2).empty() ? "chrome.exe" : arg(2).c_str());
