@@ -1103,8 +1103,8 @@ int RunEngine(int argc, wchar_t** argv) {
     // The pipe's events: before the pipe server, the saves and the controller (whose destructor
     // can still end a game), so every source outlives nothing it publishes into.
     EventHub     events;
-    // Recordings a crash or a power cut left fragmented become plain (open_recording.h). Listed
-    // here, before anything can start a recording whose record would join the list; recovered on
+    // Clips and recordings a crash or a power cut left fragmented become plain (open_recording.h).
+    // Listed here, before anything can start one whose record would join the list; recovered on
     // their own thread, which the exit joins.
     std::jthread recover_left;
     if (resident) {
@@ -1112,7 +1112,9 @@ int RunEngine(int argc, wchar_t** argv) {
         if (!left.empty()) {
             Log::Info("recording: %zu left by an earlier run", left.size());
             recover_left = std::jthread([left = std::move(left), &events, &cfg, &recordings](std::stop_token stop) {
-                const std::vector<RecoveredRecording> done = RecoverLeftRecordings(left, stop);
+                std::vector<RecoveredRecording> done = RecoverLeftRecordings(left, stop);
+                // A clip is back in its folder and in the log; the event and the toast are recordings'.
+                std::erase_if(done, [](const RecoveredRecording& r) { return r.clip; });
                 // Kept before it's raised: an app subscribes, then asks `status`, and so misses
                 // neither a recovery that ends between the two nor one that ended before.
                 const std::vector<Recordings::Recovered> recovered = recordings.AddRecovered(done);

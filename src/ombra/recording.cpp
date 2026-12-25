@@ -302,19 +302,24 @@ bool RecordingSession::FinishPart(Part& part) {
     part.marker_hold.Reset();
     const bool finished = part.writer.Finish(1, markers);
     // Plain: no record needed. Not: the next engine start makes it plain from its fragments.
+    const bool left = part.writer.HasFile();
     if (finished) {
         part.record.End();
+    } else if (!left) {  // not a frame reached the disk
+        Log::Error("recording: \"%ls\" couldn't be written; there is no file", paths_.back().c_str());
+        part.record.End();
+        paths_.pop_back();
     } else {
         part.record.SetMarkers(markers);
         if (part.record.Active()) kept_records_.push_back(std::move(part.record));  // to follow part 1's move
     }
     const bool ok = finished && !part.audio_failed;
     const uint64_t ticks = part.written->index - part.first_index + 1;
-    written_seconds_ += static_cast<double>(ticks) / part.fps;
+    if (left) written_seconds_ += static_cast<double>(ticks) / part.fps;
     seconds_.store(written_seconds_, std::memory_order_relaxed);
     part.open = false;
-    if (!ok) Log::Error("recording: \"%ls\" couldn't be finished; it plays up to its last whole second",
-                        paths_.empty() ? dest_.path.c_str() : paths_.back().c_str());
+    if (!ok && left) Log::Error("recording: \"%ls\" couldn't be finished; it plays up to its last whole second",
+                                paths_.back().c_str());
     return ok;
 }
 
@@ -343,8 +348,9 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
     int64_t no_footage_since = start_qpc_;  // kRecordStartSeconds counts from here
     const auto cut = [&](const char* why) {
         if (part->written) after_qpc = (std::max)(after_qpc, part->written->qpc);
-        const bool ok = FinishPart(*part);
-        if (part->written) Log::Info("recording: part %zu ends (%s)", paths_.size(), why);
+        const size_t number = paths_.size();  // FinishPart drops a part that left no file
+        const bool   ok     = FinishPart(*part);
+        if (part->written) Log::Info("recording: part %zu ends (%s)", number, why);
         part.reset();
         ++cuts;
         return ok;

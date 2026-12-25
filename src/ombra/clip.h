@@ -1,12 +1,14 @@
 // A tool's clip: the footage from `before` seconds ahead of an event to `after` seconds past it. It
-// pins at event - before and tails live footage into a streaming mux, releasing the ring behind
-// itself, so `after` is bounded by policy (the Extend cap), not by the buffer, and a writer that falls behind fails its own file, never grows memory.
+// pins at event - before and tails live footage into a fragmented file, releasing the ring behind
+// itself (a crash keeps what was written: open_recording.h), so `after` is bounded by policy (the Extend cap), not by the buffer, and a writer that falls behind fails its own file, never grows memory.
 //
 // Apart from the user's hotkey save: a clip never takes save_in_flight and never drops the truncate
 // cut, so neither one costs the other footage or a busy refusal.
 #pragma once
 
 #include "ombra/audio_tracks.h"
+#include "ombra/mux.h"
+#include "ombra/open_recording.h"
 #include "ombra/reconfig.h"
 #include "ombra/ring.h"
 #include "ombra/save.h"
@@ -117,6 +119,11 @@ private:
                           bool hold);
     int64_t CapQpc(bool hold) const;  // how far the clip may run, were it (ever) held
     bool    DiskNearlyFull() const;
+    // Run's: the file and its crash record, made with the first frame.
+    bool OpenFile();
+    void TakeAudio();       // what the last drain took, into the file
+    void KeepRecordMarkers();
+    bool FinishFile(Pull pull);  // false: no plain file
     friend class ClipGroup;
 
     SaveContext*                         ctx_ = nullptr;
@@ -129,12 +136,14 @@ private:
     ClipDestination                      dest_;
     std::wstring                         takes_name_;  // the file it replaces: its name, once that is gone
     std::optional<AudioTrackHub::ClipAudio> audio_;
-    std::vector<MuxAudioTrack>           audio_tracks_;
     // Markers from the first frame on: the timeline keeps them though the ring lets that footage go.
     MarkerTimeline::Hold                 marker_hold_;
     std::optional<FileClock>             clock_;  // Run's thread, once open
     int64_t                              first_qpc_ = 0;
-    std::string                          marker_app_;  // ClipRequest's
+    std::string                          marker_app_;  // ClipRequest's, as the next three
+    std::string                          app_;
+    std::wstring                         title_;
+    uint64_t                             id_ = 0;
 
     // until_, hold_, was_held_, from_saved_run_, ended_, stop_, end_, end_qpc_, end_tick_; held across
     // Follow and the end decision.
@@ -148,10 +157,14 @@ private:
     bool       replaced_ = false;  // give up the file: another clip covers it (ClipGroup::Extend)
     ClipEnd    end_     = ClipEnd::kStopped;
     int64_t    end_qpc_ = 0;
-    uint64_t   end_tick_ = UINT64_MAX;  // the first tick to cut from the file again (MuxTail::end_tick)
+    uint64_t   end_tick_ = UINT64_MAX;  // the first tick to cut from the file again (Mp4FragmentedWriter::Cut)
     std::atomic<int64_t> written_qpc_{0};  // the newest AU written, for Extend's disk estimate
 
     // Run's thread only.
+    Mp4FragmentedWriter       writer_;
+    OpenRecording             record_;
+    bool                      open_          = false;  // the file is there
+    uint64_t                  durable_ticks_ = 0;      // of the writer's, at the last look
     std::vector<AuDescriptor> queue_;  // handed out by the pin, not yet written
     size_t                    next_ = 0;
     std::optional<AuDescriptor> written_;  // the newest AU written

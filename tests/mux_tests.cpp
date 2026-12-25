@@ -1,7 +1,7 @@
 // BuildAvcC (mux.cpp), headless, no GPU: real SPS/PPS bytes from the x264 fixture, not synthetic
 // data, so the avcC fields assert against what an actual encoder emits. save_tests.cpp only
 // exercises this transitively (ffprobe on a finished file); these check the AVCDecoderConfiguration
-// Record's bytes directly. Also MuxWriteMp4Stream, the pull interface an open clip writes through.
+// Record's bytes directly. Also MuxWriteMp4Stream, the pull interface MuxWriteMp4 is built on.
 
 #include <doctest/doctest.h>
 
@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -231,61 +232,6 @@ TEST_CASE("mux: a streamed write matches the list write and takes audio after th
     CHECK(b.video_bytes == a.video_bytes);
     CHECK(b.keyframes_s == a.keyframes_s);
     CHECK(b.audio_track_names == std::vector<std::string>{"Game"});
-}
-
-TEST_CASE("mux: a streamed write cut back to its end tick is the file that stopped there") {
-    const H264Fixture& fx = StandardFixture();
-    std::vector<MuxAu> aus;
-    // Tick 60 is skipped, as in a paced stream that dropped a duplicate.
-    for (uint64_t i = 0; i < 90; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i < 60 ? i : i + 1});
-    MuxAudioTrack track;
-    track.name = "Game";
-    track.asc  = {0x11, 0x90};  // AAC-LC, 48 kHz, stereo
-    for (int k = 0; k < 10; ++k) track.frames.push_back({std::vector<uint8_t>(32, static_cast<uint8_t>(k))});
-    const std::vector<MuxAudioTrack> tracks{track};
-
-    const auto stream = [&](const std::wstring& path, uint64_t end_tick) {
-        size_t pulled = 0;
-        return MuxWriteMp4Stream(
-            path, fx.sps_pps, fx.width, fx.height, fx.fps,
-            [&](MuxVideoSample& sample, std::vector<uint8_t>& bytes) {
-                if (pulled == aus.size()) return MuxPull::kEnd;
-                sample = {aus[pulled].is_keyframe, aus[pulled].tick_index};
-                bytes  = aus[pulled++].annexb;
-                return MuxPull::kSample;
-            },
-            [&](MuxTail& tail) {
-                tail.audio    = &tracks;
-                tail.end_tick = end_tick;
-                return true;
-            },
-            VideoCodec::H264);
-    };
-    // Mid-GOP, on a keyframe or not, either side of the skipped tick, one frame kept, nothing cut.
-    for (const uint64_t end : {uint64_t{1}, uint64_t{30}, uint64_t{45}, uint64_t{60}, uint64_t{61}, uint64_t{62}, uint64_t{91}}) {
-        CAPTURE(end);
-        std::vector<MuxAu> kept;
-        for (const MuxAu& au : aus)
-            if (au.tick_index < end) kept.push_back(au);
-        const std::wstring want = TestOutputPath(L"mux_cut_want.mp4"), got = TestOutputPath(L"mux_cut_got.mp4");
-        REQUIRE(MuxWriteMp4(want, fx.sps_pps, fx.width, fx.height, fx.fps, kept, tracks));
-        REQUIRE(stream(got, end));
-        ClipInfo a, b;
-        REQUIRE(ReadClipInfo(want, a));
-        REQUIRE(ReadClipInfo(got, b));
-        CHECK(b.duration_s == doctest::Approx(static_cast<double>(end) / fx.fps));
-        CHECK(b.video_bytes == a.video_bytes);
-        CHECK(b.keyframes_s == a.keyframes_s);
-        CHECK(b.audio_track_names == a.audio_track_names);
-        if (end != 61) {  // there the skipped tick 60 belongs to the last frame, which the list write can't say
-            CHECK(b.duration_s == a.duration_s);
-            CHECK(std::filesystem::file_size(got) == std::filesystem::file_size(want));
-        }
-    }
-
-    const std::wstring none = TestOutputPath(L"mux_cut_none.mp4");
-    CHECK_FALSE(stream(none, 0));
-    CHECK_FALSE(std::filesystem::exists(none));
 }
 
 TEST_CASE("mux: a streamed write that fails, or holds nothing, leaves no file") {
@@ -683,6 +629,7 @@ TEST_CASE("mux: a fragmented recording with no video, or discarded, leaves no fi
         REQUIRE(w.Open(empty, fx.sps_pps, fx.width, fx.height, fx.fps, VideoCodec::H264, {}, {FakeAacTrack("Game")}));
         REQUIRE(w.AddAudio(0, {std::vector<uint8_t>(32, 1)}));
         CHECK_FALSE(w.Finish(1, {}));
+        CHECK_FALSE(w.HasFile());
     }
     CHECK_FALSE(FileExists(empty));
 
@@ -1248,9 +1195,25 @@ TEST_CASE("mux: a fragmented write that fails past the end it's cut to is still 
             CHECK(ProbeVideoFrames(path).count == 100);
             CHECK(PacketHashes(path, L"a:0").size() == 50);
         }
+        SUBCASE("audio before its end isn't: it goes in after the cut") {
+            // 64 frames came with the 128 pictures before the failure; the rest arrives after it.
+            const size_t written = PacketHashes(path, L"a:0").size();
+            REQUIRE(written < 62);
+            for (size_t i = 200; i < 210; ++i) CHECK_FALSE(w.AddAudio(0, FakeAacFrame(i)));
+            CHECK(w.Finish(1, {}, {118, {62}}));
+            CHECK(ProbeVideoFrames(path).count == 118);
+            const auto audio = PacketHashes(path, L"a:0");
+            CHECK(audio.size() == 62);
+            CHECK(std::set<std::string>(audio.begin(), audio.end()).size() == 62);  // none twice
+        }
         SUBCASE("its end isn't: left as written, for Recover") {
             CHECK_FALSE(w.Finish(1, {}, {125, {63}}));
+            CHECK(w.HasFile());
             CHECK(ProbeVideoFrames(path).count == 120);
+            CloseHandle(other);  // the writer let go of it too
+            const auto r = Mp4FragmentedWriter::Recover(path, {});
+            CHECK(r.result == Recovery::kRecovered);
+            return;
         }
     }
     SUBCASE("the file can't get shorter: another program has it mapped") {
@@ -1364,6 +1327,10 @@ TEST_CASE("open recording: a record's JSON reads back, and a bad one doesn't") {
     CHECK(back.monitor == info.monitor);
     CHECK(back.title == info.title);
     CHECK(back.tries == 1);
+    CHECK_FALSE(back.clip);
+    info.clip = true;
+    REQUIRE(ParseOpenRecordingJson(WriteOpenRecordingJson(info), back));
+    CHECK(back.clip);
     REQUIRE(back.markers.chapters.size() == 2);
     CHECK(back.markers.chapters[1].ms == 1500);
     CHECK(back.markers.chapters[1].title == info.markers.chapters[1].title);

@@ -1,4 +1,4 @@
-// Crash finalize: every recording file being written has a record in data_dir\recordings\open, so
+// Crash finalize: every clip and recording file being written has a record in data_dir\recordings\open, so
 // the engine start after a crash or a power cut can make a file left fragmented plain
 // (Mp4FragmentedWriter::Recover), with the markers it had on the disk. A record is written before
 // its file is created and deleted once the file is plain.
@@ -17,6 +17,7 @@ namespace ombra {
 struct OpenRecordingInfo {
     std::wstring path;
     std::string  file_id;  // FileIdAt's: finds the file when it was moved; empty before it exists
+    bool         clip = false;  // an open clip's (clip.h), whose ids are counted apart from the recordings'
     std::string  app;      // who asked for the recording, as its toasts name it
     std::string  owner;    // its Recordings key (kUserRecordingApp: the user's own)
     std::string  recording;  // the same for every file of one recording, unique across engine runs
@@ -41,9 +42,10 @@ std::wstring PathOfFileId(const std::wstring& on_volume_of, const std::string& f
 class OpenRecording {
 public:
     // Writes the record for `path`, which doesn't exist yet, into `dir`.
-    // `app` as its toasts name it, `owner` its Recordings key, `id` its Recordings id.
+    // `app` as its toasts name it, `owner` its Recordings key, `id` its Recordings id. `clip`: a
+    // clip's, with its app's marker key and its AppClips id instead.
     bool Begin(const std::wstring& dir, const std::wstring& path, const std::string& app, const std::string& owner,
-               uint64_t id, const std::string& monitor, const std::string& title);
+               uint64_t id, const std::string& monitor, const std::string& title, bool clip = false);
     void Opened();                           // the file exists: its id goes in
     void Moved(const std::wstring& path);    // renamed (part 1 into its parts' folder)
     void SetMarkers(const MuxMarkers& markers);  // rewrites the record only when they changed
@@ -71,6 +73,7 @@ struct RecoveredRecording {
     std::string  owner;
     std::string  recording;  // OpenRecordingInfo's: groups one recording's files
     std::string  monitor;
+    bool         clip = false;
 };
 // Makes each left file plain where it can (see Mp4FragmentedWriter::Recover) and drops its record.
 // A file another program holds, or one that failed (a full disk), keeps its record for the next

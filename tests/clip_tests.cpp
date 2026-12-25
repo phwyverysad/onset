@@ -1,5 +1,5 @@
 // A tool's open clip (clip.h) on a synthetic timeline: a real H.264 stream through the engine's own
-// Ring/AudioTrackHub and the streaming mux, a clock that moves only when the test feeds footage,
+// Ring/AudioTrackHub and the fragmented writer, a clock that moves only when the test feeds footage,
 // ffprobe/ffmpeg to judge the file.
 
 #include <doctest/doctest.h>
@@ -15,6 +15,8 @@
 #include "ombra/controller.h"
 #include "ombra/events.h"
 #include "ombra/json.h"
+#include "ombra/mux.h"
+#include "ombra/open_recording.h"
 #include "ombra/reconfig.h"
 #include "ombra/ring.h"
 #include "ombra/save.h"
@@ -94,6 +96,13 @@ public:
         }
         hub->EncodeThrough(Tick(fed));
     }
+
+    // Crash records in a folder of the test's own, empty.
+    void KeepRecords() {
+        ctx.open_records_dir = TestOutputPath(L"clip\\" + name_ + L"-records");
+        for (const LeftRecording& l : Records()) DeleteFileW(l.record.c_str());
+    }
+    std::vector<LeftRecording> Records() const { return ListLeftRecordings(ctx.open_records_dir); }
 
     std::shared_ptr<ClipSession> Open(double event_s, double before_s, double after_s, SaveOutcome* why = nullptr) {
         ClipRequest req;
@@ -276,6 +285,124 @@ TEST_CASE("clip: a held clip runs past its end and is cut back to it when releas
     CHECK(audio[0] == audio[1]);
 }
 
+TEST_CASE("clip: a crash while a clip is open leaves a file the next start makes plain") {
+    ClipRig rig(L"crash");
+    rig.AddAudio(20.0);
+    rig.KeepRecords();
+    MarkerTimeline timeline;
+    rig.ctx.markers       = &timeline;
+    rig.ctx.monitor_label = L"Main";
+    Marker m;
+    m.qpc   = rig.At(4.0);
+    m.label = "Kill";
+    REQUIRE(timeline.Add(m, "tool", 0) == MarkerTimeline::AddResult::kAdded);
+    rig.FeedTo(180);
+    rig.now_s = 3.0;
+    ClipRequest req;
+    req.event_qpc      = rig.At(3.0);
+    req.before_seconds = 2.0;
+    req.after_seconds  = 2.0;
+    req.app            = "Tool";
+    req.marker_app     = "tool";
+    req.id             = 7;
+    req.title          = L"3K";
+    req.hold           = true;
+    auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+    REQUIRE(clip);
+    CHECK(rig.Records().empty());  // no file yet
+    const std::wstring         copy = TestOutputPath(L"clip\\crash-copy.mp4");
+    std::vector<LeftRecording> left;
+    const auto r = rig.Run(*clip, 60.0, [&](double now) {
+        if (now < 8.0) return;
+        if (left.empty()) {  // what a crash here would leave
+            left = rig.Records();
+            REQUIRE(CopyFileW(rig.ctx.out_path.c_str(), copy.c_str(), FALSE));
+        }
+        clip->Release();
+    });
+    CHECK(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.seconds == doctest::Approx(4.0));
+    CHECK(rig.Records().empty());
+
+    REQUIRE(left.size() == 1);
+    OpenRecordingInfo info = left[0].info;
+    CHECK(info.clip);
+    CHECK(info.path == r.path);
+    CHECK(info.file_id == FileIdAt(r.path));
+    CHECK(info.app == "Tool");
+    CHECK(info.owner == "tool");
+    CHECK(info.recording.ends_with("-7"));
+    CHECK(info.monitor == "Main");
+    CHECK(info.title == "3K");
+    const Mp4FragmentedWriter::Recovered recovered = Mp4FragmentedWriter::Recover(copy, info.markers);
+    REQUIRE_MESSAGE(recovered.result == Mp4FragmentedWriter::Recovery::kRecovered, recovered.detail);
+    // From 1 s to the last whole fragment before 8 s: past the clip's end, which only the engine knew.
+    CHECK(recovered.video_ms >= 5000);
+    CHECK(recovered.video_ms <= 7000);
+    CHECK(DecodeErrors(copy).empty());
+    const double seconds = static_cast<double>(recovered.video_ms) / 1000.0;
+    const Pcm    pcm     = DecodeAudio(copy, 0);
+    CHECK(pcm.Seconds() > seconds - 2.5);  // drained a second at a time, written with the next fragment
+    CHECK(ToneAmplitude(pcm, 440.0, kRate, kRate / 2) == doctest::Approx(0.5).epsilon(0.06));
+    std::string chapters;
+    for (const auto& c : Probe(copy).chapters) chapters += c.title + "|";
+    CHECK(chapters.find("Kill") != std::string::npos);
+}
+
+TEST_CASE("clip: a write that fails costs a held clip only what it had past its end") {
+    for (const bool past_end : {true, false}) {
+        CAPTURE(past_end);
+        ClipRig rig(past_end ? L"full-past" : L"full-before");
+        rig.AddAudio(20.0);
+        rig.KeepRecords();
+        rig.FeedTo(180);
+        rig.now_s = 3.0;
+        ClipRequest req;
+        req.event_qpc      = rig.At(3.0);
+        req.before_seconds = 1.0;
+        req.after_seconds  = past_end ? 3.7 : 20.0;  // to 6.7 s, or on past the failure
+        req.hold           = true;
+        auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+        REQUIRE(clip);
+        // A lock past what's written stands in for the full disk. Past the end it leaves less than a
+        // fragment: the room a failed one gives back, for the last audio and the moov.
+        HANDLE     other = INVALID_HANDLE_VALUE;
+        OVERLAPPED at{};
+        const auto r = rig.Run(*clip, 60.0, [&](double now) {
+            if (now < 7.0 || other != INVALID_HANDLE_VALUE) return;
+            other = CreateFileW(rig.ctx.out_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, 0, nullptr);
+            REQUIRE(other != INVALID_HANDLE_VALUE);
+            LARGE_INTEGER size{};
+            REQUIRE(GetFileSizeEx(other, &size));
+            const DWORD fragment = size.LowPart / 5;  // five seconds of footage so far
+            at.Offset = size.LowPart + (past_end ? fragment * 3 / 4 : 0);
+            REQUIRE(LockFileEx(other, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1u << 30, 0, &at));
+        });
+        REQUIRE(other != INVALID_HANDLE_VALUE);
+        CloseHandle(other);
+        CHECK(rig.now_s < 10.0);  // it ended there
+        if (past_end) {  // by 0.3 s: the audio up to the end isn't on the disk yet
+            CHECK(r.outcome == SaveOutcome::kSaved);
+            CHECK(r.end == ClipEnd::kReached);
+            CHECK(ProbeVideoFrames(r.path).count == 282);  // 2 s .. 6.7 s
+            CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(4.7).epsilon(0.01));
+            CHECK(rig.Records().empty());
+            continue;
+        }
+        CHECK(r.outcome == SaveOutcome::kFailed);
+        const auto left = rig.Records();
+        REQUIRE(left.size() == 1);
+        const auto done = RecoverLeftRecordings(left);
+        REQUIRE(done.size() == 1);
+        CHECK(done[0].clip);
+        CHECK(done[0].path == r.path);
+        CHECK(done[0].seconds > 3.0);
+        CHECK(DecodeErrors(r.path).empty());
+        CHECK(rig.Records().empty());
+    }
+}
+
 TEST_CASE("clip: a request during a hold extends a clip already past its end") {
     ClipRig rig(L"held-extend");
     rig.FeedTo(180);
@@ -393,6 +520,7 @@ TEST_CASE("clip: footage that stops arriving ends the clip after the stall time"
 
 TEST_CASE("clip: a writer that falls past the headroom fails its own file, not the ring") {
     ClipRig rig(L"broken", 1u << 20, 128u << 10);
+    rig.KeepRecords();
     rig.FeedTo(120);
     rig.now_s = 2.0;
     auto clip = rig.Open(2.0, 0.5, 30.0);
@@ -401,6 +529,7 @@ TEST_CASE("clip: a writer that falls past the headroom fails its own file, not t
     CHECK(r.outcome == SaveOutcome::kFailed);
     CHECK(r.end == ClipEnd::kBroken);
     CHECK(GetFileAttributesW(r.path.c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(rig.Records().empty());
     CHECK(rig.ring.LiveBytes() <= (1u << 20) + (128u << 10));
 }
 
@@ -620,6 +749,7 @@ TEST_CASE("clip: requests that join a held clip leave one file, from the earlies
             rig->ctx.monitor_label = rig == &a ? L"A" : L"B";
             rig->EndNow(8.0);
             rig->FeedTo(480);
+            rig->KeepRecords();
             if (contexts.size() < displays) contexts.push_back(&rig->ctx);
         }
         const auto request = [&](double event_ago, double before, const wchar_t* title, bool hold, uint64_t holder) {
@@ -673,6 +803,7 @@ TEST_CASE("clip: requests that join a held clip leave one file, from the earlies
         size_t files = 0;
         for (const auto& e : std::filesystem::recursive_directory_iterator(root)) files += e.is_regular_file();
         CHECK(files == displays);  // the clip the earlier one replaced is gone
+        CHECK((a.Records().empty() && b.Records().empty()));
     }
 }
 

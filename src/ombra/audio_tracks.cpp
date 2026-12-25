@@ -510,7 +510,8 @@ void AudioTrackHub::DrainClipLocked(ClipAudio& clip, int64_t end_slot) {
         if (p.next_slot >= end_slot) continue;
         const auto t = std::find_if(tracks_.begin(), tracks_.end(), [&](const auto& x) { return x->key == p.key; });
         if (t == tracks_.end()) continue;  // removed for now
-        // A same-format bitrate change keeps the clip: the header carries the highest rate in it.
+        // A same-format bitrate change keeps the clip: the header FinishClip gives carries the highest
+        // rate in it (a streamed file's was written at its start).
         p.track.bitrate_bps = (std::max)(p.track.bitrate_bps, negotiated_bps_);
         RingPin pin = (*t)->ring.Pin(QpcAt(p.next_slot * kFrameSamples), QpcAt(end_slot * kFrameSamples));
         for (const auto& d : pin) {
@@ -551,22 +552,26 @@ std::vector<MuxAudioTrack> AudioTrackHub::FinishClip(ClipAudio& clip, int64_t t_
     return result;
 }
 
-void AudioTrackHub::SettleClip(ClipAudio& clip, int64_t t_end_qpc) {
+std::vector<size_t> AudioTrackHub::SettleClip(ClipAudio& clip, int64_t t_end_qpc) {
     EncodeThrough(t_end_qpc, /*hold_idle_cursors=*/true);
 
     std::lock_guard<std::mutex> lock(encode_mutex_);
+    std::vector<size_t> kept(clip.parts.size(), 0);
     const int64_t end_frame = FrameAt(t_end_qpc);
     if (end_frame <= clip.floor_frame) {
         for (auto& p : clip.parts) p.track.frames.clear();
-        return;
+        return kept;
     }
     const int64_t end_slot = FloorDiv(end_frame + kFrameSamples - 1, kFrameSamples);
     DrainClipLocked(clip, end_slot);
     const size_t keep = static_cast<size_t>(end_slot - clip.first_slot);
-    for (auto& p : clip.parts) {
+    for (size_t i = 0; i < clip.parts.size(); ++i) {
+        auto& p = clip.parts[i];
         const size_t left = keep > p.taken ? keep - p.taken : 0;
         if (p.track.frames.size() > left) p.track.frames.resize(left);
+        if (p.first_real < end_slot) kept[i] = (std::min)(keep, p.taken + p.track.frames.size());
     }
+    return kept;
 }
 
 void AudioTrackHub::Resize(Sizing sizing) {

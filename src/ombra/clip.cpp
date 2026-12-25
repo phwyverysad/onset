@@ -78,6 +78,9 @@ std::shared_ptr<ClipSession> ClipSession::Open(SaveContext* ctx, const ClipReque
     const double before = std::clamp(request.before_seconds, 0.0, ctx->buffer_seconds);
     const double after  = std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds);
     s->marker_app_ = request.marker_app;
+    s->app_        = request.app;
+    s->title_      = request.title;
+    s->id_         = request.id;
     s->from_saved_run_ = request.from_saved_run;
     s->event_qpc_ = request.event_qpc;
     s->until_     = request.event_qpc + SecondsToQpc(after, s->qpc_freq_);
@@ -276,8 +279,7 @@ ClipSession::Pull ClipSession::Step(int64_t now, MuxVideoSample& sample, std::ve
     }
     if (now - last_drain_ >= SecondsToQpc(kClipDrainSeconds, qpc_freq_)) {
         if (audio_) ctx_->audio->DrainClip(*audio_, d.qpc);
-        // A hold mustn't fill the disk with footage nobody asked for: the write that fails takes
-        // the finished clip with it.
+        // A hold mustn't fill the disk with footage nobody asked for.
         if (past_end && DiskNearlyFull()) {
             Log::Warn("clip: \"%ls\" is no longer held, the disk is nearly full", dest_.path.c_str());
             Release();
@@ -287,8 +289,76 @@ ClipSession::Pull ClipSession::Step(int64_t now, MuxVideoSample& sample, std::ve
     return Pull::kSample;
 }
 
+bool ClipSession::OpenFile() {
+    std::vector<MuxAudioTrack> formats;
+    if (audio_) {
+        for (const auto& p : audio_->parts) {
+            MuxAudioTrack format = p.track;
+            format.frames.clear();
+            formats.push_back(std::move(format));
+        }
+    }
+    record_.Begin(ctx_->open_records_dir, dest_.path, app_, marker_app_, id_, NarrowUtf8(ctx_->monitor_label),
+                  NarrowUtf8(title_), /*clip=*/true);
+    if (!writer_.Open(dest_.path, segment_->codec_header, segment_->width, segment_->height, fps_, segment_->codec,
+                      {segment_->picture_width, segment_->picture_height}, formats)) {
+        record_.End();
+        return false;
+    }
+    record_.Opened();
+    return true;
+}
+
+void ClipSession::TakeAudio() {
+    if (!audio_) return;
+    for (size_t i = 0; i < audio_->parts.size(); ++i) {
+        auto& p = audio_->parts[i];
+        for (const MuxAudioFrame& frame : p.track.frames) writer_.AddAudio(i, frame);  // fails as AddVideo then does
+        p.taken += p.track.frames.size();
+        p.track.frames.clear();
+    }
+}
+
+void ClipSession::KeepRecordMarkers() {
+    if (!ctx_->markers || !record_.Active()) return;
+    const uint64_t durable = writer_.DurableTicks();
+    if (durable == durable_ticks_) return;  // no fragment synced since the last look
+    durable_ticks_ = durable;
+    const int64_t end_qpc = first_qpc_ + static_cast<int64_t>(durable) * qpc_freq_ / fps_;
+    record_.SetMarkers(MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc, marker_app_), *clock_));
+}
+
+bool ClipSession::FinishFile(Pull pull) {
+    if (!open_) return false;
+    if (pull == Pull::kFail) {  // replaced, or footage missing from its middle: no file
+        writer_.Discard();
+        record_.End();
+        return false;
+    }
+    Mp4FragmentedWriter::Cut cut;
+    cut.end_tick = end_tick_;
+    if (audio_) {
+        cut.audio_frames = ctx_->audio->SettleClip(*audio_, end_qpc_);
+        TakeAudio();
+        audio_.reset();
+    }
+    pin_.Unpin();  // the last AU is written: finishing the file must not hold back eviction
+    MuxMarkers markers;
+    if (ctx_->markers) markers = MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc_, marker_app_), *clock_);
+    marker_hold_.Reset();
+    if (writer_.Finish(1, markers, cut)) {
+        record_.End();
+        return true;
+    }
+    if (writer_.HasFile())
+        record_.SetMarkers(markers);  // the next engine start makes it plain from its fragments
+    else
+        record_.End();  // not a frame reached the disk
+    return false;
+}
+
 ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const std::function<void()>& wait) {
-    ComInit com;  // the AAC encoder FinishClip may open
+    ComInit com;  // the AAC encoder SettleClip may open
     const auto started = std::chrono::steady_clock::now();
     Result result;
     result.path      = dest_.path;
@@ -296,42 +366,41 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
     result.last_resort = dest_.last_resort;
     last_drain_      = now();
 
-    const MuxPullSample next = [&](MuxVideoSample& sample, std::vector<uint8_t>& bytes) {
-        for (;;) {
-            switch (Step(now(), sample, bytes)) {
-                case Pull::kSample: return MuxPull::kSample;
-                case Pull::kEnd:    return MuxPull::kEnd;
-                case Pull::kFail:   return MuxPull::kFail;
-                case Pull::kWait:   wait(); break;
-            }
+    MuxVideoSample       sample;
+    std::vector<uint8_t> bytes;
+    Pull                 pull = Pull::kWait;
+    for (;;) {
+        pull = Step(now(), sample, bytes);
+        if (pull == Pull::kWait) {
+            wait();
+            continue;
         }
-    };
-    const MuxTakeTail take_tail = [&](MuxTail& tail) {
-        if (audio_) audio_tracks_ = ctx_->audio->FinishClip(*audio_, end_qpc_);
-        audio_.reset();
-        pin_.Unpin();  // the last AU is written: the mux's finalize must not hold back eviction
-        tail.audio = &audio_tracks_;
-        tail.end_tick = end_tick_;
-        if (ctx_->markers) tail.markers = MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc_, marker_app_), *clock_);
-        marker_hold_.Reset();
-        return true;
-    };
-    const bool ok = MuxWriteMp4Stream(dest_.path, segment_->codec_header, segment_->width, segment_->height, fps_,
-                                      next, take_tail, segment_->codec, 1,
-                                      {segment_->picture_width, segment_->picture_height});
+        if (pull != Pull::kSample) break;
+        if (!open_ && !(open_ = OpenFile())) break;
+        if (!writer_.AddVideo(sample, bytes)) {
+            // A hold's footage past the end may be all that didn't fit: EndLocked finds the end.
+            std::lock_guard<std::mutex> lock(mutex_);
+            pull = EndLocked(ClipEnd::kStopped);
+            break;
+        }
+        TakeAudio();
+        KeepRecordMarkers();
+    }
+    const bool ok = FinishFile(pull);
     pin_.Unpin();
     audio_.reset();
     marker_hold_.Reset();
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ended_     = true;  // a mux that failed mid-stream never reached EndLocked
+        ended_     = true;  // a file that couldn't be made never reached EndLocked
         result.end = broken_ ? ClipEnd::kBroken : end_;
         result.from_saved_run = from_saved_run_;
         result.named    = dest_.reservation.use_count() > 0;  // a null pointer, held for its deleter
         result.replaced = replaced_;
     }
     if (result.replaced) {
-        if (ok) DeleteFileW(dest_.path.c_str());
+        if (writer_.HasFile()) DeleteFileW(dest_.path.c_str());  // finished, or its write failed, just then
+        record_.End();
         return result;
     }
 
@@ -345,8 +414,9 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
     }
     if (!ok) {
         Log::Error("clip: \"%ls\" not written (%s)", dest_.path.c_str(),
-                   broken_ ? "the disk fell behind the encoder by more than the ring's headroom"
-                           : "couldn't write the file");
+                   broken_             ? "the disk fell behind the encoder by more than the ring's headroom"
+                   : record_.Active() ? "couldn't finish the file; the next engine start makes what's on the disk plain"
+                                      : "couldn't write the file");
         crash_upload::ReportError(crash_upload::ErrorKind::Save, broken_ ? "clip_footage_evicted" : "clip_write_failed",
                                   "", broken_ ? "footage gone before the clip was written" : "couldn't write the clip");
     }
@@ -457,6 +527,8 @@ std::vector<std::shared_ptr<ClipSession>> ClipGroup::OpenEarlier(const ClipReque
         }
         if (whole.after_seconds > kClipMaxAfterSeconds) return {};
         whole.marker_app = old.marker_app_;
+        whole.app        = old.app_;
+        whole.id         = old.id_;
         whole.title      = op_->first_title;  // as the others are named: Retitle renames from it
         {
             // A look at what the ring still holds, before a file is picked for it.

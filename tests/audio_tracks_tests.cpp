@@ -724,6 +724,30 @@ TEST_CASE("audio hub: a clip keeps its tracks from the start, silent while one i
     CHECK(clip.parts.empty());
 }
 
+TEST_CASE("audio hub: a clip streamed past its end keeps what FinishClip would have given") {
+    ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
+    h.hub.SetSources({{"A", "a", 0.0, AudioTrackSource::kAudibleLoopback, "a"},
+                      {"Late", "l", 0.0, AudioTrackSource::kAudibleLoopback, "l"},
+                      {"Never", "n", 0.0, AudioTrackSource::kAudibleLoopback, "n"}},
+                     false);
+    auto streamed = h.hub.BeginClip(ClipHub::Qpc(0));
+    auto whole    = h.hub.BeginClip(ClipHub::Qpc(0));
+    h.Run(0, 3 * kRate, {0}, &streamed);
+    h.Run(3 * kRate, 5 * kRate, {0, 1}, &streamed);  // Late starts past the end at 2.5 s
+    REQUIRE(streamed.parts.size() == 3);
+    for (auto& p : streamed.parts) {  // as the clip's writer takes them
+        p.taken += p.track.frames.size();
+        p.track.frames.clear();
+    }
+    CHECK(streamed.parts[1].taken > 0);
+    const int64_t end    = ClipHub::Qpc(5 * kRate / 2);
+    const auto    kept   = h.hub.SettleClip(streamed, end);
+    const auto    tracks = h.hub.FinishClip(whole, end);
+    REQUIRE(tracks.size() == 1);
+    CHECK(kept == std::vector<size_t>{tracks[0].frames.size(), 0, 0});
+    for (const auto& p : streamed.parts) CHECK(p.track.frames.empty());
+}
+
 TEST_CASE("audio hub: a clip's audio ends where the stream format changes, and at the clip's end") {
     ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
     h.hub.SetSources({{"A", "a"}}, false);

@@ -140,8 +140,8 @@ public:
     // stops (silence fills any gap before it comes back), one added later isn't in the clip. A
     // change of stream format (audio.bitrate_kbps across 128) ends the clip's audio there. Pins are
     // taken and released inside each call, so a clip never holds a track ring between calls. What
-    // was taken stays on the heap until FinishClip (about 1.5 MB a track-minute at 192 kbps), so a
-    // clip's length must be capped. Resize drops what wasn't drained yet: don't Resize under a clip.
+    // was taken stays on the heap (about 1.5 MB a track-minute at 192 kbps) until FinishClip, or until
+    // the caller moves it out, as one that streams to a file and ends with SettleClip does. Resize drops what wasn't drained yet: don't Resize under a clip.
     struct ClipAudio {
         struct Part {
             std::string   key;            // Track::key, matched on every drain
@@ -166,12 +166,13 @@ public:
     // Encodes up to `t_end_qpc`, takes the rest and returns the tracks, cut to end there. A track
     // that never took a real frame is left out.
     std::vector<MuxAudioTrack> FinishClip(ClipAudio& clip, int64_t t_end_qpc);
-    // FinishClip for a writer that streams the audio out (a recording): after each drain it moves
+    // FinishClip for a writer that streams the audio out (an open clip, a recording): after each drain it moves
     // each part's `track.frames` out and counts them in `taken`, so nothing piles up on the heap.
-    // Encodes up to `t_end_qpc` and leaves in each part the frames still to write, cut to end there
-    // (drains never run past the video already written, so nothing taken lies past it). Every part
-    // stays, in BeginClip's order: the writer fixed its tracks when it opened.
-    void SettleClip(ClipAudio& clip, int64_t t_end_qpc);
+    // Encodes up to `t_end_qpc` and leaves in each part the frames still to write, cut to end there.
+    // Every part stays, in BeginClip's order: the writer fixed its tracks when it opened. Returns how
+    // many frames each keeps in all, for a clip that ran on past its end (Mp4FragmentedWriter::Cut):
+    // fewer than were taken then, 0 for a track with no real frame before the end.
+    std::vector<size_t> SettleClip(ClipAudio& clip, int64_t t_end_qpc);
 
     // Live buffer.seconds change: every track's ring is re-created (encoded audio is dropped, the
     // same as the video ring).

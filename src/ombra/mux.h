@@ -1,5 +1,5 @@
-// MP4 muxer: H.264, HEVC or AV1 video plus AAC audio tracks, written plain in one pass (clips) or
-// fragmented as footage arrives and made plain at the end (recordings). See the provenance note at
+// MP4 muxer: H.264, HEVC or AV1 video plus AAC audio tracks, written plain in one pass (saves) or
+// fragmented as footage arrives and made plain at the end (clips, recordings). See the provenance note at
 // the top of mux.cpp for what this adapts from OBS's mp4-mux.c (GPL-2.0-or-later).
 #pragma once
 
@@ -137,9 +137,6 @@ using MuxPullSample = std::function<MuxPull(MuxVideoSample& sample, std::vector<
 struct MuxTail {
     const std::vector<MuxAudioTrack>* audio = nullptr;
     MuxMarkers                        markers;
-    // Samples at or past this tick are cut from the file again, their bytes with them: a source that
-    // ran on in case more was wanted (a held clip). None left fails, as an empty stream does.
-    uint64_t                          end_tick = UINT64_MAX;
 };
 
 // Called once, after the last video sample. A source still collecting audio or markers hands over
@@ -161,7 +158,7 @@ bool MuxWriteMp4(const std::wstring& path, const std::vector<uint8_t>& codec_hea
                   const std::vector<MuxAudioTrack>& audio_tracks = {},
                   VideoCodec codec = VideoCodec::H264, MuxPicture picture = {}, const MuxMarkers& markers = {});
 
-// A recording's MP4, written as footage arrives (OBS's "hybrid MP4"): fragmented while open, a moof
+// A clip's or a recording's MP4, written as footage arrives (OBS's "hybrid MP4"): fragmented while open, a moof
 // and its mdat about every second, each on the disk (FlushFileBuffers) before the next starts, so
 // a crash of the engine or the system leaves a file players open up to the last whole fragment. Finish makes it a plain MP4 in place, without a copy: the full moov goes at the end
 // and a 16-byte placeholder after ftyp becomes one mdat header over everything before it.
@@ -187,7 +184,8 @@ public:
     // on a sample that can't follow the last or a failed write; Finish keeps what was written.
     bool AddVideo(const MuxVideoSample& sample, const std::vector<uint8_t>& bytes);
     // The next AAC frame of audio track `track` (Open's order), written with the next fragment,
-    // or on its own once two seconds of it wait (video stalled).
+    // or on its own once two seconds of it wait (video stalled). After a failed write it returns
+    // false but keeps the frame for a cut Finish.
     bool AddAudio(size_t track, const MuxAudioFrame& frame);
 
     // Where a source that ran on in case more was wanted (a held clip) really ends.
@@ -197,14 +195,16 @@ public:
     };
     // Writes the last fragment, then the full moov with `markers`, and makes the file plain.
     // `last_sample_ticks` as MuxWriteMp4. False leaves the file fragmented (still playable up to
-    // its last whole fragment), or deletes it if it holds no video.
+    // its last whole fragment), or deletes it if it holds no video (HasFile). Closes it either way.
     // `cut`: the fragments past the end are taken off the file; what the last one kept holds past
     // it (about a second) stays as bytes no track points at. A track that keeps nothing is left out.
-    // A write that failed past the end doesn't fail a cut one: what it keeps is on the disk.
+    // A write that failed past the end doesn't fail a cut one: its video is on the disk, and the
+    // audio that isn't goes into the room the cut makes.
     bool Finish(uint32_t last_sample_ticks, const MuxMarkers& markers, const Cut& cut);
     bool Finish(uint32_t last_sample_ticks, const MuxMarkers& markers) { return Finish(last_sample_ticks, markers, Cut()); }
-    // Deletes the file, unless Finish already made it plain.
+    // Deletes the file, unless Finish has run.
     void Discard();
+    bool HasFile() const;  // Open made one and neither Finish nor Discard deleted it
 
     uint64_t FileBytes() const;   // written so far, buffered bytes included
     uint64_t VideoTicks() const;  // video written so far, in ticks (1/fps), the pending sample excluded
