@@ -3094,6 +3094,9 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (msg == kWmFrameTick) {
                 frame_clock_.TickHandled();
+                // Disabled under a folder picker, whose own loop is running: its keys are the dialog's.
+                if (IsWindowEnabled(hwnd_)) frame_clock_.RunOtherMessages();
+                if (!hwnd_) return 0;  // one of them closed the overlay
                 const bool clips_frame = frame_demand_.clips && active_screen_ == ActiveScreen::Clips && clips_screen_ &&
                                          clips_screen_->OnFrameTimer();
                 if (frame_demand_.PaintOnTick(clips_frame)) RenderFrame();

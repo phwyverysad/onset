@@ -5,6 +5,7 @@
 #include <dcomp.h>
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 namespace ombra_ui {
@@ -55,6 +56,24 @@ void FrameClock::Stop() {
 
 void FrameClock::TickHandled() {
     state_->pending = false;
+}
+
+void FrameClock::RunOtherMessages() {
+    const UINT tick = state_->msg;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(kOthersMs);
+    MSG m;
+    // Everything but the tick, posted messages before input as Windows does, so a key's WM_CHAR and a
+    // click's posted work still come before the input after them. Above the tick all are posted.
+    while (PeekMessageW(&m, nullptr, tick + 1, 0xFFFF, PM_REMOVE) ||
+           PeekMessageW(&m, nullptr, WM_NULL + 1, tick - 1, PM_REMOVE)) {
+        if (m.message == WM_QUIT) {  // for the loop that owns this thread
+            PostQuitMessage(static_cast<int>(m.wParam));
+            return;
+        }
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+        if (std::chrono::steady_clock::now() >= end) return;
+    }
 }
 
 void FrameClock::Run(std::shared_ptr<State> s) {
