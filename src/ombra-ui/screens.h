@@ -819,6 +819,7 @@ public:
     // The page's view: below the sub-tabs, above the Save bar.
     const D2D1_RECT_F& ViewBoundsForTest() const { return scroll_area_.bounds; }
     float                    ScrollYForTest() const { return scroll_area_.scroll_y; }
+    const ScrollAreaWidget&  ScrollAreaForTest() const { return scroll_area_; }
     // The control last built for a setting key, wherever the page put it (a row, a section card,
     // a feature card); null if the current page has none.
     std::shared_ptr<Widget> ControlForTest(const std::string& key) const {

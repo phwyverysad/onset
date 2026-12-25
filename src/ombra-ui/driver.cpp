@@ -98,7 +98,7 @@
 //   snap NAME [card|T|x,y,w,h] [SCALE] | backdrop PNG|gray   (x,y,w,h: window pixels, not the card's)
 //   text [FILTER] | lint | expect "text" | expect-not "text" | status | engine JSON | echo ...
 // Snaps go to out\drive\NAME.png, composited opaque over the backdrop (default flat gray). Every
-// snap reports text that overflows its box (lint lists overlaps too). Lint problems, failed expects
+// snap reports text that overflows its box (lint lists overlaps too, and Settings controls side by side with different heights). Lint problems, failed expects
 // and unknown commands fail the run. A snap reports bounds issues; use lint as an explicit gate.
 // Text under a popup or clipped out by a scroll view (a card scrolled under the Save bar) is
 // "hidden": `text` marks it, and find-by-text, overflow and overlap checks skip it.
@@ -1677,7 +1677,43 @@ private:
                     }
                 }
             }
+            problems += LintRowHeights();
             std::printf("  %d problem%s\n", problems, problems == 1 ? "" : "s");
+        }
+        return problems;
+    }
+
+    // Framed controls (buttons, fields, selects...) of the Settings page side by side on one center
+    // line whose heights differ: they read as misaligned.
+    int LintRowHeights() {
+        SettingsScreen* s = host_.GetSettingsScreen();
+        if (!s || host_.ActiveScreenForDriver() != ActiveScreen::Settings) return 0;
+        std::vector<Widget*> todo, framed;
+        for (const auto& c : s->ScrollAreaForTest().children) todo.push_back(c.get());
+        while (!todo.empty()) {
+            Widget* w = todo.back();
+            todo.pop_back();
+            if (!w || !w->visible) continue;
+            const D2D1_RECT_F& b = w->bounds;
+            const bool frame = dynamic_cast<ButtonControl*>(w) || dynamic_cast<TextFieldControl*>(w) ||
+                               dynamic_cast<SelectControl*>(w) || dynamic_cast<StepperControl*>(w) ||
+                               dynamic_cast<SegmentedControl*>(w) || dynamic_cast<PathControl*>(w) ||
+                               dynamic_cast<KeyCaptureControl*>(w);
+            if (frame && b.right > b.left && b.bottom > b.top) framed.push_back(w);
+            w->AppendChildren(todo);
+        }
+        int problems = 0;
+        for (size_t i = 0; i < framed.size(); ++i) {
+            for (size_t j = i + 1; j < framed.size(); ++j) {
+                const D2D1_RECT_F &a = framed[i]->bounds, &b = framed[j]->bounds;
+                if (a.left < b.right && b.left < a.right) continue;  // one over the other
+                const float ha = a.bottom - a.top, hb = b.bottom - b.top;
+                if (std::abs(Center(a).y - Center(b).y) > 1.5f * opt_.dpi || std::abs(ha - hb) <= 1.0f) continue;
+                ++problems;
+                const float dy = s->ScrollYForTest();
+                const auto shown = [&](D2D1_RECT_F q) { q.top -= dy; q.bottom -= dy; return RectStr(q); };
+                std::printf("  row heights %.0f and %.0f: %s beside %s\n", ha, hb, shown(a).c_str(), shown(b).c_str());
+            }
         }
         return problems;
     }
