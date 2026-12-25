@@ -723,7 +723,7 @@ void HomeScreen::RefreshReplayDetail() {
     using Alert = ActionTileControl::Alert;
     replay_card_.alert = !keeping ? Alert::None : outage_ ? Alert::All : some_down_.Any() ? Alert::Some : Alert::None;
     if (replay_card_.alert == Alert::All) replay_card_.live_line = ombra::Tr(L"Trying again");
-    if (replay_card_.alert == Alert::Some) replay_card_.live_line = ombra::DisplaysNotRecordingText(some_down_);
+    if (replay_card_.alert == Alert::Some) replay_card_.live_line = ombra::DisplaysStoppedText(some_down_);
     RefreshRecordTile();  // its "N s ago" follows the same state
 }
 
@@ -921,8 +921,8 @@ float HomeScreen::ExtraPlatesHeight(float s) const {
 std::wstring HomeScreen::OutageText() const {
     if (some_down_.Any()) {
         const std::wstring which = ombra::DisplaysNotRecordingText(some_down_);
-        return outage_gpu_ ? ombra::TrF(L"{0}: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.", {which})
-                           : ombra::TrF(L"{0}: capture keeps failing. " OMBRA_PRODUCT_NAME " keeps trying.", {which});
+        return outage_gpu_ ? ombra::TrF(L"{0}: the GPU stopped responding. Retrying.", {which})
+                           : ombra::TrF(L"{0}: capture keeps failing. Retrying.", {which});
     }
     if (!outage_) return {};
     return outage_gpu_ ? ombra::Tr(L"Not recording: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.")

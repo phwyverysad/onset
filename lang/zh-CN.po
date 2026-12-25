@@ -73,6 +73,21 @@ msgid_plural "{0} of {1} displays aren't recording"
 msgstr[0] "{0}/{1} 个显示器未在录制"
 
 #: src/ombra/displays_down.h
+msgid "Main display stopped"
+msgstr "主显示器已停止"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} stopped"
+msgstr "显示器 {0} 已停止"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} stopped"
+msgid_plural "{0} of {1} stopped"
+msgstr[0] "{0}/{1} 个已停止"
+
+#: src/ombra/displays_down.h
 msgid "Your main display wasn't recording"
 msgstr "主显示器当时未在录制"
 
@@ -2139,13 +2154,13 @@ msgstr "保存片段没有快捷键，请在“设置”中设置。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: the GPU stopped responding. Ombra keeps trying."
-msgstr "{0}：GPU 停止响应。Ombra 会继续尝试。"
+msgid "{0}: the GPU stopped responding. Retrying."
+msgstr "{0}：GPU 停止响应。正在重试。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: capture keeps failing. Ombra keeps trying."
-msgstr "{0}：捕获持续失败。Ombra 会继续尝试。"
+msgid "{0}: capture keeps failing. Retrying."
+msgstr "{0}：捕获持续失败。正在重试。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Not recording: the GPU stopped responding. Ombra keeps trying."
@@ -4637,3 +4652,11 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "{0}: the GPU stopped responding. Ombra keeps trying."
+#~ msgstr "{0}：GPU 停止响应。Ombra 会继续尝试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "{0}: capture keeps failing. Ombra keeps trying."
+#~ msgstr "{0}：捕获持续失败。Ombra 会继续尝试。"

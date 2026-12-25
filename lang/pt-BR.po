@@ -74,6 +74,22 @@ msgstr[0] "{0} de {1} telas sem gravar"
 msgstr[1] "{0} de {1} telas sem gravar"
 
 #: src/ombra/displays_down.h
+msgid "Main display stopped"
+msgstr "Tela principal parou"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} stopped"
+msgstr "Tela {0} parou"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} stopped"
+msgid_plural "{0} of {1} stopped"
+msgstr[0] "{0} de {1} parou"
+msgstr[1] "{0} de {1} pararam"
+
+#: src/ombra/displays_down.h
 msgid "Your main display wasn't recording"
 msgstr "Sua tela principal não estava sendo gravada"
 
@@ -2156,13 +2172,13 @@ msgstr "Salvar um clipe não tem atalho. Defina um em Configurações."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: the GPU stopped responding. Ombra keeps trying."
-msgstr "{0}: a GPU parou de responder. O Ombra continua tentando."
+msgid "{0}: the GPU stopped responding. Retrying."
+msgstr "{0}: a GPU parou de responder. Tentando de novo."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: capture keeps failing. Ombra keeps trying."
-msgstr "{0}: a captura continua falhando. O Ombra continua tentando."
+msgid "{0}: capture keeps failing. Retrying."
+msgstr "{0}: a captura continua falhando. Tentando de novo."
 
 #: src/ombra-ui/screens.cpp
 msgid "Not recording: the GPU stopped responding. Ombra keeps trying."
@@ -4662,3 +4678,11 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "{0}: the GPU stopped responding. Ombra keeps trying."
+#~ msgstr "{0}: a GPU parou de responder. O Ombra continua tentando."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "{0}: capture keeps failing. Ombra keeps trying."
+#~ msgstr "{0}: a captura continua falhando. O Ombra continua tentando."

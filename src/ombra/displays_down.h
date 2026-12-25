@@ -19,6 +19,13 @@ inline std::wstring DisplaysNotRecordingText(const DisplaysDown& d) {
                 {std::to_wstring(d.down), std::to_wstring(d.total)});
 }
 
+// The same on Home's Instant Replay tile, whose line holds about 21 letters at 150%.
+inline std::wstring DisplaysStoppedText(const DisplaysDown& d) {
+    if (d.primary) return Tr(L"Main display stopped");
+    if (d.number) return TrF(L"Display {0} stopped", {std::to_wstring(d.number)});
+    return TrNF(d.down, L"{0} of {1} stopped", L"{0} of {1} stopped", {std::to_wstring(d.down), std::to_wstring(d.total)});
+}
+
 // Under a saved clip.
 inline std::wstring DisplaysWerentRecordingText(const DisplaysDown& d) {
     if (d.primary) return Tr(L"Your main display wasn't recording");
