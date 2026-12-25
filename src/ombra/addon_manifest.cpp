@@ -1,5 +1,7 @@
 #include "ombra/addon_manifest.h"
 
+#include "ombra/addon_path.h"
+
 #include "ombra/app_name.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
@@ -24,7 +26,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr size_t kDescriptionMaxBytes = 500;
-constexpr size_t kEntryMaxChars       = 200;
 constexpr size_t kGameMaxChars        = 260;
 constexpr size_t kListMax             = 32;  // clip actions, games
 
@@ -67,39 +68,12 @@ std::optional<std::string> StringOf(const JsonValue& root, const char* key, std:
     return v->str;
 }
 
-// A relative path inside the add-on's folder to a file of type `type` (".exe"): printable ASCII, no
-// drive, no "." or ".." parts, no empty parts. '/' becomes '\'.
-std::optional<std::string> NormalizePath(std::string entry, std::string_view type) {
-    if (entry.empty() || entry.size() > kEntryMaxChars) return std::nullopt;
-    for (char& c : entry) {
-        if (c == '/') c = '\\';
-        if (c < 0x20 || c > 0x7e) return std::nullopt;
-        if (std::string_view(":*?\"<>|").find(c) != std::string_view::npos) return std::nullopt;
-    }
-    size_t start = 0;
-    for (;;) {
-        const size_t end  = entry.find('\\', start);
-        const std::string part = entry.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        // Windows drops trailing dots and spaces from names, so "x." would reach another file.
-        if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ' ||
-            part.front() == ' ')
-            return std::nullopt;
-        if (end == std::string::npos) break;
-        start = end + 1;
-    }
-    if (entry.size() <= type.size()) return std::nullopt;
-    std::string ext = entry.substr(entry.size() - type.size());
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext != type) return std::nullopt;
-    return entry;
-}
-
 // "icon" as a path inside the folder. A mistake only costs the add-on its picture: a warning.
 void ParseIcon(const JsonValue& root, AddonManifest& m) {
     const JsonValue* icon = root.Find("icon");
     if (!icon) return;
     std::optional<std::string> path;
-    if (icon->type == JsonValue::Type::String) path = NormalizePath(icon->str, ".png");
+    if (icon->type == JsonValue::Type::String) path = AddonFilePath(icon->str, ".png");
     if (path) m.icon = *path;
     else m.warnings.push_back("\"icon\" must be a relative path to a .png inside the add-on's folder; left out");
 }
@@ -657,7 +631,7 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
 
     const std::optional<std::string> entry = StringOf(root, "entry", error, true);
     if (!entry) return std::nullopt;
-    const std::optional<std::string> normalized = NormalizePath(*entry, ".exe");
+    const std::optional<std::string> normalized = AddonFilePath(*entry, ".exe");
     if (!normalized) {
         error = "\"entry\" must be a relative path to an .exe inside the add-on's folder";
         return std::nullopt;

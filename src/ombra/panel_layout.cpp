@@ -1,0 +1,295 @@
+#include "ombra/panel_layout.h"
+
+#include "ombra/addon_path.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <utility>
+
+namespace ombra {
+
+namespace {
+
+using Type  = PanelNode::Type;
+using Align = PanelNode::Align;
+
+constexpr double kMinFont = 8, kMaxFont = 96;
+constexpr size_t kMaxFontNameBytes = 64;
+
+std::string Num(double v) {
+    std::string s = std::to_string(v);
+    s.erase(s.find_last_not_of('0') + 1);
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+
+// Reads one object's fields, remembering the first mistake and which fields were known.
+class Fields {
+public:
+    Fields(const JsonValue& obj, std::string where, std::string& error) : obj_(obj), where_(std::move(where)), error_(error) {}
+
+    bool Ok() const { return error_.empty(); }
+    std::string At(std::string_view key) const { return where_.empty() ? std::string(key) : where_ + "." + std::string(key); }
+    void Fail(std::string_view key, const std::string& what) {
+        if (error_.empty()) error_ = At(key) + " " + what;
+    }
+    const JsonValue* Take(std::string_view key) {
+        known_.push_back(key);
+        return obj_.Find(std::string(key));
+    }
+    void Number(std::string_view key, double min, double max, double& out) {
+        const JsonValue* v = Take(key);
+        if (!v) return;
+        if (v->type != JsonValue::Type::Number || !std::isfinite(v->num) || v->num < min || v->num > max)
+            Fail(key, "must be a number from " + Num(min) + " to " + Num(max));
+        else
+            out = v->num;
+    }
+    void Number(std::string_view key, double min, double max, std::optional<double>& out) {
+        double v = 0;
+        const bool given = obj_.Find(std::string(key)) != nullptr;
+        Number(key, min, max, v);
+        if (given && Ok()) out = v;
+    }
+    void Text(std::string_view key, size_t max_bytes, std::string& out) {
+        const JsonValue* v = Take(key);
+        if (!v) return;
+        if (v->type != JsonValue::Type::String || v->str.size() > max_bytes || !OneLine(v->str)) Fail(key, "must be one line of text, at most " + std::to_string(max_bytes) + " bytes");
+        else out = v->str;
+    }
+    template <typename T>
+    void Choice(std::string_view key, std::initializer_list<std::pair<std::string_view, T>> choices, T& out) {
+        const JsonValue* v = Take(key);
+        if (!v) return;
+        std::string names;
+        for (const auto& [name, value] : choices) {
+            if (v->type == JsonValue::Type::String && v->str == name) {
+                out = value;
+                return;
+            }
+            names += (names.empty() ? "" : ", ") + std::string(name);
+        }
+        Fail(key, "must be one of " + names);
+    }
+    void Color(std::string_view key, PanelColor& out) {
+        const JsonValue* v = Take(key);
+        if (!v) return;
+        if (v->type == JsonValue::Type::String) {
+            using Kind = PanelColor::Kind;
+            constexpr std::pair<std::string_view, Kind> kNames[] = {
+                {"text", Kind::kText},       {"muted", Kind::kMuted},     {"accent", Kind::kAccent},
+                {"success", Kind::kSuccess}, {"warning", Kind::kWarning}, {"danger", Kind::kDanger}};
+            for (const auto& [name, kind] : kNames)
+                if (v->str == name) {
+                    out = {kind, 0};
+                    return;
+                }
+            if (const std::optional<uint32_t> rgba = Hex(v->str)) {
+                out = {Kind::kOwn, *rgba};
+                return;
+            }
+        }
+        Fail(key, "must be #rrggbb, #rrggbbaa, or one of text, muted, accent, success, warning, danger");
+    }
+    void Color(std::string_view key, std::optional<PanelColor>& out) {
+        PanelColor c;
+        const bool given = obj_.Find(std::string(key)) != nullptr;
+        Color(key, c);
+        if (given && Ok()) out = c;
+    }
+    // A misspelt field would otherwise just do nothing.
+    void NothingElse() {
+        // One mistake is told, so nothing is looked up past the first.
+        for (auto it = obj_.obj.begin(); Ok() && it != obj_.obj.end(); ++it) {
+            const std::string& key = it->first;
+            const bool twice = std::any_of(obj_.obj.begin(), it, [&](const auto& earlier) { return earlier.first == key; });
+            if (!twice && std::find(known_.begin(), known_.end(), key) != known_.end()) continue;
+            std::string shown = key.substr(0, 32);
+            std::replace_if(shown.begin(), shown.end(), [](unsigned char c) { return c < 0x20 || c > 0x7e; }, '?');
+            Fail(shown, twice ? "is there twice" : "isn't a field here");
+        }
+    }
+
+private:
+    // Real UTF-8 without anything that ends a line or can't be seen.
+    static bool OneLine(const std::string& s) {
+        if (s.empty()) return true;
+        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        return n > 0 && std::none_of(w.begin(), w.end(), [](wchar_t c) {
+            return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029;
+        });
+    }
+    static std::optional<uint32_t> Hex(const std::string& s) {
+        if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return std::nullopt;
+        uint32_t v = 0;
+        for (const char c : std::string_view(s).substr(1)) {
+            const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (d < 0) return std::nullopt;
+            v = v << 4 | static_cast<uint32_t>(d);
+        }
+        return s.size() == 7 ? v << 8 | 0xff : v;
+    }
+
+    const JsonValue&              obj_;
+    const std::string             where_;
+    std::string&                  error_;
+    std::vector<std::string_view> known_;
+};
+
+struct Counts {
+    size_t nodes = 0, pictures = 0;
+};
+
+constexpr std::pair<std::string_view, Type> kTypes[] = {
+    {"row", Type::kRow}, {"column", Type::kColumn}, {"text", Type::kText},   {"icon", Type::kIcon},
+    {"picture", Type::kPicture}, {"bar", Type::kBar}, {"graph", Type::kGraph}};
+
+void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& counts, PanelNode& out, std::string& error) {
+    if (v.type != JsonValue::Type::Object) {
+        error = where + " must be an object";
+        return;
+    }
+    if (++counts.nodes > kPanelMaxNodes) {
+        error = "layout has more than " + std::to_string(kPanelMaxNodes) + " parts";
+        return;
+    }
+    std::string_view type;
+    for (const auto& [name, t] : kTypes) {
+        if (!v.Find(std::string(name))) continue;
+        if (!type.empty()) {
+            error = where + " is both \"" + std::string(type) + "\" and \"" + std::string(name) + "\"";
+            return;
+        }
+        type     = name;
+        out.type = t;
+    }
+    if (type.empty()) {
+        error = where + " must have one of row, column, text, icon, picture, bar, graph";
+        return;
+    }
+    Fields f(v, where, error);
+    f.Number("grow", 0, 100, out.grow);
+    const auto size = [&](double min_width) {
+        f.Number("width", min_width, kPanelMaxWidth, out.width);
+        f.Number("height", 1, kPanelMaxHeight, out.height);
+    };
+    switch (out.type) {
+        case Type::kRow:
+        case Type::kColumn: {
+            const JsonValue* list = f.Take(type);
+            if (list->type != JsonValue::Type::Array) {
+                f.Fail(type, "must be a list");
+                return;
+            }
+            if (depth >= kPanelMaxDepth) {
+                f.Fail(type, "is nested more than " + std::to_string(kPanelMaxDepth) + " deep");
+                return;
+            }
+            if (out.type == Type::kColumn) out.align = Align::kStart;
+            f.Number("gap", 0, 64, out.gap);
+            f.Number("pad", 0, 64, out.pad);
+            f.Number("radius", 0, 64, out.radius);
+            f.Color("background", out.background);
+            f.Choice<Align>("align", {{"start", Align::kStart}, {"center", Align::kCenter}, {"end", Align::kEnd}, {"stretch", Align::kStretch}},
+                            out.align);
+            for (size_t i = 0; i < list->arr.size() && f.Ok(); ++i)
+                ParseNode(list->arr[i], f.At(type) + "[" + std::to_string(i) + "]", depth + 1, counts, out.children.emplace_back(), error);
+            break;
+        }
+        case Type::kText:
+            f.Text("text", kPanelMaxTextBytes, out.text);
+            f.Text("font", kMaxFontNameBytes, out.font);
+            f.Number("size", kMinFont, kMaxFont, out.size);
+            f.Choice<int>("weight", {{"normal", 400}, {"medium", 500}, {"semibold", 600}, {"bold", 700}}, out.weight);
+            f.Number("min_width", 0, kPanelMaxWidth, out.min_width);
+            f.Choice<Align>("align", {{"start", Align::kStart}, {"center", Align::kCenter}, {"end", Align::kEnd}}, out.text_align);
+            f.Color("color", out.color);
+            break;
+        case Type::kIcon:
+            f.Text("icon", 32, out.icon);
+            if (f.Ok() && std::find(std::begin(kPanelIcons), std::end(kPanelIcons), out.icon) == std::end(kPanelIcons))
+                f.Fail("icon", "isn't one of Ombra's icons");
+            out.size = 16;
+            f.Number("size", kMinFont, kMaxFont, out.size);
+            f.Color("color", out.color);
+            break;
+        case Type::kPicture: {
+            const JsonValue* path = f.Take("picture");
+            const std::optional<std::string> file =
+                path->type == JsonValue::Type::String ? AddonFilePath(path->str, ".png") : std::nullopt;
+            if (!file) f.Fail("picture", "must be a relative path to a .png inside the add-on's folder");
+            else out.picture = *file;
+            if (++counts.pictures > kPanelMaxPictures) f.Fail("picture", "is one more than the " + std::to_string(kPanelMaxPictures) + " a panel may have");
+            out.width = out.height = 24;
+            size(1);
+            f.Number("radius", 0, 64, out.radius);
+            break;
+        }
+        case Type::kBar:
+            f.Number("bar", 0, 1, out.value);
+            out.color.kind = PanelColor::Kind::kAccent;
+            out.height     = 6;
+            size(0);
+            f.Color("color", out.color);
+            f.Color("track", out.track);
+            break;
+        case Type::kGraph: {
+            const JsonValue* list  = f.Take("graph");
+            const bool       fits  = list->type == JsonValue::Type::Array && list->arr.size() <= kPanelMaxGraphPoints;
+            bool             valid = fits;
+            for (size_t i = 0; valid && i < list->arr.size(); ++i) {
+                valid = list->arr[i].type == JsonValue::Type::Number && std::abs(list->arr[i].num) <= 1e9;
+                out.points.push_back(list->arr[i].num);
+            }
+            if (!valid) f.Fail("graph", "must be a list of at most " + std::to_string(kPanelMaxGraphPoints) + " numbers");
+            out.color.kind = PanelColor::Kind::kAccent;
+            out.height     = 32;
+            size(0);
+            f.Color("color", out.color);
+            f.Number("min", -1e9, 1e9, out.low);
+            f.Number("max", -1e9, 1e9, out.high);
+            if (f.Ok() && out.low && out.high && *out.low >= *out.high) f.Fail("max", "must be more than min");
+            break;
+        }
+    }
+    f.NothingElse();
+}
+
+}  // namespace
+
+bool ValidPanelId(std::string_view id) {
+    return !id.empty() && id.size() <= 32 && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
+std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string& error) {
+    error.clear();
+    PanelLayout out;
+    Fields      f(panel, "", error);
+    // What every request carries.
+    f.Take("type");
+    f.Take("id");
+    const JsonValue* id = f.Take("panel");
+    if (!id || id->type != JsonValue::Type::String || !ValidPanelId(id->str)) f.Fail("panel", "must be 1-32 of a-z, 0-9, - and _");
+    else out.id = id->str;
+    f.Color("background", out.background);
+    f.Number("radius", 0, 64, out.radius);
+    f.Number("pad", 0, 64, out.pad);
+    f.Number("opacity", 0, 1, out.opacity);
+    f.Text("font", kMaxFontNameBytes, out.font);
+    const JsonValue* layout = f.Take("layout");
+    f.NothingElse();
+    if (!layout) f.Fail("layout", "is missing");
+    Counts counts;
+    if (f.Ok()) ParseNode(*layout, "layout", 0, counts, out.root, error);
+    if (!f.Ok()) return std::nullopt;
+    return out;
+}
+
+}  // namespace ombra
