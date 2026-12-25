@@ -25,4 +25,10 @@ inline IconType MarkerIcon(ombra::MarkerType t) {
     }
 }
 
+// One read back from a file. The user's bookmark (save.h PlaceBookmark) is the generic marker no
+// app owns: the ribbon its notification has, so it stands apart from an app's plain ones.
+inline IconType MarkerIcon(const ombra::FileMarker& m) {
+    return m.type == ombra::MarkerType::kGeneric && m.app.empty() ? IconType::Bookmark : MarkerIcon(m.type);
+}
+
 }  // namespace ombra_ui

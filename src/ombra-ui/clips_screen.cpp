@@ -2109,7 +2109,7 @@ void ClipsScreen::DrawMarkers(ID2D1DeviceContext* dc, const Theme& theme, const 
         const float pad = z.space_xxs() * s;
         g.icon = D2D1::RectF(g.x - size * 0.5f - pad, cy - half_h - pad, right + pad, cy + half_h + pad);
         if (static_cast<int>(gi) == marker_hover_) p.Fill(g.icon, z.radius_control() * s, c.HoverLayer());
-        DrawIcon(dc, theme, MarkerIcon(m.type), g.x, cy, size, p.B(col).Get());
+        DrawIcon(dc, theme, MarkerIcon(m), g.x, cy, size, p.B(col).Get());
         if (!n.empty())
             p.Text(n, TypeRole::Caption, D2D1::RectF(x0, cy - lh * 0.5f, x0 + p.TextW(n, TypeRole::Caption) + 1.0f, cy + lh * 0.5f), c.text3);
     }

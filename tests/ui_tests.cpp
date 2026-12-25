@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "ombra-ui/clips_screen.h"
+#include "ombra-ui/marker_icon.h"
 #include "ombra-ui/overlay_window.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
@@ -5972,6 +5973,17 @@ TEST_CASE("clips: frame steps count frames, never round onto the same one") {
         CHECK(FrameAt(FrameSeekTime(k, 60.0), 60.0) == k);
         CHECK(FrameAt(FrameSeekTime(k, 30.0), 30.0) == k);
     }
+}
+
+TEST_CASE("clips: the user's bookmark has the ribbon on the timeline, an app's plain marker the dot") {
+    ombra::FileMarker m;
+    m.label = "Bookmark";
+    CHECK(MarkerIcon(m) == IconType::Bookmark);
+    m.app = "Tool";  // an app may call its own marker that
+    CHECK(MarkerIcon(m) == IconType::MarkerGeneric);
+    m = {};
+    m.type = ombra::MarkerType::kKill;
+    CHECK(MarkerIcon(m) == IconType::Kill);
 }
 
 TEST_CASE("clips: a marker jump always moves, compared as frames") {
