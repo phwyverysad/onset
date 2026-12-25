@@ -39,6 +39,8 @@ TEST_CASE("panel layout: every part with its fields and defaults") {
     CHECK(p->radius == 12.0);
     CHECK_FALSE(p->pad);
     CHECK(p->opacity == 0.5);
+    CHECK(Parse(R"({"panel":"p","layout":{"text":"a"}})", error)->opacity == kPanelCardOpacity);
+    CHECK(Parse(R"({"panel":"p","background":"#102030","layout":{"text":"a"}})", error)->opacity == 1);
     CHECK(p->font == "Bahnschrift");
 
     const PanelNode& root = p->root;

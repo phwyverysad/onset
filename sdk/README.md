@@ -405,7 +405,8 @@ A layout is one of these, and rows and columns hold more of them (64 in all, 6 d
 All take `grow`: their share of the space left over. Colors are `text`, `muted`, `accent`, `success`,
 `warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
 third argument of `ShowPanel` changes the card around the layout: `background`, `radius`, `pad`,
-`opacity`, `font`. A mistake is refused with `bad_request` and a sentence that names its place.
+`opacity`, `font`. Ombra's own card lets some of the game through (`opacity` 0.72); a `background` of
+yours is drawn as given. A mistake is refused with `bad_request` and a sentence that names its place.
 
 Panels can't be seen all the time: not in a game's own "Fullscreen" mode, nor while something else covers
 the game. After your first panel goes up a `panels` event's `shown` tells you, and again whenever it changes.

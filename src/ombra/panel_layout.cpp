@@ -281,6 +281,7 @@ std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string&
     f.Color("background", out.background);
     f.Number("radius", 0, 64, out.radius);
     f.Number("pad", 0, 64, out.pad);
+    if (out.background) out.opacity = 1;  // that colour can carry its own
     f.Number("opacity", 0, 1, out.opacity);
     f.Text("font", kMaxFontNameBytes, out.font);
     const JsonValue* layout = f.Take("layout");

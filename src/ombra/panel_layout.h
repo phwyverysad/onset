@@ -5,7 +5,7 @@
 //   {"panel":"stats","layout":{"row":[{"icon":"gauge"},{"text":"143","weight":"bold"},{"text":"fps","color":"muted"}]}}
 //
 // Around the layout, all optional: "background" and "radius" and "pad" (its card's, in place of
-// Ombra's look), "opacity" (of the card, 0..1), "font" (a family every text uses unless it names its own).
+// Ombra's look), "opacity" (of the card, 0..1; Ombra's own is see-through, a colour of its own as given), "font" (a family every text uses unless it names its own).
 #pragma once
 
 #include "ombra/json.h"
@@ -25,6 +25,7 @@ inline constexpr size_t kPanelMaxPictures    = 8;
 inline constexpr size_t kPanelMaxGraphPoints = 120;
 inline constexpr double kPanelMaxWidth       = 480;
 inline constexpr double kPanelMaxHeight      = 480;
+inline constexpr double kPanelCardOpacity    = 0.72;  // Ombra's own card, unless the panel says
 
 // A colour of its own, or one of Ombra's, which follows the user's theme.
 struct PanelColor {
@@ -75,7 +76,7 @@ struct PanelLayout {
     PanelNode   root;
     std::optional<PanelColor> background;  // absent: Ombra's card
     std::optional<double>     radius, pad;
-    double                    opacity = 1;
+    double                    opacity = kPanelCardOpacity;  // 1 with a background of its own
     std::string               font;        // empty: Ombra's
 };
 
