@@ -68,8 +68,8 @@ public:
 
     // Moves the end to `until_qpc` when later. False, and the end unchanged, once the clip stopped
     // taking footage, past the first event + kClipMaxAfterSeconds, or when the disk can't take the
-    // longer clip: the caller opens a new clip instead.
-    bool Extend(int64_t until_qpc);
+    // longer clip: the caller opens a new clip instead. `from_saved_run`: who asks (ClipRequest).
+    bool Extend(int64_t until_qpc, bool from_saved_run = false);
     // Ends the clip with the footage taken so far; Run still writes the file.
     void Stop();
 
@@ -80,6 +80,7 @@ public:
         LastResort   last_resort;
         double       seconds   = 0;
         ClipEnd      end       = ClipEnd::kStopped;
+        bool         from_saved_run = false;  // every request it took was one (ClipRequest)
     };
     // Writes the file on the calling thread. `now` reads the clock; `wait` is called when the clip
     // has written everything there is and waits for more (live: a short sleep; tests: feed the ring
@@ -95,7 +96,7 @@ private:
     Pull Step(int64_t now, MuxVideoSample& sample, std::vector<uint8_t>& bytes);
     Pull EndLocked(ClipEnd why);
     // Extend for several monitors' clips at once: all of them or none.
-    static bool ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc);
+    static bool ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc, bool from_saved_run);
     friend class ClipGroup;
 
     SaveContext*                         ctx_ = nullptr;
@@ -114,8 +115,9 @@ private:
     int64_t                              first_qpc_ = 0;
     std::string                          marker_app_;  // ClipRequest's
 
-    std::mutex mutex_;  // until_, ended_, stop_, end_, end_qpc_; held across Follow and the end decision
+    std::mutex mutex_;  // until_, from_saved_run_, ended_, stop_, end_, end_qpc_; held across Follow and the end decision
     int64_t    until_   = 0;
+    bool       from_saved_run_ = false;
     bool       ended_   = false;
     bool       stop_    = false;
     ClipEnd    end_     = ClipEnd::kStopped;
@@ -142,7 +144,7 @@ std::wstring GroupFolderName(const std::vector<SaveContext*>& contexts, int64_t 
 class ClipGroup {
 public:
     // Extends every monitor's clip, or none (ClipSession::Extend's false).
-    bool Extend(int64_t until_qpc);
+    bool Extend(int64_t until_qpc, bool from_saved_run = false);
     std::shared_future<ReplaySaveResults> Done() const { return done_; }
 
 private:

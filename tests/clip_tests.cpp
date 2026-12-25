@@ -561,16 +561,34 @@ TEST_CASE("clip: a clip an app asked for starts the saved-clip add-ons, unless s
     req.event_qpc      = QpcNow();
     req.before_seconds = 2.0;
     req.app            = "tool";
+    std::optional<bool> joined_by_run;  // a second request that extends the clip
     SUBCASE("an app") {}
     SUBCASE("a saved clip's run") { req.from_saved_run = true; }
+    SUBCASE("a saved clip's run, then the app itself") {
+        req.from_saved_run = true;
+        joined_by_run      = false;
+    }
+    SUBCASE("a saved clip's run, twice") {
+        req.from_saved_run = true;
+        joined_by_run      = true;
+    }
+    SUBCASE("an app, then a saved clip's run") { joined_by_run = true; }
+    if (joined_by_run) req.after_seconds = 30.0;
     const auto clip = clips.Request("tool", {&rig.ctx}, req);
     REQUIRE(clip);
+    const bool only_runs = req.from_saved_run && joined_by_run.value_or(true);
+    if (joined_by_run) {
+        req.from_saved_run = *joined_by_run;
+        const auto again = clips.Request("tool", {&rig.ctx}, req);
+        REQUIRE(again);
+        REQUIRE(again->extended);
+    }
     clips.Close();
     StopClipsAndWait(&rig.ctx);
     const ReplaySaveResults r = clip->done.get();
     REQUIRE(r.outcome == SaveOutcome::kSaved);
     std::lock_guard<std::mutex> lock(mutex);
-    if (req.from_saved_run) CHECK(told.empty());
+    if (only_runs) CHECK(told.empty());
     else CHECK(told == std::vector<std::wstring>{r.monitors.at(0).path});
 }
 

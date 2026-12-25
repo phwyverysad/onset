@@ -78,6 +78,7 @@ std::shared_ptr<ClipSession> ClipSession::Open(SaveContext* ctx, const ClipReque
     const double before = std::clamp(request.before_seconds, 0.0, ctx->buffer_seconds);
     const double after  = std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds);
     s->marker_app_ = request.marker_app;
+    s->from_saved_run_ = request.from_saved_run;
     s->until_   = request.event_qpc + SecondsToQpc(after, s->qpc_freq_);
     s->cap_qpc_ = request.event_qpc + SecondsToQpc(kClipMaxAfterSeconds, s->qpc_freq_);
     // Nothing before Instant Replay's floor (ApplyReplayReach): from the first keyframe after it.
@@ -142,12 +143,13 @@ void ClipSession::Close() {
     listed_ = false;
 }
 
-bool ClipSession::Extend(int64_t until_qpc) {
+bool ClipSession::Extend(int64_t until_qpc, bool from_saved_run) {
     ClipSession* self = this;
-    return ExtendAll(&self, 1, until_qpc);
+    return ExtendAll(&self, 1, until_qpc, from_saved_run);
 }
 
-bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc) {
+bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc,
+                            bool from_saved_run) {
     // The disk first, outside the locks: the clips keep writing while it's asked. Room for what each
     // clip hasn't written yet up to the new end, its index and audio included.
     for (size_t i = 0; i < count; ++i) {
@@ -172,7 +174,10 @@ bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t 
     for (size_t i = 0; i < count; ++i) locks.emplace_back(sessions[i]->mutex_);
     for (size_t i = 0; i < count; ++i)
         if (sessions[i]->ended_ || sessions[i]->stop_) return false;
-    for (size_t i = 0; i < count; ++i) sessions[i]->until_ = (std::max)(sessions[i]->until_, until_qpc);
+    for (size_t i = 0; i < count; ++i) {
+        sessions[i]->until_ = (std::max)(sessions[i]->until_, until_qpc);
+        sessions[i]->from_saved_run_ &= from_saved_run;
+    }
     return true;
 }
 
@@ -271,6 +276,7 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
         std::lock_guard<std::mutex> lock(mutex_);
         ended_     = true;  // a mux that failed mid-stream never reached EndLocked
         result.end = broken_ ? ClipEnd::kBroken : end_;
+        result.from_saved_run = from_saved_run_;
     }
 
     const uint64_t ticks = written_ ? written_->index - first_index_ + 1 : 0;
@@ -318,10 +324,10 @@ std::wstring GroupFolderName(const std::vector<SaveContext*>& contexts, int64_t 
     return SanitizeFileName(folder);
 }
 
-bool ClipGroup::Extend(int64_t until_qpc) {
+bool ClipGroup::Extend(int64_t until_qpc, bool from_saved_run) {
     std::vector<ClipSession*> all;
     for (const auto& s : sessions_) all.push_back(s.get());
-    return !all.empty() && ClipSession::ExtendAll(all.data(), all.size(), until_qpc);
+    return !all.empty() && ClipSession::ExtendAll(all.data(), all.size(), until_qpc, from_saved_run);
 }
 
 std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, const ClipRequest& request,
@@ -331,6 +337,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
         ReplaySaveResults               result{SaveOutcome::kNothingNew, {}, {}};
         std::atomic<size_t>             remaining{0};
         SaveFeedback                    feedback;
+        std::atomic<bool>               from_saved_run{true};  // every clip was only such runs'
     };
     auto op = std::make_shared<Operation>();
     op->feedback = std::move(feedback);
@@ -338,8 +345,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
         op->result.game = contexts.front()->controller->CurrentGameFolder();
     std::shared_ptr<ClipGroup> group(new ClipGroup());
     group->done_ = op->promise.get_future().share();
-    const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id,
-                         from_saved_run = request.from_saved_run] {
+    const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id] {
         op->result.outcome = FoldOutcome(op->result.monitors);
         NoteOutage(op->result, contexts);
         op->result.displays_down = SomeDisplaysDown(contexts);  // at its end: it took footage until now
@@ -347,7 +353,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
                                        [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
         if (saved) {
             PlaceClipSavedMarker(contexts, at, app);
-            PublishClipSaved(contexts, op->result, app, id, from_saved_run);
+            PublishClipSaved(contexts, op->result, app, id, op->from_saved_run);
         }
         if (op->feedback) op->feedback(op->result);
         op->promise.set_value(std::move(op->result));
@@ -377,6 +383,7 @@ std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, 
             const ClipSession::Result r = session->Run(QpcNow, [] { Sleep(kClipPollMs); });
             op->result.monitors[i] = {r.outcome, r.path, r.fell_back, r.seconds, r.last_resort, {}};
             if (r.outcome == SaveOutcome::kSaved) op->result.monitors[i].paths.push_back(r.path);
+            if (!r.from_saved_run) op->from_saved_run = false;
             if (op->remaining.fetch_sub(1) == 1) finish();
             session->Close();  // last: the engine's exit waits for it before tearing the context down
         }).detach();
@@ -398,7 +405,7 @@ std::optional<AppClips::Started> AppClips::Request(const std::string& app,
         SecondsToQpc(std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds), QpcFrequency());
     const auto it = std::find_if(open_.begin(), open_.end(), [&](const auto& e) { return e.first == app; });
     if (it != open_.end()) {
-        if (it->second.group->Extend(until)) {
+        if (it->second.group->Extend(until, request.from_saved_run)) {
             if (it->second.extended) it->second.extended(until, request.app);
             return Started{it->second.id, true, it->second.group->Done()};
         }
