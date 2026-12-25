@@ -76,7 +76,7 @@ struct SettingMeta {
     /* recordings always pop up (their sound follows the row); its save_now follows Clip saved. */ \
     X(ui_toast_on_save, "ui.toast_on_save", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
-      "Clip saved popup", "A popup when a clip or a trim is saved, or there was nothing new to save.", "") \
+      "Clip saved popup", "A popup when a clip or a trim is saved, a clip is recovered after a crash, or there was nothing new to save.", "") \
     X(ui_toast_on_record, "ui.toast_on_record", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Recording popup", "A popup when a recording starts, is saved, or is recovered after a crash.", "") \
@@ -95,7 +95,7 @@ struct SettingMeta {
       "recording on the CPU.", "") \
     X(ui_toast_sound_on_save, "ui.toast_sound_on_save", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
-      "Clip saved sound", "A sound when a clip or a trim is saved, or there was nothing new to save.", "") \
+      "Clip saved sound", "A sound when a clip or a trim is saved, a clip is recovered after a crash, or there was nothing new to save.", "") \
     X(ui_toast_sound_on_record, "ui.toast_sound_on_record", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Recording sound", "A sound when a recording starts, is saved, or is recovered after a crash.", "") \

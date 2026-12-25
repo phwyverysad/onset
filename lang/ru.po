@@ -321,6 +321,19 @@ msgstr "Запись восстановлена"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] "Восстановлен {0} клип"
+msgstr[1] "Восстановлено {0} клипа"
+msgstr[2] "Восстановлено {0} клипов"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr "Клип восстановлен"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] "Сохранён {0} клип"
@@ -2600,8 +2613,8 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr "Скругляет углы экрана, пока открыт оверлей, и всё выглядит одной поверхностью."
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
-msgstr "Сохранения и обрезка, а также «Нового для сохранения нет»."
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
+msgstr "Сохранение, обрезка, восстановление после сбоя, а также «Нового для сохранения нет»."
 
 #: src/ombra-ui/screens.cpp
 msgid "Started, saved, recovered after a crash."
@@ -4723,3 +4736,6 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "Saves and trims, and \"Nothing new to save\"."
+#~ msgstr "Сохранения и обрезка, а также «Нового для сохранения нет»."

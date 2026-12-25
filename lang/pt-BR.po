@@ -314,6 +314,18 @@ msgstr "Gravação recuperada"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] "{0} clipe recuperado"
+msgstr[1] "{0} clipes recuperados"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr "Clipe recuperado"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] "{0} clipe salvo"
@@ -2580,8 +2592,8 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr "Arredonda os cantos da tela enquanto a sobreposição está aberta, para que pareça uma superfície só."
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
-msgstr "Salvamentos e cortes, e \"Nada novo para salvar\"."
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
+msgstr "Salvos, cortados ou recuperados após um travamento, e \"Nada novo para salvar\"."
 
 #: src/ombra-ui/screens.cpp
 msgid "Started, saved, recovered after a crash."
@@ -4697,3 +4709,6 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "Saves and trims, and \"Nothing new to save\"."
+#~ msgstr "Salvamentos e cortes, e \"Nada novo para salvar\"."

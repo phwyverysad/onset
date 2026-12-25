@@ -367,6 +367,12 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     CHECK(RecordingRecoveredText(725, 1).title == L"Recording recovered");
     CHECK(RecordingRecoveredText(725, 1).detail == L"12 min 5 s");
     CHECK(RecordingRecoveredText(725, 3).title == L"3 recordings recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).title == L"Clip recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).detail == L"3K · 1 min 24 s");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).stat == L"1 min 24 s");
+    CHECK(ClipRecoveredText(L"", 30, 1).detail == L"30 s");
+    CHECK(ClipRecoveredText(L"3K", 84, 2).title == L"2 clips recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 2).detail.empty());
 }
 
 TEST_CASE("save: with nothing to save because recording is down, the answer says for how long") {

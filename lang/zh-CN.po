@@ -307,6 +307,17 @@ msgstr "录制已恢复"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] "已恢复 {0} 个片段"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr "片段已恢复"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] "已保存 {0} 个片段"
@@ -2560,8 +2571,8 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr "打开浮层时让屏幕四角变圆，使整体看起来是一块完整的表面。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
-msgstr "保存与裁剪，以及“没有新的内容可保存”。"
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
+msgstr "保存、裁剪、崩溃后恢复，以及“没有新的内容可保存”。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Started, saved, recovered after a crash."
@@ -4671,3 +4682,6 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
+
+#~ msgid "Saves and trims, and \"Nothing new to save\"."
+#~ msgstr "保存与裁剪，以及“没有新的内容可保存”。"

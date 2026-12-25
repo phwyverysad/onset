@@ -360,6 +360,7 @@ TEST_CASE("clip: a write that fails costs a held clip only what it had past its 
         ClipRequest req;
         req.event_qpc      = rig.At(3.0);
         req.before_seconds = 1.0;
+        req.title          = L"3K";
         req.after_seconds  = past_end ? 3.7 : 20.0;  // to 6.7 s, or on past the failure
         req.hold           = true;
         auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
@@ -396,6 +397,7 @@ TEST_CASE("clip: a write that fails costs a held clip only what it had past its 
         const auto done = RecoverLeftRecordings(left);
         REQUIRE(done.size() == 1);
         CHECK(done[0].clip);
+        CHECK(done[0].title == NarrowUtf8(req.title));
         CHECK(done[0].path == r.path);
         CHECK(done[0].seconds > 3.0);
         CHECK(DecodeErrors(r.path).empty());

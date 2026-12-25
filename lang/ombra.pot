@@ -314,6 +314,18 @@ msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] ""
@@ -2572,7 +2584,7 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

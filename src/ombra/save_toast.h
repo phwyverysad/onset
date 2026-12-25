@@ -325,6 +325,15 @@ inline ToastText RecordingRecoveredText(double seconds, uint32_t count) {
     return t;
 }
 
+// Clips a crash left fragmented, made plain at engine start: "Clip recovered", "3K · 1 min 24 s", or
+// "2 clips recovered".
+inline ToastText ClipRecoveredText(std::wstring_view title, double seconds, uint32_t count) {
+    if (count > 1)
+        return {TrNF(count, L"{0} clip recovered", L"{0} clips recovered", {std::to_wstring(count)}), {}, {}};
+    const std::wstring len = seconds > 0 ? FormatClipLength(seconds) : std::wstring{};
+    return {Tr(L"Clip recovered"), JoinToastDetail({title, len}), len};
+}
+
 // A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT"; a held clip's footage may
 // have ended minutes ago, so its length stands alone: "1 min 24 s · Counter-Strike 2". A display that wasn't
 // recording takes the line's place: "Your main display wasn't recording" leaves no room beside it.

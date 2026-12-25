@@ -363,7 +363,7 @@ std::vector<RecoveredRecording> RecoverLeftRecordings(const std::vector<LeftReco
         switch (r.result) {
             case Recovery::kRecovered:
                 done.push_back({path, r.video_ms / 1000.0, info.app, info.owner, info.recording, info.monitor,
-                                info.clip});
+                                info.clip, info.title});
                 drop();
                 break;
             case Recovery::kInUse:

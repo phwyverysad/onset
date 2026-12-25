@@ -74,6 +74,7 @@ struct RecoveredRecording {
     std::string  recording;  // OpenRecordingInfo's: groups one recording's files
     std::string  monitor;
     bool         clip = false;
+    std::string  title;
 };
 // Makes each left file plain where it can (see Mp4FragmentedWriter::Recover) and drops its record.
 // A file another program holds, or one that failed (a full disk), keeps its record for the next

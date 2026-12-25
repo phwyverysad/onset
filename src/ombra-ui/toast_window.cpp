@@ -130,6 +130,8 @@ const ToastEntry* ToastEntries(size_t* count) {
         {L"clip_held", I::None, N_(L"Clip saves by itself"), N_(L"No need to press anything"), T::Neutral, true},
         // Gains its length and game once the engine says (save_toast.h SavedToastText).
         {L"save_ok", I::None, N_(L"Clip saved"), L"", T::Success, true},
+        // Clips a crash left fragmented, made plain at engine start (open_recording.h).
+        {L"clip_recovered", I::None, N_(L"Clip recovered"), L"", T::Success, true},
         {L"save_failed", I::Alert, N_(L"Clip not saved"), N_(L"See the log"), T::Danger, false},
         // Some of its files were written; the title gains how many (save_toast.h PartlySavedText).
         {L"save_partly", I::Alert, N_(L"Clip not saved"), N_(L"See the log"), T::Warning, false},
@@ -217,6 +219,7 @@ void ShowLastResort(ToastInfo* info, const std::wstring& event, const ombra::Las
 void ApplyEventParams(const std::wstring& event, const ombra::NoticeParams& params, ToastInfo* info,
                       std::wstring* note) {
     if (event == L"clip_held") info->text = ombra::HeldClipText(params.title);
+    if (event == L"clip_recovered") info->text = ombra::ClipRecoveredText(params.title, params.seconds, params.count);
     if (event == L"record_saved") info->text = ombra::RecordingSavedText(params.seconds);
     if (event == L"record_recovered") info->text = ombra::RecordingRecoveredText(params.seconds, params.count);
     if (event == L"save_recording_down") info->text = ombra::SaveRecordingDownText(params.seconds);
@@ -1260,6 +1263,7 @@ int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bo
     ApplyEventParams(event, params, &info, &toast.note);
     toast.note = reason;  // any event's, for wording trials
     if (event == L"clip_held") info.text = ombra::HeldClipText(title);  // the clip's own title
+    else if (event == L"clip_recovered") info.text = ombra::ClipRecoveredText(title, seconds, clips);
     else if (!title.empty()) info.text.title = title;
     if (!detail.empty()) info.text.detail = detail;
     toast.info = info;

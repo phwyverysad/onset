@@ -604,7 +604,7 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>&
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
 // the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
 // toast names. `icon`: an add-on's picture. `partly`: what a save that failed did write. `title`: a
-// held clip's.
+// held or recovered clip's.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
                    const std::wstring& reason = {}, const LastResort& last_resort = {},
                    const DisplaysDown& displays_down = {}, const std::wstring& icon = {},
@@ -1113,7 +1113,10 @@ int RunEngine(int argc, wchar_t** argv) {
             Log::Info("recording: %zu left by an earlier run", left.size());
             recover_left = std::jthread([left = std::move(left), &events, &cfg, &recordings](std::stop_token stop) {
                 std::vector<RecoveredRecording> done = RecoverLeftRecordings(left, stop);
-                // A clip is back in its folder and in the log; the event and the toast are recordings'.
+                // The event and `status` are for recordings: a clip only gets its toast.
+                std::vector<RecoveredRecording> clips;
+                for (const RecoveredRecording& r : done)
+                    if (r.clip) clips.push_back(r);
                 std::erase_if(done, [](const RecoveredRecording& r) { return r.clip; });
                 // Kept before it's raised: an app subscribes, then asks `status`, and so misses
                 // neither a recovery that ends between the two nor one that ended before.
@@ -1133,12 +1136,22 @@ int RunEngine(int argc, wchar_t** argv) {
                         private_fields.Set("paths", std::move(paths));
                     });
                 }
-                if (!recovered.empty()) {
-                    const ToastShow show = ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, L"record_recovered"); });
-                    if (show == ToastShow::kPopup)
-                        SpawnAppToast(L"record_recovered", WideFromUtf8(app), seconds, static_cast<uint32_t>(recovered.size()));
-                    else
-                        SpawnToast(L"record_recovered", show);
+                // One toast shows at a time: the recording's, unless its settings show less than the clip's.
+                const auto [record_show, clip_show] = ReadLiveConfig(cfg, [](const Config& c) {
+                    return std::pair(ToastShowFor(c, L"record_recovered"), ToastShowFor(c, L"clip_recovered"));
+                });
+                const bool clip_toast = !clips.empty() && (recovered.empty() || clip_show > record_show);
+                if (clip_toast && clip_show == ToastShow::kPopup) {
+                    const RecoveredRecording& first = clips.front();
+                    const bool one_app = std::ranges::all_of(clips, [&](const auto& c) { return c.app == first.app; });
+                    SpawnAppToast(L"clip_recovered", one_app ? WideFromUtf8(first.app) : std::wstring{}, first.seconds,
+                                  static_cast<uint32_t>(clips.size()), {}, {}, {}, {}, {}, WideFromUtf8(first.title));
+                } else if (clip_toast) {
+                    SpawnToast(L"clip_recovered", clip_show);
+                } else if (!recovered.empty() && record_show == ToastShow::kPopup) {
+                    SpawnAppToast(L"record_recovered", WideFromUtf8(app), seconds, static_cast<uint32_t>(recovered.size()));
+                } else if (!recovered.empty()) {
+                    SpawnToast(L"record_recovered", record_show);
                 }
             });
         }

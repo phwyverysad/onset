@@ -25,6 +25,7 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"save", ToastRow::kClipSaved, ToastSound::kNone},
     {L"clip_held", ToastRow::kClipSaved, ToastSound::kNone},
     {L"save_ok", ToastRow::kClipSaved, ToastSound::kSuccess},
+    {L"clip_recovered", ToastRow::kClipSaved, ToastSound::kSuccess},
     {L"save_nothing_new", ToastRow::kClipSaved, ToastSound::kNeutral},
     {L"trim_saved", ToastRow::kClipSaved, ToastSound::kSuccess},
     {L"trim_replaced", ToastRow::kClipSaved, ToastSound::kSuccess},

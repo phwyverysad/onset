@@ -3110,7 +3110,7 @@ std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const Fi
 std::shared_ptr<Widget> SettingsScreen::MakeToastEventTable() {
     struct Event { IconType glyph; const wchar_t* title; const wchar_t* help; const char* popup; const char* sound; };
     static const Event kEvents[] = {
-        {IconType::Film, N_(L"Clip saved"), N_(L"Saves and trims, and \"Nothing new to save\"."), "ui.toast_on_save",
+        {IconType::Film, N_(L"Clip saved"), N_(L"Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."), "ui.toast_on_save",
          "ui.toast_sound_on_save"},
         {IconType::Record, N_(L"Recording"), N_(L"Started, saved, recovered after a crash."), "ui.toast_on_record",
          "ui.toast_sound_on_record"},
