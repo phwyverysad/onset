@@ -268,6 +268,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/ui/motion.cpp
     src/ombra-ui/ui/draw_probe.cpp
     src/ombra-ui/ui/attached_panel.cpp
+    src/ombra-ui/ui/panel_view.cpp
     src/ombra-ui/ui/flex.cpp
     src/ombra-ui/ui/disk_location.cpp
     src/ombra-ui/ui/file_icon.cpp

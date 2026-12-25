@@ -23,6 +23,7 @@
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/flex.h"
 #include "ombra-ui/ui/notes_sheet.h"
+#include "ombra-ui/ui/panel_view.h"
 #include "ombra-ui/ui/theme.h"
 #include "support/h264_fixture.h"
 #include "support/test_env.h"
@@ -53,6 +54,7 @@
 #include <typeinfo>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -2889,6 +2891,176 @@ struct HeadlessDraw {
         return c;
     }
 };
+
+// ---- On-screen panels (ui/panel_view.h) ----------------------------------------------------------
+namespace {
+std::unique_ptr<PanelView> MakePanel(const std::string& json, PanelView::Pictures pictures = {}) {
+    std::string error;
+    auto        layout = ombra::ParsePanelLayout(ombra::ParseJson(json), error);
+    INFO(error);
+    REQUIRE(layout);
+    auto view = std::make_unique<PanelView>();
+    view->Set(std::move(*layout), std::move(pictures));
+    return view;
+}
+// Draws it at 0,0 in its own size; the size comes back.
+D2D1_SIZE_F DrawPanel(HeadlessDraw& h, PanelView& view) {
+    struct Drawn {
+        PanelView&  view;
+        D2D1_SIZE_F size;
+        void Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
+            view.Draw(dc, t, s, D2D1::RectF(0, 0, size.width, size.height));
+        }
+    } drawn{view, view.Measure(h.theme, 1.0f)};
+    h.Draw(drawn);
+    return drawn.size;
+}
+bool Near(const D2D1_COLOR_F& c, float r, float g, float b) {
+    INFO(c.r, " ", c.g, " ", c.b, " ", c.a);
+    const bool same = std::abs(c.r - r) < 0.02f && std::abs(c.g - g) < 0.02f && std::abs(c.b - b) < 0.02f && c.a > 0.98f;
+    CHECK(same);
+    return same;
+}
+}  // namespace
+
+TEST_CASE("panel view: every icon name draws an icon") {
+    for (const std::string_view name : ombra::kPanelIcons) {
+        INFO(std::string(name));
+        CHECK(PanelIcon(name) != IconType::None);
+    }
+    CHECK(PanelIcon("nope") == IconType::None);
+}
+
+TEST_CASE("panel view: sizes add up, at any scale") {
+    HeadlessDraw h;
+    REQUIRE(h.ok);
+    const std::string bars = R"({"panel":"p","pad":10,"layout":{"row":[{"bar":1,"width":40,"height":8},{"bar":1,"width":20,"height":30}],"gap":5}})";
+    const auto        view = MakePanel(bars);
+    CHECK(view->Measure(h.theme, 1.0f).width == 85);
+    CHECK(view->Measure(h.theme, 1.0f).height == 50);
+    CHECK(view->Measure(h.theme, 1.5f).width == 128);  // whole pixels, up
+    // Nothing is larger than the largest panel.
+    CHECK(MakePanel(R"({"panel":"p","layout":{"text":")" + std::string(250, 'W') + R"(","size":40}})")->Measure(h.theme, 1.0f).width == 480);
+    // A number that changes keeps the panel's size.
+    const auto number = [&](const char* text) {
+        return MakePanel(std::string(R"({"panel":"p","layout":{"text":")") + text + R"("}})")->Measure(h.theme, 1.0f).width;
+    };
+    CHECK(number("111") == number("888"));
+}
+
+TEST_CASE("panel view: grow, bars and own colours land where they should") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"background":"#0000ff","layout":{"column":[
+        {"bar":0.5,"width":200,"height":20,"color":"#ff0000","track":"#00ff00"},
+        {"row":[{"bar":1,"width":20,"height":20,"color":"#ffffff"},{"text":"","grow":1},{"bar":1,"width":20,"height":20,"color":"#ff0000"}]}],"gap":10}})");
+    const D2D1_SIZE_F size = DrawPanel(h, *view);
+    CHECK(size.width == 200);
+    CHECK(size.height == 50);
+    Near(h.Pixel(50, 10), 1, 0, 0);
+    Near(h.Pixel(150, 10), 0, 1, 0);
+    Near(h.Pixel(100, 25), 0, 0, 1);   // the gap
+    Near(h.Pixel(10, 40), 1, 1, 1);
+    Near(h.Pixel(190, 40), 1, 0, 0);   // pushed to the far end
+    CHECK(h.Pixel(250, 40).a == 0);
+}
+
+TEST_CASE("panel view: a tight row never draws a picture or bar over what is beside it") {
+    HeadlessDraw h(500, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"row":[
+        {"row":[{"bar":1,"width":200,"height":40,"color":"#ff0000"}]},{"text":")" + std::string(200, 'W') + R"("},
+        {"bar":1,"width":40,"height":40,"color":"#0000ff"}],"gap":0}})");
+    CHECK(DrawPanel(h, *view).width == 480);
+    Near(h.Pixel(180, 20), 1, 0, 0);
+    CHECK(h.Pixel(202, 2).a == 0);     // the text's place, above its letters
+    Near(h.Pixel(460, 20), 0, 0, 1);   // whole, at the end
+}
+
+TEST_CASE("panel view: a column's align places rows, unless they fill its width") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto draw = [&](const char* row, const char* align) {
+        const auto view = MakePanel(std::string(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"column":[
+            {"bar":1,"width":200,"height":20,"color":"#00ff00"},{"row":[)") + row + R"(]}],"gap":0,"align":")" + align + R"("}})");
+        DrawPanel(h, *view);
+    };
+    const char* red = R"({"bar":1,"width":20,"height":20,"color":"#ff0000"})";
+    draw(red, "center");
+    Near(h.Pixel(100, 30), 1, 0, 0);
+    CHECK(h.Pixel(10, 30).a == 0);
+    draw(red, "end");
+    Near(h.Pixel(190, 30), 1, 0, 0);
+    // A bar without a width takes what is left of its place.
+    draw(R"({"bar":1,"width":20,"height":20,"color":"#ff0000"},{"bar":1,"height":20,"color":"#0000ff"})", "center");
+    Near(h.Pixel(10, 30), 1, 0, 0);
+    Near(h.Pixel(100, 30), 0, 0, 1);
+    Near(h.Pixel(185, 30), 0, 0, 1);
+}
+
+TEST_CASE("panel view: what is in a panel stays inside its round corners") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":20,"layout":{"row":[{"text":"","min_width":100},{"bar":0,"width":20,"height":60}],"background":"#ff0000"}})");
+    DrawPanel(h, *view);
+    CHECK(h.Pixel(1, 1).a == 0);
+    Near(h.Pixel(50, 30), 1, 0, 0);
+}
+
+TEST_CASE("panel view: a graph with one end given stays inside it") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = [&](const char* ends) {
+        return MakePanel(std::string(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"graph":[1,2],"width":60,"height":40,"color":"#ff0000")") + ends + "}}");
+    };
+    DrawPanel(h, *view(R"(,"min":5)"));
+    CHECK(h.Pixel(30, 39).a > 0.5f);  // along the bottom
+    CHECK(h.Pixel(30, 20).a == 0);
+    DrawPanel(h, *view(R"(,"max":0)"));
+    CHECK(h.Pixel(30, 0).a > 0.5f);   // along the top
+}
+
+TEST_CASE("panel view: attached panels keep their colours inside one rounded shape") {
+    HeadlessDraw h(300, 200);
+    REQUIRE(h.ok);
+    struct Shape {
+        void Draw(ID2D1DeviceContext* dc, const Theme&, float) {
+            DrawAttachedShape(dc, ToastSpot::TopLeft, D2D1::RectF(0, 0, 200, 100), 20,
+                              {{0, 50, D2D1::ColorF(1, 0, 0)}, {50, 100, D2D1::ColorF(0, 0, 1)}});
+        }
+    } shape;
+    h.Draw(shape);
+    Near(h.Pixel(100, 49), 1, 0, 0);
+    Near(h.Pixel(100, 50), 0, 0, 1);
+    Near(h.Pixel(202, 1), 1, 0, 0);    // the fillet along the top edge
+    Near(h.Pixel(1, 102), 0, 0, 1);    // and down the left one
+    CHECK(h.Pixel(199, 99).a == 0);    // the free corner is round
+}
+
+TEST_CASE("panel view: opacity fades the card, not what is in it") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":10,"radius":0,"opacity":0,"layout":{"bar":1,"width":40,"height":20,"color":"#ff0000"}})");
+    DrawPanel(h, *view);
+    CHECK(h.Pixel(5, 5).a == 0);
+    Near(h.Pixel(30, 20), 1, 0, 0);
+}
+
+TEST_CASE("panel view: a picture is whole in its place, a missing one leaves it empty") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const std::string json = R"({"panel":"p","pad":0,"radius":0,"background":"#0000ff","layout":{"picture":"a.png","width":60,"height":20}})";
+    const auto red = std::make_shared<FileIcon>();
+    red->w = red->h = 2;
+    for (int i = 0; i < 4; ++i) red->bgra.insert(red->bgra.end(), {0, 0, 255, 255});
+    const auto with = MakePanel(json, [&](const std::string& path) { return path == "a.png" ? red : nullptr; });
+    DrawPanel(h, *with);
+    Near(h.Pixel(30, 10), 1, 0, 0);
+    Near(h.Pixel(10, 10), 0, 0, 1);  // square, so not stretched to 60
+    const auto without = MakePanel(json);
+    CHECK(DrawPanel(h, *without).width == 60);
+    Near(h.Pixel(30, 10), 0, 0, 1);
+}
 
 TEST_CASE("ui: an icon is as see-through as the brush it is drawn with") {
     HeadlessDraw d(48, 48);
