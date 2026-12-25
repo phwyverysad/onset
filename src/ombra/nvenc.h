@@ -30,10 +30,7 @@ enum class NvencApi {
 // The copy that runs on a driver whose maximum API is `driver_max`.
 NvencApi NvencApiFor(uint32_t driver_max);
 
-// The driver's maximum API, lowered to the test cap below when one is set; 0 without an NVIDIA
-// driver. Loads and frees nvEncodeAPI64.dll.
-uint32_t NvencDriverMaxApi();
-// What the copies compare against: `reported` lowered to the test cap.
+// What the copies compare against: the driver's maximum API, lowered to the test cap below when one is set.
 uint32_t NvencEffectiveMaxApi(uint32_t reported);
 // Test seam: makes the driver look like it stops at `max_api` (0 lifts the cap), so the 11.1 copy
 // and the too-old path run on a current driver. The environment variable OMBRA_NVENC_MAX_API
@@ -63,13 +60,13 @@ NvencSessionProbe ProbeNvencSession(ID3D11Device* device);
 // with IVideoEncoder::kFaultDriverTooOld.
 std::unique_ptr<IVideoEncoder> CreateNvencEncoder();
 
-// The two copies (nvenc13.cpp, nvenc11.cpp).
+// The two copies (nvenc13.cpp, nvenc11.cpp). CreateEncoder takes over `dll`, nvEncodeAPI64.dll or null.
 namespace nvenc13 {
-std::unique_ptr<IVideoEncoder> CreateEncoder();
+std::unique_ptr<IVideoEncoder> CreateEncoder(HMODULE dll);
 void ProbeSession(void* create_instance, ID3D11Device* device, NvencSessionProbe& out);
 }  // namespace nvenc13
 namespace nvenc11 {
-std::unique_ptr<IVideoEncoder> CreateEncoder();
+std::unique_ptr<IVideoEncoder> CreateEncoder(HMODULE dll);
 void ProbeSession(void* create_instance, ID3D11Device* device, NvencSessionProbe& out);
 }  // namespace nvenc11
 

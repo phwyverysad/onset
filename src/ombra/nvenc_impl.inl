@@ -71,6 +71,7 @@ bool Lists(const std::vector<GUID>& guids, const GUID& codec) {
 // NVENC implementation of IVideoEncoder (H.264, HEVC, and AV1 from API 12.0).
 class NvencEncoder final : public IVideoEncoder {
 public:
+    explicit NvencEncoder(HMODULE dll) : dll_(dll) {}
     bool Open(ID3D11Device* device, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate_kbps,
               uint32_t keyframe_sec, const EncoderOptions& options = {}) override;
     bool TryOpen(ID3D11Device* device, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate_kbps,
@@ -97,13 +98,14 @@ public:
 private:
     NVENCSTATUS BuildInit(const std::string& preset);
     NVENCSTATUS ReadSequenceParams(std::vector<uint8_t>& out);
+    bool        EndSession();  // false when the driver refused to destroy it
 
     [[noreturn]] void DieNv(const char* what, NVENCSTATUS s);
     // Non-fatal counterpart to DieNv, for the runtime-reachable calls in EncodeSlot/UnlockLast.
     void ReportFault(const char* what, NVENCSTATUS s);
 
     bool                               nonfatal_open_ = false;  // set by TryOpen
-    HMODULE                            dll_ = nullptr;
+    HMODULE                            dll_;  // owned; Close() frees it, and fn_ points into it
     NV_ENCODE_API_FUNCTION_LIST        fn_{};
     void*                              enc_ = nullptr;
     std::vector<NV_ENC_REGISTERED_PTR> reg_;
@@ -172,7 +174,7 @@ bool NvencEncoder::TryOpen(ID3D11Device* device, uint32_t w, uint32_t h, uint32_
 
 bool NvencEncoder::Open(ID3D11Device* device, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate_kbps,
                         uint32_t keyframe_sec, const EncoderOptions& options) {
-    dll_ = LoadLibraryW(L"nvEncodeAPI64.dll");
+    if (!dll_) dll_ = LoadLibraryW(L"nvEncodeAPI64.dll");  // no driver at creation, or opened again after Close()
     if (!dll_) OMBRA_OPEN_FAIL(kFaultNoNvencLibrary);
 
     using GetMaxVer_t  = NVENCSTATUS(NVENCAPI*)(uint32_t*);
@@ -559,7 +561,15 @@ void NvencEncoder::UnlockLast() {
 }
 
 void NvencEncoder::Close() {
-    if (!enc_) return;
+    const bool ended = EndSession();
+    fn_              = {};
+    // A session that wouldn't end may still have driver threads running in the library: leave it loaded.
+    if (dll_ && ended) FreeLibrary(dll_);
+    dll_ = nullptr;
+}
+
+bool NvencEncoder::EndSession() {
+    if (!enc_) return true;
     // A caller whose next call failed (an unmap, or the pacer stopping on au.ok == false) can leave
     // the bitstream locked with nothing left to call UnlockLast(). NVENC doesn't document destroying a
     // locked buffer as safe: unlock it first, best-effort.
@@ -573,13 +583,17 @@ void NvencEncoder::Close() {
     fn_.nvEncEncodePicture(enc_, &eos);
     for (auto r : reg_) fn_.nvEncUnregisterResource(enc_, r);
     if (bs_) fn_.nvEncDestroyBitstreamBuffer(enc_, bs_);
-    fn_.nvEncDestroyEncoder(enc_);
+    const NVENCSTATUS s = fn_.nvEncDestroyEncoder(enc_);
     enc_ = nullptr;
+    bs_  = nullptr;
+    reg_.clear();
+    if (s != NV_ENC_SUCCESS) Log::Warn("nvenc             closing the session failed (NVENCSTATUS=%d)", static_cast<int>(s));
+    return s == NV_ENC_SUCCESS;
 }
 
 }  // namespace
 
-std::unique_ptr<IVideoEncoder> CreateEncoder() { return std::make_unique<NvencEncoder>(); }
+std::unique_ptr<IVideoEncoder> CreateEncoder(HMODULE dll) { return std::make_unique<NvencEncoder>(dll); }
 
 // `create_instance` is NvEncodeAPICreateInstance from a loaded nvEncodeAPI64.dll whose effective
 // maximum API is at least this header's (ProbeNvencSession checks).

@@ -546,6 +546,52 @@ TEST_CASE("gpu: NVENC below API 11.1 reports the driver too old" * doctest::test
     CHECK(encoder->FaultCode() == IVideoEncoder::kFaultDriverTooOld);
 }
 
+TEST_CASE("gpu: a closed NVENC encoder lets go of the driver's library" * doctest::test_suite("gpu")) {
+    const EncodeAdapter adapter = NvidiaAdapter();
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(adapter.luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    constexpr uint32_t kW = 320, kH = 180;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width            = kW;
+    td.Height           = kH;
+    td.MipLevels        = 1;
+    td.ArraySize        = 1;
+    td.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage            = D3D11_USAGE_DEFAULT;
+    td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    winrt::com_ptr<ID3D11Texture2D> texture;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+
+    const auto loaded = [] { return GetModuleHandleW(L"nvEncodeAPI64.dll") != nullptr; };
+    REQUIRE_FALSE(loaded());
+    for (const uint32_t api : {0u, kNvencApi11_1}) {
+        CAPTURE(api);
+        NvencApiCapForTest cap(api);
+        auto               encoder = CreateVideoEncoder(adapter.backend);
+        for (int open = 0; open < 2; ++open) {  // the second time loads the library again
+            REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 2000, 1, {}), encoder->FaultReason());
+            REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
+            const auto au = encoder->EncodeSlot(0, kW, kH, 0);
+            REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
+            encoder->UnlockLast();
+            CHECK(loaded());
+            encoder->Close();
+            CHECK_FALSE(loaded());
+        }
+    }
+    {
+        NvencApiCapForTest cap(0xB0);
+        auto               encoder = CreateVideoEncoder(adapter.backend);
+        CHECK_FALSE(encoder->TryOpen(device.get(), kW, kH, 30, 2000, 1, {}));  // fails before a session
+    }
+    CHECK_FALSE(loaded());
+    CreateVideoEncoder(adapter.backend);  // never opened
+    CHECK_FALSE(loaded());
+}
 
 // Settings offers all seven. H.264's p6 and p7 turn lookahead on in their own config, so every
 // frame faulted with NV_ENC_ERR_NEED_MORE_INPUT (found 2026-11-03).

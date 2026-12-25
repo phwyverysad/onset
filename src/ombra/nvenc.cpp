@@ -27,7 +27,7 @@ using GetMaxVer_t  = int(__stdcall*)(uint32_t*);
 constexpr int kNvEncSuccess = 0;
 
 // Loads nvEncodeAPI64.dll and reads its maximum API: 0 when there's no driver or the call fails.
-// The caller frees `dll` when it's set.
+// The caller owns `dll` when it's set.
 uint32_t ReportedMaxApi(HMODULE& dll) {
     dll = LoadLibraryW(L"nvEncodeAPI64.dll");
     if (!dll) return 0;
@@ -52,13 +52,6 @@ uint32_t NvencEffectiveMaxApi(uint32_t reported) {
     const uint32_t        test     = g_max_api_for_test.load();
     const uint32_t        cap      = test ? test : from_env;
     return cap && cap < reported ? cap : reported;
-}
-
-uint32_t NvencDriverMaxApi() {
-    HMODULE        dll = nullptr;
-    const uint32_t max = ReportedMaxApi(dll);
-    if (dll) FreeLibrary(dll);
-    return NvencEffectiveMaxApi(max);
 }
 
 NvencSessionProbe ProbeNvencSession(ID3D11Device* device) {
@@ -90,11 +83,12 @@ NvencSessionProbe ProbeNvencSession(ID3D11Device* device) {
 }
 
 std::unique_ptr<IVideoEncoder> CreateNvencEncoder() {
-    const uint32_t max = NvencDriverMaxApi();
+    HMODULE        dll = nullptr;  // the encoder's from here on
+    const uint32_t max = NvencEffectiveMaxApi(ReportedMaxApi(dll));
     // No driver: the 13.0 copy's Open names what's missing. Below 11.1: the 11.1 copy's Open says
     // the driver is too old.
-    if (max == 0 || NvencApiFor(max) == NvencApi::V13_0) return nvenc13::CreateEncoder();
-    return nvenc11::CreateEncoder();  // Open logs the driver's API and the one it uses
+    if (max == 0 || NvencApiFor(max) == NvencApi::V13_0) return nvenc13::CreateEncoder(dll);
+    return nvenc11::CreateEncoder(dll);  // Open logs the driver's API and the one it uses
 }
 
 }  // namespace ombra
