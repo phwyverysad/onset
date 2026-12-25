@@ -4186,6 +4186,71 @@ std::vector<Widget*> FocusedIn(const SettingsScreen& screen) {
 }
 }  // namespace
 
+// Space chooses what has the keys; the eye and the action link are the mouse's.
+TEST_CASE("ui: a key on a display or a tile chooses it, never its hide or action spot") {
+    int hidden = 0, acted = 0;
+    ScreenControl screen;
+    screen.focused = true;
+    screen.on_hide = [&] { ++hidden; };
+    CHECK(screen.OnKeyDown(VK_SPACE));
+    CHECK(screen.selected);
+    CHECK(screen.OnKeyDown(VK_RETURN));
+    CHECK_FALSE(screen.selected);
+
+    TileControl tile;
+    tile.focused = tile.multi = true;
+    tile.on_hide = [&] { ++hidden; };
+    tile.on_action = [&] { ++acted; };
+    CHECK(tile.OnKeyDown(VK_SPACE));
+    CHECK(tile.selected);
+    CHECK(hidden == 0);
+    CHECK(acted == 0);
+    tile.enabled = false;
+    CHECK_FALSE(tile.OnKeyDown(VK_SPACE));
+    CHECK(tile.selected);
+}
+
+TEST_CASE("ui: a tile grid takes keys and keeps one tile chosen") {
+    TileGrid grid;
+    for (int i = 0; i < 3; ++i) grid.tiles.push_back(std::make_shared<TileControl>());
+    grid.tiles[0]->selected = true;
+    grid.tiles[2]->focused = true;
+    int changes = 0;
+    grid.tiles[2]->on_change = [&](bool) { ++changes; };
+    CHECK_FALSE(grid.OnKeyDown(VK_LEFT));
+    CHECK(grid.tiles[0]->selected);
+    CHECK(grid.OnKeyDown(VK_SPACE));
+    CHECK(changes == 1);
+    CHECK_FALSE(grid.tiles[0]->selected);
+    CHECK(grid.tiles[2]->selected);
+    std::vector<Widget*> kids;
+    grid.AppendChildren(kids);
+    CHECK(kids.size() == 3);
+}
+
+TEST_CASE("ui: the displays beside a game tile take keys; the game tile doesn't") {
+    auto diagram = std::make_shared<MonitorDiagram>();
+    diagram->screens.push_back(std::make_shared<ScreenControl>());
+    diagram->screens[0]->focused = true;
+    RecordingSources both;
+    both.game = std::make_shared<TileControl>();
+    both.game->focused = true;
+    both.displays = diagram;
+    CHECK(both.OnKeyDown(VK_SPACE));
+    CHECK(diagram->screens[0]->selected);
+    CHECK_FALSE(both.game->selected);
+    std::vector<Widget*> kids;
+    both.AppendChildren(kids);
+    CHECK(kids == std::vector<Widget*>{diagram.get()});
+
+    RecordingSources alone;
+    alone.game = both.game;
+    CHECK_FALSE(alone.OnKeyDown(VK_SPACE));
+    kids.clear();
+    alone.AppendChildren(kids);
+    CHECK(kids.empty());
+}
+
 // Every staged change rebuilds the page's widgets, so a second arrow key used to go nowhere.
 TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild its change causes") {
     FakeScreenHost host;

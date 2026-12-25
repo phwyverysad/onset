@@ -487,6 +487,7 @@ public:
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
+    void Choose();
     bool HasPicture() const { return picture || thumb_from || thumb_to || !thumb_bgra.empty() || bitmap_; }
     static float ChipHeight(const Sizes& z, float s);
     float ExtrasHeight(const Sizes& z, float s) const;  // pixels: chips and note, 0 without them
@@ -770,6 +771,8 @@ public:
     bool OnMouseMove(D2D1_POINT_2F pt) override;
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
 };
 
 // One display in a MonitorDiagram: its capture filling the box (dimmed while not chosen), the name
@@ -792,6 +795,7 @@ public:
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
+    void Toggle();
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap_;
     D2D1_RECT_F hide_rect_{};
 };
@@ -835,6 +839,8 @@ public:
     bool OnMouseMove(D2D1_POINT_2F pt) override;
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
 private:
     float TileWidth(float w, const Sizes& z, float s) const;
     float CaptionHeight(const Sizes& z, float s) const;

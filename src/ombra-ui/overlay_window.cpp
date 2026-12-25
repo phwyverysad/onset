@@ -2712,6 +2712,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
+                break;  // a key it has no use for doesn't act on what it covers
             }
             if (active_popup_ && active_popup_->visible) {
                 if (active_popup_->OnKeyDown(vk)) {
@@ -2719,6 +2720,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
+                break;
             }
             if (active_screen_ == ActiveScreen::Home && home_screen_) {
                 if (home_screen_->OnKeyDown(vk)) {

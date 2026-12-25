@@ -1449,6 +1449,10 @@ void TileControl::Press(D2D1_POINT_2F pt) {
     // Copies: each stages an edit, which rebuilds the page and this tile with it.
     if (on_hide && PointIn(hide_rect_, pt)) { auto f = on_hide; f(); return; }
     if (on_action && PointIn(action_rect_, pt)) { auto f = on_action; f(); return; }
+    Choose();
+}
+
+void TileControl::Choose() {
     const bool next = multi ? !selected : true;
     if (next == selected) return;
     selected = next;
@@ -1456,8 +1460,8 @@ void TileControl::Press(D2D1_POINT_2F pt) {
 }
 
 bool TileControl::OnKeyDown(UINT vk) {
-    if (!focused || (vk != VK_SPACE && vk != VK_RETURN)) return false;
-    Press({});
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Choose();
     return true;
 }
 
@@ -2002,6 +2006,20 @@ bool TileGrid::OnMouseDown(D2D1_POINT_2F pt) {
     return took;
 }
 
+bool TileGrid::OnKeyDown(UINT vk) {
+    if (vk != VK_SPACE && vk != VK_RETURN) return false;
+    const auto kids = tiles;  // choosing one may rebuild the page and this grid with it
+    for (const auto& k : kids) {
+        if (!k->focused || !k->enabled || !k->visible) continue;
+        if (!k->multi)
+            for (const auto& o : kids) if (o != k && !o->multi) o->selected = false;
+        return k->OnKeyDown(vk);
+    }
+    return false;
+}
+
+void TileGrid::AppendChildren(std::vector<Widget*>& out) const { AppendAll(tiles, out); }
+
 float RecordingSources::TileWidth(float w, const Sizes& z, float s) const {
     // One column to the game, the rest to the displays; the rule's gap is twice a tile gap.
     const float gap = z.space_md() * s, n = static_cast<float>((std::max)(2, columns));
@@ -2061,6 +2079,13 @@ CursorKind RecordingSources::CursorAt(D2D1_POINT_2F pt) const {
 bool RecordingSources::OnMouseMove(D2D1_POINT_2F pt) { return displays && displays->OnMouseMove(pt); }
 bool RecordingSources::OnMouseDown(D2D1_POINT_2F pt) { return displays && displays->OnMouseDown(pt); }
 bool RecordingSources::OnMouseUp(D2D1_POINT_2F pt) { return displays && displays->OnMouseUp(pt); }
+bool RecordingSources::OnKeyDown(UINT vk) {
+    const auto d = displays;  // a key may rebuild the page
+    return d && d->OnKeyDown(vk);
+}
+void RecordingSources::AppendChildren(std::vector<Widget*>& out) const {
+    if (displays) out.push_back(displays.get());
+}
 
 // --- Monitor diagram ----------------------------------------------------------------------------
 
@@ -2142,13 +2167,17 @@ void ScreenControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
 void ScreenControl::Press(D2D1_POINT_2F pt) {
     if (on_hide && PointIn(hide_rect_, pt)) { auto f = on_hide; f(); return; }
+    Toggle();
+}
+
+void ScreenControl::Toggle() {
     selected = !selected;
     if (on_change) { auto f = on_change; f(selected); }
 }
 
 bool ScreenControl::OnKeyDown(UINT vk) {
-    if (!focused || (vk != VK_SPACE && vk != VK_RETURN)) return false;
-    Press({});
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Toggle();
     return true;
 }
 
