@@ -62,6 +62,8 @@ Pick the displays to record, laid out as they sit on your desk.
 
 ## Add-ons
 
+<a href="#add-ons"><img src="docs/img/readme/addons.jpg" alt="Settings > Add-ons: Game events and Motion blur, both official, each with its own settings and switch"></a>
+
 Get them in Settings > Add-ons, or install anyone's from its GitHub link.
 
 - **Game events** (included) marks your best moments and can clip them for you.
