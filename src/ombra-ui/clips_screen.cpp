@@ -2136,7 +2136,6 @@ std::wstring ClipsScreen::MarkerTooltip(const MarkerGroup& g) const {
         if (!out.empty()) out += L"\n";
         // A type's title is Ombra's ("Clip saved", "Kill"); a label is the app's own and stays as written.
         out += m.label.empty() ? Tr(ombra::WideFromUtf8(ombra::MarkerTypeTitle(m.type))) : ombra::WideFromUtf8(m.label);
-        if (!m.app.empty()) out += L"  ·  " + ombra::WideFromUtf8(m.app);
         out += L"  " + FormatPrecise(m.at_s);
     }
     if (g.members.size() > kMaxLines) out += L"\n" + ombra::TrNF(g.members.size() - kMaxLines, L"+{0} more", L"+{0} more",
