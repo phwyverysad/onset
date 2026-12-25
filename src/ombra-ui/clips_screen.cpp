@@ -694,6 +694,16 @@ std::vector<std::wstring> ListedRoots(const std::wstring& root) {
     for (const std::wstring& dir : ombra::UsedLastResortDirs()) add(dir);
     return roots;
 }
+
+// A clip or recording the engine still writes: no player could open it yet. Its writer shares only
+// reading, so an open that doesn't share writing is refused.
+bool StillWritten(const std::wstring& path) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(h);
+    return false;
+}
 }  // namespace
 
 void ClipsScreen::LoadList() {
@@ -718,6 +728,7 @@ void ClipsScreen::LoadList() {
                     })) continue;
                 WIN32_FILE_ATTRIBUTE_DATA a{};
                 if (!GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &a)) continue;
+                if (StillWritten(it->path().wstring())) continue;
                 ClipEntry e;
                 e.path = it->path().wstring();
                 e.game = GameOf(it->path(), root);

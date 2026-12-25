@@ -6296,6 +6296,28 @@ TEST_CASE("clips: an isolated instance lists its own clips folder, grouped by ga
     CHECK(clips.ClipCount() == 1);
 }
 
+TEST_CASE("clips: a file still being written isn't listed until it is finished") {
+    const std::wstring folder = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    const size_t before = clips.ClipCount();
+
+    const ombra::test::H264Fixture& fx = ombra::test::StandardFixture();
+    const std::wstring path = folder + L"\\Desktop 2026-10-19 12-00-00 - open.mp4";
+    ombra::Mp4FragmentedWriter w;
+    REQUIRE(w.Open(path, fx.sps_pps, fx.width, fx.height, fx.fps, ombra::VideoCodec::H264, {}, {}));
+    for (size_t i = 0; i < 70; ++i) REQUIRE(w.AddVideo({fx.aus[i].idr, i}, fx.aus[i].annexb));
+    clips.Open(L"");
+    CHECK(clips.ClipCount() == before);
+
+    REQUIRE(w.Finish(1, {}));
+    clips.Open(L"");
+    CHECK(clips.ClipCount() == before + 1);
+    DeleteFileW(path.c_str());
+}
+
 TEST_CASE("clips: frame steps count frames, never round onto the same one") {
     CHECK(FrameAt(0.0, 30.0) == 0);
     CHECK(FrameAt(10.0, 30.0) == 300);                 // exactly on a frame's start
