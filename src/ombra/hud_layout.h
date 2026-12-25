@@ -2,7 +2,7 @@
 // One layout for all games, and one for a game that needs its own. Nothing here draws.
 //
 //   [{"game":"","panels":[{"addon":"some-addon","id":"stats","spot":"top_right","attached":true,"in_clips":true,
-//                          "size":"medium","hidden":false,"opacity":0.5}]},
+//                          "size":"medium","hidden":false,"opacity":0.5,"content_opacity":0.8}]},
 //    {"game":"cs2.exe","panels":[...]}]
 #pragma once
 
@@ -20,6 +20,8 @@ namespace ombra {
 enum class HudSize { kSmall, kMedium, kLarge };
 double HudScale(HudSize size);  // 1 is the size the add-on gave it
 
+inline constexpr double kHudContentOpacityMin = 0.1;  // a panel stays findable; `hidden` is what takes it away
+
 struct HudPanel {
     std::string           addon, id;
     std::string           spot;             // as ui.toast_position; empty: the corner notifications don't use
@@ -28,6 +30,7 @@ struct HudPanel {
     bool                  hidden   = false;
     HudSize               size     = HudSize::kMedium;
     std::optional<double> opacity;          // of its card, 0..1; absent: the add-on's choice, or Ombra's
+    std::optional<double> content_opacity;  // of what it holds, kHudContentOpacityMin..1; absent: the add-on's choice
 };
 
 struct HudGame {

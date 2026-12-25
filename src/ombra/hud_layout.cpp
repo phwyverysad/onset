@@ -58,6 +58,11 @@ bool ValidatePanel(const JsonValue& p, std::string& err) {
         err = "\"opacity\", if present, must be a number from 0 to 1";
         return false;
     }
+    if (const JsonValue* o = p.Find("content_opacity");
+        o && (o->type != Type::Number || !(o->num >= kHudContentOpacityMin && o->num <= 1))) {
+        err = "\"content_opacity\", if present, must be a number from 0.1 to 1";
+        return false;
+    }
     return true;
 }
 
@@ -122,6 +127,7 @@ HudLayout ParseHudLayout(const JsonValue& v) {
             if (const JsonValue* f = p.Find("size"))
                 panel.size = static_cast<HudSize>(std::find(std::begin(kSizes), std::end(kSizes), f->str) - std::begin(kSizes));
             if (const JsonValue* f = p.Find("opacity")) panel.opacity = f->num;
+            if (const JsonValue* f = p.Find("content_opacity")) panel.content_opacity = f->num;
         }
     }
     return out;
@@ -141,6 +147,7 @@ JsonValue SerializeHudLayout(const HudLayout& layout) {
             p.Set("hidden", JsonValue::MakeBool(panel.hidden));
             p.Set("size", JsonValue::MakeStr(kSizes[static_cast<size_t>(panel.size)]));
             if (panel.opacity) p.Set("opacity", JsonValue::MakeNum(*panel.opacity));
+            if (panel.content_opacity) p.Set("content_opacity", JsonValue::MakeNum(*panel.content_opacity));
             panels.arr.push_back(std::move(p));
         }
         JsonValue g = JsonValue::MakeObject();

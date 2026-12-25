@@ -14,6 +14,7 @@
 #include "ombra-ui/clips_screen.h"
 #include "ombra-ui/marker_icon.h"
 #include "ombra-ui/overlay_window.h"
+#include "ombra-ui/panel_window.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
 #include "ombra-ui/toast_window.h"
@@ -2980,6 +2981,36 @@ TEST_CASE("panel view: an item's opacity fades all it holds as one, and keeps it
     Near(h.Pixel(100, 20), 0.25f, 0.25f, 0.25f);
     Near(h.Pixel(140, 20), 0, 0, 0);
     Near(h.Pixel(180, 20), 1, 1, 1);  // and what follows isn't faded
+}
+
+TEST_CASE("panels: the user's opacity for what a panel holds replaces the layout's own") {
+    HeadlessDraw h(300, 200);
+    REQUIRE(h.ok);
+    ombra::PanelFeed::Item item;
+    item.addon = "a";
+    item.id    = "p";
+    item.spot  = "top_left";
+    item.panel = ombra::ParseJson(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+        {"bar":1,"width":40,"height":40,"color":"#ffffff"},{"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5}],"gap":0,"opacity":0.5}})");
+    PanelBoard board;
+    // Of each bar, what is drawn over the black card.
+    const auto check = [&](std::optional<double> opacity, float first, float second) {
+        item.content_opacity = opacity;
+        board.Set({1, {item}});
+        board.Place(h.theme, RECT{0, 0, 300, 200}, 1.0f);
+        REQUIRE(board.Windows().size() == 1);
+        const RECT at = board.Windows()[0].items.at(0).rect;
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        board.Draw(h.dc.Get(), h.theme, 1.0f, board.Windows()[0]);
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+        Near(h.Pixel(at.left + 20, at.top + 20), first, first, first);
+        Near(h.Pixel(at.left + 60, at.top + 20), second, second, second);
+        CHECK(h.Pixel(at.left + 20, at.top + 20).a > 0.99f);  // the card isn't faded
+    };
+    check(std::nullopt, 0.5f, 0.25f);
+    check(1, 1, 0.5f);
+    check(0.2, 0.2f, 0.1f);
 }
 
 TEST_CASE("panel view: a tight row never draws a picture or bar over what is beside it") {

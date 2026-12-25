@@ -1614,6 +1614,7 @@ void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
             item.in_clips = how.in_clips;
             item.scale    = HudScale(how.size);
             item.opacity  = how.opacity;
+            item.content_opacity = how.content_opacity;
         }
     }
     if (!panel_process_ && feed) panel_process_ = std::make_unique<PanelProcess>(launch_panels_, prepare_panels_, panel_times_);

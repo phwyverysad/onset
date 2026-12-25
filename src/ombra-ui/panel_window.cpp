@@ -83,7 +83,8 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
         });
         Panel panel;
         if (old != panels_.end() && old->item.dir == item.dir && ombra::JsonEquals(old->item.panel, item.panel) &&
-            old->item.scale == item.scale && old->item.opacity == item.opacity) {
+            old->item.scale == item.scale && old->item.opacity == item.opacity &&
+            old->item.content_opacity == item.content_opacity) {
             panel = std::move(*old);
         } else {
             std::string error;
@@ -93,6 +94,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
                 continue;
             }
             if (item.opacity) SetCardOpacity(*layout, *item.opacity);
+            if (item.content_opacity) layout->root.opacity = *item.content_opacity;
             panel.view = std::make_unique<PanelView>();
             panel.view->Set(std::move(*layout), [&](const std::string& path) {
                 return Load(item.dir + L"\\" + ombra::WideFromUtf8(path));

@@ -45,6 +45,7 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     feed.panels   = {Item("fps", R"(a \"line\"\n)"), Item("hp", "100", "bottom_right", true)};
     feed.panels[1].scale   = 1.25;
     feed.panels[1].opacity = 0.4;
+    feed.panels[1].content_opacity = 0.7;
     const std::string line = WritePanelFeed(feed);
     CHECK(line.find('\n') == line.size() - 1);
     const auto back = ReadPanelFeed(line);
@@ -61,6 +62,8 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     CHECK_FALSE(back->panels[0].opacity);
     CHECK(back->panels[1].scale == 1.25);
     CHECK(back->panels[1].opacity == 0.4);
+    CHECK_FALSE(back->panels[0].content_opacity);
+    CHECK(back->panels[1].content_opacity == 0.7);
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1)"));
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1,"panels":[{}]})"));
 }
@@ -103,7 +106,11 @@ TEST_CASE("the user's size and opacity for a panel redraw it, and its size chang
     const LONG w      = width();
     CHECK(place() == before);
     feed.panels[0].opacity = 0.4;
-    CHECK(place() != before);
+    const auto card = place();
+    CHECK(card != before);
+    CHECK(width() == w);
+    feed.panels[0].content_opacity = 0.7;
+    CHECK(place() != card);
     CHECK(width() == w);
     feed.panels[0].scale = 1.25;
     place();

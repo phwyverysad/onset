@@ -1212,7 +1212,7 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     // As the user arranged it, at once.
     const auto arrange = [&](const std::string& json) { rig.host.SetHudLayout(ParseHudLayout(ParseJson(json))); };
     const std::string everywhere =
-        R"({"game":"","panels":[{"addon":"stub-panels","id":"stats","spot":"bottom_left","attached":false,"in_clips":false,"size":"large","opacity":0.5}]})";
+        R"({"game":"","panels":[{"addon":"stub-panels","id":"stats","spot":"bottom_left","attached":false,"in_clips":false,"size":"large","opacity":0.5,"content_opacity":0.8}]})";
     arrange("[" + everywhere + "]");
     const auto fed_at = [&](const std::string& spot) {
         for (int i = 0; i < 1000; ++i, Sleep(10)) {
@@ -1229,6 +1229,7 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
         CHECK_FALSE(item.in_clips);
         CHECK(item.scale == HudScale(HudSize::kLarge));
         CHECK(item.opacity == 0.5);
+        CHECK(item.content_opacity == 0.8);
     }
     // Hidden in this game alone: nothing is drawn, nor the screen looked at.
     arrange("[" + everywhere + R"(,{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-panels","id":"stats","hidden":true}]}])");

@@ -20,7 +20,8 @@ struct PanelFeed {
         bool         in_clips = false;  // screen capture sees it
         JsonValue    panel;             // what ParsePanelLayout takes
         double       scale    = 1;      // the user's size for it
-        std::optional<double> opacity;  // the user's, over the panel's own
+        std::optional<double> opacity;  // of its card: the user's, over the panel's own
+        std::optional<double> content_opacity;  // of all it holds: the user's, over the layout's own
     };
     uint32_t          game_pid = 0;  // they go over this process's window
     std::vector<Item> panels;        // sharing a spot, the first is nearest the edge

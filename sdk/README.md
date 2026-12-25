@@ -406,7 +406,8 @@ All take `grow`, their share of the space left over, and `opacity`, 0 to 1; a ro
 all it holds. Colors are `text`, `muted`, `accent`, `success`, `warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
 third argument of `ShowPanel` changes the card around the layout: `background`, `radius`, `pad`,
 `opacity`, `font`. Ombra's own card lets some of the game through (`opacity` 0.72); a `background` of
-yours is drawn as given. A mistake is refused with `bad_request` and a sentence that names its place.
+yours is drawn as given. A user's own choice of opacity replaces the card's, and that of the layout's outermost
+item: to fade something as your data changes, set it on an item inside. A mistake is refused with `bad_request` and a sentence that names its place.
 
 Panels can't be seen all the time: not in a game's own "Fullscreen" mode, nor while something else covers
 the game, nor while the user has their HUD switched off in the overlay. An add-on that can do nothing

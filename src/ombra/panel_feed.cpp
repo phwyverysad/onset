@@ -17,6 +17,7 @@ std::string WritePanelFeed(const PanelFeed& feed) {
         v.Set("panel", p.panel);
         v.Set("scale", JsonValue::MakeNum(p.scale));
         if (p.opacity) v.Set("opacity", JsonValue::MakeNum(*p.opacity));
+        if (p.content_opacity) v.Set("content_opacity", JsonValue::MakeNum(*p.content_opacity));
         panels.arr.push_back(std::move(v));
     }
     JsonValue line = JsonValue::MakeObject();
@@ -52,6 +53,7 @@ std::optional<PanelFeed> ReadPanelFeed(const std::string& line) {
             PanelFeed::Item{addon->str, id->str, WideFromUtf8(dir->str), spot->str, attached->b, in_clips->b, *panel});
         if (const JsonValue* scale = field(p, "scale", Type::Number)) item.scale = scale->num;
         if (const JsonValue* opacity = field(p, "opacity", Type::Number)) item.opacity = opacity->num;
+        if (const JsonValue* content = field(p, "content_opacity", Type::Number)) item.content_opacity = content->num;
     }
     return feed;
 }
