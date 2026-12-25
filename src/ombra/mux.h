@@ -190,10 +190,19 @@ public:
     // or on its own once two seconds of it wait (video stalled).
     bool AddAudio(size_t track, const MuxAudioFrame& frame);
 
+    // Where a source that ran on in case more was wanted (a held clip) really ends.
+    struct Cut {
+        uint64_t            end_tick = UINT64_MAX;  // video samples at or past it go
+        std::vector<size_t> audio_frames;  // how many frames each track keeps, Open's order; empty: all
+    };
     // Writes the last fragment, then the full moov with `markers`, and makes the file plain.
     // `last_sample_ticks` as MuxWriteMp4. False leaves the file fragmented (still playable up to
     // its last whole fragment), or deletes it if it holds no video.
-    bool Finish(uint32_t last_sample_ticks, const MuxMarkers& markers);
+    // `cut`: the fragments past the end are taken off the file; what the last one kept holds past
+    // it (about a second) stays as bytes no track points at. A track that keeps nothing is left out.
+    // A write that failed past the end doesn't fail a cut one: what it keeps is on the disk.
+    bool Finish(uint32_t last_sample_ticks, const MuxMarkers& markers, const Cut& cut);
+    bool Finish(uint32_t last_sample_ticks, const MuxMarkers& markers) { return Finish(last_sample_ticks, markers, Cut()); }
     // Deletes the file, unless Finish already made it plain.
     void Discard();
 

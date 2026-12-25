@@ -1153,6 +1153,120 @@ TEST_CASE("mux: Recover finishes a Finish the power cut stopped halfway") {
     }
 }
 
+TEST_CASE("mux: a fragmented write cut back to its end is the file that stopped there") {
+    const H264Fixture& fx = StandardFixture();
+    REQUIRE(fx.aus.size() >= 200);
+    // Tick 60 is skipped. "Game" runs beside the video, "Late" gets its first frame at tick 150,
+    // and "Mic" lags a second behind, so what it keeps can lie past the video's last fragment.
+    std::vector<uint64_t> ticks;
+    for (uint64_t i = 0; i < 200; ++i) ticks.push_back(i < 60 ? i : i + 1);
+    const std::vector<MuxAudioTrack> formats{FakeAacTrack("Game"), FakeAacTrack("Late"), FakeAacTrack("Mic")};
+    const auto write = [&](const std::wstring& path, uint64_t end, const std::vector<size_t>& keep) {
+        Mp4FragmentedWriter w;
+        REQUIRE(w.Open(path, fx.sps_pps, fx.width, fx.height, fx.fps, VideoCodec::H264, {}, formats));
+        for (size_t i = 0; i < 200; ++i) {
+            REQUIRE(w.AddVideo({fx.aus[i].idr, ticks[i]}, fx.aus[i].annexb));
+            if (i % 2 == 0) REQUIRE(w.AddAudio(0, FakeAacFrame(i)));
+            if (i >= 150) REQUIRE(w.AddAudio(1, FakeAacFrame(i)));
+            if (i >= 60 && i % 2 == 0) REQUIRE(w.AddAudio(2, FakeAacFrame(i - 60)));
+        }
+        return w.Finish(1, {}, {end, keep});
+    };
+    // Mid-GOP, at a keyframe, either side of the skipped tick, one frame, and nothing cut.
+    for (const uint64_t end : {uint64_t{1}, uint64_t{45}, uint64_t{60}, uint64_t{61}, uint64_t{62}, uint64_t{121}, uint64_t{130}, uint64_t{201}}) {
+        CAPTURE(end);
+        std::vector<MuxAu>         kept;
+        std::vector<MuxAudioTrack> tracks{FakeAacTrack("Game"), FakeAacTrack("Mic")};
+        for (size_t i = 0; i < 200 && ticks[i] < end; ++i) {
+            kept.push_back({fx.aus[i].annexb, fx.aus[i].idr, ticks[i]});
+            if (i % 2 != 0) continue;
+            tracks[0].frames.push_back(FakeAacFrame(i));
+            if (i < 140) tracks[1].frames.push_back(FakeAacFrame(i));
+        }
+        const std::wstring want = TestOutputPath(L"mux_frag_cut_want.mp4"), got = TestOutputPath(L"mux_frag_cut_got.mp4");
+        REQUIRE(MuxWriteMp4(want, fx.sps_pps, fx.width, fx.height, fx.fps, kept, tracks));
+        REQUIRE(write(got, end, {tracks[0].frames.size(), 0, tracks[1].frames.size()}));
+        CHECK(TopLevelBoxes(got) == std::vector<std::string>{"ftyp", "mdat", "moov"});
+        ClipInfo a, b;
+        REQUIRE(ReadClipInfo(want, a));
+        REQUIRE(ReadClipInfo(got, b));
+        CHECK(b.duration_s == doctest::Approx(static_cast<double>(end) / fx.fps));
+        CHECK(b.video_bytes == a.video_bytes);
+        CHECK(b.keyframes_s == a.keyframes_s);
+        CHECK(b.audio_track_names == std::vector<std::string>{"Game", "Mic"});
+        if (end != 61)  // the skipped tick 60 belongs to the last frame there, which the list write can't say
+            CHECK(PacketHashes(got, L"v:0") == PacketHashes(want, L"v:0"));
+        CHECK(PacketHashes(got, L"a:0") == PacketHashes(want, L"a:0"));
+        CHECK(PacketHashes(got, L"a:1") == PacketHashes(want, L"a:1"));
+        CHECK(DecodeErrors(got, L"0:v").empty());
+
+        // Stopped after the cut, before the moov: whole fragments, which Recover takes.
+        const std::vector<Box> boxes = BoxList(got);
+        REQUIRE(boxes.size() == 3);
+        REQUIRE(CutAt(got, boxes[1].pos + boxes[1].size));
+        REQUIRE(WriteAt(got, boxes[1].pos, {0, 0, 0, 16, 'f', 'r', 'e', 'e', 0, 0, 0, 0, 0, 0, 0, 0}));
+        const Mp4FragmentedWriter::Recovered r = Mp4FragmentedWriter::Recover(got, {});
+        CHECK_MESSAGE(r.result == Recovery::kRecovered, r.detail);
+        CHECK(r.cut_bytes == 0);
+        CHECK(r.video_ms >= end * 1000 / fx.fps);
+    }
+    // An early end takes the footage past it off the disk.
+    const std::wstring whole = TestOutputPath(L"mux_frag_cut_whole.mp4"), early = TestOutputPath(L"mux_frag_cut_early.mp4");
+    REQUIRE(write(whole, 201, {}));
+    REQUIRE(write(early, 30, {15, 0, 15}));
+    CHECK(FileSize(early) < FileSize(whole) * 3 / 4);
+
+    const std::wstring none = TestOutputPath(L"mux_frag_cut_none.mp4");
+    CHECK_FALSE(write(none, 0, {}));
+    CHECK_FALSE(FileExists(none));
+}
+
+TEST_CASE("mux: a fragmented write that fails past the end it's cut to is still finished") {
+    const H264Fixture& fx = StandardFixture();
+    REQUIRE(fx.aus.size() >= 200);
+    const std::wstring path = TestOutputPath(L"mux_frag_cut_failed.mp4");
+    Mp4FragmentedWriter w;
+    REQUIRE(w.Open(path, fx.sps_pps, fx.width, fx.height, fx.fps, VideoCodec::H264, {}, {FakeAacTrack("Game")}));
+    Feed(w, fx, 130, true);  // two fragments of 60 frames on the disk
+    const HANDLE other = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(other != INVALID_HANDLE_VALUE);
+
+    SUBCASE("the write fails: the disk is full past the end") {
+        // A lock stands in for the full disk: writes past what's there fail.
+        const uint64_t size = FileSize(path);
+        OVERLAPPED     at{};
+        at.Offset = static_cast<DWORD>(size);
+        REQUIRE(LockFileEx(other, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1u << 30, 0, &at));
+        bool failed = false;
+        for (size_t i = 130; i < 200 && !failed; ++i) failed = !w.AddVideo({fx.aus[i].idr, i}, fx.aus[i].annexb);
+        REQUIRE(failed);
+        CHECK(FileSize(path) == size);
+        REQUIRE(UnlockFileEx(other, 0, 1u << 30, 0, &at));
+        SUBCASE("what it keeps is on the disk") {
+            CHECK(w.Finish(1, {}, {100, {50}}));
+            CHECK(ProbeVideoFrames(path).count == 100);
+            CHECK(PacketHashes(path, L"a:0").size() == 50);
+        }
+        SUBCASE("its end isn't: left as written, for Recover") {
+            CHECK_FALSE(w.Finish(1, {}, {125, {63}}));
+            CHECK(ProbeVideoFrames(path).count == 120);
+        }
+    }
+    SUBCASE("the file can't get shorter: another program has it mapped") {
+        const HANDLE map  = CreateFileMappingW(other, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        void* const  view = map ? MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : nullptr;
+        REQUIRE(view);
+        CHECK(w.Finish(1, {}, {30, {15}}));
+        UnmapViewOfFile(view);
+        CloseHandle(map);
+        CHECK(ProbeVideoFrames(path).count == 30);
+        CHECK(PacketHashes(path, L"a:0").size() == 15);
+    }
+    CloseHandle(other);
+    CHECK(DecodeErrors(path, L"0:v").empty());
+}
+
 TEST_CASE("mux: Recover leaves alone what isn't an abandoned recording, and deletes one with no video") {
     const H264Fixture& fx = StandardFixture();
     CHECK(Mp4FragmentedWriter::Recover(TestOutputPath(L"mux_recover_none.mp4"), {}).result == Recovery::kMissing);

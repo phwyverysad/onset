@@ -1165,10 +1165,15 @@ public:
         if (handle_ == INVALID_HANDLE_VALUE || pos > Pos()) return false;
         Flush();
         buf_.clear();
-        if (!SeekTo(pos) || !SetEndOfFile(handle_)) return false;
+        if (!SeekTo(pos) || !SetEndOfFile(handle_)) {
+            SeekTo(flushed_);  // still whole (another program has it mapped): appending goes on at its end
+            return false;
+        }
         flushed_ = pos;
         return true;
     }
+    // Writes again after a failed one, once Truncate took what that left off the file.
+    void Retry() { ok_ = handle_ != INVALID_HANDLE_VALUE; }
 
 private:
     static constexpr size_t kBufferBytes = 4u << 20;
@@ -1551,6 +1556,15 @@ void AddDelta(TrackTiming& t, uint32_t delta, uint32_t count = 1) {
     t.duration += static_cast<uint64_t>(delta) * count;
 }
 
+// Takes a chunked track's newest sample out of its tables; its bytes stay where they are.
+void DropLastSample(TrackTiming& t) {
+    t.sample_sizes.pop_back();
+    t.duration -= t.deltas.back().delta;
+    if (--t.deltas.back().count == 0) t.deltas.pop_back();
+    if (--t.chunks.back().samples == 0) t.chunks.pop_back();
+    if (!t.sync_samples.empty() && t.sync_samples.back() > t.sample_sizes.size()) t.sync_samples.pop_back();
+}
+
 }  // namespace
 
 struct Mp4FragmentedWriter::Impl {
@@ -1571,6 +1585,7 @@ struct Mp4FragmentedWriter::Impl {
     std::vector<MuxAudioTrack>   audio;  // formats; frames unused
     uint64_t                     placeholder = 0;
     uint32_t                     fragments = 0;
+    std::vector<uint64_t>        fragment_ends;  // where each one written ends in the file
 
     TrackTiming              video;
     std::vector<TrackTiming> audio_t;
@@ -1580,8 +1595,10 @@ struct Mp4FragmentedWriter::Impl {
     uint64_t                  pending_ticks = 0;  // durations of the pending samples but the newest
     std::vector<PendingAudio> pending_audio;
 
+    uint64_t             first_tick = 0;
     uint64_t             prev_tick = 0;
     bool                 failed = false;
+    bool                 torn = false;  // a failed fragment's bytes are still at the file's end
     bool                 finished = false;
     std::vector<uint8_t> obus;
 
@@ -1704,9 +1721,43 @@ struct Mp4FragmentedWriter::Impl {
         // loses at most the fragment being collected.
         if (!sink->Sync()) {
             failed = true;
-            sink->Truncate(moof_start);  // no torn fragment at the end
+            torn   = !sink->Truncate(moof_start);  // no torn fragment at the end
+            const auto drop = [&](TrackTiming& t) {
+                while (!t.chunks.empty() && t.chunks.back().offset >= moof_start) DropLastSample(t);
+            };
+            drop(video);
+            for (TrackTiming& t : audio_t) drop(t);
+        } else {
+            fragment_ends.push_back(sink->Pos());
         }
         return !failed;
+    }
+
+    // The tick the video on the disk runs to.
+    uint64_t EndTick() const { return first_tick + video.duration; }
+
+    // Finish's cut. The file is cut only between fragments, so it stays one that Recover takes
+    // whole. False when no video is left.
+    bool CutTo(const Cut& cut) {
+        const auto newest = [&] { return EndTick() - video.deltas.back().delta; };
+        while (!video.sample_sizes.empty() && newest() >= cut.end_tick) DropLastSample(video);
+        if (video.sample_sizes.empty()) return false;
+        if (EndTick() > cut.end_tick) {  // the last frame is on screen until the end asked for
+            const auto held = static_cast<uint32_t>(cut.end_tick - newest());
+            video.duration -= video.deltas.back().delta;
+            if (--video.deltas.back().count == 0) video.deltas.pop_back();
+            AddDelta(video, held);
+        }
+        for (size_t i = 0; i < audio_t.size() && i < cut.audio_frames.size(); ++i)
+            while (audio_t[i].sample_sizes.size() > cut.audio_frames[i]) DropLastSample(audio_t[i]);
+
+        uint64_t last_chunk = video.chunks.back().offset;
+        for (const TrackTiming& t : audio_t)
+            if (!t.chunks.empty()) last_chunk = (std::max)(last_chunk, t.chunks.back().offset);
+        const auto end = std::upper_bound(fragment_ends.begin(), fragment_ends.end(), last_chunk);
+        if (end != fragment_ends.end() && *end < sink->Pos() && !sink->Truncate(*end))
+            Log::Warn("mux: can't take the footage past a clip's end off its file; it stays as unused bytes");
+        return true;
     }
 
     // After the last fragment: the chapter samples, the full moov, and the placeholder turned into
@@ -1798,6 +1849,7 @@ bool Mp4FragmentedWriter::AddVideo(const MuxVideoSample& sample, const std::vect
         return false;
     }
     m.pending_video.push_back({size, 0, sample.is_keyframe});
+    if (first) m.first_tick = sample.tick_index;
     m.prev_tick = sample.tick_index;
     return true;
 }
@@ -1815,7 +1867,7 @@ bool Mp4FragmentedWriter::AddAudio(size_t track, const MuxAudioFrame& frame) {
     return true;
 }
 
-bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& markers) {
+bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& markers, const Cut& cut) {
     Impl& m = *impl_;
     if (!m.sink || m.finished) return false;
     m.finished = true;
@@ -1824,9 +1876,21 @@ bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& m
         m.sink.reset();
         return false;
     }
-    if (m.failed) return false;  // left fragmented as written
-    if (!m.pending_video.empty()) m.pending_video.back().duration = last_sample_ticks ? last_sample_ticks : 1;
-    if (!m.FlushFragment()) return false;
+    if (!m.failed) {
+        if (!m.pending_video.empty()) m.pending_video.back().duration = last_sample_ticks ? last_sample_ticks : 1;
+        m.FlushFragment();
+    }
+    if (m.failed) {
+        // Left fragmented as written, unless only footage past the cut failed (the disk filled up
+        // while a clip was held): the cut makes the room the moov needs.
+        if (m.torn || m.video.sample_sizes.empty() || m.EndTick() < cut.end_tick) return false;
+        m.sink->Retry();
+    }
+    if (!m.CutTo(cut)) {
+        m.sink->Discard();  // nothing to play
+        m.sink.reset();
+        return false;
+    }
     if (!m.WritePlainTail(markers)) return false;
     m.sink.reset();  // done: closed, and Discard no longer reaches it
     return true;
