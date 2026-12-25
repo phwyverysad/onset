@@ -161,7 +161,9 @@ bool EarlierItemFor(const ombra::Notice& n, EarlierItem* out) {
     *out = {};
     out->id = n.id;
     out->title = card.title;
-    out->detail = !card.note.empty() ? card.note : card.detail;
+    // The toast's "See the log" is the link here, not a second line saying it.
+    out->detail = !card.note.empty() ? card.note
+                  : card.detail == NoticeActionLabel(NoticeAction::ShowLog) ? std::wstring{} : card.detail;
     if (!card.app.empty()) out->detail = out->detail.empty() ? card.app : card.app + L" · " + out->detail;
     out->tone = card.tone == ToastCard::Tone::Warning ? ToastCard::Tone::Warning : ToastCard::Tone::Danger;
     out->when = FormatWhen(n.unix_time, /*bare_today=*/true);
@@ -176,8 +178,6 @@ bool EarlierItemFor(const ombra::Notice& n, EarlierItem* out) {
     } else if (card.tone == ToastCard::Tone::Danger || n.event == L"save_partly") {
         out->action = NoticeAction::ShowLog;
     }
-    // The toast's "See the log" detail is the link here, not a second line saying it.
-    if (out->action != NoticeAction::None && out->detail == NoticeActionLabel(out->action)) out->detail.clear();
     return true;
 }
 

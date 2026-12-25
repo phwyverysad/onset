@@ -3785,6 +3785,13 @@ TEST_CASE("ui: an Earlier row links to where the file went, else the log for a f
     CHECK(e.title == L"Saved 1 of 2 clips");
     CHECK(e.action == ombra_ui::NoticeAction::ShowLog);
     CHECK(e.detail.empty());  // the link says it
+    n.params.app = L"Tool";
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.detail == L"Tool");
+    n.params.last_resort.folder = L"D:\\Ombra";
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.action == ombra_ui::NoticeAction::OpenFolder);
+    CHECK(e.detail == L"Tool");  // the log isn't what the link opens
 
     n = {};
     n.event = L"cpu_encoder";
