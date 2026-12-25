@@ -259,6 +259,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/frame_clock.cpp
     src/ombra-ui/overlay_window.cpp
     src/ombra-ui/panel_stack.cpp
+    src/ombra-ui/popup_window.cpp
     src/ombra-ui/toast_window.cpp
     src/ombra-ui/notifications_panel.cpp
     src/ombra-ui/ui/theme.cpp

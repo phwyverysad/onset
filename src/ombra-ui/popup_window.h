@@ -1,0 +1,55 @@
+// What the popups outside the overlay share (the toast, the add-ons' panels): the graphics devices,
+// a click-through window that never takes the focus, and the composition surface drawn into it.
+#pragma once
+
+#include <windows.h>
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dwrite.h>
+#include <dxgi1_3.h>
+#include <wrl/client.h>
+
+#include <string>
+
+namespace ombra_ui {
+
+struct PopupGraphics {
+    Microsoft::WRL::ComPtr<ID3D11Device>        d3d;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d_context;
+    Microsoft::WRL::ComPtr<IDXGIDevice>         dxgi;
+    Microsoft::WRL::ComPtr<IDXGIFactory2>       dxgi_factory;
+    Microsoft::WRL::ComPtr<ID2D1Factory1>       d2d_factory;
+    Microsoft::WRL::ComPtr<ID2D1Device>         d2d;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext>  dc;
+    Microsoft::WRL::ComPtr<IDWriteFactory>      dwrite;
+    Microsoft::WRL::ComPtr<IDCompositionDevice> dcomp;
+    std::wstring                                adapter_name;
+
+    // On the GPU that drives `mon` (null: the default one), else on WARP; `warp` asks for WARP.
+    bool Init(bool warp, HMONITOR mon);
+};
+
+// One window's content: a premultiplied swapchain on a composition visual.
+struct PopupSurface {
+    Microsoft::WRL::ComPtr<IDXGISwapChain1>          swapchain;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1>             bitmap;  // the swapchain's buffer, a Direct2D target
+    Microsoft::WRL::ComPtr<IDCompositionTarget>      target;
+    Microsoft::WRL::ComPtr<IDCompositionVisual>      visual;
+    Microsoft::WRL::ComPtr<IDCompositionEffectGroup> effect;
+
+    // Leaves `bitmap` as `g.dc`'s target. The visual tree is not committed: the caller does that,
+    // with its first animation if it has one, so no frame shows before.
+    bool Create(const PopupGraphics& g, HWND hwnd, int width, int height);
+    void Reset();
+};
+
+// A hidden topmost popup of the class `cls` (registered on first use), in physical pixels. Clicks go
+// through it to the game. `param` reaches `proc` with WM_NCCREATE. Without `in_captures`, screen
+// capture never sees it. Null on failure, logged.
+HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, const RECT& at, bool in_captures, void* param);
+
+// Does `w` cover all of `monitor`, taskbar included: a fullscreen or borderless game, not the desktop.
+bool CoversMonitor(HWND w, const RECT& monitor);
+
+}  // namespace ombra_ui
