@@ -62,6 +62,10 @@ struct SaveTiming {
     const char* codec            = "";  // the newest part's, i.e. what the file holds
 };
 
+// How soon a user saves again after a failed save, at the latest: a file whose footage is gone from
+// the window by then isn't worth offering.
+constexpr double kRetryPressSeconds = 10.0;
+
 // Footage without a break: one segment of the ring.
 struct Stretch {
     RingPin  pin;             // Aus() stays readable after it lets go
@@ -159,7 +163,7 @@ std::wstring PartPath(const std::wstring& path, size_t part) {
 }
 
 // Muxes one piece to `path` and lets go of its footage. Adds to `timing`.
-bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, SaveTiming& timing) {
+bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, SaveTiming& timing, bool& footage_gone) {
     const SegmentParams& segment = *piece.segment;
     size_t count = 0;
     for (const Stretch& s : piece.stretches) count += s.pin.size();
@@ -214,6 +218,7 @@ bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, Sa
     const auto mux_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - mux_started).count();
     for (Stretch& s : piece.stretches) s.pin.Unpin();
+    footage_gone |= pin_broken;
     if (pin_broken)
         Log::Error("save: the footage this save was writing is gone: the disk fell behind the encoder by more "
                    "than the ring's headroom, or the buffer's drive was removed (after writing for %lld ms)",
@@ -264,14 +269,15 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
     ComInit com;
     ReplaySaveResult result;
     const auto pinned_at = std::chrono::steady_clock::now();
-    std::vector<SavePiece> pieces =
-        TakePieces(ctx, t_end - static_cast<int64_t>(ctx->buffer_seconds * QpcFrequency()), t_end);
+    const int64_t window_start = t_end - static_cast<int64_t>(ctx->buffer_seconds * QpcFrequency());
+    std::vector<SavePiece> pieces = TakePieces(ctx, window_start, t_end);
     // Before the truncate cut below: a skipped save must not cut the next one short.
     if (pieces.empty()) {
         std::printf("\n  save            skipped — under %.1f s of footage\n", kMinClipSeconds);
         result.outcome = SaveOutcome::kNothingNew;
         return result;
     }
+    result.parts = static_cast<uint32_t>(pieces.size());
     size_t breaks = 0;
     for (const SavePiece& piece : pieces) breaks += piece.stretches.size() - 1;
     if (breaks || pieces.size() > 1)
@@ -307,7 +313,8 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
     if (dest.path.empty()) {
         Log::Error("save: not saved, the footage stays in the buffer for a retry");
         ReportNoRoom(dest, "no_room", "save folder can't take the clip");
-        result.outcome = SaveOutcome::kFailed;
+        result.outcome     = SaveOutcome::kFailed;
+        result.retry_helps = false;  // still no room then
         return result;
     }
     result.fell_back   = dest.fell_back;
@@ -322,7 +329,13 @@ ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring*
             // A fixed name reserves nothing and is overwritten. By the count: the token holds no pointer.
             if (dest.reservation.use_count() > 0) reservation = ReserveClipName(path, L".mp4");
         }
-        if (!WritePiece(ctx, pieces[i], path, timing)) continue;
+        bool footage_gone = false;
+        if (!WritePiece(ctx, pieces[i], path, timing, footage_gone)) {
+            // A second press reaches back as far from its own time: a part about to leave isn't in it.
+            const int64_t left = pieces[i].end_qpc - window_start;
+            if (footage_gone || left < static_cast<int64_t>(kRetryPressSeconds * QpcFrequency())) result.retry_helps = false;
+            continue;
+        }
         result.seconds += pieces[i].seconds;
         result.paths.push_back(std::move(path));
     }
@@ -630,6 +643,33 @@ void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& con
     if (const RecordingDown down = RecordingDownNow(contexts); down.displays.All()) results.down_seconds = down.Seconds();
 }
 
+PartlySaved PartlySavedOf(const ReplaySaveResults& r) {
+    if (r.outcome != SaveOutcome::kFailed) return {};
+    PartlySaved p;
+    p.retry = r.can_repeat;
+    size_t displays = 0;
+    for (const ReplaySaveResult& m : r.monitors) {
+        if (m.outcome == SaveOutcome::kNothingNew) continue;
+        const uint32_t saved = static_cast<uint32_t>(m.paths.size());
+        p.saved += saved;
+        // A display that failed before its footage was looked at (or was busy) had one file to write.
+        p.of += (std::max)({m.parts, saved, 1u});
+        p.retry &= m.retry_helps;
+        ++displays;
+    }
+    p.displays = displays > 1;
+    return p.Any() ? p : PartlySaved{};
+}
+
+const wchar_t* SaveResultToast(const ReplaySaveResults& r) {
+    if (r.outcome == SaveOutcome::kBusy) return nullptr;
+    if (r.outcome == SaveOutcome::kNothingNew) return r.down_seconds > 0 ? L"save_recording_down" : L"save_nothing_new";
+    if (r.outcome == SaveOutcome::kFailed) return PartlySavedOf(r).Any() ? L"save_partly" : L"save_failed";
+    for (const auto& m : r.monitors)
+        if (m.fell_back) return L"save_elsewhere";
+    return L"save_ok";
+}
+
 std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& contexts,
                                         const StartSaveFeedback& feedback) {
     struct Operation {
@@ -646,6 +686,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
     if (!contexts.empty())
         if (const int64_t off = contexts.front()->replay_off_qpc.load(std::memory_order_acquire)) t_end = (std::min)(t_end, off);
     op->contexts = contexts;
+    op->result.can_repeat = true;
     if (!contexts.empty() && contexts.front()->controller)
         op->result.game = contexts.front()->controller->CurrentGameFolder();
     op->result.displays_down = SomeDisplaysDown(contexts);

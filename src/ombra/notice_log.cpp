@@ -121,6 +121,14 @@ JsonValue NoticesToJson(const std::vector<Notice>& notices) {
         }
         if (p.seconds > 0) e.Set("seconds", JsonValue::MakeNum(p.seconds));
         if (p.count) e.Set("count", JsonValue::MakeNum(p.count));
+        if (p.partly.Any()) {
+            JsonValue v = JsonValue::MakeObject();
+            v.Set("saved", JsonValue::MakeNum(p.partly.saved));
+            v.Set("of", JsonValue::MakeNum(p.partly.of));
+            v.Set("displays", JsonValue::MakeBool(p.partly.displays));
+            v.Set("retry", JsonValue::MakeBool(p.partly.retry));
+            e.Set("partly", std::move(v));
+        }
         if (p.displays_down.Any()) e.Set("displays", DisplaysDownToJson(p.displays_down));
         list.arr.push_back(std::move(e));
     }
@@ -159,6 +167,15 @@ std::vector<Notice> NoticesFromJson(const JsonValue& root) {
         n.params.seconds = num(e, "seconds");
         n.params.count   = static_cast<uint32_t>(num(e, "count"));
         n.params.displays_down = DisplaysDownFromJson(e.Find("displays"));
+        if (const JsonValue* v = e.Find("partly"); v && v->type == JsonValue::Type::Object) {
+            const auto flag = [&](const char* key) {
+                const JsonValue* b = v->Find(key);
+                return b && b->type == JsonValue::Type::Bool && b->b;
+            };
+            const auto count = [&](const char* key) { return static_cast<uint32_t>((std::min)(num(*v, key), 1e6)); };
+            const PartlySaved read{count("saved"), count("of"), flag("displays"), flag("retry")};
+            if (read.Any()) n.params.partly = read;
+        }
         out.push_back(std::move(n));
     }
     return out;

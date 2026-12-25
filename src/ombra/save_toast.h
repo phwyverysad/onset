@@ -56,6 +56,8 @@ struct SaveToastInfo {
     // The displays that don't record while others do: at the save (written with the result), or what
     // a "recording is down" toast is about.
     DisplaysDown displays_down;
+    // Set when a failed save wrote some of its files; written with the result.
+    PartlySaved partly;
 };
 
 // Engine side, before the result's signal or the spawn. A folder at a drive's root always fits.
@@ -297,6 +299,14 @@ inline ToastText SavedToastText(const SaveToastInfo& info) {
         ? DisplaysWerentRecordingText(info.displays_down)
         : JoinToastDetail({t.stat.empty() ? std::wstring{} : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
     return t;
+}
+
+// A save that wrote only some of its files: how many, then what to do about the rest.
+inline ToastText PartlySavedText(const PartlySaved& p) {
+    const std::wstring saved = std::to_wstring(p.saved), of = std::to_wstring(p.of);
+    return {p.displays ? TrNF(p.of, L"Saved {0} of {1} clip", L"Saved {0} of {1} clips", {saved, of})
+                       : TrNF(p.of, L"Saved {0} of {1} part", L"Saved {0} of {1} parts", {saved, of}),
+            p.retry ? Tr(L"Save again to retry the rest") : Tr(L"See the log"), {}};
 }
 
 // The card's text for a file that went to a last-resort folder: where it is, then why it

@@ -36,6 +36,7 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     n.params.seconds = 30.5;
     n.params.count = 2;
     n.params.displays_down = {1, 2, 2, true};
+    n.params.partly = {1, 3, true, true};
     const std::vector<Notice> back = NoticesFromJson(NoticesToJson({n}));
     REQUIRE(back.size() == 1);
     CHECK(back[0].id == 7);
@@ -49,6 +50,7 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     CHECK(back[0].params.seconds == 30.5);
     CHECK(back[0].params.count == 2);
     CHECK(back[0].params.displays_down == DisplaysDown{1, 2, 2, true});
+    CHECK(back[0].params.partly == PartlySaved{1, 3, true, true});
 }
 
 TEST_CASE("notice_log: displays with numbers no engine writes read as none") {

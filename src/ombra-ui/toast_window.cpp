@@ -129,6 +129,8 @@ const ToastEntry* ToastEntries(size_t* count) {
         // Gains its length and game once the engine says (save_toast.h SavedToastText).
         {L"save_ok", I::None, N_(L"Clip saved"), L"", T::Success, true},
         {L"save_failed", I::Alert, N_(L"Clip not saved"), N_(L"See the log"), T::Danger, false},
+        // Some of its files were written; the title gains how many (save_toast.h PartlySavedText).
+        {L"save_partly", I::Alert, N_(L"Clip not saved"), N_(L"See the log"), T::Warning, false},
         {L"save_nothing_new", I::Alert, N_(L"Nothing new to save"), N_(L"Already in the last clip"), T::Warning, false},
         // The output folder couldn't take the clip (a removed drive, a full disk); save.cpp's fallback.
         {L"save_elsewhere", I::Alert, N_(L"Clip saved to Videos\\" OMBRA_PRODUCT_NAME), N_(L"Output folder unavailable"),
@@ -213,6 +215,7 @@ void ApplyEventParams(const std::wstring& event, const ombra::NoticeParams& para
     if (event == L"record_saved") info->text = ombra::RecordingSavedText(params.seconds);
     if (event == L"record_recovered") info->text = ombra::RecordingRecoveredText(params.seconds, params.count);
     if (event == L"save_recording_down") info->text = ombra::SaveRecordingDownText(params.seconds);
+    if (event == L"save_partly" && params.partly.Any()) info->text = ombra::PartlySavedText(params.partly);
     if (event.starts_with(L"recording_down_some") && params.displays_down.Partial())
         info->text.title = ombra::DisplaysNotRecordingText(params.displays_down);
     ShowLastResort(info, event, params.last_resort);
@@ -346,6 +349,7 @@ public:
                 info_icon    = ombra::ToastIcon(*saved);
                 last_resort  = ombra::ToastLastResort(*saved);
                 displays_down = saved->displays_down;
+                partly        = saved->partly;
                 UnmapViewOfFile(view);
             }
         }
@@ -362,6 +366,7 @@ public:
     }
     ombra::LastResort last_resort;  // where a one-shot toast's file went if its usual folders refused it
     ombra::DisplaysDown displays_down;  // the displays a "recording is down" toast names
+    ombra::PartlySaved partly;          // the files a failed save did write
     std::wstring note;         // what the card wraps under its lines (ToastCard::note)
     bool IsPending() const { return pending_; }
     void SetCompact(bool compact) { compact_ = compact; }
@@ -936,8 +941,17 @@ bool ToastWindow::PollSaveResult() {
         }
         if (down_seconds > 0) event = L"save_recording_down";
     }
+    ombra::PartlySaved saved_some;
+    if (r == WAIT_OBJECT_0 + 2 && info_) {  // the engine's own answer, not its exit
+        if (const void* view = MapViewOfFile(info_, FILE_MAP_READ, 0, 0, sizeof(ombra::SaveToastInfo))) {
+            saved_some = static_cast<const ombra::SaveToastInfo*>(view)->partly;
+            UnmapViewOfFile(view);
+        }
+        if (saved_some.Any()) event = L"save_partly";
+    }
     LookupToastInfo(event, &info);
     if (down_seconds > 0) info.text = ombra::SaveRecordingDownText(down_seconds);
+    if (saved_some.Any()) info.text = ombra::PartlySavedText(saved_some);
     if (sound_cfg_) sound_event_ = event;
     if ((r == WAIT_OBJECT_0 || r == WAIT_OBJECT_0 + 4) && info_) {
         if (const void* view = MapViewOfFile(info_, FILE_MAP_READ, 0, 0, sizeof(ombra::SaveToastInfo))) {
@@ -1150,6 +1164,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.reason      = toast.info_reason;
     params.last_resort = toast.last_resort;
     params.displays_down = toast.displays_down;
+    params.partly        = toast.partly;
     ApplyEventParams(event, params, &toast.info, &toast.note);
     toast.LoadPicture(toast.info_icon);
     toast.SetSpot(spot, attached);
@@ -1227,6 +1242,7 @@ int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bo
     params.seconds = seconds;
     params.count   = clips;
     params.reason  = reason;
+    if (event == L"save_partly") params.partly = {1, (std::max)(2u, clips), game == L"displays", true};
     ToastWindow toast;
     ApplyEventParams(event, params, &info, &toast.note);
     toast.note = reason;  // any event's, for wording trials

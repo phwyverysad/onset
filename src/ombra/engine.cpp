@@ -535,6 +535,7 @@ struct SaveToastSignal {
             out->seconds = summary.seconds;
             out->down_seconds = static_cast<float>(r.down_seconds);
             out->displays_down = r.displays_down;
+            out->partly = PartlySavedOf(r);
             SetToastGame(*out, r.game);
             SetToastLastResort(*out, LastResortOf(r.monitors));
             UnmapViewOfFile(view);
@@ -581,10 +582,11 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
 // the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
-// toast names. `icon`: an add-on's picture.
+// toast names. `icon`: an add-on's picture. `partly`: what a save that failed did write.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
                    const std::wstring& reason = {}, const LastResort& last_resort = {},
-                   const DisplaysDown& displays_down = {}, const std::wstring& icon = {}) {
+                   const DisplaysDown& displays_down = {}, const std::wstring& icon = {},
+                   const PartlySaved& partly = {}) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE info = CreateFileMappingW(INVALID_HANDLE_VALUE, &inheritable, PAGE_READWRITE, 0,
                                      sizeof(SaveToastInfo), nullptr);
@@ -597,6 +599,7 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         static_cast<SaveToastInfo*>(view)->seconds = static_cast<float>(seconds);
         static_cast<SaveToastInfo*>(view)->clips   = count;
         static_cast<SaveToastInfo*>(view)->displays_down = displays_down;
+        static_cast<SaveToastInfo*>(view)->partly        = partly;
         SetToastReason(*static_cast<SaveToastInfo*>(view), reason);
         SetToastIcon(*static_cast<SaveToastInfo*>(view), icon);
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
@@ -608,17 +611,6 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
     CloseHandle(info);  // the toast holds its own inherited handle
 }
 
-// The event a save ended in, as the pending toast resolves it (toast_events.h rows); none for a
-// busy one, which no popup was showing.
-const wchar_t* SaveResultToast(const ReplaySaveResults& r) {
-    if (r.outcome == SaveOutcome::kBusy) return nullptr;
-    if (r.outcome == SaveOutcome::kNothingNew) return r.down_seconds > 0 ? L"save_recording_down" : L"save_nothing_new";
-    if (r.outcome == SaveOutcome::kFailed) return L"save_failed";
-    for (const auto& m : r.monitors)
-        if (m.fell_back) return L"save_elsewhere";
-    return L"save_ok";
-}
-
 // A save that failed, went elsewhere or found recording down, into the Earlier list (NoteIfProblem).
 void NoteSaveResult(const ReplaySaveResults& r, const std::wstring& app) {
     NoticeParams p;
@@ -626,6 +618,8 @@ void NoteSaveResult(const ReplaySaveResults& r, const std::wstring& app) {
     p.game        = r.game;
     p.last_resort = LastResortOf(r.monitors);
     p.seconds     = r.down_seconds;
+    p.partly      = PartlySavedOf(r);
+    p.partly.retry = false;  // read later, when the footage may be gone: the row links the log instead
     NoteIfProblem(SaveResultToast(r), p);
 }
 
@@ -653,8 +647,10 @@ StartSaveFeedback ReplayFeedback(const Config& cfg, std::wstring app = {}) {
             if (!event) return;
             const ToastShow show = ToastRowFor(event) == ToastRow::kProblems ? problems : clip;
             const LastResort last_resort = LastResortOf(r.monitors);
-            if (show == ToastShow::kPopup && (!app.empty() || !last_resort.folder.empty() || r.down_seconds > 0))
-                SpawnAppToast(event, app, r.down_seconds, 0, {}, last_resort);
+            const PartlySaved partly = PartlySavedOf(r);
+            if (show == ToastShow::kPopup &&
+                (!app.empty() || !last_resort.folder.empty() || r.down_seconds > 0 || partly.Any()))
+                SpawnAppToast(event, app, r.down_seconds, 0, {}, last_resort, {}, {}, partly);
             else SpawnToast(event, show);
         };
     };

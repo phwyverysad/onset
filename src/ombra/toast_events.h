@@ -41,6 +41,7 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"buffer_on", ToastRow::kBuffer, ToastSound::kNeutral},
     {L"buffer_off", ToastRow::kBuffer, ToastSound::kNeutral},
     {L"save_failed", ToastRow::kProblems, ToastSound::kProblem},
+    {L"save_partly", ToastRow::kProblems, ToastSound::kProblem},
     {L"save_elsewhere", ToastRow::kProblems, ToastSound::kProblem},
     {L"trim_kept", ToastRow::kProblems, ToastSound::kProblem},
     {L"trim_failed", ToastRow::kProblems, ToastSound::kProblem},

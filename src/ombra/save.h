@@ -88,6 +88,8 @@ struct ReplaySaveResult {
     // Every file written, oldest first: "... part 1.mp4", "... part 2.mp4" when the
     // video format changed on the way (another GPU, codec or size). kFailed can still have some, if only one of them failed.
     std::vector<std::wstring> paths;
+    uint32_t parts = 0;         // how many files the footage makes; 0 if it never got that far
+    bool retry_helps = true;    // false: a file failed for a reason a second press finds again
 };
 
 // `group_folder_name`, when non-null, names the subfolder a multi-monitor SaveReplay action
@@ -102,7 +104,14 @@ struct ReplaySaveResults {
     double down_seconds = 0;  // kNothingNew with recording down on every display: for how long; else 0
     // Only some displays were down at a save's press or a clip's end: which; else none.
     DisplaysDown displays_down;
+    bool can_repeat = false;  // SaveReplay's: pressed again it reaches the same footage, which a clip's request doesn't
 };
+
+// What a save that failed did write (kFailed with some files); Any() is false for every other result.
+PartlySaved PartlySavedOf(const ReplaySaveResults& r);
+// The event a save ended in, as its toast shows it (toast_events.h rows); null for a busy one, which
+// no popup was showing.
+const wchar_t* SaveResultToast(const ReplaySaveResults& r);
 // What to tell the user about recording on the displays `contexts` record.
 RecordingDown RecordingDownNow(const std::vector<SaveContext*>& contexts);
 // Its displays when only some are down, else none: what a clip's toast adds.

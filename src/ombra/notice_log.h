@@ -28,6 +28,7 @@ struct NoticeParams {
     double       seconds = 0;
     uint32_t     count   = 0;
     DisplaysDown displays_down;  // the displays a "recording is down" entry is about, when not all
+    PartlySaved  partly;         // the files a save that failed did write
 };
 
 struct Notice {

@@ -208,6 +208,22 @@ msgstr[0] "已保存 {0} 个片段"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "Saved {0} of {1} clip"
+msgid_plural "Saved {0} of {1} clips"
+msgstr[0] "已保存 {1} 个片段中的 {0} 个"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} part"
+msgid_plural "Saved {0} of {1} parts"
+msgstr[0] "已保存 {1} 个部分中的 {0} 个"
+
+#: src/ombra/save_toast.h
+msgid "Save again to retry the rest"
+msgstr "再次保存以重试其余部分"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "Last {0}"
 msgstr "最近 {0}"
 

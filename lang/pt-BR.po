@@ -211,6 +211,24 @@ msgstr[1] "{0} clipes salvos"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "Saved {0} of {1} clip"
+msgid_plural "Saved {0} of {1} clips"
+msgstr[0] "{0} de {1} clipe salvo"
+msgstr[1] "{0} de {1} clipes salvos"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} part"
+msgid_plural "Saved {0} of {1} parts"
+msgstr[0] "{0} de {1} parte salva"
+msgstr[1] "{0} de {1} partes salvas"
+
+#: src/ombra/save_toast.h
+msgid "Save again to retry the rest"
+msgstr "Salve de novo para tentar o resto"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "Last {0}"
 msgstr "Últimos {0}"
 

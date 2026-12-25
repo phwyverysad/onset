@@ -493,6 +493,47 @@ TEST_CASE("save: a clip's toast names every app that asked, bounded") {
     CHECK(ToastApp(info) == L"Tool, Other");
 }
 
+TEST_CASE("save: a failed save that wrote some files says how many, and offers a retry only when one can work") {
+    ReplaySaveResult one, failed, busy, nothing;
+    one.outcome       = SaveOutcome::kSaved;
+    one.paths         = {L"a.mp4"};
+    one.parts         = 1;
+    failed.outcome    = SaveOutcome::kFailed;
+    busy.outcome      = SaveOutcome::kBusy;
+    nothing.outcome   = SaveOutcome::kNothingNew;
+    const auto of = [](std::vector<ReplaySaveResult> monitors) {
+        ReplaySaveResults r{SaveOutcome::kFailed, std::move(monitors), {}};
+        r.can_repeat = true;
+        return r;
+    };
+    CHECK(PartlySavedOf(of({one, failed})) == PartlySaved{1, 2, true, true});
+    CHECK(PartlySavedOf(of({one, busy})) == PartlySaved{1, 2, true, true});
+    ReplaySaveResult half = one;  // one of two parts, on the only display with footage
+    half.outcome = SaveOutcome::kFailed;
+    half.parts   = 2;
+    CHECK(PartlySavedOf(of({half, nothing})) == PartlySaved{1, 2, false, true});
+    CHECK(PartlySavedOf(of({half, one})) == PartlySaved{2, 3, true, true});
+    ReplaySaveResult gone = failed;
+    gone.retry_helps = false;
+    CHECK(PartlySavedOf(of({one, gone})) == PartlySaved{1, 2, true, false});
+    ReplaySaveResults clip = of({one, failed});
+    clip.can_repeat = false;  // an app's clip
+    CHECK_FALSE(PartlySavedOf(clip).retry);
+
+    CHECK(std::wstring(SaveResultToast(of({one, failed}))) == L"save_partly");
+    CHECK(std::wstring(SaveResultToast(of({failed, failed}))) == L"save_failed");
+    CHECK(std::wstring(SaveResultToast(of({failed, nothing}))) == L"save_failed");
+    ReplaySaveResults whole = of({one, one});
+    whole.outcome = SaveOutcome::kSaved;
+    CHECK_FALSE(PartlySavedOf(whole).Any());
+    CHECK(std::wstring(SaveResultToast(whole)) == L"save_ok");
+
+    CHECK(PartlySavedText({1, 2, false, true}).title == L"Saved 1 of 2 parts");
+    CHECK(PartlySavedText({1, 2, true, true}).title == L"Saved 1 of 2 clips");
+    CHECK(PartlySavedText({1, 2, true, true}).detail == L"Save again to retry the rest");
+    CHECK(PartlySavedText({1, 2, true, false}).detail == L"See the log");
+}
+
 TEST_CASE("save: replay skips busy monitors and reports incomplete instead of success") {
     SaveRig first(L"busy-first"), second(L"busy-second");
     first.ctx.save_in_flight = true;
@@ -1800,11 +1841,17 @@ TEST_CASE("save: two interruptions give three parts, and a stop ends the reach")
 
 TEST_CASE("save: a part that can't be written keeps the other and cuts nothing") {
     SaveRig rig(L"part-fails");
-    rig.ctx.buffer_seconds      = 10.0;
+    rig.ctx.buffer_seconds      = 20.0;
     rig.ctx.save_overlap_policy = "truncate";
     size_t blocked = 0;
+    bool   retry   = true;
     SUBCASE("the first") { blocked = 1; }
     SUBCASE("the second") { blocked = 2; }
+    SUBCASE("the first, about to leave the buffer") {
+        blocked                = 1;
+        retry                  = false;
+        rig.ctx.buffer_seconds = 10.0;  // its end is 7 s from the window's start
+    }
     rig.FeedVideo(0, 120);
     rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 120, 60);
     // A folder by that name: the file can't be created.
@@ -1817,6 +1864,12 @@ TEST_CASE("save: a part that can't be written keeps the other and cuts nothing")
     REQUIRE(r.paths.size() == 1);
     CHECK(r.path == part(3 - blocked));
     CheckDecodesCleanly(r.path);
+    CHECK(r.parts == 2);
+    CHECK(r.retry_helps == retry);
+    ReplaySaveResults all{r.outcome, {r}, {}};
+    all.can_repeat = true;
+    CHECK(PartlySavedOf(all) == PartlySaved{1, 2, false, retry});
+    CHECK(std::wstring(SaveResultToast(all)) == L"save_partly");
 
     std::filesystem::remove(part(blocked));
     r = rig.SaveFiles(5.0);  // the footage is still all there

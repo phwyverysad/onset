@@ -3716,6 +3716,14 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     REQUIRE(ombra_ui::ToastCardFor(L"recording_down_some_gpu", {}, &down));
     CHECK(down.title == L"Some displays aren't recording");
 
+    ombra_ui::ToastCard some;
+    p = {};
+    p.partly = {1, 2, false, true};
+    REQUIRE(ombra_ui::ToastCardFor(L"save_partly", p, &some));
+    CHECK(some.title == L"Saved 1 of 2 parts");
+    CHECK(some.detail == L"Save again to retry the rest");
+    CHECK(some.tone == ombra_ui::ToastCard::Tone::Warning);
+
     ombra_ui::ToastCard plain;
     REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &plain));
     CHECK_FALSE(plain.title.empty());
@@ -3769,6 +3777,14 @@ TEST_CASE("ui: an Earlier row links to where the file went, else the log for a f
     CHECK(e.action == ombra_ui::NoticeAction::ShowLog);
     CHECK(e.tone == ombra_ui::ToastCard::Tone::Danger);
     CHECK(e.detail == L"Tool · Upload refused");
+
+    n = {};
+    n.event = L"save_partly";
+    n.params.partly = {1, 2, true, false};
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.title == L"Saved 1 of 2 clips");
+    CHECK(e.action == ombra_ui::NoticeAction::ShowLog);
+    CHECK(e.detail.empty());  // the link says it
 
     n = {};
     n.event = L"cpu_encoder";

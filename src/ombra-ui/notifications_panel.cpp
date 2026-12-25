@@ -173,7 +173,7 @@ bool EarlierItemFor(const ombra::Notice& n, EarlierItem* out) {
         out->action = NoticeAction::OpenFolder;
         out->folder = ombra::FallbackClipsDir();
         if (out->folder.empty()) out->action = NoticeAction::None;
-    } else if (card.tone == ToastCard::Tone::Danger) {
+    } else if (card.tone == ToastCard::Tone::Danger || n.event == L"save_partly") {
         out->action = NoticeAction::ShowLog;
     }
     // The toast's "See the log" detail is the link here, not a second line saying it.

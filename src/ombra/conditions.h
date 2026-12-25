@@ -108,6 +108,18 @@ struct DisplaysDown {
     bool operator==(const DisplaysDown&) const = default;
 };
 
+// A save that wrote some of its files, not all: "Saved 1 of 2 parts", or clips when more than one
+// display had a file to write. Plain numbers, so it crosses processes as it is.
+struct PartlySaved {
+    uint32_t saved    = 0;  // files written
+    uint32_t of       = 0;  // files there should be; 0: not a partial save
+    bool     displays = false;
+    bool     retry    = false;  // saving again takes the same footage, and it's still in the buffer
+
+    bool Any() const { return saved > 0 && saved < of; }
+    bool operator==(const PartlySaved&) const = default;
+};
+
 // One recorded display's state, for JudgeDisplays.
 struct DisplayState {
     uint32_t                       number = 0;  // as DisplaysDown
