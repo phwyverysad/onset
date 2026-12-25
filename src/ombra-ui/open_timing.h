@@ -23,7 +23,22 @@ private:
         static std::string text;
         return text;
     }
+    // The system clock places the first mark, the performance counter the rest: a clock change while
+    // the overlay opens doesn't skew them.
     static double SinceProcessStartMs() {
+        static const double        first = SystemClockSinceStartMs();
+        static const LARGE_INTEGER base  = Counter();
+        LARGE_INTEGER              frequency{};
+        QueryPerformanceFrequency(&frequency);
+        return first + static_cast<double>(Counter().QuadPart - base.QuadPart) * 1000.0 /
+                           static_cast<double>(frequency.QuadPart);
+    }
+    static LARGE_INTEGER Counter() {
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        return now;
+    }
+    static double SystemClockSinceStartMs() {
         FILETIME created{}, exited{}, kernel{}, user{}, now{};
         if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0.0;
         GetSystemTimePreciseAsFileTime(&now);
