@@ -7312,6 +7312,19 @@ TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it"
     CHECK(confirmed == 1);
 }
 
+TEST_CASE("overlay: a held Esc closes the dialog, not the overlay behind it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    int cancelled = 0;
+    host.ShowModal(L"Title", L"Message", true, [] {}, [&] { ++cancelled; }, ModalButtons{});
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK(cancelled == 1);
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 1 << 30);  // auto-repeat
+    CHECK(host.HeadlessOpen());
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK_FALSE(host.HeadlessOpen());
+}
+
 TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));

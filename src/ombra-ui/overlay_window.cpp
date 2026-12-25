@@ -2682,6 +2682,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (vk == VK_ESCAPE) {
+                if (lp & (1 << 30)) return 0;  // held, it goes back one step, not all the way out
                 // Esc in a text field cancels the edit; it doesn't close the overlay.
                 if (!(active_modal_ && active_modal_->visible) && !(active_popup_ && active_popup_->visible) &&
                     active_screen_ == ActiveScreen::Settings && settings_screen_ && settings_screen_->IsEditingText()) {
