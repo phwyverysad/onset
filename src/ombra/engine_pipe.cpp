@@ -530,6 +530,7 @@ struct PipeRequest {
     JsonValue OnApiFail();
     JsonValue OnApiCs2Data();
     JsonValue OnApiNumbers();
+    JsonValue OnApiPanel();
     JsonValue OnApiAddonDev();
     JsonValue OnApiAddonDevRun();
     JsonValue OnApiAddonDevStatus();
@@ -2351,6 +2352,11 @@ JsonValue PipeRequest::OnApiNumbers() {
     return api->addons->Numbers(caller->addon_run_id, req);
 }
 
+JsonValue PipeRequest::OnApiPanel() {
+    if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
+    return api->addons->Panel(caller->addon_run_id, req);
+}
+
 // A developer's add-on (addon_dev.h), through `ombra addon dev|run`: only Ombra's command line,
 // and only with the Developer switch on (the host checks it).
 namespace {
@@ -2933,6 +2939,7 @@ constexpr PipeCommand kApiCommands[] = {
     {"fail",              false, &PipeRequest::OnApiFail},
     {"cs2_data",          false, &PipeRequest::OnApiCs2Data},
     {"numbers",           false, &PipeRequest::OnApiNumbers},
+    {"panel",             false, &PipeRequest::OnApiPanel},
     // A developer's add-on, Ombra's command line only: a link reads a manifest, a run copies a folder.
     {"addon_dev",         false, &PipeRequest::OnApiAddonDev},
     {"addon_dev_run",     false, &PipeRequest::OnApiAddonDevRun},

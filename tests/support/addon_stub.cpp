@@ -508,6 +508,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         }
         return 6;
     }
+    if (mode == L"panels-refused") {
+        if (!g_ombra.Hello()) return 4;
+        return !g_ombra.ShowPanel("stats", ombra::Json::Object().Set("text", "1")) && g_ombra.ErrorCode() == "not_allowed" ? 0
+                                                                                                                             : 10;
+    }
+    if (mode == L"panels") {
+        if (!g_ombra.Hello()) return 4;
+        const auto text = [](const char* t) { return ombra::Json::Object().Set("text", t); };
+        if (g_ombra.ShowPanel("stats", ombra::Json::Object().Set("txt", "a")) || g_ombra.ErrorCode() != "bad_request") return 10;
+        if (!g_ombra.ShowPanel("extra", text("extra")) || !g_ombra.HidePanel("extra")) return 11;
+        if (!g_ombra.ShowPanel("stats", text("first"), ombra::Json::Object().Set("opacity", 0.5))) return 12;
+        ombra::Json event;
+        while (g_ombra.NextEvent(event)) {
+            if (event["event"].String() == "stopping") return 0;
+            if (event["event"].String() != "panels") continue;
+            if (!g_ombra.ShowPanel("stats", text(event["shown"].Bool() ? "seen" : "unseen"))) return 13;
+        }
+        return 6;
+    }
     if (mode.rfind(L"game", 0) == 0) {
         ombra::Run run;
         if (!g_ombra.Hello(&run)) return 4;

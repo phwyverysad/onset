@@ -176,6 +176,7 @@ add_library(ombra_core STATIC
     src/ombra/addon_host.cpp
     src/ombra/cs2_data.cpp
     src/ombra/panel_layout.cpp
+    src/ombra/panel_registry.cpp
     src/ombra/panel_visibility.cpp
     src/ombra/panel_watch.cpp
     src/ombra/perf_feed.cpp
@@ -310,6 +311,7 @@ add_executable(ombra-tests
     tests/addon_tests.cpp
     tests/cs2_data_tests.cpp
     tests/panel_layout_tests.cpp
+    tests/panel_registry_tests.cpp
     tests/panel_stack_tests.cpp
     tests/panel_visibility_tests.cpp
     tests/panel_watch_tests.cpp

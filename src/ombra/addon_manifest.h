@@ -76,6 +76,7 @@ enum class AddonScope : uint32_t {
     kInternet   = 1u << 8,  // confined: reach the internet, on some networks local devices too, never this PC's own servers
     kWindow     = 1u << 9,  // confined: show windows on the user's desktop, where it can see the screen
     kPerformance = 1u << 10,  // the running game's performance numbers (perf_feed.h)
+    kPanels     = 1u << 11,  // on-screen panels over the running game (panel_registry.h)
 };
 using AddonScopes = uint32_t;  // AddonScope bits
 const char* AddonScopeName(AddonScope scope);

@@ -220,6 +220,15 @@
 //                      "gpu_memory_clock" (MHz), "dropped" (frames Ombra's clips lost in the last
 //                      10 s). Errors: bad_request (an unknown name), no_game (started from the command
 //                      line, before its game), not_allowed (not a game's run).
+//   panel           -> {"panel":string, "layout":{...}, ...}  (scope panels; a game's run)
+//                   <- {}
+//                      Puts up a panel over the game, or replaces that one whole; "panel" alone takes
+//                      it down. What it can hold: panel_layout.h. At most 4 per add-on; all go when the
+//                      run is asked to stop. After the first one goes up, and at each change while one is, comes
+//                        {"type":"event","event":"panels","shown":bool}
+//                      with whether it can be seen over the game now.
+//                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
+//                      (not a game's run).
 //
 // Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
 // ombra-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,

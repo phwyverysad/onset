@@ -39,7 +39,7 @@ constexpr ScopeName kScopeNames[] = {
     {AddonScope::kClipRead, "clip_read"},   {AddonScope::kClipWrite, "clip_write"},
     {AddonScope::kProgress, "progress"},    {AddonScope::kCs2Data, "cs2_data"},
     {AddonScope::kInternet, "internet"},    {AddonScope::kWindow, "window"},
-    {AddonScope::kPerformance, "performance"},
+    {AddonScope::kPerformance, "performance"}, {AddonScope::kPanels, "panels"},
 };
 
 struct TriggerName {

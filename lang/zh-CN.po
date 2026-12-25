@@ -630,6 +630,10 @@ msgid "See how your game and graphics card are doing, like fps and temperature"
 msgstr "查看游戏和显卡的运行情况，例如帧率和温度"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Show things over your game"
+msgstr "在游戏画面上显示内容"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
 msgstr "相互隔离：它无法打开你的其他文件、程序或游戏。"
 

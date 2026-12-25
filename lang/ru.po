@@ -652,6 +652,10 @@ msgid "See how your game and graphics card are doing, like fps and temperature"
 msgstr "Видеть, как работают игра и видеокарта: например, FPS и температуру"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Show things over your game"
+msgstr "Показывать информацию поверх игры"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
 msgstr "Изолировано: оно не может открывать другие ваши файлы, программы и игры."
 

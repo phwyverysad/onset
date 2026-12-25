@@ -31,6 +31,8 @@
 #include "ombra/addon_dev.h"
 #include "ombra/addon_manifest.h"
 #include "ombra/cs2_data.h"
+#include "ombra/panel_registry.h"
+#include "ombra/panel_watch.h"
 #include "ombra/perf_feed.h"
 #include "ombra/events.h"
 #include "ombra/pipe.h"
@@ -409,6 +411,16 @@ public:
     JsonValue Cs2Socket(uint64_t run_id);
     // numbers {"want"}: the performance numbers a game's run gets as events from now on (perf_feed.h).
     JsonValue Numbers(uint64_t run_id, const JsonValue& req);
+    // panel {"panel", "layout", ...}: puts up, replaces or takes down one of a game run's panels.
+    JsonValue Panel(uint64_t run_id, const JsonValue& req);
+    // What every add-on has up now.
+    std::vector<PanelRegistry::Panel> Panels() const { return panels_.All(); }
+    // The screen, looked at once a second while a panel is up, by default; tests answer themselves.
+    // Before the first run.
+    void SetPanelLook(PanelWatch::Look look, DWORD period_ms) {
+        look_for_panels_ = std::move(look);
+        panel_period_ms_ = period_ms;
+    }
     // The frames Ombra's clips lost over the last kDroppedSeconds. Before the first run.
     void SetDroppedFrames(PerfFeed::Dropped dropped) { dropped_frames_ = std::move(dropped); }
     // Windows' counters, read once a second, by default; tests answer themselves. Before the first run.
@@ -549,6 +561,18 @@ private:
     // Made by the first `numbers` request (under mutex_), kept until this goes. Its Drop and Set may
     // be called under mutex_; it calls nothing of ours.
     std::unique_ptr<PerfFeed>                     perf_;
+    // Changed only under mutex_, then PanelsMovedLocked.
+    PanelRegistry                                 panels_;
+    PanelWatch::Look                              look_for_panels_ = LookForPanels;
+    DWORD                                         panel_period_ms_ = 1000;
+    std::unique_ptr<PanelWatch>                   panel_watch_;  // as perf_, by the first panel
+    // The panels up or the game changed: looks at the game while there are any, and tells the runs.
+    void PanelsMovedLocked();
+    void PanelsChanged();
+    // A "panels" event to each run with a panel up whose last one no longer holds.
+    void TellPanelsLocked();
+    // Everything a run asked for that lasts until its end.
+    void DropAsksLocked(uint64_t run_id);
 
     std::optional<Game>      game_;            // under mutex_
     std::optional<Game>      cs2_game_;        // the last CS2 seen: it may run on behind another game

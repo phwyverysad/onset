@@ -641,6 +641,10 @@ msgid "See how your game and graphics card are doing, like fps and temperature"
 msgstr "Ver o desempenho do seu jogo e da placa de vídeo, como fps e temperatura"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Show things over your game"
+msgstr "Mostrar coisas por cima do seu jogo"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
 msgstr "Isolado: ele não consegue abrir seus outros arquivos, programas ou jogos."
 

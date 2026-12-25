@@ -345,6 +345,7 @@ struct AddonHost::RunState {
     bool                        cs2_open = false;   // it has CS2's listening socket (Cs2Socket)
     std::optional<Game>         game;               // a game run's; set before the run is served
     bool                        stopping = false;   // asked to end (under the host's mutex)
+    std::optional<bool>         panels_told;        // the last "panels" event's word; none with no panel up (same mutex)
     DerivedClip                 derived;
     std::wstring                written;  // the clip it finished
     // A frame pass's `ombra.exe export` (FramePass): its process, and the job that ends it with the run.
@@ -1532,6 +1533,68 @@ JsonValue AddonHost::Numbers(uint64_t run_id, const JsonValue& req) {
     return resp;
 }
 
+JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
+    const std::shared_ptr<RunState> state = StateOf(run_id);
+    if (!state) return Refused("not_allowed", "this connection has no run");
+    if (!state->game) return Refused("not_allowed", "only a run started by a game shows panels");
+    std::string                 error;
+    std::optional<PanelRequest> asked = ReadPanelRequest(req, error);
+    if (!asked) return Refused("bad_request", error);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopped_ || state->stopping || !states_.count(run_id)) return Refused("not_allowed", "this run is ending");
+    if (!panels_.Set(run_id, state->id, std::move(*asked), error)) return Refused("bad_request", error);
+    PanelsMovedLocked();
+    return JsonValue::MakeObject();
+}
+
+void AddonHost::PanelsMovedLocked() {
+    const uint32_t pid = game_ && !stopped_ && panels_.Any() ? game_->pid : 0;
+    if (!panel_watch_ && pid) {
+        panel_watch_ = std::make_unique<PanelWatch>(look_for_panels_, [this] { PanelsChanged(); }, panel_period_ms_);
+    }
+    if (panel_watch_) panel_watch_->Watch(pid);
+    TellPanelsLocked();
+}
+
+void AddonHost::PanelsChanged() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopped_) return;
+    if (const std::optional<PanelsShown> now = panel_watch_->Now()) Log::Info("panels: %s", PanelsShownName(*now));
+    TellPanelsLocked();
+}
+
+// By states_, not runs_: a run may put a panel up before Start has listed it there.
+void AddonHost::TellPanelsLocked() {
+    if (stopped_ || !events_) return;
+    for (const auto& [run_id, state] : states_) {
+        if (!state->game || state->stopping) continue;
+        if (!panels_.Has(run_id)) {
+            state->panels_told.reset();
+            continue;
+        }
+        // Its game went: it is asked to stop next, which says enough.
+        if (state->game->pid && (!game_ || game_->session != state->game->session)) continue;
+        // One from the command line outlives its game, and hears that it went.
+        bool shown = false;
+        if (game_ && SameText(ExeNameOf(game_->exe), ExeNameOf(state->game->exe))) {
+            const std::optional<PanelsShown> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
+            if (!now) continue;  // the first look is on its way, and tells
+            shown = *now == PanelsShown::kShown;
+        }
+        if (state->panels_told == shown) continue;
+        state->panels_told = shown;
+        JsonValue fields   = JsonValue::MakeObject();
+        fields.Set("shown", JsonValue::MakeBool(shown));
+        events_->PublishToAddon(state->id, "panels", fields);
+    }
+}
+
+void AddonHost::DropAsksLocked(uint64_t run_id) {
+    if (perf_) perf_->Drop(run_id);
+    panels_.Drop(run_id);
+    PanelsMovedLocked();
+}
+
 JsonValue AddonHost::FramePass(uint64_t run_id, const JsonValue& req) {
     const std::shared_ptr<RunState> state = StateOf(run_id);
     if (!state) return Refused("not_allowed", "this connection has no clip");
@@ -1925,7 +1988,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             states_.erase(run->run_id);
-            if (perf_) perf_->Drop(run->run_id);
+            DropAsksLocked(run->run_id);
         }
         run->process.Close();
         EndState(*state);
@@ -1956,7 +2019,7 @@ void AddonHost::Exited(Run* run) {
         owned = std::move(*it);
         runs_.erase(it);
         states_.erase(owned->run_id);
-        if (perf_) perf_->Drop(owned->run_id);
+        DropAsksLocked(owned->run_id);
         ++ending_;
         // Not started again for this game, until a crash below says it may be.
         if (owned->game_session && !owned->stop_at && game_ && game_->session == owned->game_session)
@@ -2038,6 +2101,7 @@ void AddonHost::SetGame(const std::wstring& exe, const std::string& name, DWORD 
     }
     if (game_ && game_->pid == pid && SameText(game_->exe, exe)) return;
     game_ = Game{exe, name, pid, ++game_sessions_};
+    PanelsMovedLocked();
     if (SameText(ExeNameOf(exe), WideFromUtf8(kCs2Exe))) cs2_game_ = game_;
     game_tries_.clear();
     QueueSyncLocked();
@@ -2178,6 +2242,7 @@ void AddonHost::SyncGames() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (game_ && game_->session == game->session) {
             game_.reset();
+            PanelsMovedLocked();
             game_tries_.clear();
         }
     }
@@ -2363,7 +2428,7 @@ void AddonHost::EndGameRunLocked(Run& run) {
     if (run.stop_at) return;
     run.stop_at = GetTickCount64() + kAddonStopGraceMs;
     run.state->stopping = true;
-    if (perf_) perf_->Drop(run.run_id);
+    DropAsksLocked(run.run_id);
     if (events_) events_->PublishToAddon(run.id, "stopping", JsonValue::MakeObject());
     ArmTimerLocked();
 }
@@ -2453,6 +2518,7 @@ void AddonHost::Stop() {
         ended_.wait(lock, [&] { return ending_ == 0 && starting_.empty(); });
         runs = std::move(runs_);
         runs_.clear();
+        for (const auto& [run_id, state] : states_) panels_.Drop(run_id);
         states_.clear();
         game_.reset();
         if (const size_t left = saved_new_.size() + saved_waiting_.size())
@@ -2461,6 +2527,7 @@ void AddonHost::Stop() {
         saved_waiting_.clear();
     }
     if (perf_) perf_->Stop();
+    if (panel_watch_) panel_watch_->Stop();
     // stopped_ lets nothing be queued any more; what already was finds it set.
     if (sync_work_) WaitForThreadpoolWorkCallbacks(sync_work_, TRUE);
     if (saved_work_) WaitForThreadpoolWorkCallbacks(saved_work_, TRUE);

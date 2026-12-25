@@ -239,6 +239,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `progress` | Showing progress on the clip while it works (`Progress`). |
 | `cs2_data` | Reading [a game's live match data](#counter-strike-2). |
 | `performance` | Reading [the game's performance numbers](#performance-numbers). |
+| `panels` | Showing [on-screen panels](#on-screen-panels) over the game (`ShowPanel`). |
 | `internet` | Connecting to the internet, for a confined add-on. |
 | `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
@@ -374,6 +375,49 @@ while (ombra.NextEvent(event)) {
 A number that can't be read is missing from the event, never 0: a driver may not report one (some laptops have no `gpu_power`), a minimized
 game renders nothing, and `dropped` needs Instant Replay on. Some games may not let other programs read
 theirs; the reply's `unreadable` names those right away.
+
+### On-screen panels
+
+With the `panels` scope, a game run can show up to 4 small panels over the game. You say what is in
+one; Ombra draws it, places it and lets clicks through, so you need no window and no `window` scope.
+
+```cpp
+using ombra::Json;
+Json row = Json::Array();
+row.Push(Json::Object().Set("icon", "gauge"));
+row.Push(Json::Object().Set("text", "143").Set("weight", "bold").Set("min_width", 28));
+row.Push(Json::Object().Set("text", "fps").Set("color", "muted"));
+ombra.ShowPanel("stats", Json::Object().Set("row", row));   // again with the same name: replaces it
+ombra.HidePanel("stats");
+```
+
+A layout is one of these, and rows and columns hold more of them (64 in all, 6 deep):
+
+| Key | Holds | Also takes |
+|---|---|---|
+| `row`, `column` | a list | `gap`, `pad`, `align` (`start`, `center`, `end`, `stretch`), `background`, `radius` |
+| `text` | at most 256 bytes | `size`, `weight` (`normal`, `medium`, `semibold`, `bold`), `font`, `color`, `align`, `min_width` |
+| `icon` | an icon's name, like `gauge`, `kill`, `mic` | `size`, `color` |
+| `picture` | a `.png` in your add-on's folder | `width`, `height`, `radius` |
+| `bar` | 0 to 1 | `width`, `height`, `color`, `track` |
+| `graph` | a list of up to 120 numbers, oldest first | `width`, `height`, `color`, `min`, `max` |
+
+All take `grow`: their share of the space left over. Colors are `text`, `muted`, `accent`, `success`,
+`warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
+third argument of `ShowPanel` changes the card around the layout: `background`, `radius`, `pad`,
+`opacity`, `font`. A mistake is refused with `bad_request` and a sentence that names its place.
+
+Panels can't be seen all the time: not in a game's own "Fullscreen" mode, nor while something else covers
+the game. After your first panel goes up a `panels` event's `shown` tells you, and again whenever it changes.
+Do no work for a panel nobody sees:
+
+```cpp
+if (event["event"].String() == "panels")
+    ombra.WatchNumbers(event["shown"].Bool() ? std::vector<std::string>{"fps"} : std::vector<std::string>{});
+```
+
+Send a panel when what it says changes, at most ten times a second. Your panels go when your run
+is asked to stop.
 
 ### Live match data
 
@@ -532,6 +576,7 @@ you're done with them.
 | `frame_pass` (clip_read, clip_write) | `label`?, `fps`? | `handle`: a pipe to Ombra's exporter |
 | `cs2_data` (cs2_data) | none | `socket`: a `WSAPROTOCOL_INFOW` as hex, for `WSASocketW` in your process: a listening TCP socket on 127.0.0.1 where Counter-Strike 2 posts JSON over HTTP. `token`: what `auth.token` holds in CS2's posts; refuse any other. Once per run. Errors: `failed`, `bad_request` |
 | `numbers` (performance) | `want`: a list of [names](#performance-numbers). It replaces the last one; `[]` ends it | `unreadable`: the names this game doesn't let Ombra read. Error: `no_game` (a run you started from the command line before its game). Then, once a second, `{"type":"event","event":"numbers","numbers":{"fps":143.2}}`. Game runs only |
+| `panel` (panels) | `panel`: its name (1-32 of `a-z`, `0-9`, `-`, `_`), `layout`: [what it holds](#on-screen-panels), `background`?, `radius`?, `pad`?, `opacity`?, `font`?. It replaces that panel whole; `panel` alone takes it down | `{}`. After the first one goes up and whenever it changes, `{"type":"event","event":"panels","shown":true}`: whether they can be seen over the game. Game runs only |
 | `fail` (none) | `text` (1-120 bytes, one line: the sentence the user sees if you then exit non-zero) | `{}` |
 | `log` (none) | `text` (each line cut at 1000 bytes; Ombra keeps a run's first 500 lines) | `{}` |
 

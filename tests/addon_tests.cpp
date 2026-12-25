@@ -752,6 +752,7 @@ struct HostRig {
                           if (t == "log") return host.LogText(caller.addon_run_id, req);
                           if (t == "fail") return host.FailText(caller.addon_run_id, req);
                           if (t == "numbers") return host.Numbers(caller.addon_run_id, req);
+                          if (t == "panel") return host.Panel(caller.addon_run_id, req);
                           if (t == "cs2_data") return cs2_reply ? *cs2_reply : host.Cs2Socket(caller.addon_run_id);
                           return JsonValue::MakeObject();
                       },
@@ -1117,6 +1118,71 @@ TEST_CASE("addons host: a game add-on without the scope is refused performance n
     const std::optional<AddonRunEnd> end = rig.End(0);
     REQUIRE(end);
     CHECK(end->exit_code == 0);
+}
+
+TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and it is told when they show") {
+    const ContainerCleanup cleanup{"stub-panels"};
+    const InstalledAddon   addon = InstallStub("stub-panels", "panels\n", false,
+                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+    std::atomic<PanelsShown> screen{PanelsShown::kShown};
+    std::atomic<int>         looks{0};
+    std::atomic<uint32_t>    looked_for{0};
+    HostRig                  rig;
+    rig.host.SetPanelLook([&](uint32_t pid) { looked_for = pid; ++looks; return screen.load(); }, 20);
+    const auto wait_text = [&](const std::string& text) {
+        for (int i = 0; i < 1000; ++i) {
+            const auto up = rig.host.Panels();
+            if (up.size() == 1 && up[0].addon == "stub-panels" && up[0].id == "stats" &&
+                up[0].panel.Find("layout")->Find("text")->str == text)
+                return true;
+            Sleep(10);
+        }
+        return false;
+    };
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    FakeGame game;
+    CHECK(looks == 0);
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(wait_text("seen"));
+    CHECK(looked_for == game.pi.dwProcessId);
+    screen = PanelsShown::kFullscreen;
+    REQUIRE(wait_text("unseen"));
+    screen = PanelsShown::kShown;
+    REQUIRE(wait_text("seen"));
+    game.Quit();
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
+    CHECK(rig.host.Panels().empty());
+    Sleep(50);  // a look under way ends
+    const int after = looks;
+    Sleep(100);
+    CHECK(looks == after);
+}
+
+TEST_CASE("addons host: only a game's run with the scope shows panels") {
+    const ContainerCleanup cleanup{"stub-clip-panels"}, cleanup2{"stub-no-panels"};
+    const InstalledAddon   on_clip = InstallStub(
+        "stub-clip-panels", "panels-refused\n", false,
+        R"("triggers":["clip_action"],"clip_actions":[{"id":"blur","title":"Blur"}],"scopes":["panels"])");
+    const InstalledAddon no_scope = InstallStub("stub-no-panels", "panels-refused\n", false, kGameTriggers);
+    HostRig              rig;
+    std::string          error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(on_clip, error));
+    REQUIRE(ApproveAddon(no_scope, error));
+    REQUIRE_MESSAGE(rig.host.RunClipAction("stub-clip-panels", "blur", AClip(L"panels-clip.mp4"), error), error);
+    const std::optional<AddonRunEnd> first = rig.End(0);
+    REQUIRE(first);
+    CHECK(first->exit_code == 0);
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    const std::optional<AddonRunEnd> second = rig.End(1);
+    REQUIRE(second);
+    CHECK(second->exit_code == 0);
+    CHECK(rig.host.Panels().empty());
 }
 
 TEST_CASE("addons host: a game add-on that ignores its game's end is ended") {
@@ -2538,6 +2604,35 @@ TEST_CASE("addons dev: a linked folder runs confined from a fresh copy, read aga
     CHECK_FALSE(rig.host.RunClipAction("stub-dev", "blur", clip, error));
     CHECK_FALSE(rig.host.UnlinkDev("stub-dev", error));
     CHECK(error == "no add-on is linked with that id");
+}
+
+TEST_CASE("addons dev: a run from the command line is told its panels show only while its game is there") {
+    const DevCleanup       dev;
+    const ContainerCleanup cleanup{"stub-dev-panels"};
+    const fs::path         folder = DevFolder("stub-dev-panels", "panels\n",
+                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+    DevRig                 rig;
+    rig.host.SetPanelLook([](uint32_t) { return PanelsShown::kShown; }, 20);
+    const auto wait_text = [&](const std::string& text) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            const auto up = rig.host.Panels();
+            if (up.size() == 1 && up[0].panel.Find("layout")->Find("text")->str == text) return true;
+        }
+        return false;
+    };
+    std::string   error;
+    AddonManifest m;
+    REQUIRE_MESSAGE(rig.host.LinkDev(folder.wstring(), m, error), error);
+    REQUIRE_MESSAGE(rig.host.RunForGame("stub-dev-panels", "ombra-test-game.exe", error), error);
+    REQUIRE(wait_text("unseen"));  // no game yet
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(wait_text("seen"));
+    game.Quit();  // the run goes on
+    REQUIRE(wait_text("unseen"));
+    REQUIRE(rig.host.Cancel("stub-dev-panels"));
+    CHECK(WaitDevEnd(rig.host, "stub-dev-panels").cancelled);
+    CHECK(rig.host.Panels().empty());
 }
 
 TEST_CASE("addons dev: a game add-on runs without its game until it is cancelled") {
