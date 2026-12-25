@@ -2706,6 +2706,9 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 Hide();
                 return 0;
             }
+            // Held, Space or Enter acts once: a switch would flip for as long as the key is down, and
+            // the press that opened a modal or a menu would answer it too.
+            if ((lp & (1 << 30)) && (vk == VK_SPACE || vk == VK_RETURN)) break;
             if (active_modal_ && active_modal_->visible) {
                 if (active_modal_->OnKeyDown(vk)) {
                     ProcessModalResult();
@@ -2728,8 +2731,6 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
             } else if (active_screen_ == ActiveScreen::Settings && settings_screen_) {
-                // Held, Space or Enter acts once: a switch would flip for as long as the key is down.
-                if ((lp & (1 << 30)) && (vk == VK_SPACE || vk == VK_RETURN)) break;
                 if (settings_screen_->OnKeyDown(vk)) {
                     RenderFrame();
                     return 0;

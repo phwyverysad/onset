@@ -7096,6 +7096,17 @@ TEST_CASE("overlay: holding Space on a setting's switch flips it once") {
     CHECK(sw()->on == was);
 }
 
+TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    int confirmed = 0;
+    host.ShowModal(L"Title", L"Message", true, [&] { ++confirmed; }, [] {}, ModalButtons{});
+    for (const WPARAM key : {VK_RETURN, VK_SPACE}) host.DispatchForDriver(WM_KEYDOWN, key, 1 << 30);  // auto-repeat
+    CHECK(confirmed == 0);
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(confirmed == 1);
+}
+
 TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
