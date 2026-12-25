@@ -28,7 +28,6 @@ namespace {
 
 constexpr int      kMaxUploadsPerDay = 5;  // a crash loop must not spend the project's event quota
 constexpr int      kMaxDumpAgeDays   = 14;
-constexpr size_t   kMaxDumpBytes     = 32u * 1024 * 1024;
 constexpr size_t   kLogLines         = 300;
 constexpr size_t   kMaxCrashTextBytes = 32 * 1024;  // crash.cpp's .txt: contexts, stack, reason
 constexpr size_t   kMaxLogBytes      = 128 * 1024;
@@ -241,8 +240,8 @@ Outcome UploadOne(const Dsn& dsn, const std::wstring& base, const ScrubContext& 
     const std::wstring dir   = crash::CrashesDir();
     const auto         crash = ParseCrashText(ReadFileBytes(dir + L"\\" + base + L".txt", kMaxCrashTextBytes));
     const std::wstring dump_path = dir + L"\\" + base + L".dmp";
-    std::string        dump      = ReadFileBytes(dump_path, kMaxDumpBytes + 1);
-    if (!crash || dump.empty() || dump.size() > kMaxDumpBytes) {
+    std::string        dump      = ReadFileBytes(dump_path, crash::kMaxDumpBytes + 1);
+    if (!crash || dump.empty() || dump.size() > crash::kMaxDumpBytes) {
         MarkDone(base, "dropped: unreadable or too large");
         return Outcome::Dropped;
     }

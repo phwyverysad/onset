@@ -92,6 +92,9 @@ void RecheckFilter();
 // Minidump user stream type holding one FlightRecorder object's bytes (flight_recorder.h layout).
 constexpr unsigned kFlightRecorderStream = 0x4F4D0001;  // 'OM' 1; above LastReservedStream
 
+// A dump over this is neither uploaded nor put in the diagnostics zip (a normal one is under 1 MB).
+inline constexpr size_t kMaxDumpBytes = 32u * 1024 * 1024;
+
 // For the crash tests' child mode.
 std::wstring CrashesDir();
 

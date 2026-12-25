@@ -2,6 +2,7 @@
 
 #include "ombra/brand.h"
 #include "ombra/config.h"
+#include "ombra/crash.h"
 #include "ombra/paths.h"
 #include "ombra/util.h"
 #include "ombra/version.h"
@@ -422,7 +423,17 @@ BundleResult WriteDiagnosticsBundle(const std::wstring& zip_path, const BundleOp
     for (const std::wstring& name : List(crashes, L"*.txt"))
         zip.Add("crashes/" + NarrowUtf8(name), ScrubText(ReadShared(crashes + L"\\" + name), ctx));
     for (const std::wstring& name : List(crashes, L"*.dmp")) {
-        std::string dump = ReadShared(crashes + L"\\" + name);
+        const std::wstring        path = crashes + L"\\" + name;
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) {
+            const uint64_t size = (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+            if (size > crash::kMaxDumpBytes) {
+                zip.Add("crashes/" + NarrowUtf8(name) + ".left-out.txt",
+                        "Too big for this zip: " + std::to_string(size) + " bytes.\n");
+                continue;
+            }
+        }
+        std::string dump = ReadShared(path);
         MaskNamesInDump(dump, ctx);
         zip.Add("crashes/" + NarrowUtf8(name), dump);
     }
