@@ -1997,12 +1997,14 @@ void KeyCaptureControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     for (size_t i = 0; i < caps.size(); ++i) total += cap_w(caps[i]) + (i ? gap : 0.0f);
     if (recording_) total += (caps.empty() ? 0.0f : gap) + h;
     float x = r.right - px - total;
+    // Hover and the focus ring go round the keys (or "Not set") only, so the row still reads as text and keys.
+    const float g = z.space_xs() * s;
+    const bool unset = !recording_ && caps.empty();
+    const float left = unset ? r.right - px - p.TextW(ombra::Tr(L"Not set"), TypeRole::Body) - g : x;
+    const auto ring = D2D1::RectF(left, r.top, r.right - px + (unset ? g : 0.0f), r.bottom);
 
     if (!recording_) {
-        // Hover: a layer behind the keys (or "Not set") only, so the row still reads as text and keys.
-        const float g = z.space_xs() * s;
-        const float left = caps.empty() ? r.right - px - p.TextW(ombra::Tr(L"Not set"), TypeRole::Body) - g : x;
-        p.Fill(D2D1::RectF(left - g, r.top - g, r.right - px + g, r.bottom + g), rad,
+        p.Fill(D2D1::RectF(ring.left - g, ring.top - g, ring.right + g, ring.bottom + g), rad,
                pressed ? c.PressedLayer() : c.HoverLayer(Hover()));
     }
     auto draw_cap = [&](const std::wstring& k, float w, bool waiting) {
@@ -2020,7 +2022,7 @@ void KeyCaptureControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (recording_) draw_cap(L"\x2026", h, true);
     else if (caps.empty())
         p.Text(ombra::Tr(L"Not set"), TypeRole::Body, D2D1::RectF(r.left, r.top, r.right - px, r.bottom), c.text3, {TextAlign::Trailing});
-    if (focus_visible) p.Focus(r, rad);
+    if (focus_visible) p.Focus(ring, kr);
 }
 
 // --- Colour picker ------------------------------------------------------------------------------
