@@ -1365,7 +1365,8 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonGameRow(const AddonView& a, con
     row->on->on = on;
     row->on->on_change = [this, addon = a.id, setting = g.switch_id](bool v) { StageAddonValue(addon, setting, JsonValue::MakeBool(v)); };
     row->open = addon_open_games_.count(g.exe) != 0;
-    row->on_toggle = [this, exe = g.exe] {
+    row->head->id = row->on->id + ":fold";
+    row->head->on_click = [this, exe = g.exe] {
         if (!addon_open_games_.erase(exe)) addon_open_games_.insert(exe);
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();

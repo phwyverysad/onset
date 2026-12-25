@@ -76,6 +76,7 @@ public:
     bool OnMouseMove(D2D1_POINT_2F pt) override;
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
 };
 
 }  // namespace ombra_ui

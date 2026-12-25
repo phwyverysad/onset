@@ -564,6 +564,7 @@ public:
     std::function<void()> on_browse;
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
+    bool OnKeyDown(UINT vk) override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
 };
@@ -571,7 +572,7 @@ protected:
 // Hotkey: keycaps. A click records a new combo in place: held modifiers show live as keycaps, the
 // first non-modifier key commits, Backspace alone commits none (can_clear), Esc or a click elsewhere
 // cancels. Ported from the old ShortcutRowWidget (itself modelled on OBS's UI/hotkey-edit.cpp
-// @30.2.3). Keys don't come through
+// @30.2.3). Space or Enter starts recording too. The recorded keys don't come through
 // OnKeyDown: while it records, the overlay routes every key down/up (WM_SYSKEYDOWN too: Alt combos
 // never arrive as WM_KEYDOWN) to SettingsScreen, which calls OnCaptureKey.
 class KeyCaptureControl : public Control {
@@ -601,6 +602,7 @@ public:
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     bool OnMouseDown(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
@@ -626,6 +628,9 @@ public:
     // A lead swatch shows `lead_backdrop` on its left half: the colour it comes from.
     std::optional<uint32_t> lead_backdrop;
     int hovered_index = -1;
+    // The swatch the arrows are on, when it isn't the chosen one: they choose a preset at once, but
+    // the custom swatch waits for Space or Enter.
+    int cursor = -1;
     std::function<void(int)> on_change;
     // The custom swatch, chosen or not, opens the editor when this is set (its rect, pixels);
     // without it the swatch is picked like a preset.
@@ -639,9 +644,12 @@ public:
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     void Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) override;
     bool OnMouseMove(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
+    int KeyIndex() const;  // where the keys are: `cursor`, else the chosen swatch
+    void Choose(int i);
     int IndexAt(D2D1_POINT_2F pt, float s) const;
     float SlotLeft(int i, float s) const;  // swatch i's left edge, pixels (presets.size() is custom)
     void SetDims(const Sizes& z, float s);
@@ -673,6 +681,9 @@ public:
     std::vector<Tile> tiles;
     int selected = -1;  // -1: the theme in use is in another picker
     int hovered_index = -1;               // tiles, then the fields after them
+    // What the arrows are on, counted the same, when it isn't the chosen tile: they choose a theme at
+    // once, but New and the fields wait for Space or Enter.
+    int cursor = -1;
     std::function<void(int)> on_change;   // a tile index
     std::function<void(int field, const D2D1_RECT_F&)> on_edit_field;  // pixels
     bool ShowsFields() const;
@@ -681,9 +692,13 @@ public:
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     void Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) override;
     bool OnMouseMove(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
+    int KeyIndex() const;  // where the keys are: `cursor`, else the chosen tile, else the first
+    void Choose(int i);
+    D2D1_RECT_F PartRect(int i) const;  // a tile's or a field's
     // Every part's rect for width `w` (pixels) from (0, 0); returns the height.
     float Place(float w, const Sizes& z, float s, std::vector<D2D1_RECT_F>* tiles, std::vector<D2D1_RECT_F>* fields) const;
     int IndexAt(D2D1_POINT_2F pt) const;
@@ -780,10 +795,12 @@ public:
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     bool OnMouseMove(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;  // an arrow moves the panel that way, through the middle
     CursorKind CursorAt(D2D1_POINT_2F pt) const override { return ZoneAt(pt) >= 0 ? CursorKind::Hand : CursorKind::Arrow; }
 protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
+    void Choose(int i);
     D2D1_RECT_F ScreenRect() const;
     D2D1_RECT_F PanelRect(const std::wstring& pos, bool fused) const;
 };

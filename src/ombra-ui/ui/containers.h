@@ -211,6 +211,17 @@ public:
     std::function<void()> on_toggle;
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
+    bool OnKeyDown(UINT vk) override;
+protected:
+    void Press(D2D1_POINT_2F pt) override;
+};
+
+// A line its owner draws, as something to click and focus: this part draws only the focus ring.
+class RowButton : public Control {
+public:
+    std::function<void()> on_click;
+    void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
+    bool OnKeyDown(UINT vk) override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
 };
@@ -225,7 +236,7 @@ public:
     std::shared_ptr<const FileIcon> icon;  // null or empty: a controller
     bool open = false;
     std::shared_ptr<SwitchControl> on;
-    std::function<void()> on_toggle;  // fold or unfold
+    std::shared_ptr<RowButton> head = std::make_shared<RowButton>();  // the first line: fold or unfold
     std::shared_ptr<ButtonControl> reset;
     std::vector<std::shared_ptr<Widget>> rows;  // needed only while open
 
@@ -242,7 +253,8 @@ public:
 
 private:
     float Lay(float left, float top, float w, const LayoutContext& ctx, bool place);  // the height
-    std::vector<std::shared_ptr<Widget>> Kids() const;  // what is shown and takes input
+    std::vector<std::shared_ptr<Widget>> Kids() const;  // what is shown and takes input, but the head
+    std::vector<std::shared_ptr<Widget>> Stops() const;  // the head, then those
     bool OnHead(D2D1_POINT_2F pt) const;                // the first line, but its switch
     D2D1_RECT_F help_{};   // last Arrange's
     bool head_hovered_ = false;
@@ -389,6 +401,7 @@ private:
 class SentList : public Widget {
 public:
     struct Item {
+        std::string id;  // its row's, for the keyboard focus
         IconType icon = IconType::None;
         std::wstring title, summary, when, status;
         SettingRow::Tone tone = SettingRow::Tone::Neutral;  // the status dot; Warning and Error colour the text too
@@ -407,7 +420,7 @@ public:
 
     // A wheel over the open box with somewhere to go; false leaves it to the page.
     bool OnWheel(D2D1_POINT_2F pt, float delta);
-    D2D1_RECT_F RowRect(int i) const { return i >= 0 && i < static_cast<int>(rows_.size()) ? rows_[i] : D2D1_RECT_F{}; }
+    D2D1_RECT_F RowRect(int i) const { return i >= 0 && i < static_cast<int>(rows_.size()) ? rows_[i]->bounds : D2D1_RECT_F{}; }
 
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) override;
@@ -428,12 +441,12 @@ private:
     float MaxScroll() const { return (std::max)(0.0f, g_.text_h - (box_.bottom - box_.top - 2 * box_pad_)); }
     bool SetScroll(float y);  // false when `y` changes nothing
     std::vector<Widget*> Buttons() const;
+    std::vector<Widget*> Stops() const;  // the buttons and the rows, top to bottom
     ScrollBar bar_;  // the open box's, placed by Arrange
     Geometry g_;
-    std::vector<D2D1_RECT_F> rows_;  // each row's clickable band, last Arrange
+    std::vector<std::shared_ptr<RowButton>> rows_;  // each row's clickable band, last Arrange
     D2D1_RECT_F box_{}, note_{};     // the open row's text box and the note beside its buttons
     float box_pad_ = 0.0f, s_ = 1.0f;
-    int hovered_row_ = -1;
 };
 
 // Where a dragged row can land to start a card of its own ("Drop here for its own track"): a dashed

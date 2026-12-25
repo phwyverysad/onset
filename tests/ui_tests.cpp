@@ -4210,6 +4210,134 @@ TEST_CASE("ui: a key on a display or a tile chooses it, never its hide or action
     CHECK(tile.selected);
 }
 
+TEST_CASE("ui: Space or Enter opens a folder row, a fold and a shortcut, only with the focus") {
+    int browsed = 0, folded = 0, clicked = 0, recording = 0;
+    PathControl path;
+    path.on_browse = [&] { ++browsed; };
+    FoldRow fold;
+    fold.on_toggle = [&] { ++folded; };
+    RowButton line;
+    line.on_click = [&] { ++clicked; };
+    KeyCaptureControl keys;
+    keys.on_recording_changed = [&](bool on) { recording += on; };
+    const std::vector<Control*> all{&path, &fold, &line, &keys};
+    for (Control* c : all) {
+        CHECK_FALSE(c->OnKeyDown(VK_RETURN));
+        c->focused = true;
+        CHECK_FALSE(c->OnKeyDown(VK_RIGHT));
+        c->enabled = false;
+        CHECK_FALSE(c->OnKeyDown(VK_SPACE));
+        c->enabled = true;
+        CHECK(c->OnKeyDown(VK_RETURN));
+    }
+    for (Control* c : {all[0], all[1], all[2]}) CHECK(c->OnKeyDown(VK_SPACE));
+    CHECK_FALSE(keys.OnKeyDown(VK_SPACE));  // recording: its keys come another way
+    CHECK(browsed == 2);
+    CHECK(folded == 2);
+    CHECK(clicked == 2);
+    CHECK(recording == 1);
+}
+
+TEST_CASE("ui: arrows pick an accent, and the custom swatch waits for Enter") {
+    int changed = 0, edited = 0;
+    ColorPickerControl colors;
+    colors.presets.resize(3);
+    colors.selected = 1;
+    colors.focused = true;
+    colors.on_change = [&](int) { ++changed; };
+    colors.on_edit_custom = [&](const D2D1_RECT_F&) { ++edited; };
+    CHECK(colors.OnKeyDown(VK_RIGHT));
+    CHECK(colors.selected == 2);
+    CHECK(colors.OnKeyDown(VK_RIGHT));
+    CHECK(colors.cursor == 3);
+    CHECK(colors.selected == 2);
+    CHECK_FALSE(colors.OnKeyDown(VK_RIGHT));
+    CHECK(changed == 1);
+    CHECK(edited == 0);
+    CHECK(colors.OnKeyDown(VK_RETURN));
+    CHECK(edited == 1);
+    CHECK(colors.cursor == 3);  // where the editor closes back to
+    CHECK(colors.focus_visible);
+}
+
+TEST_CASE("ui: arrows walk the theme tiles, and New waits for Enter") {
+    using Kind = ThemePickerControl::Kind;
+    ThemePickerControl themes;
+    for (int i = 0; i < 7; ++i) themes.tiles.push_back({i == 6 ? Kind::New : Kind::Palette, L"Theme", {}});
+    themes.selected = 0;
+    themes.focused = true;
+    std::vector<int> chosen;
+    themes.on_change = [&](int i) { chosen.push_back(i); };
+    LayoutContext ctx;
+    const Theme theme;
+    ctx.theme = &theme;
+    const float h = themes.Measure(LayoutConstraints::Available(500), ctx).height;
+    themes.Arrange(D2D1::RectF(0, 0, 500, h), ctx);
+    CHECK_FALSE(themes.OnKeyDown(VK_LEFT));
+    CHECK_FALSE(themes.OnKeyDown(VK_UP));
+    CHECK(themes.OnKeyDown(VK_DOWN));  // the tile under the first, so not its neighbour
+    CHECK(themes.selected > 1);
+    CHECK(themes.OnKeyDown(VK_UP));
+    CHECK(themes.selected == 0);
+    for (int i = 0; i < 6; ++i) CHECK(themes.OnKeyDown(VK_RIGHT));
+    CHECK(themes.selected == 5);
+    CHECK(themes.cursor == 6);
+    CHECK(themes.focus_visible);
+    CHECK(chosen.back() == 5);
+    CHECK(themes.OnKeyDown(VK_SPACE));
+    CHECK(chosen.back() == 6);
+}
+
+TEST_CASE("ui: an arrow moves the panel that way, through the middle") {
+    PanelPositionControl panel;
+    panel.options = {L"left", L"center", L"right", L"top", L"bottom"};
+    panel.selected = 0;
+    panel.focused = true;
+    CHECK_FALSE(panel.OnKeyDown(VK_LEFT));  // already there: the page may use the key
+    CHECK(panel.OnKeyDown(VK_RIGHT));
+    CHECK(panel.selected == 1);
+    CHECK(panel.OnKeyDown(VK_RIGHT));
+    CHECK(panel.selected == 2);
+    CHECK(panel.OnKeyDown(VK_UP));
+    CHECK(panel.selected == 3);
+    CHECK(panel.OnKeyDown(VK_DOWN));
+    CHECK(panel.selected == 1);
+    CHECK_FALSE(panel.OnKeyDown(VK_SPACE));
+}
+
+TEST_CASE("ui: the sent list's lines take keys and clicks, its buttons after the open one") {
+    SentList list;
+    list.items.resize(3);
+    for (int i = 0; i < 3; ++i) list.items[i].id = "sent:" + std::to_string(i);
+    list.open = 1;
+    std::vector<int> toggled;
+    list.on_toggle = [&](int i) { toggled.push_back(i); };
+    LayoutContext ctx;
+    const Theme theme;
+    ctx.theme = &theme;
+    list.Arrange(D2D1::RectF(0, 0, 800, 600), ctx);
+    std::vector<Widget*> kids;
+    list.AppendChildren(kids);
+    REQUIRE(kids.size() == 6);
+    CHECK(kids[0] == list.folder.get());
+    CHECK(kids[2]->id == "sent:1");
+    CHECK(kids[3] == list.copy.get());
+    CHECK(kids[4] == list.notepad.get());
+    kids[5]->focused = true;
+    CHECK(list.OnKeyDown(VK_RETURN));
+    const D2D1_RECT_F r = list.RowRect(0);
+    CHECK(list.OnMouseDown(D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2)));
+    CHECK(toggled == std::vector<int>{2, 0});
+    CHECK(kids[1]->focused);
+    CHECK_FALSE(kids[5]->focused);
+    bool row_had_keys = true;  // Copy rebuilds the page, which hands the focus on to the row that has it
+    list.copy->on_click = [&] { row_had_keys = kids[1]->focused; };
+    const D2D1_RECT_F c = list.copy->bounds;
+    CHECK(list.OnMouseDown(D2D1::Point2F((c.left + c.right) / 2, (c.top + c.bottom) / 2)));
+    list.OnMouseUp(D2D1::Point2F((c.left + c.right) / 2, (c.top + c.bottom) / 2));
+    CHECK_FALSE(row_had_keys);
+}
+
 TEST_CASE("ui: a tile grid takes keys and keeps one tile chosen") {
     TileGrid grid;
     for (int i = 0; i < 3; ++i) grid.tiles.push_back(std::make_shared<TileControl>());
@@ -4338,6 +4466,58 @@ TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild it
         CHECK(second < first);
         CHECK(key(VK_LEFT));
         CHECK(gain()->value < second);
+    }
+    SUBCASE("an accent steps twice") {
+        page(kRailAppearance, 0);
+        const auto colors = [&] { return std::dynamic_pointer_cast<ColorPickerControl>(control("ui.accent")); };
+        const int first = colors()->selected;
+        REQUIRE(first + 2 < static_cast<int>(colors()->presets.size()));
+        colors()->focused = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(colors()->selected == first + 2);
+    }
+    SUBCASE("a picker keeps its place on a part it hasn't chosen") {
+        page(kRailAppearance, 0);
+        const auto colors = [&] { return std::dynamic_pointer_cast<ColorPickerControl>(control("ui.accent")); };
+        const int custom = static_cast<int>(colors()->presets.size());
+        colors()->focused = true;
+        colors()->cursor = custom;
+        screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+        layout();
+        CHECK(colors()->focused);
+        CHECK(colors()->cursor == custom);
+    }
+    SUBCASE("the Save bar takes keys, and comes back without them") {
+        page(kRailAppearance, 2);
+        auto& bar = const_cast<SaveBar&>(screen.SettingsBarForTest());
+        const auto edit = [&](bool on) {
+            screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(on));
+            layout();
+        };
+        edit(false);
+        REQUIRE(bar.visible);
+        bar.discard.focused = true;
+        CHECK(key(VK_RETURN));
+        CHECK_FALSE(bar.visible);
+        CHECK_FALSE(screen.StagedValueForTest("ui.toast_enabled"));
+        edit(false);
+        REQUIRE(bar.visible);
+        CHECK_FALSE(key(VK_RETURN));
+        CHECK(screen.StagedValueForTest("ui.toast_enabled"));
+        bar.discard.focused = true;
+        screen.OnMouseDown(D2D1::Point2F(1, 1));  // off the bar
+        CHECK_FALSE(bar.discard.focused);
+    }
+    SUBCASE("a click off the page takes the keys from a shortcut row") {
+        page(kRailShortcuts, 0);
+        auto row = screen.ShortcutRowForTest("hotkeys.save_replay").capture;
+        REQUIRE(row);
+        row->focused = true;
+        screen.OnMouseDown(D2D1::Point2F(1, 1));
+        CHECK(FocusedIn(screen).empty());
+        CHECK_FALSE(key(VK_RETURN));
+        CHECK_FALSE(screen.IsRecordingShortcut());
     }
     SUBCASE("another page, or opening Settings again, starts unfocused") {
         page(kRailAppearance, 2);
@@ -7096,6 +7276,31 @@ TEST_CASE("overlay: holding Space on a setting's switch flips it once") {
     CHECK(sw()->on == was);
 }
 
+TEST_CASE("overlay: the Enter that starts a shortcut's recording isn't taken as the shortcut") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailShortcuts);
+    host.RenderForDriver();
+    const auto capture = [&] { return screen->ShortcutRowForTest("hotkeys.save_replay").capture; };
+    REQUIRE(capture());
+    capture()->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    REQUIRE(screen->IsRecordingShortcut());
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 1 << 30);  // auto-repeat, then let go
+    host.DispatchForDriver(WM_KEYUP, VK_RETURN, 0);
+    CHECK(screen->IsRecordingShortcut());
+    CHECK(capture()->Refusal().empty());  // nor refused as a bare key
+    host.DispatchForDriver(WM_KEYDOWN, VK_F13, 0);
+    host.DispatchForDriver(WM_KEYUP, VK_F13, 0);
+    CHECK_FALSE(screen->IsRecordingShortcut());
+    CHECK(screen->StagedValueForTest("hotkeys.save_replay"));
+}
+
 TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
@@ -7965,8 +8170,10 @@ TEST_CASE("ui: an add-on's games are cards of their own, folded, locked while sw
     CHECK(header()->status == L"Runs while you play Shooter, Racer");
 
     // Open: a row per event, and a Reset that leaves the other game and the page's own settings.
-    rows()[0]->on_toggle();
+    rows()[0]->head->focused = true;
+    CHECK(screen.OnKeyDown(VK_SPACE));
     REQUIRE(rows()[0]->open);
+    CHECK(rows()[0]->head->focused);  // still there to fold it again
     CHECK_FALSE(rows()[1]->open);
     REQUIRE(rows()[0]->rows.size() == 3);  // its line of text too, there and not in Settings
     auto kill = [&] {

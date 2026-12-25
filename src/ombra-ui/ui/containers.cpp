@@ -677,12 +677,19 @@ void SentList::Arrange(const D2D1_RECT_F& rect, const LayoutContext& ctx) {
         const float line = (std::max)(LineHeight(TypeRole::Label) * s, m.height), y = rect.top + z.space_md() * s + (line - m.height) * 0.5f;
         folder->Arrange(D2D1::RectF(rect.right - pad_x - m.width, y, rect.right - pad_x, y + m.height), ctx);
     }
-    rows_.clear();
+    rows_.resize(items.size());
     box_ = note_ = {};
     box_pad_ = z.space_sm() * s;
     float y = rect.top + g_.head_h;
     for (size_t i = 0; i < items.size(); ++i) {
-        rows_.push_back(D2D1::RectF(rect.left + in, y, rect.right - in, y + g_.row_h));
+        auto& row = rows_[i];
+        if (!row) row = std::make_shared<RowButton>();
+        row->id = items[i].id;
+        row->on_click = [this, i] {
+            auto f = on_toggle;  // the page rebuilds, this list included
+            if (f) f(static_cast<int>(i));
+        };
+        row->Arrange(D2D1::RectF(rect.left + in, y, rect.right - in, y + g_.row_h), ctx);
         y += g_.row_h;
         if (static_cast<int>(i) != open) continue;
         box_ = D2D1::RectF(text_x, y, rect.right - pad_x, y + g_.box_h);
@@ -741,10 +748,11 @@ void SentList::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float body = LineHeight(TypeRole::Body) * s, cap = LineHeight(TypeRole::Caption) * s;
     for (size_t i = 0; i < items.size() && i < rows_.size(); ++i) {
         const Item& it = items[i];
-        const D2D1_RECT_F& r = rows_[i];
+        const D2D1_RECT_F r = rows_[i]->bounds;
         const bool is_open = static_cast<int>(i) == open;
-        if (is_open || static_cast<int>(i) == hovered_row_)
+        if (is_open || rows_[i]->hovered)
             p.Fill(r, z.radius_control() * s, c.HoverLayer(is_open ? 1.5f : 1.0f));
+        rows_[i]->Draw(dc, t, s);
         if (it.icon != IconType::None) {
             const float box = z.app_icon() * s;
             DrawIcon(dc, t, it.icon, x0 + box * 0.5f, Cy(r), box * 0.6f, p.B(c.text2).Get());
@@ -788,17 +796,24 @@ std::vector<Widget*> SentList::Buttons() const {
     return v;
 }
 
+std::vector<Widget*> SentList::Stops() const {
+    std::vector<Widget*> v;
+    if (folder->visible) v.push_back(folder.get());
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        v.push_back(rows_[i].get());
+        if (static_cast<int>(i) != open) continue;
+        for (ButtonControl* b : {copy.get(), notepad.get()}) if (b->visible) v.push_back(b);
+    }
+    return v;
+}
+
 bool SentList::OnWheel(D2D1_POINT_2F pt, float delta) {
     if (!visible || !PointIn(box_, pt) || MaxScroll() <= 0) return false;
     return SetScroll(text_scroll - delta * 40.0f * s_);  // false at the end: the page takes it
 }
 
 CursorKind SentList::CursorAt(D2D1_POINT_2F pt) const {
-    const CursorKind k = RouteCursor(Buttons(), pt);
-    if (k != CursorKind::Arrow) return k;
-    for (const auto& r : rows_)
-        if (PointIn(r, pt)) return CursorKind::Hand;
-    return CursorKind::Arrow;
+    return RouteCursor(Stops(), pt);
 }
 
 bool SentList::OnMouseMove(D2D1_POINT_2F pt) {
@@ -807,13 +822,7 @@ bool SentList::OnMouseMove(D2D1_POINT_2F pt) {
         SetScroll(y);
         return true;
     }
-    const bool b = RouteMove(Buttons(), pt);
-    int h = -1;
-    for (size_t i = 0; i < rows_.size(); ++i)
-        if (PointIn(rows_[i], pt)) h = static_cast<int>(i);
-    const bool changed = h != hovered_row_;
-    hovered_row_ = h;
-    return b || changed;
+    return RouteMove(Stops(), pt);
 }
 
 bool SentList::OnMouseDown(D2D1_POINT_2F pt) {
@@ -821,23 +830,20 @@ bool SentList::OnMouseDown(D2D1_POINT_2F pt) {
         SetScroll(y);
         return true;
     }
-    if (RouteDown(Buttons(), pt)) return true;
-    for (size_t i = 0; i < rows_.size(); ++i)
-        if (PointIn(rows_[i], pt) && on_toggle) {
-            auto f = on_toggle;  // the page rebuilds, this list included
-            f(static_cast<int>(i));
-            return true;
-        }
-    return false;
+    const auto rows = rows_;  // a click on one, or on Copy, rebuilds the page
+    for (const auto& r : rows)
+        if (!r->HitTest(pt)) r->focused = r->focus_visible = false;
+    const bool button = RouteDown(Buttons(), pt);
+    return RouteDown(rows, pt) || button;
 }
 
 bool SentList::OnMouseUp(D2D1_POINT_2F pt) {
-    if (!bar_.Release()) return RouteUp(Buttons(), pt);
+    if (!bar_.Release()) return RouteUp(Stops(), pt);
     OnMouseMove(pt);  // no button saw the press; hover picks up where the pointer is
     return true;
 }
-bool SentList::OnKeyDown(UINT vk) { return RouteKey(Buttons(), vk); }
-void SentList::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Buttons(), out); }
+bool SentList::OnKeyDown(UINT vk) { return RouteKey(Stops(), vk); }
+void SentList::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Stops(), out); }
 bool SentList::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(Buttons(), text, anchor); }
 
 // --- Drop slot ----------------------------------------------------------------------------------
@@ -1133,11 +1139,35 @@ void FoldRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Text(title, TypeRole::Body, D2D1::RectF(r.left + pad, Cy(r) - lh * 0.5f, r.right - pad - ChevronColumn(z, s), Cy(r) + lh * 0.5f),
            t.color.text, {TextAlign::Leading, false, true});
     p.Chevron(r.right - pad - z.glyph() * 0.4f * s, Cy(r), open, Mix(t.color.text2, t.color.text, Hover()));
+    if (focus_visible) p.FocusInside(r, z.radius_control() * s);
+}
+
+bool FoldRow::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Press({});
+    return true;
 }
 
 void FoldRow::Press(D2D1_POINT_2F) {
     auto f = on_toggle;  // it rebuilds the page, this row included
     if (f) f();
+}
+
+// --- Row button ---------------------------------------------------------------------------------
+
+void RowButton::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
+    if (visible && focus_visible) Paint{dc, t, s}.FocusInside(bounds, t.size.radius_control() * s);
+}
+
+void RowButton::Press(D2D1_POINT_2F) {
+    auto f = on_click;  // it rebuilds the page, this row included
+    if (f) f();
+}
+
+bool RowButton::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Press({});
+    return true;
 }
 
 // --- A game's settings --------------------------------------------------------------------------
@@ -1148,16 +1178,17 @@ float GameHeadHeight(const Sizes& z, float s) { return (z.control_lg() + 2 * z.s
 
 float GameSettingsRow::Lay(float left, float top, float w, const LayoutContext& ctx, bool place) {
     const Sizes& z = ctx.theme->size;
-    const float s = ctx.dpi_scale, pad = z.card_padding() * s, head = GameHeadHeight(z, s);
+    const float s = ctx.dpi_scale, pad = z.card_padding() * s, head_h = GameHeadHeight(z, s);
+    if (place) head->Arrange(D2D1::RectF(left, top, left + w, top + head_h), ctx);
     if (on && place) {
         const D2D1_SIZE_F m = on->Measure(LayoutConstraints{}, ctx);
-        const float r = left + w - pad - ChevronColumn(z, s), cy = top + head * 0.5f;
+        const float r = left + w - pad - ChevronColumn(z, s), cy = top + head_h * 0.5f;
         on->Arrange(D2D1::RectF(r - m.width, cy - m.height * 0.5f, r, cy + m.height * 0.5f), ctx);
     }
-    if (!open) return head;
+    if (!open) return head_h;
     // The panel sits a card's padding in from the card's sides and bottom.
     const float px = left + pad, pw = w - 2 * pad;
-    float y = top + head;
+    float y = top + head_h;
     const D2D1_SIZE_F b = reset ? reset->Measure(LayoutConstraints{}, ctx) : D2D1_SIZE_F{};
     const float help_w = pw - 2 * pad - (reset ? b.width + z.space_lg() * s : 0.0f), help_h = HelpHeight(help, help_w, ctx);
     const float lead = (std::max)(b.height, help_h);
@@ -1189,7 +1220,7 @@ void GameSettingsRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Paint full{dc, t, s}, p{dc, t, s, running ? 1.0f : 0.5f};
     const Sizes& z = t.size;
     const ColorRoles& c = t.color;
-    const float pad = z.card_padding() * s, head = GameHeadHeight(z, s), cy = bounds.top + head * 0.5f;
+    const float pad = z.card_padding() * s, head_h = GameHeadHeight(z, s), cy = bounds.top + head_h * 0.5f;
     const float ib = z.control_lg() * s, rad = z.radius_control() * s;
     const auto box = D2D1::RectF(bounds.left + pad, cy - ib * 0.5f, bounds.left + pad + ib, cy + ib * 0.5f);
     if (icon && !icon->bgra.empty() && !icon_bitmap_) {
@@ -1216,6 +1247,7 @@ void GameSettingsRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     full.Chevron(bounds.right - pad - z.glyph() * 0.4f * s, cy, open, Mix(c.text2, c.text, head_fade_.Track(head_hovered_, kFadeMs)));
     if (on) on->Draw(dc, t, s);
+    head->Draw(dc, t, s);
 
     const float x = box.right + z.space_md() * s;
     const float right = (on ? on->bounds.left : bounds.right - pad - ChevronColumn(z, s)) - z.space_lg() * s;
@@ -1225,7 +1257,7 @@ void GameSettingsRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (cap > 0) p.Text(summary, TypeRole::Caption, D2D1::RectF(x, y + lh, right, y + lh + cap), c.text2, {TextAlign::Leading, false, true});
 
     if (!open) return;
-    const auto panel = D2D1::RectF(bounds.left + pad, bounds.top + head, bounds.right - pad, bounds.bottom - pad);
+    const auto panel = D2D1::RectF(bounds.left + pad, bounds.top + head_h, bounds.right - pad, bounds.bottom - pad);
     full.Fill(panel, rad, c.panel);
     full.Stroke(panel, rad, c.line);
     if (!help.empty())
@@ -1243,10 +1275,14 @@ std::vector<std::shared_ptr<Widget>> GameSettingsRow::Kids() const {
     return kids;
 }
 
+std::vector<std::shared_ptr<Widget>> GameSettingsRow::Stops() const {
+    auto stops = Kids();
+    stops.insert(stops.begin(), head);
+    return stops;
+}
+
 bool GameSettingsRow::OnHead(D2D1_POINT_2F pt) const {
-    // Down to the panel or the card's foot: the switch's height is centred in the head.
-    const float bottom = on ? on->bounds.top + on->bounds.bottom - bounds.top : bounds.bottom;
-    return visible && PointIn(D2D1::RectF(bounds.left, bounds.top, bounds.right, bottom), pt) && !(on && on->HitTest(pt));
+    return visible && head->HitTest(pt) && !(on && on->HitTest(pt));
 }
 
 CursorKind GameSettingsRow::CursorAt(D2D1_POINT_2F pt) const { return OnHead(pt) ? CursorKind::Hand : RouteCursor(Kids(), pt); }
@@ -1256,16 +1292,15 @@ bool GameSettingsRow::OnMouseMove(D2D1_POINT_2F pt) {
     return RouteMove(Kids(), pt) || self || was != head_hovered_;
 }
 bool GameSettingsRow::OnMouseDown(D2D1_POINT_2F pt) {
-    const bool head = OnHead(pt);
-    auto f = on_toggle;  // both: a click may rebuild the page, this row included
+    const auto line = head;  // a click may rebuild the page, this row included
+    const bool on_line = OnHead(pt);
+    if (!on_line) line->focused = line->focus_visible = false;
     const bool took = RouteDown(Kids(), pt);
-    if (!head) return took;
-    if (f) f();
-    return true;
+    return on_line ? line->OnMouseDown(pt) : took;
 }
-bool GameSettingsRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(Kids(), pt); }
-bool GameSettingsRow::OnKeyDown(UINT vk) { return RouteKey(Kids(), vk); }
-void GameSettingsRow::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Kids(), out); }
+bool GameSettingsRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(Stops(), pt); }
+bool GameSettingsRow::OnKeyDown(UINT vk) { return RouteKey(Stops(), vk); }
+void GameSettingsRow::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Stops(), out); }
 bool GameSettingsRow::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(Kids(), text, anchor); }
 
 // --- Tile ---------------------------------------------------------------------------------------

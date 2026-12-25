@@ -1812,7 +1812,14 @@ std::wstring ShortenPath(const std::wstring& path, const std::function<bool(cons
 }
 
 void PathControl::Press(D2D1_POINT_2F) {
-    if (on_browse) on_browse();
+    auto f = on_browse;  // a picked folder rebuilds the page, this control included
+    if (f) f();
+}
+
+bool PathControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Press({});
+    return true;
 }
 
 // --- Key capture --------------------------------------------------------------------------------
@@ -1897,6 +1904,12 @@ bool KeyCaptureControl::OnMouseDown(D2D1_POINT_2F pt) {
 }
 
 void KeyCaptureControl::Press(D2D1_POINT_2F) { BeginRecording(); }
+
+bool KeyCaptureControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || recording_ || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    BeginRecording();
+    return true;
+}
 
 D2D1_SIZE_F KeyCaptureControl::Measure(const LayoutConstraints&, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
@@ -2043,7 +2056,10 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
            selected == static_cast<int>(presets.size()) ? c.text : c.text3);
     if (ShowsNote(t))
         p.Note(ombra::Tr(L"Close to the red " OMBRA_PRODUCT_NAME " uses for errors"), bounds.left, cy + d / 2 + pad + z.space_xxs() * s, c.warning);
-    if (focus_visible) p.Focus(D2D1::RectF(bounds.left, cy - d / 2 - pad, x - gap, cy + d / 2 + pad), d);
+    if (focus_visible) {
+        const float kx = SlotLeft(KeyIndex(), s);
+        p.Focus(D2D1::RectF(kx, cy - d / 2, kx + d, cy + d / 2), z.radius_inner() * s);
+    }
 }
 
 void ColorPickerControl::SetDims(const Sizes& z, float s) {
@@ -2065,9 +2081,32 @@ bool ColorPickerControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void ColorPickerControl::Press(D2D1_POINT_2F pt) {
-    const int i = IndexAt(pt, last_s_);
+void ColorPickerControl::Press(D2D1_POINT_2F pt) { Choose(IndexAt(pt, last_s_)); }
+
+int ColorPickerControl::KeyIndex() const {
+    return std::clamp(cursor >= 0 ? cursor : selected, 0, static_cast<int>(presets.size()));
+}
+
+bool ColorPickerControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled) return false;
+    const int at = KeyIndex(), last = static_cast<int>(presets.size());
+    if (vk == VK_SPACE || vk == VK_RETURN) {
+        Choose(at);
+        return true;
+    }
+    if (vk != VK_LEFT && vk != VK_RIGHT) return false;
+    const int to = at + (vk == VK_LEFT ? -1 : 1);
+    if (to < 0 || to > last) return false;
+    focus_visible = true;  // the custom swatch isn't chosen by getting there, so show where the keys are
+    if (to == last) cursor = to;
+    else Choose(to);
+    return true;
+}
+
+void ColorPickerControl::Choose(int i) {
+    cursor = -1;
     if (i == static_cast<int>(presets.size()) && on_edit_custom) {  // chosen or not: it's where you edit it
+        cursor = i;  // the editor closes back onto it
         on_edit_custom(CustomSwatchRect());
         return;
     }
@@ -2264,7 +2303,51 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
                {TextAlign::Leading, false, true});
         p.Text(hex, TypeRole::Mono, D2D1::RectF(r.right - pad - hw, r.top, r.right - pad, r.bottom), c.text2);
     }
-    if (focus_visible && selected >= 0 && selected < static_cast<int>(tile_rects_.size())) p.Focus(tile_rects_[selected], rad);
+    if (focus_visible && !tile_rects_.empty()) p.Focus(PartRect(KeyIndex()), rad);
+}
+
+D2D1_RECT_F ThemePickerControl::PartRect(int i) const {
+    const int n = static_cast<int>(tile_rects_.size());
+    return i >= 0 && i < n ? tile_rects_[i] : FieldRect(i - n);
+}
+
+int ThemePickerControl::KeyIndex() const {
+    const int parts = static_cast<int>(tile_rects_.size() + field_rects_.size());
+    return std::clamp(cursor >= 0 ? cursor : selected, 0, (std::max)(0, parts - 1));
+}
+
+bool ThemePickerControl::OnKeyDown(UINT vk) {
+    const int n = static_cast<int>(tile_rects_.size()), parts = n + static_cast<int>(field_rects_.size());
+    if (!focused || !enabled || parts == 0) return false;
+    const int at = KeyIndex();
+    if (vk == VK_SPACE || vk == VK_RETURN) {
+        Choose(at);
+        return true;
+    }
+    int to = -1;
+    if (vk == VK_LEFT || vk == VK_RIGHT) {
+        to = at + (vk == VK_LEFT ? -1 : 1);
+    } else if (vk == VK_UP || vk == VK_DOWN) {  // the nearest part of the next line that way
+        const D2D1_RECT_F from = PartRect(at);
+        float best_line = 0, best_x = 0;
+        for (int i = 0; i < parts; ++i) {
+            const D2D1_RECT_F r = PartRect(i);
+            const float line = vk == VK_UP ? from.top - r.top : r.top - from.top;
+            const float x = std::abs((r.left + r.right) - (from.left + from.right));
+            if (line < 1.0f || (to >= 0 && (line > best_line + 1.0f || (line > best_line - 1.0f && x >= best_x)))) continue;
+            to = i;
+            best_line = line;
+            best_x = x;
+        }
+    } else {
+        return false;
+    }
+    if (to < 0 || to >= parts) return false;
+    focus_visible = true;  // New and the fields aren't chosen by getting there, so show where the keys are
+    if (to < n && at >= n) cursor = -1;  // out of the fields: back on the theme they belong to
+    else if (to >= n || tiles[to].kind == Kind::New) cursor = to;
+    else Choose(to);
+    return true;
 }
 
 bool ThemePickerControl::OnMouseMove(D2D1_POINT_2F pt) {
@@ -2274,10 +2357,13 @@ bool ThemePickerControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void ThemePickerControl::Press(D2D1_POINT_2F pt) {
-    const int i = IndexAt(pt);
+void ThemePickerControl::Press(D2D1_POINT_2F pt) { Choose(IndexAt(pt)); }
+
+void ThemePickerControl::Choose(int i) {
+    cursor = -1;
     const int n = static_cast<int>(tiles.size());
     if (i >= n) {
+        cursor = i;  // the editor closes back onto it
         if (on_edit_field) on_edit_field(i - n, field_rects_[i - n]);
         return;
     }
@@ -2786,11 +2872,26 @@ bool PanelPositionControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void PanelPositionControl::Press(D2D1_POINT_2F pt) {
-    const int z = ZoneAt(pt);
-    if (z < 0 || z == selected) return;
-    selected = z;
-    if (on_change) on_change(z);
+void PanelPositionControl::Press(D2D1_POINT_2F pt) { Choose(ZoneAt(pt)); }
+
+void PanelPositionControl::Choose(int i) {
+    if (i < 0 || i == selected) return;
+    selected = i;
+    if (on_change) on_change(i);
+}
+
+bool PanelPositionControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || selected < 0 || selected >= static_cast<int>(options.size())) return false;
+    const wchar_t *toward = nullptr, *away = nullptr;
+    if (vk == VK_LEFT) toward = L"left", away = L"right";
+    else if (vk == VK_RIGHT) toward = L"right", away = L"left";
+    else if (vk == VK_UP) toward = L"top", away = L"bottom";
+    else if (vk == VK_DOWN) toward = L"bottom", away = L"top";
+    else return false;
+    const auto it = std::find(options.begin(), options.end(), options[selected] == away ? L"center" : toward);
+    if (it == options.end() || it - options.begin() == selected) return false;
+    Choose(static_cast<int>(it - options.begin()));
+    return true;
 }
 
 }  // namespace ombra_ui

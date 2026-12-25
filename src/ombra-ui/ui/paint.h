@@ -87,6 +87,11 @@ struct Paint {
         const float g = t.size.space_xxs() * s;
         Stroke(D2D1::RectF(r.left - 2 * g, r.top - 2 * g, r.right + 2 * g, r.bottom + 2 * g), radius + 2 * g, t.color.focus, 2.0f);
     }
+    // The same just inside `r`: a row as wide as its card has no room outside.
+    void FocusInside(const D2D1_RECT_F& r, float radius) const {
+        const float g = t.size.space_xxs() * s;
+        Stroke(D2D1::RectF(r.left + g, r.top + g, r.right - g, r.bottom - g), radius, t.color.focus, 2.0f);
+    }
     // Chevron pointing down (or up), centred at (cx, cy).
     void Chevron(float cx, float cy, bool up, const D2D1_COLOR_F& c) const {
         const float w = t.size.glyph() * 0.4f * s, h = (up ? -0.2f : 0.2f) * t.size.glyph() * s;

@@ -11,6 +11,7 @@
 #include "ombra/brand.h"
 #include "ombra/brand_mark.h"
 #include "ombra/crash.h"
+#include "ombra/hotkey_spec.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
 #include "ombra/notice_log.h"
@@ -2612,10 +2613,14 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // A shortcut row is recording: every key goes to it, before Esc-closes-overlay and before
     // DefWindowProc turns Alt/F10 into menu activation or Alt+F4 into a close. Alt combos arrive as
     // WM_SYSKEYDOWN, never WM_KEYDOWN.
+    // A held key counts once: the Enter that started the recording isn't the shortcut. A modifier's
+    // repeat still shows it as held.
+    const bool held = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (lp & (1 << 30)) && !ombra::IsModifierVk(static_cast<UINT>(wp));
     if (active_screen_ == ActiveScreen::Settings && settings_screen_ && settings_screen_->IsRecordingShortcut() &&
         !(active_modal_ && active_modal_->visible)) {
         switch (msg) {
             case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
+                if (held) return 0;
                 settings_screen_->OnShortcutKey(static_cast<UINT>(wp), msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
                 RenderFrame();
                 return 0;
@@ -2629,6 +2634,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         !(active_modal_ && active_modal_->visible)) {
         switch (msg) {
             case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
+                if (held) return 0;
                 setup_screen_->OnShortcutKey(static_cast<UINT>(wp), msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
                 RenderFrame();
                 return 0;

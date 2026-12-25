@@ -254,5 +254,6 @@ bool SaveBar::OnMouseUp(D2D1_POINT_2F pt) {
     const bool a = discard.OnMouseUp(pt);
     return save.OnMouseUp(pt) || a;
 }
+bool SaveBar::OnKeyDown(UINT vk) { return visible && (discard.OnKeyDown(vk) || save.OnKeyDown(vk)); }
 
 }  // namespace ombra_ui

@@ -2070,7 +2070,9 @@ bool KeepsFocusOverRebuild(const Widget* w) {
            dynamic_cast<const SelectControl*>(w) || dynamic_cast<const StepperControl*>(w) ||
            dynamic_cast<const SliderControl*>(w) || dynamic_cast<const LevelTilesControl*>(w) ||
            dynamic_cast<const ToastPositionControl*>(w) || dynamic_cast<const ScreenControl*>(w) ||
-           dynamic_cast<const TickControl*>(w);
+           dynamic_cast<const TickControl*>(w) || dynamic_cast<const ColorPickerControl*>(w) ||
+           dynamic_cast<const ThemePickerControl*>(w) || dynamic_cast<const PanelPositionControl*>(w) ||
+           dynamic_cast<const FoldRow*>(w) || dynamic_cast<const RowButton*>(w);
 }
 
 // The first widget under `roots` that `pred` accepts, in the order keys reach them.
@@ -2128,10 +2130,13 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     const BuiltPage page_now{rail_.selected, ActiveSubTab(), addon_page_};
     std::string focus_id;
     bool focus_ring = false;
+    int focus_cursor = -1;  // a picker's, on a part it hasn't chosen
     if (built_page_ == page_now) {
         if (Widget* w = FindWidget(scroll_area_.children, HasFocus); w && KeepsFocusOverRebuild(w)) {
             focus_id = w->id;
             focus_ring = static_cast<Control*>(w)->focus_visible;
+            if (auto* themes = dynamic_cast<ThemePickerControl*>(w)) focus_cursor = themes->cursor;
+            else if (auto* colors = dynamic_cast<ColorPickerControl*>(w)) focus_cursor = colors->cursor;
         }
     }
     built_page_ = page_now;
@@ -2206,6 +2211,8 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
         if (w && w->visible && w->enabled && KeepsFocusOverRebuild(w)) {
             w->focused = true;
             static_cast<Control*>(w)->focus_visible = focus_ring;
+            if (auto* themes = dynamic_cast<ThemePickerControl*>(w)) themes->cursor = focus_cursor;
+            else if (auto* colors = dynamic_cast<ColorPickerControl*>(w)) colors->cursor = focus_cursor;
         }
     }
 
@@ -2439,6 +2446,7 @@ const FieldSpec* SettingsScreen::FindSpec(const std::string& key) const {
 // host's popup, so a commit that rebuilds this page doesn't close it.
 std::shared_ptr<ColorPickerControl> SettingsScreen::BuildAccentPicker() {
     auto cp = std::make_shared<ColorPickerControl>();
+    cp->id = "ui.accent";
     SetAccentSwatches(*cp, host_ ? host_->GetTheme() : Theme{});
     std::string key = "theme";
     if (const auto* v = EffectiveConfigValue("ui.accent"); v && v->type == ombra::JsonValue::Type::String) key = v->str;
@@ -2529,7 +2537,7 @@ std::shared_ptr<ThemePickerControl> SettingsScreen::BuildThemePicker(ThemeTiles 
     if (!FindSpec("ui.theme")) return nullptr;
     using Kind = ThemePickerControl::Kind;
     auto tp = std::make_shared<ThemePickerControl>();
-    tp->id = "ui.theme";
+    tp->id = which == ThemeTiles::Mine ? "ui.theme:mine" : "ui.theme";  // both on the theme page
     tp->compact = which == ThemeTiles::Compact;
     const std::string current = StagedThemeKey();
     const std::vector<ombra::UserTheme> mine = StagedUserThemes();
@@ -4722,6 +4730,7 @@ SentList::Item SentItem(const ombra::sent_records::Record& r) {
             break;
         default: it.title = ombra::Tr(L"Report"); break;
     }
+    it.id = "sent:" + WideToUtf8(r.file_name);
     it.summary = summary;
     it.when = FormatWhen(r.written);
     switch (r.status) {
@@ -6991,6 +7000,8 @@ void SettingsScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
         const float bh = save_bar_.Measure(LayoutConstraints::Available(edge - col.left), ctx).height;
         save_bar_.Arrange(D2D1::RectF(col.left, col.bottom - bh, edge, col.bottom), ctx);
         col.bottom -= bh + space;
+    } else {  // the next edit's bar mustn't come up with the keys on it
+        for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save}) b->focused = b->focus_visible = false;
     }
     scroll_area_.bounds = col;
 
@@ -7100,9 +7111,16 @@ bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
     }
     // And for the page's other controls: after Save, Space would flip the last switch again.
     if (!PointIn(scroll_area_.bounds, pt)) {
-        while (Widget* w = FindWidget(scroll_area_.children, [](const Widget& c) { return c.focused && KeepsFocusOverRebuild(&c); }))
+        const auto keys_there = [](const Widget& c) {  // a text field ends its own edit
+            return c.focused && dynamic_cast<const Control*>(&c) && !dynamic_cast<const TextFieldControl*>(&c) &&
+                   !dynamic_cast<const TemplateFieldControl*>(&c);
+        };
+        while (Widget* w = FindWidget(scroll_area_.children, keys_there))
             w->focused = static_cast<Control*>(w)->focus_visible = false;
     }
+    // Nor may Enter save again from another page: the rail and the tabs return before the bar is asked.
+    for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save})
+        if (!b->HitTest(pt)) b->focused = b->focus_visible = false;
     if (rail_.OnMouseDown(pt)) return true;
     if (!tabs_.tabs.empty() && tabs_.OnMouseDown(pt)) return true;
     if (save_bar_.OnMouseDown(pt)) return true;
@@ -7189,8 +7207,7 @@ bool SettingsScreen::OnKeyDown(UINT vk) {
         if (host_) host_->SwitchScreen(ActiveScreen::Home);
         return true;
     }
-    if (scroll_area_.OnKeyDown(vk)) return true;
-    return false;
+    return scroll_area_.OnKeyDown(vk) || save_bar_.OnKeyDown(vk);
 }
 
 void SettingsScreen::OnMouseWheel(float delta) {
