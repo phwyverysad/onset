@@ -68,6 +68,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -113,6 +114,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -144,6 +146,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -178,6 +181,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -233,6 +237,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -286,6 +291,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
 
 private:
     enum class K { Warn, Head, Line, Kept, Error };
@@ -326,6 +332,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
 
 private:
     std::vector<Control*> Kids() const;
@@ -360,6 +367,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -409,6 +417,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 
 private:
@@ -746,6 +755,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override { return tiles->OnMouseDown(pt); }
     bool OnMouseUp(D2D1_POINT_2F pt) override { return tiles->OnMouseUp(pt); }
     bool OnKeyDown(UINT vk) override { return tiles->OnKeyDown(vk); }
+    void AppendChildren(std::vector<Widget*>& out) const override { out.push_back(tiles.get()); }
 };
 
 class TileGrid : public Widget {
@@ -801,6 +811,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override;
 private:
     struct Box { float l, t, r, b; };
     std::vector<Box> Desktop() const;  // each screen's desktop rect, unpositioned ones placed in a row

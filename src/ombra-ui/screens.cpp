@@ -1865,7 +1865,8 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
     // -- same boundary as the caches above. BuildAudioSourceRows will reload audio_sources_ui_ from
     // config_obj below since the flag is clear.
     audio_sources_dirty_ = false;
-    // Same close/reopen boundary for every other staged-but-unsaved field edit.
+    // Same close/reopen boundary for every other staged-but-unsaved field edit, and the focus.
+    built_page_.reset();
     pending_changes_.clear();
     replay_length_custom_ = false;
     pending_worst_apply_ = ApplyKind::Free;
@@ -2060,6 +2061,35 @@ double SettingsScreen::CommittedDesktopGainForTest() const {
     return (v && v->type == ombra::JsonValue::Type::Number) ? v->num : 0.0;
 }
 
+namespace {
+// A control the arrows or Space change, so one press is often followed by another. Not a button or
+// a link: Enter after a click would run it again, by then maybe with another meaning. Not a text
+// field: those carry their focus and caret themselves (template_edit_, addon_text_edit_).
+bool KeepsFocusOverRebuild(const Widget* w) {
+    return dynamic_cast<const SwitchControl*>(w) || dynamic_cast<const SegmentedControl*>(w) ||
+           dynamic_cast<const SelectControl*>(w) || dynamic_cast<const StepperControl*>(w) ||
+           dynamic_cast<const SliderControl*>(w) || dynamic_cast<const LevelTilesControl*>(w) ||
+           dynamic_cast<const ToastPositionControl*>(w) || dynamic_cast<const ScreenControl*>(w) ||
+           dynamic_cast<const TickControl*>(w);
+}
+
+// The first widget under `roots` that `pred` accepts, in the order keys reach them.
+template <class Pred> Widget* FindWidget(const std::vector<std::shared_ptr<Widget>>& roots, Pred pred) {
+    std::vector<Widget*> open, kids;
+    for (auto it = roots.rbegin(); it != roots.rend(); ++it) if (*it) open.push_back(it->get());
+    while (!open.empty()) {
+        Widget* w = open.back();
+        open.pop_back();
+        if (pred(*w)) return w;
+        kids.clear();
+        w->AppendChildren(kids);
+        open.insert(open.end(), kids.rbegin(), kids.rend());
+    }
+    return nullptr;
+}
+bool HasFocus(const Widget& w) { return w.focused; }
+}  // namespace
+
 void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     // A row-panel builder below (BuildDisplaysCard/BuildAudioSourceRows/BuildExclusionRows) can fire
     // an async host request whose callback calls back in here on receipt. With a host that resolves
@@ -2093,6 +2123,18 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     rows_dirty_ = false;
     last_rebuild_bounds_ = scroll_area_.bounds;
     last_rebuild_dpi_scale_ = dpi_scale;
+
+    // The focused control goes with the page; its successor, the one with its id, takes the focus.
+    const BuiltPage page_now{rail_.selected, ActiveSubTab(), addon_page_};
+    std::string focus_id;
+    bool focus_ring = false;
+    if (built_page_ == page_now) {
+        if (Widget* w = FindWidget(scroll_area_.children, HasFocus); w && KeepsFocusOverRebuild(w)) {
+            focus_id = w->id;
+            focus_ring = static_cast<Control*>(w)->focus_visible;
+        }
+    }
+    built_page_ = page_now;
 
     groups_.clear();
     games_list_.reset();
@@ -2158,6 +2200,14 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     page->Arrange(D2D1::RectF(scroll_area_.bounds.left, scroll_area_.bounds.top,
                               scroll_area_.bounds.left + area_w, scroll_area_.bounds.top + page_h), ctx);
     for (const auto& it : page->items) scroll_area_.children.push_back(it.widget);
+    // Not when the page opened a field focused.
+    if (!focus_id.empty() && !FindWidget(scroll_area_.children, HasFocus)) {
+        Widget* w = FindWidget(scroll_area_.children, [&](const Widget& c) { return c.id == focus_id; });
+        if (w && w->visible && w->enabled && KeepsFocusOverRebuild(w)) {
+            w->focused = true;
+            static_cast<Control*>(w)->focus_visible = focus_ring;
+        }
+    }
 
     scroll_area_.content_height = page_h;
     // A rebuild can shrink the page under the current scroll (Per-app -> Simple, a target that
@@ -3890,6 +3940,7 @@ void SettingsScreen::BuildGamesPage() {
                     row->controls.push_back(remove);
                 }
                 auto sw = std::make_shared<SwitchControl>();
+                sw->id = "game:" + WideToUtf8(g.detail);  // its path
                 sw->on = g.is_game;
                 sw->on_change = [f = g.on_toggle](bool on) { if (f) f(on); };
                 row->controls.push_back(sw);
@@ -5369,6 +5420,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildDisplaysCard(std::shared_ptr
         if (row.hidden) continue;  // shown instead as a "Show" row below
 
         auto screen = std::make_shared<ScreenControl>();
+        screen->id = "display:" + row.device;
         screen->title = row.label;
         screen->detail = row.resolution;
         screen->selected = row.checked;
@@ -6321,6 +6373,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (mode != "all_except" || !audio_per_app_mode_) {
                     static const char* const kModeValues[] = {"all", "game_only"};
                     auto sel = std::make_shared<SelectControl>();
+                    sel->id = "audio.mode:" + id;
                     sel->options = {ombra::Tr(L"All desktop audio"), ombra::Tr(L"Only the detected game")};
                     sel->selected = mode == "game_only" ? 1 : 0;
                     sel->width_dip = 170.0f;
@@ -6344,6 +6397,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (!devices.empty()) {
                     const std::string cur = str_field(src, "device");
                     auto sel = std::make_shared<SelectControl>();
+                    sel->id = "audio.device:" + id;
                     sel->width_dip = 210.0f;
                     // The default leads, so a trimmed label still says it, and an id that no longer
                     // exists shows what the engine falls back to (OpenStream).
@@ -6369,6 +6423,7 @@ void SettingsScreen::BuildAudioPage() {
             {
                 // Recording-only gain, mixed in at encode time (audio_tracks.h); never the system volume.
                 auto gain = std::make_shared<StepperControl>();
+                gain->id = "audio.gain:" + id;
                 const auto* g = src.Find("gain_db");
                 gain->value = std::round(g && g->type == ombra::JsonValue::Type::Number ? g->num : 0.0);
                 gain->min = kGainDbMin;
@@ -6411,6 +6466,7 @@ void SettingsScreen::BuildAudioPage() {
             {
                 // On/off applies live on Save: the audio target watcher stops or starts the capture.
                 auto sw = std::make_shared<SwitchControl>();
+                sw->id = "audio.enabled:" + id;
                 sw->on = enabled;
                 sw->on_change = [this, id](bool on) {
                     const int idx = FindAudioSourceIndexById(id);
@@ -7041,6 +7097,11 @@ bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
         D2D1_POINT_2F scrolled = pt;
         scrolled.y += scroll_area_.scroll_y;
         if (!row->HitTest(scrolled)) row->CancelRecording();
+    }
+    // And for the page's other controls: after Save, Space would flip the last switch again.
+    if (!PointIn(scroll_area_.bounds, pt)) {
+        while (Widget* w = FindWidget(scroll_area_.children, [](const Widget& c) { return c.focused && KeepsFocusOverRebuild(&c); }))
+            w->focused = static_cast<Control*>(w)->focus_visible = false;
     }
     if (rail_.OnMouseDown(pt)) return true;
     if (!tabs_.tabs.empty() && tabs_.OnMouseDown(pt)) return true;

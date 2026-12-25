@@ -4165,6 +4165,178 @@ TEST_CASE("ui: Replay length's Custom steps a length of its own") {
     CHECK(menu()->options[menu()->selected] == L"2 min");
 }
 
+namespace {
+void PressAt(SettingsScreen& screen, const Widget& w) {
+    const D2D1_POINT_2F pt = D2D1::Point2F((w.bounds.left + w.bounds.right) * 0.5f,
+                                           (w.bounds.top + w.bounds.bottom) * 0.5f - screen.ScrollYForTest());
+    screen.OnMouseDown(pt);
+    screen.OnMouseUp(pt);
+}
+// The focused controls of a page, wherever they sit.
+std::vector<Widget*> FocusedIn(const SettingsScreen& screen) {
+    std::vector<Widget*> open, found;
+    for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+    while (!open.empty()) {
+        Widget* w = open.back();
+        open.pop_back();
+        if (w->focused) found.push_back(w);
+        w->AppendChildren(open);
+    }
+    return found;
+}
+}  // namespace
+
+// Every staged change rebuilds the page's widgets, so a second arrow key used to go nowhere.
+TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild its change causes") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    ombra::JsonValue desktop = ombra::JsonValue::MakeObject();
+    desktop.Set("id", JsonValue::MakeStr("desktop"));
+    desktop.Set("kind", JsonValue::MakeStr("output_loopback"));
+    desktop.Set("device", JsonValue::MakeStr("default"));
+    desktop.Set("mode", JsonValue::MakeStr("all"));
+    desktop.Set("target", JsonValue::MakeStr(""));
+    desktop.Set("enabled", JsonValue::MakeBool(true));
+    desktop.Set("gain_db", JsonValue::MakeNum(0.0));
+    ombra::JsonValue sources = ombra::JsonValue::MakeArray();
+    sources.arr.push_back(desktop);
+    config.Set("audio.sources", sources);
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f); };  // every frame does
+    const auto key = [&](UINT vk) {
+        const bool took = screen.OnKeyDown(vk);
+        layout();
+        return took;
+    };
+    const auto page = [&](int rail, int sub) {
+        screen.SetActiveRail(rail);
+        screen.SetActiveSubTab(sub);
+        layout();
+    };
+    const auto control = [&](const char* k) {
+        auto c = std::dynamic_pointer_cast<Control>(screen.ControlForTest(k));
+        REQUIRE(c);
+        return c;
+    };
+
+    SUBCASE("a segmented row steps twice, and keeps its ring") {
+        page(kRailAppearance, 2);
+        const auto seg = [&] { return std::dynamic_pointer_cast<SegmentedControl>(control("ui.toast_duration")); };
+        const int first = seg()->selected;
+        REQUIRE(first + 2 < static_cast<int>(seg()->options.size()));
+        seg()->focused = seg()->focus_visible = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(seg()->selected == first + 2);
+        CHECK(seg()->focus_visible);
+        CHECK(FocusedIn(screen).size() == 1);
+    }
+    SUBCASE("the notification position moves twice") {
+        page(kRailAppearance, 2);
+        const auto at = [&] { return std::dynamic_pointer_cast<ToastPositionControl>(control("ui.toast_position")); };
+        at()->on_change(static_cast<int>(ToastSpot::TopLeft));
+        layout();
+        at()->focused = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(at()->selected == static_cast<int>(ToastSpot::TopRight));
+        CHECK_FALSE(at()->focus_visible);  // focused without a ring, as a click leaves it
+    }
+    SUBCASE("sharing tiles step twice") {
+        page(kRailAdvanced, 1);
+        const auto tiles = [&] { return std::dynamic_pointer_cast<LevelTilesControl>(control("diagnostics.sharing")); };
+        tiles()->focused = true;
+        CHECK(key(VK_LEFT));
+        CHECK(tiles()->selected == 0);
+        CHECK(key(VK_RIGHT));
+        CHECK(tiles()->selected == 1);
+    }
+    SUBCASE("an audio source's volume steps twice") {
+        page(kRailCapture, 1);
+        const auto gain = [&]() -> StepperControl* {
+            std::vector<Widget*> open;
+            for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+            while (!open.empty()) {
+                Widget* w = open.back();
+                open.pop_back();
+                if (auto* st = dynamic_cast<StepperControl*>(w)) return st;
+                w->AppendChildren(open);
+            }
+            return nullptr;
+        };
+        REQUIRE(gain());
+        const double first = gain()->value;
+        gain()->focused = true;
+        CHECK(key(VK_LEFT));
+        const double second = gain()->value;
+        CHECK(second < first);
+        CHECK(key(VK_LEFT));
+        CHECK(gain()->value < second);
+    }
+    SUBCASE("another page, or opening Settings again, starts unfocused") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        page(kRailAppearance, 0);
+        CHECK(FocusedIn(screen).empty());
+        page(kRailAppearance, 2);
+        CHECK(FocusedIn(screen).empty());
+        control("ui.toast_duration")->focused = true;
+        screen.InitSchema(RealSpecs(), &config);
+        layout();
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a control the change takes away leaves nothing focused") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(false));
+        layout();
+        CHECK_FALSE(screen.ControlForTest("ui.toast_duration"));
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a click in one card takes the focus from a card under it") {
+        page(kRailReplay, 0);
+        const auto below = control("encode.video_codec"), above = control("buffer.seconds");
+        REQUIRE(above->bounds.bottom < below->bounds.top);
+        below->focused = true;
+        PressAt(screen, *above);
+        CHECK(control("buffer.seconds")->focused);
+        CHECK(FocusedIn(screen).size() == 1);
+    }
+    SUBCASE("a press outside the page (Save, a tab) takes the focus with it") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        screen.ApplySettingChangeForTest("ui.toast_time_bar", JsonValue::MakeBool(false));  // the Save bar shows
+        layout();
+        REQUIRE(FocusedIn(screen).size() == 1);
+        const D2D1_RECT_F b = screen.SettingsBarForTest().discard.bounds;
+        REQUIRE(b.right > b.left);
+        const D2D1_POINT_2F discard = D2D1::Point2F((b.left + b.right) * 0.5f, (b.top + b.bottom) * 0.5f);
+        CHECK(screen.OnMouseDown(discard));
+        screen.OnMouseUp(discard);
+        layout();
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a clicked button doesn't stay armed for Enter; the field it opens has the focus") {
+        page(kRailAddons, 1);
+        std::vector<Widget*> open;
+        for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+        Widget* link = nullptr;
+        while (!open.empty() && !link) {
+            Widget* w = open.back();
+            open.pop_back();
+            if (w->id == "addon-link-open") link = w;
+            w->AppendChildren(open);
+        }
+        REQUIRE(link);
+        PressAt(screen, *link);
+        layout();
+        const auto focused = FocusedIn(screen);
+        REQUIRE(focused.size() == 1);
+        CHECK(focused[0]->id == "addon-link");
+    }
+}
+
 // A value outside the presets used to leave the control on index 0: a 90 s buffer showed "30s" as
 // selected, a 165 fps capture showed "30".
 TEST_CASE("ui: a choice shows a current value that isn't one of its presets") {
@@ -6797,6 +6969,44 @@ void PumpHostMessages(int ms) {
     }
 }
 }  // namespace
+
+TEST_CASE("ui: a press on one flex item takes the focus from the ones after it") {
+    FlexWidget flex;
+    const auto first = std::make_shared<SwitchControl>(), second = std::make_shared<SwitchControl>();
+    first->bounds = D2D1::RectF(0, 0, 40, 20);
+    second->bounds = D2D1::RectF(0, 30, 40, 50);
+    for (const auto& w : {first, second}) {
+        flex.items.emplace_back();
+        flex.items.back().widget = w;
+    }
+    second->focused = true;
+    CHECK(flex.OnMouseDown(D2D1::Point2F(20, 10)));
+    CHECK(first->focused);
+    CHECK_FALSE(second->focused);
+}
+
+TEST_CASE("overlay: holding Space on a setting's switch flips it once") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(2);
+    host.RenderForDriver();
+    const auto sw = [&] { return std::dynamic_pointer_cast<SwitchControl>(screen->ControlForTest("ui.toast_time_bar")); };
+    REQUIRE(sw());
+    const bool was = sw()->on;
+    sw()->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);
+    CHECK(sw()->on != was);
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 1 << 30);  // auto-repeat
+    CHECK(sw()->on != was);
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);
+    CHECK(sw()->on == was);
+}
 
 TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     OverlayHost host;

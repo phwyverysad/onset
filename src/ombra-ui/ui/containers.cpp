@@ -42,6 +42,9 @@ template <class V> bool RouteKey(const V& kids, UINT vk) {
     for (const auto& k : kids) if (k && k->OnKeyDown(vk)) return true;
     return false;
 }
+template <class V> void AppendAll(const V& kids, std::vector<Widget*>& out) {
+    for (const auto& k : kids) if (k) out.push_back(&*k);
+}
 template <class V> bool RouteTooltip(const V& kids, std::wstring* text, D2D1_POINT_2F* anchor) {
     for (const auto& k : kids)
         if (k && k->visible && k->QueryTooltip(text, anchor)) return true;
@@ -317,6 +320,7 @@ bool SettingRow::OnMouseDown(D2D1_POINT_2F pt) {
 }
 bool SettingRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(controls, pt); }
 bool SettingRow::OnKeyDown(UINT vk) { return RouteKey(controls, vk); }
+void SettingRow::AppendChildren(std::vector<Widget*>& out) const { AppendAll(controls, out); }
 bool SettingRow::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
     if (tag_hovered_) {
         if (text) *text = tag_tooltip;
@@ -487,6 +491,7 @@ bool AddonRow::OnMouseMove(D2D1_POINT_2F pt) {
 bool AddonRow::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(controls, pt); }
 bool AddonRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(controls, pt); }
 bool AddonRow::OnKeyDown(UINT vk) { return RouteKey(controls, vk); }
+void AddonRow::AppendChildren(std::vector<Widget*>& out) const { AppendAll(controls, out); }
 bool AddonRow::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
     if (visible && mouse_.x >= by_box_.left && mouse_.x < by_box_.right && mouse_.y >= by_box_.top && mouse_.y < by_box_.bottom) {
         if (text) *text = by;
@@ -618,6 +623,7 @@ bool RowList::OnMouseUp(D2D1_POINT_2F pt) {
     return true;
 }
 bool RowList::OnKeyDown(UINT vk) { return RouteKey(rows, vk); }
+void RowList::AppendChildren(std::vector<Widget*>& out) const { AppendAll(rows, out); }
 bool RowList::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(rows, text, anchor); }
 
 // --- Sent list ----------------------------------------------------------------------------------
@@ -831,6 +837,7 @@ bool SentList::OnMouseUp(D2D1_POINT_2F pt) {
     return true;
 }
 bool SentList::OnKeyDown(UINT vk) { return RouteKey(Buttons(), vk); }
+void SentList::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Buttons(), out); }
 bool SentList::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(Buttons(), text, anchor); }
 
 // --- Drop slot ----------------------------------------------------------------------------------
@@ -964,6 +971,7 @@ bool SwitchTable::OnMouseMove(D2D1_POINT_2F pt) {
 bool SwitchTable::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(cells_, pt); }
 bool SwitchTable::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(cells_, pt); }
 bool SwitchTable::OnKeyDown(UINT vk) { return RouteKey(cells_, vk); }
+void SwitchTable::AppendChildren(std::vector<Widget*>& out) const { AppendAll(cells_, out); }
 bool SwitchTable::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(cells_, text, anchor); }
 
 // --- Card ---------------------------------------------------------------------------------------
@@ -1101,6 +1109,10 @@ bool CardContainer::OnMouseUp(D2D1_POINT_2F pt) {
     return RouteUp(rows, pt) || a;
 }
 bool CardContainer::OnKeyDown(UINT vk) { return RouteKey(actions, vk) || RouteKey(rows, vk); }
+void CardContainer::AppendChildren(std::vector<Widget*>& out) const {
+    AppendAll(actions, out);
+    AppendAll(rows, out);
+}
 bool CardContainer::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
     return RouteTooltip(actions, text, anchor) || RouteTooltip(rows, text, anchor);
 }
@@ -1253,6 +1265,7 @@ bool GameSettingsRow::OnMouseDown(D2D1_POINT_2F pt) {
 }
 bool GameSettingsRow::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(Kids(), pt); }
 bool GameSettingsRow::OnKeyDown(UINT vk) { return RouteKey(Kids(), vk); }
+void GameSettingsRow::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Kids(), out); }
 bool GameSettingsRow::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const { return RouteTooltip(Kids(), text, anchor); }
 
 // --- Tile ---------------------------------------------------------------------------------------
@@ -2210,6 +2223,7 @@ bool MonitorDiagram::OnMouseMove(D2D1_POINT_2F pt) { return RouteMove(screens, p
 bool MonitorDiagram::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(screens, pt); }
 bool MonitorDiagram::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(screens, pt); }
 bool MonitorDiagram::OnKeyDown(UINT vk) { return RouteKey(screens, vk); }
+void MonitorDiagram::AppendChildren(std::vector<Widget*>& out) const { AppendAll(screens, out); }
 
 D2D1_SIZE_F StatusStrip::Measure(const LayoutConstraints& c, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
@@ -3071,6 +3085,7 @@ bool AccessCard::OnMouseMove(D2D1_POINT_2F pt) {
 bool AccessCard::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(Kids(), pt); }
 bool AccessCard::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(Kids(), pt); }
 bool AccessCard::OnKeyDown(UINT vk) { return RouteKey(Kids(), vk); }
+void AccessCard::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Kids(), out); }
 
 // --- Access lines -------------------------------------------------------------------------------
 
@@ -3181,5 +3196,6 @@ bool LinkPanel::OnMouseMove(D2D1_POINT_2F pt) { return RouteMove(Kids(), pt); }
 bool LinkPanel::OnMouseDown(D2D1_POINT_2F pt) { return RouteDown(Kids(), pt); }
 bool LinkPanel::OnMouseUp(D2D1_POINT_2F pt) { return RouteUp(Kids(), pt); }
 bool LinkPanel::OnKeyDown(UINT vk) { return RouteKey(Kids(), vk); }
+void LinkPanel::AppendChildren(std::vector<Widget*>& out) const { AppendAll(Kids(), out); }
 
 }  // namespace ombra_ui

@@ -331,10 +331,15 @@ bool ScrollAreaWidget::OnMouseDown(D2D1_POINT_2F pt) {
     D2D1_POINT_2F adj_pt = pt;
     adj_pt.y += scroll_y;
     const auto kids = children;
+    // The ones the press missed first, so a control in any of them lets go of the focus.
+    bool took = false;
     for (auto& child : kids) {
-        if (child && child->OnMouseDown(adj_pt)) return true;
+        if (child && !child->HitTest(adj_pt)) took |= child->OnMouseDown(adj_pt);
     }
-    return false;
+    for (auto& child : kids) {
+        if (child && child->HitTest(adj_pt) && child->OnMouseDown(adj_pt)) return true;
+    }
+    return took;
 }
 
 bool ScrollAreaWidget::OnMouseUp(D2D1_POINT_2F pt) {

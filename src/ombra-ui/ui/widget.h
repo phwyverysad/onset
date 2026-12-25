@@ -155,6 +155,8 @@ public:
     virtual bool OnMouseDown(D2D1_POINT_2F pt);
     virtual bool OnMouseUp(D2D1_POINT_2F pt);
     virtual bool OnKeyDown(UINT vk);
+    // Adds the widgets this one passes keys to, in the order it does.
+    virtual void AppendChildren(std::vector<Widget*>& out) const { (void)out; }
 };
 
 class ScrollAreaWidget : public Widget {

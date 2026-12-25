@@ -1382,6 +1382,13 @@ private:
     D2D1_RECT_F last_rebuild_bounds_{ -1.0f, -1.0f, -1.0f, -1.0f };
     float       last_rebuild_dpi_scale_ = -1.0f;
     bool        rows_dirty_ = true;
+    // The page the last rebuild drew: focus carries over only to the same one. None after a reopen.
+    struct BuiltPage {
+        int rail = 0, sub = 0;
+        std::string addon;
+        bool operator==(const BuiltPage&) const = default;
+    };
+    std::optional<BuiltPage> built_page_;
     std::map<std::string, std::weak_ptr<Widget>> controls_by_key_;  // ControlForTest; the page builders fill it
     size_t      rebuild_count_for_test_ = 0;
     // Replay length's Custom was picked: the stepper stays while it lands on a listed length.
