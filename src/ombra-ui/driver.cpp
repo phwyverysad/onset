@@ -63,8 +63,8 @@
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
 //     newer Ombra; checkedrun | checkedlatest | checkedboth | checkedauthor: no card, after Check now
 //     (`fixture update` before it says whether Ombra 0.6.0, which they need, is out)
-//   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]:
-//     Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
+//   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]
+//     (words in any order): Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
 //     for spaces); down: recording is down, the GPU hung (other: another reason), on every display or
 //     only on WHICH: N (Display N), main (the main one), N/M (N of M displays);
 //     frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
@@ -498,7 +498,7 @@ private:
         }
         if (c == "fixture") {
             if (opt_.engine) return Fail("fixtures require no engine");
-            if (arg(1) == "home") return HomeFixture(arg(2), arg(3), Unquote(arg(4)), arg(5));
+            if (arg(1) == "home") return HomeFixture(std::vector<std::string>(w.begin() + 2, w.end()));
             if (arg(1) == "rec") return RecFixture(arg(2), arg(3), arg(4), Unquote(arg(5)));
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
@@ -923,8 +923,22 @@ private:
     // Home with what an engine would report: switched on and keeping (on), switched off, or on with
     // nothing to record (waiting); real-length hotkeys, folder and stats line.
     // WHAT is what it records: game:NAME, window:NAME or displays:N (default one display).
-    void HomeFixture(const std::string& state, const std::string& seconds, const std::string& what,
-                     const std::string& frames) {
+    // The words combine in any order; one it doesn't know fails instead of showing
+    // another state.
+    void HomeFixture(const std::vector<std::string>& words) {
+        std::string state, seconds, what, frames;
+        for (const std::string& quoted : words) {
+            const std::string word = Unquote(quoted);
+            const auto starts = [&](const char* prefix) { return word.rfind(prefix, 0) == 0; };
+            std::string* slot = nullptr;
+            if (word == "on" || word == "off" || word == "waiting" || word == "down" || starts("down:")) slot = &state;
+            else if (!word.empty() && word.find_first_not_of("0123456789") == std::string::npos) slot = &seconds;
+            else if (starts("game:") || starts("window:") || starts("displays:")) slot = &what;
+            else if (starts("frames:") || starts("exclusive:") || starts("slow:")) slot = &frames;
+            else return Fail(("fixture home: unknown word " + quoted).c_str());
+            if (!slot->empty()) return Fail(("fixture home: " + quoted + " after " + *slot).c_str());
+            *slot = word;
+        }
         auto* home = host_.GetHomeScreen();
         if (!home) return Fail("no home screen");
         using ombra::JsonValue;
