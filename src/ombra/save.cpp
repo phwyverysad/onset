@@ -420,6 +420,65 @@ std::wstring ClipTitleForName(const std::wstring& title) {
     return name;
 }
 
+void RetitleClips(std::vector<std::wstring>& paths, bool folder, const std::wstring& from, const std::wstring& to) {
+    const std::wstring old_title = ClipTitleForName(from), new_title = ClipTitleForName(to);
+    if (new_title.empty() || new_title == old_title) return;
+    const std::wstring old_suffix = old_title.empty() ? L"" : L" - " + old_title;
+    // `name` without its old title (and the `_001` that kept that name free), with the new one.
+    const auto retitled = [&](std::wstring name) {
+        if (!old_suffix.empty()) {
+            const size_t at = name.rfind(old_suffix);
+            if (at != std::wstring::npos) name.resize(at);
+        }
+        return name + L" - " + new_title;
+    };
+    const std::wstring ext = folder ? L"" : L".mp4";
+    std::vector<bool>  done(paths.size());
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (done[i]) continue;
+        const size_t slash = paths[i].find_last_of(L"\\/");
+        if (slash == std::wstring::npos) continue;
+        const std::wstring from_path = folder ? paths[i].substr(0, slash) : paths[i];
+        const size_t       parent    = from_path.find_last_of(L"\\/");
+        if (parent == std::wstring::npos) continue;
+        const std::wstring stem = from_path.substr(parent + 1, from_path.size() - ext.size() - parent - 1);
+        std::wstring       to_path = from_path.substr(0, parent + 1) + retitled(stem) + ext;
+        // Only the case differs: the name is taken by the clip itself.
+        const bool same     = SamePath(from_path, to_path);
+        const auto reserved = same ? nullptr : ReserveClipName(to_path, ext);
+        // The clips this move takes along: every one in the folder, or the one file.
+        std::vector<size_t> own;
+        for (size_t k = i; k < paths.size(); ++k)
+            if (k == i || (folder && paths[k].find_last_of(L"\\/") == from_path.size() &&
+                           SamePath(paths[k].substr(0, from_path.size()), from_path)))
+                own.push_back(k);
+        for (const size_t k : own) done[k] = true;
+        const auto new_path = [&](size_t k) { return to_path + paths[k].substr(from_path.size()); };
+        DWORD error = 0;
+        if (!folder || same) {
+            if (!MoveFileW(from_path.c_str(), to_path.c_str())) error = GetLastError();
+        } else if (!CreateDirectoryW(to_path.c_str(), nullptr)) {
+            error = GetLastError();
+        } else {
+            // File by file: a save of the same second may share the old folder, and stays there.
+            size_t moved = 0;
+            while (moved < own.size() && MoveFileW(paths[own[moved]].c_str(), new_path(own[moved]).c_str())) ++moved;
+            if (moved < own.size()) {
+                error = GetLastError();
+                while (moved-- > 0)
+                    if (!MoveFileW(new_path(own[moved]).c_str(), paths[own[moved]].c_str())) paths[own[moved]] = new_path(own[moved]);
+            }
+            RemoveDirectoryW((error ? to_path : from_path).c_str());  // only when empty
+        }
+        if (error) {
+            Log::Warn("save: \"%ls\" keeps its name, renaming it to \"%ls\" failed (err=%lu)", from_path.c_str(),
+                      to_path.c_str(), error);
+            continue;
+        }
+        for (const size_t k : own) paths[k] = folder ? new_path(k) : to_path;
+    }
+}
+
 static std::string FreeMb(const FolderCheck& check) {
     return check.free_bytes == UINT64_MAX ? "unknown" : std::to_string(check.free_bytes >> 20);
 }

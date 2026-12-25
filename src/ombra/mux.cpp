@@ -1397,11 +1397,6 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
         sink.Discard();
         return false;
     }
-    // Last sample has no following AU to diff against; the caller says how long it held (one tick
-    // unless a trim cut before a gap), so stts entry counts equal the sample count (ISO/IEC 14496-12
-    // §8.6.1.2 requires this).
-    add_delta(last_sample_ticks ? last_sample_ticks : 1);
-    t.duration = total_ticks;
 
     // Audio and markers are taken only now, so a source still recording hands over everything it
     // collected.
@@ -1411,6 +1406,33 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
         sink.Discard();
         return false;
     }
+    if (prev_tick >= tail.end_tick) {
+        // From the back: the last sample's tick is prev_tick, each earlier one its delta before.
+        uint64_t cut_bytes = 0, next_tick = prev_tick;
+        while (!t.sample_sizes.empty() && prev_tick >= tail.end_tick) {
+            next_tick = prev_tick;
+            cut_bytes += t.sample_sizes.back();
+            t.sample_sizes.pop_back();
+            if (t.deltas.empty()) break;  // that was the first sample
+            prev_tick -= t.deltas.back().delta;
+            total_ticks -= t.deltas.back().delta;
+            if (--t.deltas.back().count == 0) t.deltas.pop_back();
+        }
+        while (!t.sync_samples.empty() && t.sync_samples.back() > t.sample_sizes.size()) t.sync_samples.pop_back();
+        if (t.sample_sizes.empty() || !sink.Truncate(sink.Pos() - cut_bytes)) {
+            Log::Error("mux: couldn't cut the file back to its end");
+            sink.Discard();
+            return false;
+        }
+        // The new last sample is on screen until the end asked for, or the cut one that followed it.
+        last_sample_ticks = static_cast<uint32_t>((std::min)(next_tick, tail.end_tick) - prev_tick);
+    }
+    // Last sample has no following AU to diff against; the caller says how long it held (one tick
+    // unless a trim cut before a gap), so stts entry counts equal the sample count (ISO/IEC 14496-12
+    // §8.6.1.2 requires this).
+    add_delta(last_sample_ticks ? last_sample_ticks : 1);
+    t.duration = total_ticks;
+
     const std::vector<MuxAudioTrack>& audio_tracks = tail.audio ? *tail.audio : kNoAudio;
     if (!AudioTracksFit(audio_tracks)) {
         sink.Discard();

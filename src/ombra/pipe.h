@@ -75,6 +75,9 @@ struct PipeCaller {
     // The run its requests act on (AddonHost::ClipRead...); 0 for an app.
     uint64_t  addon_run_id = 0;
     bool      addon_on_save = false;  // a saved clip started that run
+    // This connection, never 0 or used twice in an engine run: what it holds (ClipRequest::holder)
+    // ends with it.
+    uint64_t  connection = 0;
 };
 
 // True when `exe` is the file `name` beside this process's own image (compared by file identity).
@@ -124,6 +127,9 @@ public:
     // read at its hello rather than its launch, which may be long before.
     using AddonHello = std::function<void(const PipeCaller& caller, JsonValue& resp)>;
     void SetAddonHello(AddonHello hello) { addon_hello_ = std::move(hello); }
+    // Before Start: called on a client's own thread when its connection (PipeCaller::connection) has
+    // ended, however it did.
+    void SetConnectionEnded(std::function<void(uint64_t)> ended) { connection_ended_ = std::move(ended); }
 
     // Signals the accept loop and every client worker to exit, then joins them all. Safe to call
     // from any thread except a client worker thread itself (a Handler must never call Stop()).
@@ -155,6 +161,8 @@ private:
     InternalGate             internal_gate_;
     InternalGate             command_line_gate_ = IsCommandLineClient;
     AddonHello               addon_hello_;
+    std::function<void(uint64_t)> connection_ended_;
+    std::atomic<uint64_t>    last_connection_{0};
     EventHub*                events_ = nullptr;
     std::atomic<bool>        running_{false};
     std::atomic<int>         api_clients_{0};  // live API connections, capped at kMaxApiClients

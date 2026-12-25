@@ -476,6 +476,7 @@ struct PipeRequest {
     JsonValue OnGetStatus();
     JsonValue OnApiStatus();
     JsonValue OnApiClip();
+    JsonValue OnApiClipRelease();
     JsonValue OnApiMarker();
     JsonValue OnApiRecordStart();
     JsonValue OnApiRecordStop();
@@ -1019,6 +1020,16 @@ std::optional<double> SecondsField(const JsonValue& req, const char* key, double
 
 }  // namespace
 
+// Ends this connection's hold on its app's clip. Nothing held is an answer, not an error: the hold
+// may have run into its limit.
+JsonValue PipeRequest::OnApiClipRelease() {
+    if (!MayMarkAndClip(caller))
+        return ApiError("not_allowed", "only Ombra's command line and add-ons can hold a clip");
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("released", JsonValue::MakeBool(api && api->clips && api->clips->Release(caller->connection)));
+    return resp;
+}
+
 // The public API's clip (protocol.h, clip.h): Ombra's command line, and add-ons with scope "clips"
 // (the transport checked it); apps once consent for them exists.
 JsonValue PipeRequest::OnApiClip() {
@@ -1037,17 +1048,27 @@ JsonValue PipeRequest::OnApiClip() {
     const JsonValue* wait_v = req.Find("wait");
     if (wait_v && wait_v->type != JsonValue::Type::Bool)
         return ApiError("bad_request", "\"wait\" must be true or false");
+    const JsonValue* hold_v = req.Find("hold");
+    if (hold_v && hold_v->type != JsonValue::Type::Bool)
+        return ApiError("bad_request", "\"hold\" must be true or false");
+    if (hold_v && hold_v->b && wait_v && wait_v->b)  // it would wait for a release it can't send
+        return ApiError("bad_request", "\"hold\" and \"wait\" don't go together: a waiting connection can't release");
     if (!api || !api->clips) return ApiError("not_allowed", "this engine takes no clips");
+    if (wait_v && wait_v->b && api->clips->Holds(caller->connection))
+        return ApiError("bad_request", "this connection holds a clip: release it before a request with \"wait\"");
     if (!controller.UserEnabled())
         return ApiError("replay_off", "Instant Replay is off: there is no footage to clip");
 
     ClipRequest request;
     request.event_qpc      = event_qpc;
     request.before_seconds = *before;
+    request.before_given   = req.Find("before") != nullptr;
     request.after_seconds  = *after;
     if (title_v) request.title = WideFromUtf8(title_v->str);
     request.app = caller->app;
     request.from_saved_run = caller->addon_on_save;
+    request.hold   = hold_v && hold_v->b;
+    request.holder = caller->connection;
     const std::vector<SaveContext*> contexts = Contexts();
     // A tool's clip is never silent: its toast doesn't follow the user's save-toast setting. Every
     // script using the command line is one app ("--as" only names it), so they share one open clip.
@@ -2889,6 +2910,7 @@ constexpr PipeCommand kPipeCommands[] = {
 constexpr PipeCommand kApiCommands[] = {
     {"status", true, &PipeRequest::OnApiStatus},
     {"clip",   false, &PipeRequest::OnApiClip},  // not the pipe's lock: a rebuild would delay the event
+    {"clip_release", false, &PipeRequest::OnApiClipRelease},
     {"marker", false, &PipeRequest::OnApiMarker},  // likewise: it marks the moment asked
     {"record_start", false, &PipeRequest::OnApiRecordStart},  // waits for footage, up to kRecordStartSeconds
     {"record_stop",  false, &PipeRequest::OnApiRecordStop},   // waits for the files

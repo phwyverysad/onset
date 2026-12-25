@@ -161,7 +161,7 @@ JsonValue ErrorReply(const std::string& type, const char* code, const std::strin
 const char* AddonRefusal(const std::string& type, AddonScopes scopes) {
     if (type == "status" || type == "subscribe")
         return HasScope(scopes, AddonScope::kObserve) ? nullptr : "this add-on wasn't allowed to observe Ombra";
-    if (type == "clip" || type == "marker")
+    if (type == "clip" || type == "clip_release" || type == "marker")
         return HasScope(scopes, AddonScope::kClips) ? nullptr : "this add-on wasn't allowed to save clips or mark moments";
     if (type == "clip_read")
         return HasScope(scopes, AddonScope::kClipRead) ? nullptr : "this add-on wasn't allowed to read the clip";
@@ -517,6 +517,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
     // nothing reaches a Handler before it.
     std::optional<PipeSurface> surface;
     PipeCaller  caller = addon ? *addon : PipeCaller{};
+    caller.connection = last_connection_.fetch_add(1) + 1;
     std::string pending;  // bytes read off the pipe past the last message's '\n' — see ReadLine
     // Apart, because events are written while a read is pending.
     PipeIo read_io, write_io;
@@ -611,6 +612,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
         if (!reply(api_handler_(request, caller))) break;
     }
     subscription.reset();  // before the pipe closes: the hub stops queueing for it
+    if (connection_ended_) connection_ended_(caller.connection);
     // Add-ons take no app place: Ombra starts them, so the add-on host bounds how many there are.
     if (surface == PipeSurface::kApi && !addon)
         (caller.command_line ? command_line_clients_ : api_clients_).fetch_sub(1);

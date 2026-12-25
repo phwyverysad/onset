@@ -75,6 +75,10 @@ void ReportNoRoom(const ClipDestination& dest, const char* code, const char* det
 // Moves `full` (ending in `ext`) to the first name neither on disk nor held by another save, clip
 // or recording (`_001` on), and holds it until the returned token is destroyed.
 std::shared_ptr<void> ReserveClipName(std::wstring& full, const std::wstring& ext);
+// Gives finished clips the title their app settled on: `paths` were named with `from` (PickClipPath's
+// title), and come back with their names now. `folder`: the title is in the folder they share, one per
+// monitor. A file or folder that can't be renamed (open in a player, say) keeps its name.
+void RetitleClips(std::vector<std::wstring>& paths, bool folder, const std::wstring& from, const std::wstring& to);
 ClipDestination PickClipPath(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
                              const std::wstring& title, uint64_t room_needed, const char* log_tag);
 
@@ -124,13 +128,15 @@ using SaveFeedback = std::function<void(const ReplaySaveResults&)>;
 using StartSaveFeedback = std::function<SaveFeedback()>;
 
 // What an app's clip (clip.h AppClips) tells its toast: `done` with the result, as a save's;
-// `extended` each time a request joins it, with the clip's new end and that request's app.
+// `extended` each time a request joins it, with the clip's new end, that request's app and whether
+// it holds the clip (ClipRequest::hold: the end may move on for minutes).
 struct ClipFeedback {
     SaveFeedback                                                    done;
-    std::function<void(int64_t until_qpc, const std::string& app)> extended;
+    std::function<void(int64_t until_qpc, const std::string& app, bool hold)> extended;
 };
-// Made once per new clip, with the end its footage runs to (event + after) and its request's app.
-using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const std::string& app)>;
+// Made once per new clip, with the end its footage runs to (event + after), its request's app and
+// whether that holds it.
+using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const std::string& app, bool hold)>;
 
 // Claims all available rings before returning, then saves them concurrently at one timestamp.
 // The caller may wait for the result (pipe) or discard the future (hotkey). Feedback resolves

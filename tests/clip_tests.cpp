@@ -26,6 +26,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <functional>
 #include <memory>
@@ -227,6 +229,121 @@ TEST_CASE("clip: however often it's extended, a clip ends kClipMaxAfterSeconds p
     CHECK(rig.ring.LiveBytes() <= (6u << 20));
 }
 
+TEST_CASE("clip: a held clip runs past its end and is cut back to it when released") {
+    // The same window with and without a hold: 2 s .. 5.03 s, which ends inside a GOP.
+    ClipRequest req;
+    std::vector<uint64_t> frames;
+    std::vector<double>   audio;
+    for (const bool hold : {false, true}) {
+        CAPTURE(hold);
+        ClipRig rig(hold ? L"held" : L"held-not");
+        rig.AddAudio(20.0);
+        MarkerTimeline timeline;
+        rig.ctx.markers = &timeline;
+        for (const double at : {4.0, 6.0}) {
+            Marker m;
+            m.qpc   = rig.At(at);
+            m.label = at < 5 ? "inside" : "cut off";
+            REQUIRE(timeline.Add(m, "", 0) == MarkerTimeline::AddResult::kAdded);
+        }
+        rig.FeedTo(180);
+        rig.now_s = 3.0;
+        req.event_qpc      = rig.At(3.0);
+        req.before_seconds = 1.0;
+        req.after_seconds  = 2.03;
+        req.hold           = hold;
+        auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+        REQUIRE(clip);
+        double     last = 0;
+        const auto r = rig.Run(*clip, 60.0, [&](double now) {
+            last = now;
+            if (now >= 9.0) clip->Release();
+        });
+        CHECK((last >= 9.0) == hold);
+        CHECK(r.outcome == SaveOutcome::kSaved);
+        CHECK(r.end == ClipEnd::kReached);
+        CHECK(r.seconds == doctest::Approx(3.03).epsilon(0.01));
+        CHECK(DecodeErrors(r.path).empty());
+        const auto probe = Probe(r.path);
+        std::string chapters;
+        for (const auto& c : probe.chapters) chapters += c.title + "|";
+        CHECK(chapters.find("inside") != std::string::npos);
+        CHECK(chapters.find("cut off") == std::string::npos);
+        frames.push_back(ProbeVideoFrames(r.path).count);
+        audio.push_back(static_cast<double>(DecodeAudio(r.path, 0).samples.size()));
+    }
+    CHECK(frames[0] == frames[1]);
+    CHECK(audio[0] == audio[1]);
+}
+
+TEST_CASE("clip: a request during a hold extends a clip already past its end") {
+    ClipRig rig(L"held-extend");
+    rig.FeedTo(180);
+    rig.now_s = 3.0;
+    ClipRequest req;
+    req.event_qpc      = rig.At(3.0);
+    req.before_seconds = 1.0;
+    req.after_seconds  = 1.0;
+    req.hold           = true;
+    auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+    REQUIRE(clip);
+    bool extended = false;
+    const auto r = rig.Run(*clip, 60.0, [&](double now) {
+        if (!extended && now >= 8.0) {
+            CHECK(clip->Extend(rig.At(10.0)));
+            clip->Release();  // before the new end: it still runs to it
+            extended = true;
+        }
+    });
+    CHECK(extended);
+    CHECK(r.end == ClipEnd::kReached);
+    CHECK(ProbeVideoFrames(r.path).count == 480);  // 2 s .. 10 s, nothing missing between
+    CHECK(DecodeErrors(r.path).empty());
+}
+
+TEST_CASE("clip: a hold ends by itself, and whatever ends it keeps only what was asked for") {
+    const auto run = [](const wchar_t* name, double feed_limit_s, const std::function<void(ClipRig&, ClipSession&, double)>& on_wait,
+                        double* ended_at = nullptr) {
+        ClipRig rig(name, 4u << 20, 2u << 20);
+        rig.FeedTo(180);
+        rig.now_s = 3.0;
+        ClipRequest req;
+        req.event_qpc      = rig.At(3.0);
+        req.before_seconds = 1.0;
+        req.after_seconds  = 1.0;
+        req.hold           = true;
+        auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+        REQUIRE(clip);
+        const auto r = rig.Run(*clip, feed_limit_s, [&](double now) { if (on_wait) on_wait(rig, *clip, now); });
+        if (ended_at) *ended_at = rig.now_s;
+        CHECK(r.outcome == SaveOutcome::kSaved);
+        CHECK(r.end == ClipEnd::kReached);
+        CHECK(ProbeVideoFrames(r.path).count == 120);  // 2 s .. 4 s
+        CHECK(DecodeErrors(r.path).empty());
+    };
+    double ended_at = 0;
+    run(L"held-limit", 1000.0, {}, &ended_at);
+    CHECK(ended_at == doctest::Approx(3.0 + kClipMaxHoldSeconds).epsilon(0.01));
+    run(L"held-stall", 6.0, {}, &ended_at);
+    CHECK(ended_at < 10.0);
+    run(L"held-stop", 60.0, [](ClipRig&, ClipSession& clip, double now) { if (now >= 7.0) clip.Stop(); });
+    bool cut = false;
+    run(L"held-barrier", 60.0, [&](ClipRig& rig, ClipSession&, double now) {
+        if (!cut && now >= 7.0) { rig.ring.Barrier(rig.Tick(rig.fed)); cut = true; }
+    });
+}
+
+TEST_CASE("clip: holding a clip opened without a hold moves its limit out") {
+    ClipRig rig(L"held-cap");
+    rig.FeedTo(120);
+    rig.now_s = 2.0;
+    auto clip = rig.Open(2.0, 1.0, 1.0);
+    REQUIRE(clip);
+    CHECK_FALSE(clip->Extend(rig.At(2.0 + kClipMaxHoldSeconds)));
+    CHECK_FALSE(clip->Extend(rig.At(3.0 + kClipMaxHoldSeconds), false, true));
+    CHECK(clip->Extend(rig.At(2.0 + kClipMaxHoldSeconds), false, true));
+}
+
 TEST_CASE("clip: Stop ends the clip with what it took, as a whole file") {
     ClipRig rig(L"stop");
     rig.FeedTo(180);
@@ -355,6 +472,48 @@ TEST_CASE("clip: an open clip refuses a buffer reallocation, and one blocked by 
     (void)kMb;
 }
 
+TEST_CASE("clip: a buffer reallocation ends a hold that is past its end, and no other") {
+    ClipRig rig(L"realloc-held");
+    PipelineSupervisor sup(60, 10000, 2, &rig.ring);
+    sup.SetArmed(false);
+    BufferController controller(&sup);
+    rig.FeedTo(180);
+    ClipRequest req;
+    req.event_qpc      = rig.At(3.0);
+    req.before_seconds = 1.0;
+    req.after_seconds  = 1.0;
+    req.hold           = true;
+    auto clip = ClipSession::Open(&rig.ctx, req, nullptr, nullptr);
+    REQUIRE(clip);
+    // Fed from this thread, which also applies the settings; the clip's own only waits.
+    ClipSession::Result result;
+    std::thread writer([&] {
+        result = clip->Run([&] { return rig.At(3.0); }, [] { Sleep(2); });  // a still clock: no stall
+        clip->Close();
+    });
+    Config cfg{};
+    cfg.buffer_seconds = 10.0;
+    JsonValue patch = JsonValue::MakeObject();
+    patch.Set("buffer.seconds", JsonValue::MakeNum(30));
+    const ULONGLONG before = GetTickCount64();
+    const bool inside_ok = ApplyLiveConfig(cfg, patch, sup, controller, rig.ctx, rig.ring).ok;
+    const ULONGLONG inside_ms = GetTickCount64() - before;
+    rig.FeedTo(360);
+    for (int i = 0; i < 500 && !clip->PastEnd(); ++i) Sleep(2);
+    const bool past = clip->PastEnd(), open = ClipsOpen(&rig.ctx);
+    const bool past_ok = ApplyLiveConfig(cfg, patch, sup, controller, rig.ctx, rig.ring).ok;
+    clip->Stop();
+    writer.join();
+    CHECK_FALSE(inside_ok);
+    CHECK(inside_ms < kHoldEndWaitMs);  // refused at once
+    CHECK((past && open));              // that refusal left it held
+    CHECK(past_ok);
+    CHECK(result.outcome == SaveOutcome::kSaved);
+    CHECK(result.end == ClipEnd::kReached);
+    CHECK(ProbeVideoFrames(result.path).count == 120);  // 2 s .. 4 s
+    CHECK(DecodeErrors(result.path).empty());
+}
+
 TEST_CASE("clip: a clip longer than the audio rings' reach keeps its opening audio") {
     ClipRig rig(L"audio");
     rig.AddAudio(0.0);  // the track rings hold only their slack, about 20 s at 192 kbps: the clip runs 42 s
@@ -432,7 +591,8 @@ TEST_CASE("clip: on engine exit every monitor's clip ends, is written and report
     CHECK(reported.load() == 1);
     CHECK_FALSE(ClipsOpen(&first.ctx));
     CHECK_FALSE(ClipsOpen(&second.ctx));
-    CHECK_FALSE(group->Extend(QpcNow() + QpcFrequency()));
+    req.event_qpc = QpcNow();
+    CHECK_FALSE(group->Extend(req));
     const ReplaySaveResults results = group->Done().get();
     first.ctx.supervisor = second.ctx.supervisor = nullptr;
     CHECK(results.outcome == SaveOutcome::kSaved);
@@ -444,6 +604,165 @@ TEST_CASE("clip: on engine exit every monitor's clip ends, is written and report
         CHECK(DecodeErrors(m.path).empty());
     }
     CHECK(results.monitors[0].path != results.monitors[1].path);
+}
+
+TEST_CASE("clip: requests that join a held clip leave one file, from the earliest start, under the latest title") {
+    for (const size_t displays : {size_t{1}, size_t{2}}) {
+        CAPTURE(displays);
+        const std::wstring root = TestOutputPath(displays == 1 ? L"clip\\round" : L"clip\\round-two");
+        std::filesystem::remove_all(root);
+        ClipRig a(L"round-a"), b(L"round-b");
+        std::vector<SaveContext*> contexts;
+        const int64_t now = QpcNow();
+        for (ClipRig* rig : {&a, &b}) {
+            rig->ctx.out_path      = L"out\\ombra.mp4";
+            rig->ctx.output_root   = NarrowUtf8(root);
+            rig->ctx.monitor_label = rig == &a ? L"A" : L"B";
+            rig->EndNow(8.0);
+            rig->FeedTo(480);
+            if (contexts.size() < displays) contexts.push_back(&rig->ctx);
+        }
+        const auto request = [&](double event_ago, double before, const wchar_t* title, bool hold, uint64_t holder) {
+            ClipRequest req;
+            req.event_qpc      = now - static_cast<int64_t>(event_ago * static_cast<double>(QpcFrequency()));
+            req.before_seconds = before;
+            req.after_seconds  = 0.5;
+            req.title          = title;
+            req.hold           = hold;
+            req.holder         = holder;
+            return req;
+        };
+        AppClips clips;
+        int      done = 0;
+        const StartClipFeedback feedback = [&](int64_t, const std::string&, bool) {
+            return ClipFeedback{[&](const ReplaySaveResults&) { ++done; }, {}};
+        };
+        // 4 s in, reaching back to 3 s; then one that reaches back to the start; then an untitled one.
+        const auto first = clips.Request("tool", contexts, request(4.0, 1.0, L"3K", true, 7), feedback);
+        const auto second = clips.Request("tool", contexts, request(3.0, 5.0, L"4K", true, 8), feedback);
+        const auto third = clips.Request("tool", contexts, request(2.0, 1.0, L"", false, 0), feedback);
+        REQUIRE((first && second && third));
+        CHECK(second->extended);
+        CHECK(third->extended);
+        CHECK(third->id == first->id);
+        CHECK_FALSE(clips.Release(9));
+        CHECK_FALSE(clips.Holds(9));
+        CHECK(clips.Holds(7));
+        CHECK(clips.Release(7));
+        CHECK_FALSE(clips.Holds(7));
+        CHECK_FALSE(clips.Release(7));
+        CHECK(first->done.wait_for(std::chrono::milliseconds(300)) == std::future_status::timeout);  // 8 holds it yet
+        CHECK(clips.Release(8));
+        REQUIRE(first->done.wait_for(std::chrono::seconds(2)) == std::future_status::ready);  // well before a stall ends it
+        const ReplaySaveResults r = first->done.get();
+        for (SaveContext* ctx : contexts) StopClipsAndWait(ctx);
+        CHECK(r.outcome == SaveOutcome::kSaved);
+        CHECK(done == 1);
+        REQUIRE(r.monitors.size() == displays);
+        for (const auto& m : r.monitors) {
+            CAPTURE(NarrowUtf8(m.path));
+            CHECK(m.seconds == doctest::Approx(6.5).epsilon(0.02));
+            CHECK(DecodeErrors(m.path).empty());
+            const std::filesystem::path path(m.path);
+            const std::wstring named = displays == 1 ? path.stem().wstring() : path.parent_path().filename().wstring();
+            CHECK(named.ends_with(L" - 4K"));
+            CHECK(named.find(L"3K") == std::wstring::npos);
+            if (displays == 2) CHECK((path.filename() == L"A.mp4" || path.filename() == L"B.mp4"));
+            CHECK(m.paths == std::vector<std::wstring>{m.path});
+        }
+        size_t files = 0;
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root)) files += e.is_regular_file();
+        CHECK(files == displays);  // the clip the earlier one replaced is gone
+    }
+}
+
+TEST_CASE("clip: a clip takes its new title's first free name, and keeps its own when it can't be renamed") {
+    const std::filesystem::path dir = TestOutputPath(L"clip\\retitle");
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto make = [&](const wchar_t* name) {
+        std::ofstream(dir / name) << std::string(std::filesystem::path(name).filename().wstring().size(), 'x');
+        return (dir / name).wstring();
+    };
+    const auto names = [](const std::vector<std::wstring>& paths) { return std::filesystem::path(paths.at(0)).filename().wstring(); };
+    const auto kept = std::filesystem::file_size(make(L"Game 1 - 4K.mp4"));
+    std::vector<std::wstring> paths{make(L"Game 1 - 3K_001.mp4")};
+    RetitleClips(paths, false, L"3K", L"4K");
+    CHECK(names(paths) == L"Game 1 - 4K_001.mp4");
+    CHECK(std::filesystem::exists(paths[0]));
+    CHECK(std::filesystem::file_size(dir / L"Game 1 - 4K.mp4") == kept);  // not overwritten
+
+    paths = {make(L"Game 2.mp4")};
+    RetitleClips(paths, false, L"", L"Ace: yes?");
+    CHECK(names(paths).starts_with(L"Game 2 - Ace"));
+    const std::vector<std::wstring> same = paths;
+    RetitleClips(paths, false, L"Ace: yes?", L"");
+    CHECK(paths == same);
+
+    paths = {make(L"Game 3 - 3K.mp4")};
+    const HANDLE open = CreateFileW(paths[0].c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(open != INVALID_HANDLE_VALUE);
+    RetitleClips(paths, false, L"3K", L"4K");
+    CloseHandle(open);
+    CHECK(names(paths) == L"Game 3 - 3K.mp4");
+    CHECK(std::filesystem::exists(paths[0]));
+    RetitleClips(paths, false, L"3K", L"3k");  // only the case: the name isn't taken by another
+    CHECK(names(paths) == L"Game 3 - 3k.mp4");
+
+    // One folder for two displays, which a hotkey save of the same second writes into as well.
+    std::filesystem::create_directories(dir / L"Game 4");
+    const std::wstring hotkey = make(L"Game 4\\C.mp4");
+    paths = {make(L"Game 4\\A.mp4"), make(L"Game 4\\B.mp4")};
+    RetitleClips(paths, true, L"", L"4K");
+    CHECK(paths == std::vector<std::wstring>{(dir / L"Game 4 - 4K\\A.mp4").wstring(), (dir / L"Game 4 - 4K\\B.mp4").wstring()});
+    CHECK((std::filesystem::exists(paths[0]) && std::filesystem::exists(paths[1])));
+    CHECK(std::filesystem::exists(hotkey));
+
+    // One of the two is open elsewhere: both stay.
+    const std::vector<std::wstring> both = paths;
+    const HANDLE second = CreateFileW(paths[1].c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(second != INVALID_HANDLE_VALUE);
+    RetitleClips(paths, true, L"4K", L"Ace");
+    CloseHandle(second);
+    CHECK(paths == both);
+    CHECK((std::filesystem::exists(paths[0]) && std::filesystem::exists(paths[1])));
+    CHECK_FALSE(std::filesystem::exists(dir / L"Game 4 - Ace"));
+    RetitleClips(paths, true, L"4K", L"Ace");  // the last ones out take the folder with them
+    CHECK((std::filesystem::exists(paths[0]) && !std::filesystem::exists(dir / L"Game 4 - 4K")));
+}
+
+TEST_CASE("clip: a default start never moves an open clip's, and a fixed file name isn't written twice") {
+    for (const bool fixed : {false, true}) {
+        CAPTURE(fixed);
+        const std::wstring root = TestOutputPath(L"clip\\default-start");
+        std::filesystem::remove_all(root);
+        ClipRig rig(L"default-start");
+        if (!fixed) {
+            rig.ctx.out_path    = L"out\\ombra.mp4";
+            rig.ctx.output_root = NarrowUtf8(root);
+        }
+        rig.EndNow(8.0);
+        rig.FeedTo(480);
+        ClipRequest req;
+        req.event_qpc      = QpcNow() - 4 * QpcFrequency();
+        req.before_seconds = 1.0;
+        req.after_seconds  = 0.5;
+        req.hold           = true;
+        req.holder         = 1;
+        AppClips clips;
+        const auto first = clips.Request("tool", {&rig.ctx}, req);
+        req.before_seconds = 30.0;
+        req.before_given   = fixed;
+        const auto second = clips.Request("tool", {&rig.ctx}, req);
+        REQUIRE((first && second));
+        CHECK(second->extended);
+        CHECK(clips.Release(1));
+        REQUIRE(first->done.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        const ReplaySaveResults r = first->done.get();
+        StopClipsAndWait(&rig.ctx);
+        CHECK(r.outcome == SaveOutcome::kSaved);
+        CHECK(r.monitors.at(0).seconds < 3.0);
+    }
 }
 
 TEST_CASE("clip: an app's request during its own open clip extends it; another app's opens its own") {
@@ -474,11 +793,11 @@ TEST_CASE("clip: an app's request during its own open clip extends it; another a
     AppClips clips;
     int feedbacks = 0;
     std::vector<std::pair<int64_t, std::string>> started, extensions;
-    const StartClipFeedback feedback = [&](int64_t until, const std::string& app) {
+    const StartClipFeedback feedback = [&](int64_t until, const std::string& app, bool) {
         ++feedbacks;
         started.emplace_back(until, app);
         ClipFeedback made;
-        made.extended = [&](int64_t new_until, const std::string& by) { extensions.emplace_back(new_until, by); };
+        made.extended = [&](int64_t new_until, const std::string& by, bool) { extensions.emplace_back(new_until, by); };
         return made;
     };
     const auto after = static_cast<int64_t>(std::llround(req.after_seconds * static_cast<double>(QpcFrequency())));

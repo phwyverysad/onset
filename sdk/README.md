@@ -233,7 +233,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 
 | Scope | Allows |
 |---|---|
-| `clips` | Marking moments in what Ombra keeps (`Mark`) and saving clips from it (`SaveClip`). |
+| `clips` | Marking moments in what Ombra keeps (`Mark`) and saving clips from it (`SaveClip`, `HoldClip`). |
 | `clip_read` | Reading the clip the add-on was started for (`ReadClip`). |
 | `clip_write` | Writing one new clip beside it (`WriteClip`, `FinishClip`). |
 | `progress` | Showing progress on the clip while it works (`Progress`). |
@@ -324,7 +324,24 @@ for (;;) {
 }
 ```
 
-One add-on has one run at a time. `Mark` and `SaveClip` fail with `replay_off` while Instant Replay
+#### One clip for moments that follow each other
+
+A clip you ask for while your last one is still taking footage joins it: one file, from the earliest
+start to the latest end, under the last title you gave. `SaveClip`'s clip takes footage only for its
+own `after`, so a 4K a minute after the 3K would be a second file. `HoldClip` keeps the clip open for it:
+
+```cpp
+ombra.HoldClip(15, 10, "3K");   // more may follow
+ombra.HoldClip(15, 10, "4K");   // a minute later: the same clip, longer, now "4K"
+ombra.ReleaseClip();            // the round is over: it ends 10 s after the 4K
+```
+
+Release it as soon as nothing can follow: the user sees "Clip saved" only then. The end of your run
+releases it too, and so do 5 minutes from the first call; whatever came after the last moment's
+`after` is cut. An earlier start only reaches as far as the footage Ombra still keeps. Other add-ons'
+clips are never joined to yours.
+
+One add-on has one run at a time. `Mark`, `SaveClip` and `HoldClip` fail with `replay_off` while Instant Replay
 is off or nothing is being recorded; that is no reason to exit.
 
 ### Live match data
@@ -475,7 +492,8 @@ you're done with them.
 | Request (scope) | Fields | Reply |
 |---|---|---|
 | `marker` (clips) | `kind`? (`generic`, `kill`, `death`, `assist`, `win`, `loss`, `objective`, `highlight`, `round_start`, `round_end`), `label`? (at most 64 characters), `at`? (seconds from now, 0 or negative), `important`? | `marker`: its number. Errors: `replay_off`, `too_many_markers` |
-| `clip` (clips) | `before`? and `after`? (seconds; default the whole buffer and 0), `title`?, `wait`? (`true` answers once it is saved, with `path`) | `clip`: its number, `extended`: whether it lengthened the clip you still had open. Error: `replay_off` |
+| `clip` (clips) | `before`? and `after`? (seconds; default the whole buffer and 0), `title`?, `wait`? (`true` answers once it is saved, with `path`), `hold`? (`true` keeps it open for more requests to join; not with `wait`) | `clip`: its number, `extended`: whether it joined the clip you still had open. Error: `replay_off` |
+| `clip_release` (clips) | | `released`: whether you held a clip. It ends where your requests asked |
 | `clip_read` (clip_read) | none | `path`, `handle` (read only), `codec`, `width`, `height`, `fps`, `duration` (seconds), `audio_tracks` |
 | `clip_write` (clip_write) | `label`? (1-32 bytes; default the add-on's name) | `handle` (read and write, no delete or rename). `busy` if the run already writes one |
 | `clip_write_finish` (clip_write) | none | `path`. Errors: `still_open`, `not_a_clip`, `failed` |

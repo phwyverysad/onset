@@ -594,14 +594,21 @@ public:
         return Ok(Request("marker", std::move(fields)));
     }
     // Scope clips: saves the last `before` seconds and the next `after` as a clip. Returns at once;
-    // asking again before `after` has passed makes that clip longer instead of saving another.
+    // asking again before `after` has passed makes that clip longer, under the new title if there is
+    // one, instead of saving another.
     // Error: replay_off.
     bool SaveClip(double before, double after = 0, std::string_view title = {}) {
-        Json fields = Json::Object();
-        fields.Set("before", before).Set("after", after);
-        if (!title.empty()) fields.Set("title", Json(title));
-        return Ok(Request("clip", std::move(fields)));
+        return AskClip(before, after, title, false);
     }
+    // Scope clips: as SaveClip, for a moment that may grow (a 3K that may become a 4K). The clip stays
+    // open for later SaveClip and HoldClip calls to join, whenever they come, so all of them give one
+    // file, with the last title given. ReleaseClip finishes it, as do the end of this run and 5 minutes
+    // from the first call; footage nobody asked for is not in the file.
+    bool HoldClip(double before, double after = 0, std::string_view title = {}) {
+        return AskClip(before, after, title, true);
+    }
+    // Scope clips: ends the hold. Ok when nothing was held.
+    bool ReleaseClip() { return Ok(Request("clip_release")); }
 
     // Scope clip_read: the clip this run is for, opened read only.
     bool ReadClip(ClipInfo& clip) {
@@ -668,6 +675,13 @@ public:
 private:
     friend class FramePass;
     friend class Cs2Data;  // ombra_cs2.h
+    bool AskClip(double before, double after, std::string_view title, bool hold) {
+        Json fields = Json::Object();
+        fields.Set("before", before).Set("after", after);
+        if (!title.empty()) fields.Set("title", Json(title));
+        if (hold) fields.Set("hold", true);
+        return Ok(Request("clip", std::move(fields)));
+    }
     bool Failed(std::string code, std::string message) {
         error_code_    = std::move(code);
         error_message_ = std::move(message);

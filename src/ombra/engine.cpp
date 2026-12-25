@@ -520,6 +520,15 @@ struct SaveToastSignal {
         }
         SetEvent(changed);
     }
+    // The clip is held now, for minutes maybe: this toast leaves, and one with the result comes.
+    void Withdraw() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (void* view = MapViewOfFile(info, FILE_MAP_WRITE, 0, 0, sizeof(SaveToastInfo))) {
+            SetToastLive(*static_cast<SaveToastInfo*>(view), kToastWithdrawn, ToastAppNames(apps));
+            UnmapViewOfFile(view);
+        }
+        SetEvent(changed);
+    }
     void Resolve(const ReplaySaveResults& r) {
         SaveToastInfo summary;
         bool fell_back = false;
@@ -549,7 +558,7 @@ struct SaveToastSignal {
 
 // `app` names the app whose action this is (empty for the user's own): the toast shows it from the
 // start, pending included. `end_qpc`: an app's clip still taking footage runs to it (0: none).
-std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t end_qpc = 0) {
+std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>& apps, int64_t end_qpc = 0) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     auto sig = std::make_shared<SaveToastSignal>();
     sig->ok          = CreateEventW(&inheritable, TRUE, FALSE, nullptr);
@@ -565,7 +574,7 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
         Log::Warn("SpawnSaveToast: handle setup failed (err=%lu)", GetLastError());
         return nullptr;
     }
-    if (!app.empty() || end_qpc) sig->Extend(end_qpc, app);  // before the spawn: every state shows it
+    for (const std::wstring& app : apps) sig->Extend(end_qpc, app);  // before the spawn: every state shows it
     // The toast's argv: the five result handles (in WaitForMultipleObjects order), the change
     // event, then the info.
     const std::vector<HANDLE> handles = {sig->ok,        sig->nothing_new, sig->failed, sig->engine,
@@ -635,7 +644,7 @@ StartSaveFeedback ReplayFeedback(const Config& cfg, std::wstring app = {}) {
             return std::pair(ToastShowFor(c, ToastRow::kClipSaved), ToastShowFor(c, ToastRow::kProblems));
         });
         if (clip == ToastShow::kPopup) {
-            auto toast = SpawnSaveToast(app);
+            auto toast = SpawnSaveToast({app});
             return [toast, app](const ReplaySaveResults& r) {
                 NoteSaveResult(r, app);
                 if (toast) toast->Resolve(r);
@@ -1002,16 +1011,36 @@ int RunEngine(int argc, wchar_t** argv) {
         SpawnAppToast(on ? L"buffer_on" : L"buffer_off", WideFromUtf8(app));
     };
     // A tool's clip is never silent: its toast follows no toast setting, counts down while the clip
-    // takes footage and names every app whose request joined it.
-    pipe_api.clip_feedback = [](int64_t until_qpc, const std::string& app) {
-        auto toast = SpawnSaveToast(WideFromUtf8(app), until_qpc);
-        ClipFeedback feedback;
-        feedback.done = [toast, name = WideFromUtf8(app)](const ReplaySaveResults& r) {
-            NoteSaveResult(r, name);
-            if (toast) toast->Resolve(r);
+    // takes footage and names every app whose request joined it. A held clip's comes with the result:
+    // when it ends isn't known, and a toast up for minutes would cover the game.
+    pipe_api.clip_feedback = [](int64_t until_qpc, const std::string& app, bool hold) {
+        struct State {
+            std::mutex                       mutex;  // requests join on pipe threads, the clip ends on its own
+            std::vector<std::wstring>        apps;
+            std::shared_ptr<SaveToastSignal> toast;  // null while held
+            bool                             held = false;
         };
-        feedback.extended = [toast](int64_t until, const std::string& by) {
-            if (toast) toast->Extend(until, WideFromUtf8(by));
+        auto state  = std::make_shared<State>();
+        state->apps = {WideFromUtf8(app)};
+        state->held = hold;
+        if (!hold) state->toast = SpawnSaveToast(state->apps, until_qpc);
+        ClipFeedback feedback;
+        feedback.done = [state](const ReplaySaveResults& r) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            NoteSaveResult(r, state->apps.front());
+            if (state->held) state->toast = SpawnSaveToast(state->apps);
+            if (state->toast) state->toast->Resolve(r);
+        };
+        feedback.extended = [state](int64_t until, const std::string& by, bool holds) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            const std::wstring name = WideFromUtf8(by);
+            if (std::find(state->apps.begin(), state->apps.end(), name) == state->apps.end()) state->apps.push_back(name);
+            if (holds && !state->held) {
+                state->held = true;
+                if (state->toast) state->toast->Withdraw();
+                state->toast.reset();
+            }
+            if (state->toast) state->toast->Extend(until, name);
         };
         return feedback;
     };
@@ -1877,6 +1906,7 @@ int RunEngine(int argc, wchar_t** argv) {
         addon_host->SetLanguage([&cfg] { return ResolveUiLanguage(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_language; })); });
         addon_host->SetEvents(&events);
         addon_host->SetStoredSettings(raw_config.at("addons"));
+        pipe_server->SetConnectionEnded([&app_clips](uint64_t connection) { app_clips.Release(connection); });
         pipe_server->SetAddonHello([host = addon_host.get()](const PipeCaller& caller, JsonValue& resp) {
             host->AddHelloFields(caller, resp);
         });

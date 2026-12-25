@@ -917,6 +917,7 @@ bool ToastWindow::RefreshPending(bool changed) {
             UnmapViewOfFile(view);
         }
     }
+    if (end_qpc_ == ombra::kToastWithdrawn) return false;  // it leaves as it is
     ombra::ToastText text = ombra::PendingSaveText(end_qpc_, QpcNow(), qpc_freq_);
     if (text.title == info.text.title && text.detail == info.text.detail && name == app) return false;
     info.text = std::move(text);
@@ -975,6 +976,7 @@ void ToastWindow::RunLoop() {
     start_qpc_ = QpcNow();
     RefreshPending(/*changed=*/false);  // the countdown from the first frame (SetSaveWaits read the end)
     PollSaveResult();  // a save that finished before this process got here shows its result directly
+    if (pending_ && end_qpc_ == ombra::kToastWithdrawn) { Close(); return; }
 
     // Content first, then the enter animation and the visual tree in one Commit: the first composed
     // frame is already the animation's t=0 (transparent, offset), so nothing flashes and no glyph
@@ -1037,6 +1039,9 @@ void ToastWindow::RunLoop() {
             PlayCardSound();
         } else if (RefreshPending(changed)) {
             RenderCard();  // a second off the countdown, or another app joined the clip
+        } else if (pending_ && end_qpc_ == ombra::kToastWithdrawn) {
+            pending_ = false;  // nothing more to wait for: it leaves on the next pass
+            leave_at = 0;
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

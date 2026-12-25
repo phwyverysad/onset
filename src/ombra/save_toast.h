@@ -25,12 +25,15 @@ inline constexpr size_t kToastAppUnits = 64;
 inline constexpr size_t kToastReasonUnits = 120;
 // An add-on's picture file; a longer path goes without.
 inline constexpr size_t kToastIconUnits = 520;
+// SaveToastInfo::end_qpc of a toast that is to leave without a result.
+inline constexpr int64_t kToastWithdrawn = -1;
 
 struct SaveToastInfo {
     uint32_t clips = 0;     // clips written (one per monitor saved, or its parts)
     float    seconds = 0;   // the longest monitor's footage, its parts together; 0 = unknown
     // An app's clip still taking footage (its `after`): the QPC its footage ends at, 0 when it's
     // all in already. QPC is one clock across processes. An extension moves it on.
+    // kToastWithdrawn: the toast goes away without a result.
     int64_t  end_qpc = 0;
     // Odd while the engine rewrites end_qpc and app with the toast already running (an extension):
     // write through SetToastLive, read through ReadToastLive.

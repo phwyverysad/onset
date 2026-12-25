@@ -1028,6 +1028,12 @@ TEST_CASE("engine pipe api: clip checks its fields, Instant Replay and the foota
     CHECK(ErrorOf(clip(with("after", JsonValue::MakeNum(std::numeric_limits<double>::infinity())))) == "bad_request");
     CHECK(ErrorOf(clip(with("title", JsonValue::MakeNum(1)))) == "bad_request");
     CHECK(ErrorOf(clip(with("wait", JsonValue::MakeStr("yes")))) == "bad_request");
+    CHECK(ErrorOf(clip(with("hold", JsonValue::MakeNum(1)))) == "bad_request");
+    JsonValue both = with("hold", JsonValue::MakeBool(true));
+    both.Set("wait", JsonValue::MakeBool(true));
+    CHECK(ErrorOf(clip(both)) == "bad_request");
+    CHECK(ErrorOf(rig.ApiRequest("clip_release")) == "not_allowed");  // no caller
+    CHECK(IsBool(rig.ApiRequest("clip_release", JsonValue::MakeObject(), &cli).Find("released"), false));
 
     JsonValue on = JsonValue::MakeObject();
     on.Set("armed", JsonValue::MakeBool(true));

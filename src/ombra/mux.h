@@ -137,6 +137,9 @@ using MuxPullSample = std::function<MuxPull(MuxVideoSample& sample, std::vector<
 struct MuxTail {
     const std::vector<MuxAudioTrack>* audio = nullptr;
     MuxMarkers                        markers;
+    // Samples at or past this tick are cut from the file again, their bytes with them: a source that
+    // ran on in case more was wanted (a held clip). None left fails, as an empty stream does.
+    uint64_t                          end_tick = UINT64_MAX;
 };
 
 // Called once, after the last video sample. A source still collecting audio or markers hands over

@@ -41,7 +41,7 @@
 //
 //   clip            -> {"before"?:number (seconds before now; default buffer_seconds, capped at it),
 //                       "after"?:number (seconds after now; default 0, capped at 120),
-//                       "title"?:string, "wait"?:bool}
+//                       "title"?:string, "wait"?:bool, "hold"?:bool}
 //                   <- {"clip":number (this engine run's id), "extended":bool}
 //                      at once; with "wait" (or when every monitor refused at once) also
 //                      "path":string|null (the first file), "monitors":[{"monitor", "reason",
@@ -51,8 +51,20 @@
 //                      ombra.com/ombra.exe beside the engine, until consent exists), replay_off,
 //                      nothing_new, busy (the buffer is being resized: retry), failed (also while
 //                      the engine exits). A request while the same app's clip is still taking
-//                      footage extends that clip to now + after ("extended", same id, one file);
-//                      its title and before are ignored.
+//                      footage joins that clip ("extended", same id, one file): the clip runs to
+//                      now + after, starts earlier when a `before` given reaches further back and that
+//                      footage is still kept, and takes the request's title if it has one. Past 120 s
+//                      after the clip's first request, a new clip starts instead.
+//                      With "hold" more may follow: the clip stays open past its end for requests to
+//                      join, until clip_release, the end of this connection or 300 s after its first
+//                      request; then what no request asked for is cut and the file is finished. A hold
+//                      also moves the 120 s to 300. Not with "wait", nor "wait" from a connection
+//                      that holds a clip (bad_request).
+//
+//   clip_release    -> {}
+//                   <- {"released":bool (false: this connection held no clip)}
+//                      Ends this connection's hold on its clip.
+//                      Errors: not_allowed (as clip).
 //
 //   marker          -> {"label"?:string (at most 64 characters; control characters dropped),
 //                       "kind"?:"generic"|"kill"|"death"|"assist"|"win"|"loss"|"objective"|

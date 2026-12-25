@@ -1066,6 +1066,50 @@ public:
 
 }  // namespace
 
+TEST_CASE("pipe server: each connection has a number of its own, told when it ends") {
+    std::mutex            mutex;
+    std::vector<uint64_t> asked, ended;
+    PipeServer server([](const JsonValue&) { return JsonValue::MakeObject(); },
+                      [&](const JsonValue&, const PipeCaller& caller) {
+                          std::lock_guard<std::mutex> lock(mutex);
+                          asked.push_back(caller.connection);
+                          return JsonValue::MakeObject();
+                      });
+    server.SetConnectionEnded([&](uint64_t connection) {
+        std::lock_guard<std::mutex> lock(mutex);
+        ended.push_back(connection);
+    });
+    REQUIRE(server.Start());
+    const auto ended_count = [&] { std::lock_guard<std::mutex> lock(mutex); return ended.size(); };
+    HandedOver pair;
+    REQUIRE(pair.client != INVALID_HANDLE_VALUE);
+    REQUIRE(server.ServeAddon(pair.server, AddonRecord(AddonScopes(AddonScope::kClips))));
+    auto addon = std::make_unique<RawPipeClient>(pair.client);
+    auto tool  = std::make_unique<RawPipeClient>();
+    REQUIRE(tool->Connected());
+    REQUIRE(addon->Send(ApiHello()));
+    REQUIRE(OkIs(addon->Receive(), true));
+    REQUIRE(tool->Send(ApiHello()));
+    REQUIRE(OkIs(tool->Receive(), true));
+    for (RawPipeClient* client : {addon.get(), tool.get(), addon.get()}) {
+        REQUIRE(client->Send(Request("clip", 2)));
+        REQUIRE(OkIs(client->Receive(), true));
+    }
+    REQUIRE(asked.size() == 3);
+    CHECK(asked[0] != 0);
+    CHECK(asked[1] != 0);
+    CHECK(asked[0] != asked[1]);
+    CHECK(asked[2] == asked[0]);
+    CHECK(ended_count() == 0);
+    addon.reset();
+    for (int i = 0; i < 200 && ended_count() < 1; ++i) Sleep(5);
+    REQUIRE(ended_count() == 1);
+    CHECK(ended[0] == asked[0]);
+    server.Stop();  // the engine's exit ends the rest
+    REQUIRE(ended_count() == 2);
+    CHECK(ended[1] == asked[1]);
+}
+
 TEST_CASE("pipe addons: a handed-over connection is the add-on its launch record says, never the command line") {
     AddonServer s;
     REQUIRE(s.server_.Start());
@@ -1089,7 +1133,7 @@ TEST_CASE("pipe addons: a handed-over connection is the add-on its launch record
     CHECK_FALSE(command_line->b);
 
     // Acting commands are the command line's alone: the transport refuses them before the handler.
-    for (const char* type : {"clip", "marker", "record_start", "exit", "made_up"}) {
+    for (const char* type : {"clip", "clip_release", "marker", "record_start", "exit", "made_up"}) {
         CAPTURE(type);
         REQUIRE(client.Send(Request(type, 3)));
         const JsonValue reply = client.Receive();
@@ -1119,6 +1163,8 @@ TEST_CASE("pipe addons: without the observe scope, status and events are refused
     }
     CHECK(s.api.load() == 0);
     CHECK_FALSE(s.hub.Active());
+    REQUIRE(client.Send(Request("clip_release", 3)));  // the clips scope's
+    CHECK(OkIs(client.Receive(), true));
 }
 
 TEST_CASE("pipe addons: the internal surface is refused, and app places aren't used") {
