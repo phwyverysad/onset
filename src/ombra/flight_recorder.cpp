@@ -1,10 +1,17 @@
 #include "ombra/flight_recorder.h"
+#include "ombra/log.h"
+#include "ombra/util.h"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <system_error>
+#include <thread>
 
 namespace ombra {
 
@@ -13,19 +20,129 @@ namespace {
 constexpr size_t                  kMaxRecorders = 8;  // one per monitor pipeline
 std::atomic<FlightRecorder*>      g_registry[kMaxRecorders];
 
-int64_t QpcFrequency() {
-    static const int64_t f = [] {
-        LARGE_INTEGER li{};
-        QueryPerformanceFrequency(&li);
-        return li.QuadPart;
-    }();
-    return f;
+// OMBRA_FLIGHT_DIR as a full path, empty when unset.
+std::wstring CsvDir() {
+    std::wstring dir(GetEnvironmentVariableW(L"OMBRA_FLIGHT_DIR", nullptr, 0), L'\0');
+    if (dir.empty()) return dir;
+    dir.resize(GetEnvironmentVariableW(L"OMBRA_FLIGHT_DIR", dir.data(), static_cast<DWORD>(dir.size())));
+    if (dir.empty()) return dir;
+    std::wstring full(GetFullPathNameW(dir.c_str(), 0, nullptr, nullptr), L'\0');
+    if (full.empty()) return full;
+    full.resize(GetFullPathNameW(dir.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr));
+    return full;
+}
+
+// The letters both the summary and the CSV use. `out` holds at least 7 chars.
+void FormatMarks(uint8_t flags, char* out) {
+    if (flags & FlightRecord::kFirst) *out++ = 'F';
+    if (flags & FlightRecord::kLate) *out++ = 'L';
+    if (flags & FlightRecord::kDuplicate) *out++ = 'D';
+    if (flags & FlightRecord::kResync) *out++ = 'R';
+    if (flags & FlightRecord::kKeyframe) *out++ = 'K';
+    if (flags & FlightRecord::kEncodeFail) *out++ = 'X';
+    *out = 0;
 }
 
 }  // namespace
 
+// Copies new records to a CSV about once a second, and once more when destroyed. A jump in the index
+// column shows records overwritten before they were read.
+class FlightRecorder::CsvWriter {
+public:
+    CsvWriter(const FlightRecorder& rec, const std::wstring& dir) : rec_(rec) {
+        // The process id keeps a restarted engine, which inherits the variable, off this file; the
+        // number after it separates two recorders with one name.
+        std::wstring base = dir + L"\\";
+        for (const char* p = rec.name_; *p; ++p) {
+            const bool plain = (*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z');
+            base += plain ? static_cast<wchar_t>(*p) : L'_';
+        }
+        base += L"-" + std::to_wstring(GetCurrentProcessId());
+        if (!EnsureParentDir(base)) return;  // logged there
+        std::wstring path;
+        DWORD        error = 0;
+        for (int n = 1; n < 100; ++n) {
+            path  = base + (n == 1 ? L"" : L"-" + std::to_wstring(n)) + L".csv";
+            file_ = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+            error = GetLastError();
+            if (file_ != INVALID_HANDLE_VALUE || error != ERROR_FILE_EXISTS) break;
+        }
+        if (file_ == INVALID_HANDLE_VALUE) {
+            Log::WarnW(L"flight recorder: can't create %ls (error %lu), no CSV", path.c_str(), error);
+            return;
+        }
+        try {
+            thread_ = std::thread([this] { Run(); });
+        } catch (const std::system_error& e) {
+            Log::Warn("flight recorder: no thread for the CSV (%s)", e.what());
+        }
+    }
+
+    ~CsvWriter() {
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_one();
+        if (thread_.joinable()) thread_.join();
+        if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+    }
+    CsvWriter(const CsvWriter&) = delete;
+    CsvWriter& operator=(const CsvWriter&) = delete;
+
+private:
+    void Run() {
+        Log::SetThreadName("flight-csv");
+        text_ = "index,qpc,ms,overshoot_us,encode_us,au_bytes,skipped,marks\n";
+        bool last = false;
+        while (Drain() && !last) {
+            std::unique_lock lock(mutex_);
+            last = wake_.wait_for(lock, std::chrono::seconds(1), [this] { return stop_; });
+        }
+    }
+
+    // Writes what is new since the last call; false once a write fails, which ends the CSV.
+    bool Drain() {
+        const uint64_t head = rec_.head_.load(std::memory_order_acquire);
+        if (head - next_ > kCapacity) next_ = head - kCapacity;
+        for (; next_ < head; ++next_) {
+            FlightRecord r;
+            if (!rec_.Read(next_, r)) continue;  // overwritten meanwhile
+            if (first_qpc_ == 0) first_qpc_ = r.qpc;
+            char marks[8];
+            FormatMarks(r.flags, marks);
+            char      line[160];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%llu,%lld,%.3f,%u,%u,%u,%u,%s\n",
+                                      static_cast<unsigned long long>(next_), static_cast<long long>(r.qpc),
+                                      static_cast<double>(r.qpc - first_qpc_) * 1000.0 / static_cast<double>(QpcFrequency()),
+                                      r.overshoot_us, r.encode_us, r.au_bytes, r.skipped, marks);
+            if (n > 0) text_.append(line, static_cast<size_t>(n));
+        }
+        if (text_.empty()) return true;
+        DWORD       written = 0;
+        const DWORD size    = static_cast<DWORD>(text_.size());
+        const DWORD error   = WriteFile(file_, text_.data(), size, &written, nullptr) ? 0 : GetLastError();
+        text_.clear();
+        if (error == 0 && written == size) return true;
+        Log::Warn("flight recorder: writing the CSV failed (error %lu, %lu of %lu bytes), stopped", error, written, size);
+        return false;
+    }
+
+    const FlightRecorder&   rec_;
+    HANDLE                  file_ = INVALID_HANDLE_VALUE;
+    uint64_t                next_ = 0;
+    int64_t                 first_qpc_ = 0;
+    std::string             text_;
+    std::mutex              mutex_;
+    std::condition_variable wake_;
+    bool                    stop_ = false;  // guarded by mutex_
+    std::thread             thread_;
+};
+
 FlightRecorder::FlightRecorder(const char* name) {
     std::snprintf(name_, sizeof(name_), "%s", name ? name : "");
+    if (const std::wstring dir = CsvDir(); !dir.empty()) csv_ = std::make_unique<CsvWriter>(*this, dir);
     for (auto& r : g_registry) {
         FlightRecorder* expected = nullptr;
         if (r.compare_exchange_strong(expected, this)) break;
@@ -33,6 +150,7 @@ FlightRecorder::FlightRecorder(const char* name) {
 }
 
 FlightRecorder::~FlightRecorder() {
+    csv_.reset();  // its thread reads the slots
     for (auto& r : g_registry) {
         FlightRecorder* expected = this;
         if (r.compare_exchange_strong(expected, nullptr)) break;
@@ -125,14 +243,7 @@ size_t FlightRecorder::FormatSummary(char* out, size_t cap, double seconds) cons
         FlightRecord r;
         if (!Read(i, r)) continue;
         char marks[8];
-        int  m = 0;
-        if (r.flags & FlightRecord::kFirst) marks[m++] = 'F';
-        if (r.flags & FlightRecord::kLate) marks[m++] = 'L';
-        if (r.flags & FlightRecord::kDuplicate) marks[m++] = 'D';
-        if (r.flags & FlightRecord::kResync) marks[m++] = 'R';
-        if (r.flags & FlightRecord::kKeyframe) marks[m++] = 'K';
-        if (r.flags & FlightRecord::kEncodeFail) marks[m++] = 'X';
-        marks[m] = 0;
+        FormatMarks(r.flags, marks);
         put(" %u%s", (r.encode_us + 500) / 1000, marks);
     }
     return len;

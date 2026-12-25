@@ -2,6 +2,10 @@
 // goes wrong: a pipeline fault logs a summary, a crash logs it
 // and puts the raw records in the minidump. Nothing is logged while things work.
 //
+// For development, OMBRA_FLIGHT_DIR=DIR also writes every record to DIR\NAME-PID.csv while the engine
+// runs, from a thread of its own. A crash can cost the file its last second (the minidump has it).
+// Unset (the normal case) there is no thread and no file.
+//
 // One recorder per pipeline, owned by its PipelineSupervisor and outliving every pacer generation, so
 // the ticks before a fault are still there after the faulted pacer is joined and destroyed. The
 // pacer is the only writer; Push() is a handful of plain stores and two release stores, no lock and
@@ -13,6 +17,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace ombra {
@@ -38,7 +43,8 @@ class FlightRecorder {
 public:
     static constexpr size_t kCapacity = 1024;  // 17 s at 60 fps, 4.3 s at 240; 32 KB with the sequence words
 
-    // `name` labels the summary ("DISPLAY1"); copied. Registers the recorder for crash dumps.
+    // `name` labels the summary ("DISPLAY1"); copied. Registers the recorder for crash dumps, and
+    // starts the CSV thread when OMBRA_FLIGHT_DIR is set.
     explicit FlightRecorder(const char* name);
     ~FlightRecorder();
     FlightRecorder(const FlightRecorder&) = delete;
@@ -68,11 +74,14 @@ private:
         std::atomic<uint64_t> seq{0};  // index + 1 once written, 0 while being written
         FlightRecord          rec;
     };
+    class CsvWriter;
     bool Read(uint64_t index, FlightRecord& out) const;
 
     char                              name_[32] = {};
     std::array<Slot, kCapacity>       slots_;
     std::atomic<uint64_t>             head_{0};  // records ever pushed
+    // Last: a minidump holds this object's raw bytes, and the members above keep their offsets.
+    std::unique_ptr<CsvWriter>        csv_;
 };
 
 }  // namespace ombra
