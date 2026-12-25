@@ -32,12 +32,17 @@ private:
         std::unique_ptr<PanelView> view;
         int64_t                    revision = 0;
     };
-    std::shared_ptr<const FileIcon> Picture(const std::wstring& path);
+    // One file as it was then (0: not there); no icon: refused.
+    struct Picture {
+        uint64_t                        size = 0, written = 0;
+        std::shared_ptr<const FileIcon> icon;
+    };
+    std::shared_ptr<const FileIcon> Load(const std::wstring& path);
 
     std::vector<Panel>       panels_;
     std::vector<StackWindow> windows_;
     int64_t                  revisions_ = 0;
-    std::map<std::wstring, std::shared_ptr<const FileIcon>> pictures_;  // by file, null: refused
+    std::map<std::wstring, Picture> pictures_;  // by file
 };
 
 // Draws what comes over `feed` (ombra/panel_feed.h) until it ends. Returns the process's exit code;

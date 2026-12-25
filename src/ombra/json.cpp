@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 
 namespace ombra {
@@ -387,6 +388,13 @@ void WriteJsonCompactTo(std::ostream& os, const JsonValue& v, bool ascii) {
 
 std::string WriteJsonCompact(const JsonValue& v) {
     std::ostringstream os;
+    WriteJsonCompactTo(os, v, false);
+    return os.str();
+}
+
+std::string WriteJsonCompactExact(const JsonValue& v) {
+    std::ostringstream os;
+    os.precision(std::numeric_limits<double>::max_digits10);
     WriteJsonCompactTo(os, v, false);
     return os.str();
 }

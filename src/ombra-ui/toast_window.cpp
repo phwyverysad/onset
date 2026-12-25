@@ -1011,8 +1011,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     const RECT area = attached && CoversMonitor(fg, mi.rcMonitor) ? mi.rcMonitor : mi.rcWork;
 
     // First pass: create at a 96-dpi guess so we have an HWND to query the real per-monitor DPI
-    // from. Second pass corrects size/position and creates the swapchain at the real scale --
-    // avoids adding a GetDpiForMonitor/shcore dependency this codebase doesn't otherwise use.
+    // from. Second pass corrects size/position and creates the swapchain at the real scale.
     // The card's size comes from the theme's density (ToastCard::Height), set above.
     const bool save = toast.IsPending() || event == L"save_ok";
     const auto place_at = [&](float scale) {

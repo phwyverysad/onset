@@ -398,7 +398,7 @@ A layout is one of these, and rows and columns hold more of them (64 in all, 6 d
 | `row`, `column` | a list | `gap`, `pad`, `align` (`start`, `center`, `end`, `stretch`), `background`, `radius` |
 | `text` | at most 256 bytes | `size`, `weight` (`normal`, `medium`, `semibold`, `bold`), `font`, `color`, `align`, `min_width` |
 | `icon` | an icon's name, like `gauge`, `kill`, `mic` | `size`, `color` |
-| `picture` | a `.png` in your add-on's folder | `width`, `height`, `radius` |
+| `picture` | a `.png` in your add-on's folder, at most 1024 x 1024 pixels and 512 KB | `width`, `height`, `radius` |
 | `bar` | 0 to 1 | `width`, `height`, `color`, `track` |
 | `graph` | a list of up to 120 numbers, oldest first | `width`, `height`, `color`, `min`, `max` |
 

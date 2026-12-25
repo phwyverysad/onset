@@ -20,7 +20,7 @@ std::string WritePanelFeed(const PanelFeed& feed) {
     JsonValue line = JsonValue::MakeObject();
     line.Set("game_pid", JsonValue::MakeNum(feed.game_pid));
     line.Set("panels", std::move(panels));
-    return WriteJsonCompact(line) + "\n";
+    return WriteJsonCompactExact(line) + "\n";
 }
 
 std::optional<PanelFeed> ReadPanelFeed(const std::string& line) {

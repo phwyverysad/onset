@@ -19,8 +19,28 @@ namespace ombra_ui {
 namespace {
 
 constexpr UINT  kPicturePx   = 256;   // the long side a picture is kept at
+constexpr size_t kRefusedMax = 64;
 constexpr DWORD kFollowMs    = 1000;  // how often the game's window is looked at
+constexpr DWORD kHungMs      = 10000; // a line not taken by then: the drawing hangs
 constexpr wchar_t kPanelWindowClass[] = L"OmbraPanelWindow";
+
+uint64_t FileTimeOf(const FILETIME& t) { return static_cast<uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime; }
+
+// When the settings were last saved.
+uint64_t ConfigSaved() {
+    WIN32_FILE_ATTRIBUTE_DATA file{};
+    return GetFileAttributesExW((ombra::ConfigDirW() + L"\\config.json").c_str(), GetFileExInfoStandard, &file)
+               ? FileTimeOf(file.ftLastWriteTime) : 0;
+}
+
+// Closing one from outside (an installer, taskkill) ends the process, never leaves it windowless.
+LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_CLOSE) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
 
 bool PictureAllowed(const std::wstring& path) {
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -33,7 +53,7 @@ bool PictureAllowed(const std::wstring& path) {
         DWORD         got = 0;
         if (GetFileSizeEx(file, &size) && ReadFile(file, head.data(), static_cast<DWORD>(head.size()), &got, nullptr)) {
             head.resize(got);
-            ok = ombra::CheckAddonIcon(head, static_cast<uint64_t>(size.QuadPart), error);
+            ok = ombra::CheckAddonPicture(head, static_cast<uint64_t>(size.QuadPart), error);
         }
         CloseHandle(file);
     }
@@ -43,10 +63,16 @@ bool PictureAllowed(const std::wstring& path) {
 
 }  // namespace
 
-std::shared_ptr<const FileIcon> PanelBoard::Picture(const std::wstring& path) {
+std::shared_ptr<const FileIcon> PanelBoard::Load(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA file{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file)) file = {};
+    const uint64_t size    = static_cast<uint64_t>(file.nFileSizeHigh) << 32 | file.nFileSizeLow;
+    const uint64_t written = FileTimeOf(file.ftLastWriteTime);
     const auto [it, added] = pictures_.try_emplace(path);
-    if (added && PictureAllowed(path)) it->second = std::make_shared<const FileIcon>(LoadFileIcon(path, kPicturePx));
-    return it->second;
+    Picture& p             = it->second;
+    if (added || p.size != size || p.written != written)
+        p = {size, written, PictureAllowed(path) ? std::make_shared<const FileIcon>(LoadFileIcon(path, kPicturePx)) : nullptr};
+    return p.icon;
 }
 
 void PanelBoard::Set(const ombra::PanelFeed& feed) {
@@ -67,7 +93,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
             }
             panel.view = std::make_unique<PanelView>();
             panel.view->Set(std::move(*layout), [&](const std::string& path) {
-                return Picture(item.dir + L"\\" + ombra::WideFromUtf8(path));
+                return Load(item.dir + L"\\" + ombra::WideFromUtf8(path));
             });
             panel.revision = ++revisions_;
         }
@@ -76,6 +102,8 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
     }
     panels_ = std::move(next);
     windows_.clear();  // they index the panels before
+    // What no panel shows any more goes; a refused one is remembered, up to a point, to be logged once.
+    std::erase_if(pictures_, [&](const auto& p) { return p.second.icon ? p.second.icon.use_count() == 1 : pictures_.size() > kRefusedMax; });
 }
 
 void PanelBoard::Place(const Theme& t, const RECT& area, float s) {
@@ -117,11 +145,12 @@ std::vector<int64_t> PanelBoard::Look(const StackWindow& w) const {
 
 namespace {
 
-// The last line that came over the feed. Read on a thread of its own, so the engine never waits on
-// a drawing, and lines that came meanwhile are skipped.
+// The last line that came over the feed. Read on a thread of its own, which ends the process if the
+// drawing never takes it: the engine then starts another.
 struct FeedReader {
     HANDLE      feed = nullptr;
-    HANDLE      news = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE      news  = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE      taken = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::mutex  mutex;
     std::string line;
     bool        fresh = false, ended = false;
@@ -143,6 +172,10 @@ struct FeedReader {
             }
             rest.erase(0, end + 1);
             SetEvent(news);
+            if (WaitForSingleObject(taken, kHungMs) == WAIT_TIMEOUT) {
+                ombra::Log::Error("panels: the drawing hangs: ending");
+                TerminateProcess(GetCurrentProcess(), 2);
+            }
         }
         std::lock_guard<std::mutex> lock(mutex);
         ended = true;
@@ -163,7 +196,7 @@ public:
         // less CPU; the game keeps its GPU.
         if (!gfx_.Init(/*warp=*/true, nullptr)) return false;
         if (!theme_.InitFonts(gfx_.dwrite.Get())) return false;
-        ApplyPopupTheme(theme_, ombra::LoadConfig());
+        FollowSettings();
         return true;
     }
     ~PanelWindows() {
@@ -171,15 +204,45 @@ public:
     }
 
     void Set(const ombra::PanelFeed& feed) {
-        if (pid_ != feed.game_pid) game_ = nullptr;
+        if (pid_ != feed.game_pid || !any_) look_at_ = 0;
         pid_ = feed.game_pid;
+        any_ = !feed.panels.empty();
         board_.Set(feed);
         placed_ = false;
     }
 
     // Brings the screen up to date. False: drawing failed.
     bool Update() {
-        const std::optional<Where> where = FindGame();
+        const ULONGLONG now  = GetTickCount64();
+        const bool      look = any_ && (now >= look_at_ || (game_ && !IsWindow(game_)));
+        if (look) {
+            look_at_ = now + kFollowMs;
+            PickGame();
+            FollowSettings();
+        }
+        const std::optional<Where> where = GamePlace();
+        const bool                 ok    = Arrange(where);
+        if (look) StayAbove();
+        return ok;
+    }
+
+    // Until the game is to be looked at again.
+    DWORD Wait() const {
+        const ULONGLONG now = GetTickCount64();
+        return !any_ ? INFINITE : now >= look_at_ ? 0 : static_cast<DWORD>(look_at_ - now);
+    }
+
+private:
+    struct Live {
+        HWND                 hwnd     = nullptr;
+        ToastSpot            spot     = ToastSpot::TopLeft;
+        bool                 attached = false, in_clips = false;
+        RECT                 bounds{};
+        std::vector<int64_t> look{};
+        PopupSurface         surface{};
+    };
+
+    bool Arrange(const std::optional<Where>& where) {
         if (placed_ && where == where_) return true;
         if (where) {
             if (!where_ || where->scale != where_->scale) {
@@ -211,15 +274,44 @@ public:
         return ok;
     }
 
-private:
-    struct Live {
-        HWND                 hwnd     = nullptr;
-        ToastSpot            spot     = ToastSpot::TopLeft;
-        bool                 attached = false, in_clips = false;
-        RECT                 bounds{};
-        std::vector<int64_t> look{};
-        PopupSurface         surface{};
-    };
+    // Again each time, as the engine does: a game may open a second window, or a launcher first.
+    void PickGame() {
+        const std::vector<ombra::WindowCandidate> windows = ombra::SnapshotTargetWindows();
+        const int                                 i       = ombra::GameWindowOf(windows, pid_);
+        game_ = i < 0 ? nullptr : reinterpret_cast<HWND>(static_cast<uintptr_t>(windows[static_cast<size_t>(i)].id));
+    }
+
+    void FollowSettings() {
+        const uint64_t saved = ConfigSaved();
+        const bool     light = ombra::WindowsAppsUseLightTheme();  // the "system" theme goes by it
+        if (themed_ && saved == config_saved_ && light == light_) return;
+        const ombra::ConfigLoadResult loaded = ombra::LoadConfig();
+        if (themed_ && loaded.unreadable) return;  // again at the next look
+        themed_ = true;
+        if (!loaded.unreadable) config_saved_ = saved;
+        light_        = light;
+        ApplyPopupTheme(theme_, loaded);
+        for (Live& l : live_) l.look.clear();
+        placed_ = false;
+    }
+
+    // A game that makes itself topmost when it is clicked lands above the panels.
+    void StayAbove() {
+        struct Order {
+            const PanelWindows* self;
+            bool                past_game = false, under = false;
+        } order{this};
+        EnumWindows([](HWND hwnd, LPARAM at) -> BOOL {  // from the top
+            Order& o = *reinterpret_cast<Order*>(at);
+            if (hwnd == o.self->game_) o.past_game = true;
+            else if (o.past_game)
+                o.under = std::any_of(o.self->live_.begin(), o.self->live_.end(), [&](const Live& l) { return l.hwnd == hwnd; });
+            return !o.under;
+        }, reinterpret_cast<LPARAM>(&order));
+        if (!order.under) return;
+        for (const Live& l : live_)
+            SetWindowPos(l.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
 
     void Drop(size_t i) {
         if (gfx_.dc) gfx_.dc->SetTarget(nullptr);
@@ -230,13 +322,8 @@ private:
 
     // The part of the game's display panels may use: all of it under a game that fills it, else
     // what the taskbar leaves.
-    std::optional<Where> FindGame() {
-        if (!game_ || !IsWindow(game_) || !IsWindowVisible(game_) || IsIconic(game_)) {
-            const std::vector<ombra::WindowCandidate> windows = ombra::SnapshotTargetWindows();
-            const int                                 i       = ombra::GameWindowOf(windows, pid_);
-            game_ = i < 0 ? nullptr : reinterpret_cast<HWND>(static_cast<uintptr_t>(windows[static_cast<size_t>(i)].id));
-            if (!game_ || IsIconic(game_)) return std::nullopt;
-        }
+    std::optional<Where> GamePlace() const {
+        if (!game_ || !IsWindow(game_) || !IsWindowVisible(game_) || IsIconic(game_)) return std::nullopt;
         const HMONITOR mon = MonitorFromWindow(game_, MONITOR_DEFAULTTONEAREST);
         MONITORINFO    mi{sizeof(mi)};
         UINT           dpi = 96, dpi_y = 96;
@@ -253,7 +340,7 @@ private:
         const bool first = !l.hwnd;
         const bool resized = width != l.bounds.right - l.bounds.left || height != l.bounds.bottom - l.bounds.top;
         if (first) {
-            l.hwnd = CreatePopupWindow(kPanelWindowClass, L"" OMBRA_PRODUCT_NAME " Panel", DefWindowProcW, w.bounds, w.in_clips, nullptr);
+            l.hwnd = CreatePopupWindow(kPanelWindowClass, L"" OMBRA_PRODUCT_NAME " Panel", PanelProc, w.bounds, w.in_clips, nullptr);
             if (!l.hwnd || !l.surface.Create(gfx_, l.hwnd, width, height)) return false;
         } else if (resized && !l.surface.Resize(gfx_, width, height)) {
             return false;
@@ -288,6 +375,10 @@ private:
     std::vector<Live>    live_;
     uint32_t             pid_  = 0;
     HWND                 game_ = nullptr;
+    ULONGLONG            look_at_      = 0;  // when its window is picked again
+    bool                 any_          = false;  // the last feed has panels
+    uint64_t             config_saved_ = 0;      // the settings the theme is of
+    bool                 light_        = false, themed_ = false;
     std::optional<Where> where_;
     bool                 placed_ = false;  // the board's windows are of where_ and the last feed
 };
@@ -296,7 +387,7 @@ int Pump(FeedReader& reader) {
     PanelWindows windows;
     if (!windows.Init()) return 1;
     for (;;) {
-        const DWORD woke = MsgWaitForMultipleObjects(1, &reader.news, FALSE, kFollowMs, QS_ALLINPUT);
+        const DWORD woke = MsgWaitForMultipleObjects(1, &reader.news, FALSE, windows.Wait(), QS_ALLINPUT);
         if (woke == WAIT_FAILED) return 1;
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -308,7 +399,10 @@ int Pump(FeedReader& reader) {
         {
             std::lock_guard<std::mutex> lock(reader.mutex);
             if (reader.ended) return 0;
-            if (std::exchange(reader.fresh, false)) line.swap(reader.line);
+            if (std::exchange(reader.fresh, false)) {
+                line.swap(reader.line);
+                SetEvent(reader.taken);
+            }
         }
         if (!line.empty()) {
             const std::optional<ombra::PanelFeed> feed = ombra::ReadPanelFeed(line);

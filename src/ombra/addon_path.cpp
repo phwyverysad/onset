@@ -34,15 +34,15 @@ std::optional<std::string> AddonFilePath(std::string entry, std::string_view typ
     return entry;
 }
 
-bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) {
+static bool CheckPng(const std::string& name, bool square, const std::string& head, uint64_t size, std::string& error) {
     if (size > kAddonIconMaxBytes) {
-        error = "\"icon\" is over " + std::to_string(kAddonIconMaxBytes / 1024) + " KB";
+        error = name + " is over " + std::to_string(kAddonIconMaxBytes / 1024) + " KB";
         return false;
     }
     // The signature, then the header chunk (its length is always 13): width and height, big-endian.
     constexpr std::string_view kStart("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
     if (head.size() < kAddonIconHeadBytes || head.compare(0, kStart.size(), kStart) != 0) {
-        error = "\"icon\" isn't a PNG";
+        error = name + " isn't a PNG";
         return false;
     }
     const auto number = [&](size_t at) {
@@ -51,15 +51,27 @@ bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) 
         return n;
     };
     const uint32_t w = number(16), h = number(20);
-    if (w == 0 || w != h) {
-        error = "\"icon\" isn't square";
+    if (w == 0 || h == 0) {
+        error = name + " is empty";
         return false;
     }
-    if (w > kAddonIconMaxPx) {
-        error = "\"icon\" is over " + std::to_string(kAddonIconMaxPx) + " pixels a side";
+    if (square && w != h) {
+        error = name + " isn't square";
+        return false;
+    }
+    if (w > kAddonIconMaxPx || h > kAddonIconMaxPx) {
+        error = name + " is over " + std::to_string(kAddonIconMaxPx) + " pixels a side";
         return false;
     }
     return true;
+}
+
+bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) {
+    return CheckPng("\"icon\"", true, head, size, error);
+}
+
+bool CheckAddonPicture(const std::string& head, uint64_t size, std::string& error) {
+    return CheckPng("\"picture\"", false, head, size, error);
 }
 
 }  // namespace ombra

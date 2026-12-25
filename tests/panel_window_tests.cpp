@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include "ombra-ui/panel_window.h"
+#include "ombra/addon_path.h"
 #include "ombra/json.h"
 #include "ombra/panel_feed.h"
 
@@ -58,6 +59,14 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1,"panels":[{}]})"));
 }
 
+TEST_CASE("the panels' feed keeps numbers exact") {
+    PanelFeed feed = Feed({Item("graph", "")});
+    feed.panels[0].panel = ParseJson(R"({"panel":"graph","layout":{"graph":[1234567.5,1234568.5],"min":1000000.1,"max":1000000.4}})");
+    const auto back = ReadPanelFeed(WritePanelFeed(feed));
+    REQUIRE(back);
+    CHECK(JsonEquals(back->panels[0].panel, feed.panels[0].panel));
+}
+
 TEST_CASE("only the window whose panel changed looks different") {
     Fonts      fonts;
     PanelBoard board;
@@ -95,4 +104,23 @@ TEST_CASE("a panel the drawing process can't read is left out") {
     board.Place(fonts.theme, kArea, 1.0f);
     REQUIRE(board.Windows().size() == 1);
     CHECK(board.Windows()[0].items.size() == 1);
+}
+
+TEST_CASE("a panel's picture may be any shape, an icon only square, both of limited size") {
+    const auto png = [](uint32_t w, uint32_t h) {
+        std::string head("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+        for (const uint32_t n : {w, h})
+            for (int shift = 24; shift >= 0; shift -= 8) head += static_cast<char>(n >> shift & 0xff);
+        return head;
+    };
+    std::string error;
+    CHECK(CheckAddonPicture(png(300, 100), 1000, error));
+    CHECK_FALSE(CheckAddonIcon(png(300, 100), 1000, error));
+    CHECK(error == "\"icon\" isn't square");
+    CHECK(CheckAddonIcon(png(300, 300), 1000, error));
+    CHECK_FALSE(CheckAddonPicture(png(300, 1025), 1000, error));
+    CHECK_FALSE(CheckAddonPicture(png(1025, 300), 1000, error));
+    CHECK_FALSE(CheckAddonPicture(png(300, 0), 1000, error));
+    CHECK_FALSE(CheckAddonPicture(png(300, 100), kAddonIconMaxBytes + 1, error));
+    CHECK(error == "\"picture\" is over 512 KB");
 }
