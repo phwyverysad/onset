@@ -1750,6 +1750,7 @@ void RecordTileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         p.Text(detail, TypeRole::Body, D2D1::RectF(tx, y, r.right - pad, y + lb),
                detail_warn ? c.warning : c.text2, opts);
     }
+    if (focus_visible) p.Focus(r, rad);
 }
 
 CursorKind RecordTileControl::CursorAt(D2D1_POINT_2F pt) const {
@@ -1788,6 +1789,12 @@ bool RecordTileControl::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) 
     return from.visible && from.QueryTooltip(text, anchor);
 }
 
+bool RecordTileControl::OnKeyDown(UINT vk) {
+    if (!focused || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Press({});
+    return true;
+}
+
 void RecordTileControl::Press(D2D1_POINT_2F) {
     if (on_click) on_click();
 }
@@ -1802,10 +1809,24 @@ bool Inside(const D2D1_RECT_F& r, D2D1_POINT_2F pt) {
 }  // namespace
 
 void RecordingPillsControl::SetEntries(std::vector<Entry> entries) {
+    // Pills go by place: when one before it ends, the focused button would become another recording's.
+    std::optional<uint64_t> held;
+    bool on_stop_btn = false, ring = false;
+    for (size_t i = 0; i < pills_.size() && i < entries_.size(); ++i)
+        for (IconButtonControl* b : {&pills_[i]->find, &pills_[i]->stop}) {
+            if (!b->focused) continue;
+            held = entries_[i].id;
+            on_stop_btn = b == &pills_[i]->stop;
+            ring = b->focus_visible;
+            b->focused = b->focus_visible = false;
+        }
     entries_ = std::move(entries);
     while (pills_.size() < entries_.size()) {
         auto pill = std::make_unique<Pill>();
-        for (IconButtonControl* b : {&pill->find, &pill->stop}) b->glyph = IconButtonControl::Glyph::Icon;
+        for (IconButtonControl* b : {&pill->find, &pill->stop}) {
+            b->glyph = IconButtonControl::Glyph::Icon;
+            b->ring_inside = true;
+        }
         pill->find.icon = IconType::Folder;
         pill->stop.icon = IconType::Stop;
         pills_.push_back(std::move(pill));
@@ -1823,6 +1844,20 @@ void RecordingPillsControl::SetEntries(std::vector<Entry> entries) {
         pill.stop.on_click = [this, i] { if (i < entries_.size() && on_stop) { const Entry copy = entries_[i]; on_stop(copy); } };
     }
     shown_ = (std::min)(shown_, entries_.size());
+    for (size_t i = 0; held && i < entries_.size(); ++i) {
+        if (entries_[i].id != *held) continue;
+        IconButtonControl& b = on_stop_btn ? pills_[i]->stop : pills_[i]->find;
+        b.focused = b.visible;
+        b.focus_visible = b.visible && ring;
+        break;
+    }
+}
+
+void RecordingPillsControl::AppendStops(std::vector<Control*>& out) {
+    if (!visible) return;
+    for (size_t i = 0; i < shown_; ++i)
+        for (IconButtonControl* b : {&pills_[i]->find, &pills_[i]->stop})
+            if (b->visible) out.push_back(b);
 }
 
 void RecordingPillsControl::Place(float left, float right, float cy, const Theme& t, float s) {
@@ -1854,7 +1889,7 @@ void RecordingPillsControl::Place(float left, float right, float cy, const Theme
     }
     for (size_t i = shown_; i < pills_.size(); ++i) {
         pills_[i]->box = pills_[i]->find.bounds = pills_[i]->stop.bounds = D2D1::RectF();
-        pills_[i]->find.hovered = pills_[i]->stop.hovered = false;
+        for (IconButtonControl* b : {&pills_[i]->find, &pills_[i]->stop}) b->hovered = b->focused = b->focus_visible = false;
     }
     more_ = shown_ < entries_.size() && x + more_w <= right ? D2D1::RectF(x, cy - h / 2, x + more_w, cy + h / 2)
                                                             : D2D1::RectF();

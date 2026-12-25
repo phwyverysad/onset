@@ -47,6 +47,7 @@ public:
 
     // Shows the overlay window over the active monitor
     bool Show(PipeClient* client = nullptr, ActiveScreen first_screen = ActiveScreen::Home);
+    std::vector<Control*> HeaderStopsForTest() { return HeaderStops(); }
     ActiveScreen ActiveScreenForTest() const { return active_screen_; }
 
     // Hides and destroys the overlay window, restoring previous foreground window
@@ -367,6 +368,20 @@ private:
     CursorKind cursor_ = CursorKind::Arrow;
 
     IconButtonControl& NavButton();  // gear on Home, back everywhere else
+
+    // Tab goes round the screen's stops, then the header's buttons. The setup has neither: its only
+    // stop would be the X, and Enter there throws away what was picked.
+    std::vector<Control*> HeaderStops();
+    bool MoveKeyFocus(bool back);
+    void FocusHeader(Control* to);
+    void ClearHeaderFocus();
+    void ClearScreenFocus();
+    void FocusAfterSwitch(ActiveScreen from);  // a key opened this screen: where its ring starts
+    bool HeaderMouseDown(D2D1_POINT_2F pt);
+    // The focused button's place in HeaderStops: Tab goes on from it when that button is gone (a
+    // pill whose recording ended).
+    std::optional<size_t> header_place_;
+    bool in_key_down_ = false;
     bool video_device_ = false;  // d3d_device_ has D3D11_CREATE_DEVICE_VIDEO_SUPPORT
     IconButtonControl gear_btn_;
     IconButtonControl back_btn_;

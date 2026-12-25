@@ -260,7 +260,7 @@ void IconButtonControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             DrawIcon(dc, t, icon, cx, cy, t.size.icon() * s, p.B(ink).Get());
             break;
     }
-    if (focus_visible) p.Focus(r, rad);
+    if (focus_visible) ring_inside ? p.FocusInside(r, rad) : p.Focus(r, rad);
 }
 
 void IconButtonControl::Press(D2D1_POINT_2F) {

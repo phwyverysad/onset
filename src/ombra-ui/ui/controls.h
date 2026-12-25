@@ -112,6 +112,7 @@ public:
     Glyph glyph = Glyph::More;
     IconType icon = IconType::None;
     std::function<void()> on_click;
+    bool ring_inside = false;  // on a plate too tight for the focus ring outside it (the header)
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     bool OnKeyDown(UINT vk) override;

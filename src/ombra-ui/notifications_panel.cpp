@@ -289,6 +289,16 @@ void NotificationsPanel::Relayout(const Theme& t, float s) {
     const float h = (std::min)(head + content_h_ + pad, most);
     bounds.top = top;
     bounds.bottom = top + h;
+    if (key_) {
+        const std::vector<Stop> stops = KeyStops();
+        const auto it = std::find(stops.begin(), stops.end(), *key_);
+        if (it == stops.end()) {
+            key_.reset();  // not onto whatever took its place: Enter would act on that unasked
+        } else {
+            key_ = *it;
+            key_place_ = static_cast<size_t>(it - stops.begin());
+        }
+    }
     title_ = D2D1::RectF(bounds.left + pad, bounds.top + pad, bounds.right - pad, bounds.top + pad + Line(TypeRole::Title, s));
     body_ = D2D1::RectF(bounds.left, bounds.top + head, bounds.right, bounds.bottom - pad);
     scroll_y_ = std::clamp(scroll_y_, 0.0f, (std::max)(0.0f, content_h_ - (body_.bottom - body_.top)));
@@ -318,6 +328,7 @@ void NotificationsPanel::Layout(const Theme& t, float s) {
         } else {
             b.bounds = {};
         }
+        b.focused = b.focus_visible = KeyOn(Part::NowPrimary, i);
         now_secondary_[i] = {};
         if (now[i].secondary != NowAction::None) {
             const float sw = TextWidth(t, NowActionLabel(now[i].secondary), TypeRole::Label, s) + 2 * z.space_md() * s;
@@ -409,6 +420,8 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             const bool on = hovered_now_ == static_cast<int>(i) && hovered_part_ == Part::NowSecondary;
             p.Text(NowActionLabel(item.secondary), TypeRole::Label, now_secondary_[i], on ? c.text : c.text2,
                    {TextAlign::Center});
+            if (KeyOn(Part::NowSecondary, i))
+                p.Focus(now_secondary_[i], z.control_radius(now_secondary_[i].bottom - now_secondary_[i].top, s));
         }
         y += h;
     }
@@ -418,6 +431,7 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!earlier.empty())
         p.Text(Tr(L"Clear"), TypeRole::Caption, clear_, hovered_part_ == Part::Clear ? c.text : c.text2,
                {TextAlign::Trailing});
+    if (KeyOn(Part::Clear, 0)) p.Focus(clear_, z.radius_inner() * s);
     y += cap + z.space_xs() * s;
     if (earlier.empty() && earlier_loaded) {
         p.Text(Tr(L"Nothing earlier"), TypeRole::Body, D2D1::RectF(l, y, r, y + z.control_sm() * s), c.text3,
@@ -434,13 +448,15 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         p.Circle(l + z.space_xs() * s, ty + lab * 0.5f, 3.5f * s, ToneColor(t, e.tone));
         const float x = l + lane;
         const float title_r = r - TitleReserve(t, s, e);  // the same width it was measured at
-        if (hot) {
-            const bool on = hovered_part_ == Part::Dismiss;
+        const bool key_x = KeyOn(Part::Dismiss, i);
+        if (hot || key_x) {
+            const bool on = key_x || hovered_part_ == Part::Dismiss;
             if (on) p.Fill(b.dismiss, t.size.control_radius(b.dismiss.bottom - b.dismiss.top, s), c.HoverLayer());
             const float cx = (b.dismiss.left + b.dismiss.right) * 0.5f, cy = Cy(b.dismiss), u = z.glyph() * 0.35f * s;
             const D2D1_COLOR_F ink = on ? c.text : c.text2;
             p.Line(cx - u, cy - u, cx + u, cy + u, ink);
             p.Line(cx - u, cy + u, cx + u, cy - u, ink);
+            if (key_x) p.Focus(b.dismiss, z.control_radius(b.dismiss.bottom - b.dismiss.top, s));
         } else {
             const float ww = TextWidth(t, e.when, TypeRole::Caption, s);
             p.Text(e.when, TypeRole::Caption, D2D1::RectF(r - ww - 1, ty, r, ty + lab), c.text3, {TextAlign::Trailing});
@@ -458,6 +474,7 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             const float lw = TextWidth(t, label, TypeRole::Label, s);
             p.Text(label, TypeRole::Label, D2D1::RectF(b.action.left, b.action.top, b.action.left + lw + 1, b.action.bottom), ink);
             RightChevron(p, b.action.left + lw + z.space_sm() * s, Cy(b.action), ink);
+            if (KeyOn(Part::Action, i)) p.Focus(b.action, z.radius_inner() * s);
         }
     }
     dc->PopAxisAlignedClip();
@@ -522,46 +539,141 @@ bool NotificationsPanel::OnMouseDown(D2D1_POINT_2F pt) {
         Close();
         return true;
     }
+    key_.reset();
+    key_place_.reset();
     OnMouseMove(pt);
-    if ((hovered_part_ == Part::NowPrimary || hovered_part_ == Part::NowSecondary) && hovered_now_ >= 0 &&
-        hovered_now_ < static_cast<int>(now.size())) {
-        const NowItem& item = now[hovered_now_];
-        const NowAction action = hovered_part_ == Part::NowPrimary ? item.primary : item.secondary;
-        Close();
-        if (on_now_action) on_now_action(action);
-        return true;
-    }
-    if (hovered_part_ == Part::Clear) {
+    const bool on_now = hovered_part_ == Part::NowPrimary || hovered_part_ == Part::NowSecondary;
+    const bool dismiss = hovered_part_ == Part::Dismiss;
+    Activate(hovered_part_, on_now ? hovered_now_ : hovered_row_);
+    if (dismiss) OnMouseMove(pt);  // the row now under the mouse lights
+    return true;
+}
+
+void NotificationsPanel::Activate(Part part, int index) {
+    if (part == Part::Clear) {
         earlier.clear();
         hovered_row_ = -1;
         hovered_part_ = Part::None;
         if (theme_) Relayout(*theme_, s_);
         if (on_clear) on_clear();
-        return true;
+        return;
     }
-    if (hovered_row_ < 0 || hovered_row_ >= static_cast<int>(earlier.size())) return true;
-    if (hovered_part_ == Part::Dismiss) {
-        const uint64_t gone = earlier[hovered_row_].id;
-        earlier.erase(earlier.begin() + hovered_row_);
+    const auto within = [index](size_t n) { return index >= 0 && index < static_cast<int>(n); };
+    if (part == Part::NowPrimary || part == Part::NowSecondary) {
+        if (!within(now.size())) return;
+        const NowAction action = part == Part::NowPrimary ? now[index].primary : now[index].secondary;
+        Close();
+        if (on_now_action) on_now_action(action);
+    } else if (part == Part::Dismiss && within(earlier.size())) {
+        const uint64_t gone = earlier[index].id;
+        earlier.erase(earlier.begin() + index);
         if (theme_) Relayout(*theme_, s_);
-        OnMouseMove(pt);  // the row now under the mouse lights
         if (on_dismiss) on_dismiss(gone);
-    } else if (hovered_part_ == Part::Action) {
-        const EarlierItem item = earlier[hovered_row_];
+    } else if (part == Part::Action && within(earlier.size())) {
+        const EarlierItem item = earlier[index];
         Close();
         if (on_action) on_action(item);
     }
-    return true;
+}
+
+std::vector<NotificationsPanel::Stop> NotificationsPanel::KeyStops() const {
+    std::vector<Stop> stops;
+    for (size_t i = 0; i < now.size(); ++i) {
+        const int at = static_cast<int>(i);
+        // As they stand on the card, left to right.
+        if (now[i].secondary != NowAction::None) stops.push_back({Part::NowSecondary, static_cast<uint64_t>(now[i].secondary), at});
+        if (now[i].primary != NowAction::None) stops.push_back({Part::NowPrimary, static_cast<uint64_t>(now[i].primary), at});
+    }
+    if (!earlier.empty()) stops.push_back({Part::Clear, 0, 0});
+    for (size_t i = 0; i < earlier.size(); ++i) {
+        const int at = static_cast<int>(i);
+        stops.push_back({Part::Dismiss, earlier[i].id, at});
+        if (earlier[i].action != NoticeAction::None) stops.push_back({Part::Action, earlier[i].id, at});
+    }
+    return stops;
+}
+
+D2D1_RECT_F NotificationsPanel::StopRect(const Stop& stop) const {
+    const size_t i = static_cast<size_t>(stop.index);
+    switch (stop.part) {
+        case Part::NowPrimary: return i < now_primary_.size() ? now_primary_[i].bounds : D2D1_RECT_F{};
+        case Part::NowSecondary: return i < now_secondary_.size() ? now_secondary_[i] : D2D1_RECT_F{};
+        case Part::Clear: return clear_;
+        case Part::Action:
+        case Part::Dismiss: return i < rows_.size() ? rows_[i].row : D2D1_RECT_F{};  // its words too
+        case Part::None: break;
+    }
+    return {};
+}
+
+void NotificationsPanel::SetKey(const std::vector<Stop>& stops, size_t place) {
+    key_ = stops[place];
+    key_place_ = place;
+    if (!theme_) return;
+    const float room = theme_->size.space_sm() * s_, most = (std::max)(0.0f, content_h_ - (body_.bottom - body_.top));
+    const D2D1_RECT_F r = StopRect(*key_);
+    if (place == 0) scroll_y_ = 0;  // with the heading above it
+    else if (r.top - room < body_.top) scroll_y_ -= body_.top - (r.top - room);
+    else if (r.bottom + room > body_.bottom) scroll_y_ += r.bottom + room - body_.bottom;
+    scroll_y_ = std::clamp(scroll_y_, 0.0f, most);
+    Layout(*theme_, s_);
+    // The rows moved under a mouse that didn't.
+    hovered_row_ = hovered_now_ = -1;
+    hovered_part_ = Part::None;
+    for (auto& b : now_primary_) b.hovered = false;
+}
+
+void NotificationsPanel::MoveKey(bool back) {
+    const std::vector<Stop> stops = KeyStops();
+    if (stops.empty()) return;
+    const size_t n = stops.size();
+    size_t to = back ? n - 1 : 0;
+    if (key_place_) {
+        const size_t at = (std::min)(*key_place_, n);
+        if (back) to = at ? at - 1 : n - 1;
+        else to = (key_ ? at + 1 : at) % n;
+    }
+    SetKey(stops, to);
+}
+
+std::wstring NotificationsPanel::KeyForTest() const {
+    if (!key_) return {};
+    static constexpr const wchar_t* kNames[] = {L"none", L"action", L"dismiss", L"clear", L"now", L"now2"};
+    return std::wstring(kNames[static_cast<int>(key_->part)]) + L" " + std::to_wstring(key_->id);
 }
 
 bool NotificationsPanel::OnKeyDown(UINT vk) {
-    if (vk == VK_ESCAPE) Close();
+    if (vk == VK_ESCAPE) {
+        Close();
+    } else if (vk == VK_TAB) {
+        if (GetKeyState(VK_CONTROL) >= 0) MoveKey(GetKeyState(VK_SHIFT) < 0);
+    } else if ((vk == VK_SPACE || vk == VK_RETURN) && key_) {
+        const Stop on = *key_;
+        // The wheel or a new entry took it out of view: show it first, never act on it unseen.
+        const size_t row = static_cast<size_t>(on.index);
+        const D2D1_RECT_F r = on.part == Part::Dismiss && row < rows_.size()  ? rows_[row].dismiss
+                              : on.part == Part::Action && row < rows_.size() ? rows_[row].action
+                                                                              : StopRect(on);
+        if (r.top < body_.top || r.bottom > body_.bottom) {
+            const float was = scroll_y_;
+            SetKey(KeyStops(), *key_place_);
+            if (scroll_y_ != was) return true;
+        }
+        Activate(on.part, on.index);
+        if (on.part == Part::Dismiss && !earlier.empty()) {  // on to the entry that took its place, or the last
+            const uint64_t next = earlier[(std::min)(static_cast<size_t>(on.index), earlier.size() - 1)].id;
+            const std::vector<Stop> stops = KeyStops();
+            const auto it = std::find(stops.begin(), stops.end(), Stop{Part::Dismiss, next});
+            if (it != stops.end()) SetKey(stops, static_cast<size_t>(it - stops.begin()));
+        }
+    }
     return true;
 }
 
 void NotificationsPanel::OnMouseWheel(float delta) {
     const float most = (std::max)(0.0f, content_h_ - (body_.bottom - body_.top));
     scroll_y_ = std::clamp(scroll_y_ - delta * Line(TypeRole::Body, s_) * 3.0f, 0.0f, most);
+    if (theme_) Layout(*theme_, s_);  // a key before the next draw goes by where things are
     hovered_row_ = hovered_now_ = -1;
     hovered_part_ = Part::None;
     for (auto& b : now_primary_) b.hovered = false;

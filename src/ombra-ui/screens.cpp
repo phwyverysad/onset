@@ -625,6 +625,11 @@ void HomeScreen::RefreshRecordTile() {
     t.recording = my_recording_;
     t.detail_warn = false;
     if (my_recording_) {
+        if (t.from.focused) {  // the segment hides: its keys go to the tile around it
+            t.focused = true;
+            t.focus_visible = t.from.focus_visible;
+            t.from.focused = t.from.focus_visible = false;
+        }
         const uint64_t now = GetTickCount64();
         t.title = FormatElapsed(my_elapsed_.Seconds(static_cast<double>(now)));
         if (my_seconds_left_ < 0) {
@@ -1403,7 +1408,7 @@ CursorKind HomeScreen::CursorAt(D2D1_POINT_2F pt) const {
 }
 
 bool HomeScreen::OnMouseDown(D2D1_POINT_2F pt) {
-    // Every tile hears it, so a press elsewhere clears the others' focus.
+    FocusStop(nullptr);  // also from the switch and the segment inside the tiles
     bool took = replay_card_.OnMouseDown(pt);
     took |= record_card_.OnMouseDown(pt);  // disabled: never takes it
     took |= clips_card_.OnMouseDown(pt);
@@ -1426,9 +1431,53 @@ bool HomeScreen::OnKeyDown(UINT vk) {
         if (host_) host_->CloseOverlay();
         return true;
     }
-    // Esc only: Home has no Tab order, so a tile is focused only by a click, and Space or Enter
-    // after one would save again or reopen Clips unasked.
+    // Only where Tab put the ring: a click focuses a tile too, and Space or Enter after one would
+    // save again or reopen Clips unasked.
+    for (const Stop& s : KeyStops())
+        if (s.live && s.control->focus_visible) return s.control->OnKeyDown(vk);
     return false;
+}
+
+std::vector<HomeScreen::Stop> HomeScreen::KeyStops() {
+    const auto live = [](const Control& c) { return c.visible && c.enabled; };
+    const bool offer = HasOffer();
+    // The switch and the segment get `visible` only as they are drawn, so not from it.
+    return {{&replay_card_, live(replay_card_)},
+            {&replay_card_.toggle, live(replay_card_) && !replay_card_.foot_label.empty() && replay_card_.toggle.enabled},
+            {&record_card_, live(record_card_)},
+            {&record_card_.from, live(record_card_) && !my_recording_ && record_card_.from.enabled},
+            {&clips_card_, live(clips_card_)},
+            {&update_notes_btn_, offer && live(update_notes_btn_)},
+            {&update_action_btn_, offer && live(update_action_btn_)}};
+}
+
+void HomeScreen::FocusStop(Control* to) {
+    for (const Stop& s : KeyStops()) s.control->focused = s.control->focus_visible = s.control == to;
+}
+
+bool HomeScreen::MoveFocus(bool back, TabEnds ends) {
+    const std::vector<Stop> stops = KeyStops();
+    const int n = static_cast<int>(stops.size()), step = back ? -1 : 1;
+    int at = -1;
+    if (ends == TabEnds::Enter) {
+        at = back ? n : -1;
+    } else {
+        for (int i = 0; i < n && at < 0; ++i)
+            if (stops[static_cast<size_t>(i)].control->focused) at = i;
+    }
+    for (int to = at + step; to >= 0 && to < n; to += step) {
+        if (!stops[static_cast<size_t>(to)].live) continue;
+        FocusStop(stops[static_cast<size_t>(to)].control);
+        return true;
+    }
+    FocusStop(nullptr);
+    return false;
+}
+
+Control* HomeScreen::FocusedForTest() {
+    for (const Stop& s : KeyStops())
+        if (s.control->focus_visible) return s.control;
+    return nullptr;
 }
 
 // =================================================================================================
@@ -2153,14 +2202,15 @@ void SettingsScreen::FocusStop(Control* to) {
     follow_focus_ = true;
 }
 
-bool SettingsScreen::MoveFocus(bool back) {
+bool SettingsScreen::MoveFocus(bool back, TabEnds ends) {
     const std::vector<Control*> stops = KeyStops();
     if (stops.empty()) return false;
+    if (ends == TabEnds::Enter) FocusStop(nullptr);
     const int n = static_cast<int>(stops.size());
     int at = -1;
     for (int i = 0; i < n && at < 0; ++i)
         if (stops[static_cast<size_t>(i)]->focused) at = i;
-    int to = back ? n - 1 : 0;
+    int to = back ? (ends == TabEnds::Leave ? -1 : n - 1) : 0;
     if (at < 0 && key_place_) {
         for (int i = 0; i < n && at < 0; ++i)
             if (stops[static_cast<size_t>(i)]->id == key_place_->id) at = i;
@@ -2183,6 +2233,10 @@ bool SettingsScreen::MoveFocus(bool back) {
         }
     }
     if (at >= 0) to = at + (back ? -1 : 1);
+    if (ends == TabEnds::Leave && (to < 0 || to >= n)) {
+        FocusStop(nullptr);
+        return false;
+    }
     FocusStop(stops[static_cast<size_t>((to + n) % n)]);
     if (host_) host_->RequestRepaint();
     return true;

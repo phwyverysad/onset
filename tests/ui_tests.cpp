@@ -7868,6 +7868,165 @@ TEST_CASE("overlay: the header's Back leaves an open clip for the grid, then the
     CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
 }
 
+namespace {
+void PressKey(OverlayHost& host, UINT vk, bool shift = false) {
+    HoldShift(shift);
+    host.DispatchForDriver(WM_KEYDOWN, vk, 0);
+    host.DispatchForDriver(WM_KEYUP, vk, 0);
+    HoldShift(false);
+}
+void ClickAt(OverlayHost& host, const D2D1_RECT_F& b) {
+    const LPARAM at = MAKELPARAM(static_cast<int>((b.left + b.right) / 2), static_cast<int>((b.top + b.bottom) / 2));
+    host.DispatchForDriver(WM_MOUSEMOVE, 0, at);
+    host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, at);
+    host.DispatchForDriver(WM_LBUTTONUP, 0, at);
+}
+int Rings(OverlayHost& host) {
+    int n = host.GetHomeScreen()->FocusedForTest() ? 1 : 0;
+    for (const Control* c : host.HeaderStopsForTest()) n += c->focus_visible;
+    for (const Control* c : host.GetSettingsScreen()->KeyStopsForTest()) n += c->focus_visible;
+    return n;
+}
+// The ringed control, or null. Never more than one.
+Control* Ringed(OverlayHost& host) {
+    CHECK(Rings(host) <= 1);
+    if (Control* c = host.GetHomeScreen()->FocusedForTest()) return c;
+    for (Control* c : host.HeaderStopsForTest())
+        if (c->focus_visible) return c;
+    for (Control* c : host.GetSettingsScreen()->KeyStopsForTest())
+        if (c->focus_visible) return c;
+    return nullptr;
+}
+}  // namespace
+
+TEST_CASE("overlay: Tab goes round each screen and the header, and Shift+Tab back") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    for (const ActiveScreen screen : {ActiveScreen::Home, ActiveScreen::Settings, ActiveScreen::Clips}) {
+        CAPTURE(static_cast<int>(screen));
+        host.SwitchScreen(screen);
+        host.RenderForDriver();
+        CHECK(Rings(host) == 0);
+        std::vector<Control*> seen;
+        for (int i = 0; i < 200; ++i) {
+            PressKey(host, VK_TAB);
+            Control* c = Ringed(host);
+            REQUIRE(c);
+            if (!seen.empty() && c == seen.front()) break;
+            CHECK(std::find(seen.begin(), seen.end(), c) == seen.end());
+            seen.push_back(c);
+        }
+        const std::vector<Control*> header = host.HeaderStopsForTest();
+        REQUIRE(seen.size() >= header.size());
+        CHECK(std::equal(header.begin(), header.end(), seen.end() - static_cast<ptrdiff_t>(header.size())));
+        if (screen != ActiveScreen::Clips) CHECK(seen.size() > header.size() + 2);
+        for (size_t i = seen.size(); i-- > 0;) {
+            PressKey(host, VK_TAB, true);
+            CHECK(Ringed(host) == seen[i]);
+        }
+    }
+}
+
+TEST_CASE("overlay: Space and Enter act on Home and the header only where Tab put the ring") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    HomeScreen* home = host.GetHomeScreen();
+    // A clicked button keeps no ring: Space after the click doesn't press it again.
+    ClickAt(host, host.HeaderButtonBounds(false));
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    CHECK(Rings(host) == 0);
+    host.RenderForDriver();
+    ClickAt(host, host.HeaderButtonBounds(false));
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    PressKey(host, VK_SPACE);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+
+    // Keys open Settings with the ring on its first stop, and bring it back to the gear.
+    const auto tab_to = [&](const auto& is) {
+        for (int i = 0; i < 100; ++i) {
+            PressKey(host, VK_TAB);
+            Control* c = Ringed(host);
+            if (c && is(c)) return true;
+        }
+        return false;
+    };
+    const auto at = [&](const D2D1_RECT_F& b) {
+        return [b](const Control* c) { return c->bounds.left == b.left && c->bounds.top == b.top; };
+    };
+    REQUIRE(tab_to(at(host.HeaderButtonBounds(false))));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    host.RenderForDriver();
+    CHECK(Ringed(host) == host.GetSettingsScreen()->KeyStopsForTest().front());
+    REQUIRE(tab_to(at(host.HeaderButtonBounds(false))));
+    PressKey(host, VK_SPACE);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    REQUIRE(Ringed(host));
+    CHECK(at(host.HeaderButtonBounds(false))(Ringed(host)));
+
+    // Clips and back: on Back, then on the tile.
+    REQUIRE(tab_to(at(home->OpenRecordingsCardBoundsForTest())));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Clips);
+    host.RenderForDriver();
+    REQUIRE(Ringed(host));
+    CHECK(at(host.HeaderButtonBounds(false))(Ringed(host)));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    CHECK(home->FocusedForTest() != nullptr);
+    CHECK(at(home->OpenRecordingsCardBoundsForTest())(Ringed(host)));
+
+    // A press anywhere takes the ring away.
+    ClickAt(host, D2D1::RectF(2, 2, 4, 4));
+    CHECK(Rings(host) == 0);
+}
+
+TEST_CASE("overlay: the setup has no Tab order") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.SwitchScreen(ActiveScreen::Setup);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Setup);
+    PressKey(host, VK_TAB);
+    CHECK(Rings(host) == 0);
+    PressKey(host, VK_RETURN);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Setup);
+}
+
+TEST_CASE("ui: the keys stay on an app recording's button when one before it ends") {
+    HeadlessDraw h(900, 200);
+    REQUIRE(h.ok);
+    FakeScreenHost host;
+    REQUIRE(host.GetTheme().InitFonts(h.theme.dwrite.Get()));
+    RecordingPillsControl pills;
+    using Entry = RecordingPillsControl::Entry;
+    const Entry a{1, L"One", L"", L"0:01"}, b{2, L"Two", L"", L"0:02"};
+    pills.SetEntries({a, b});
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    std::vector<Control*> stops;
+    pills.AppendStops(stops);
+    REQUIRE(stops.size() == 2);
+    stops[1]->focused = stops[1]->focus_visible = true;
+    uint64_t stopped = 0;
+    pills.on_stop = [&](const Entry& e) { stopped = e.id; };
+    pills.SetEntries({b});
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    stops.clear();
+    pills.AppendStops(stops);
+    REQUIRE(stops.size() == 1);
+    CHECK(stops[0]->focus_visible);
+    stops[0]->OnKeyDown(VK_SPACE);
+    CHECK(stopped == 2);
+    pills.Place(0, 20, 50, host.GetTheme(), 1.0f);  // no room: folded away, it gives up the keys
+    CHECK_FALSE(stops[0]->focused);
+    stops[0]->focused = true;
+    pills.SetEntries({a});  // its recording ended
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    CHECK_FALSE(stops[0]->focused);
+}
+
 TEST_CASE("overlay: back from an external window it is topmost again and checks once") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
@@ -8219,6 +8378,93 @@ TEST_CASE("ui: Now leads with a game in exclusive fullscreen, its How to fix clo
     CHECK(panel.OnMouseDown(at));
     CHECK(got == NowAction::ExclusiveHowTo);
     CHECK(panel.Closed());
+}
+
+TEST_CASE("ui: Tab goes round the Notifications panel, and the keys follow their entry") {
+    HeadlessDraw h(900, 800);
+    REQUIRE(h.ok);
+    FakeScreenHost host;
+    REQUIRE(host.GetTheme().InitFonts(h.theme.dwrite.Get()));
+    const Theme& theme = host.GetTheme();
+    NotificationsPanel panel;
+    NowItem card;
+    card.title = L"Slow";
+    card.primary = NowAction::UseAutoPreset;
+    panel.now = {card};
+    const auto entry = [](uint64_t id, NoticeAction action) {
+        EarlierItem e;
+        e.id = id;
+        e.title = L"Entry";
+        e.when = L"14:02";
+        e.action = action;
+        return e;
+    };
+    for (uint64_t id = 1; id <= 12; ++id) panel.earlier.push_back(entry(id, id == 1 ? NoticeAction::ShowLog : NoticeAction::None));
+    panel.earlier_loaded = true;
+    std::vector<uint64_t> gone;
+    panel.on_dismiss = [&](uint64_t id) { gone.push_back(id); };
+    NowAction acted = NowAction::None;
+    panel.on_now_action = [&](NowAction a) { acted = a; };
+    panel.Place(D2D1::RectF(800, 10, 840, 50), D2D1::RectF(0, 0, 900, 400), theme, 1.0f);  // short: it scrolls
+    const auto tab = [&](bool back = false) {
+        HoldShift(back);
+        panel.OnKeyDown(VK_TAB);
+        HoldShift(false);
+        return panel.KeyForTest();
+    };
+    CHECK(panel.OnKeyDown(VK_RETURN));  // nothing ringed, nothing done
+    CHECK_FALSE(panel.Closed());
+    const std::wstring now = L"now " + std::to_wstring(static_cast<int>(NowAction::UseAutoPreset));
+    CHECK(tab() == now);
+    CHECK(tab() == L"clear 0");
+    CHECK(tab() == L"dismiss 1");
+    CHECK(tab() == L"action 1");
+    CHECK(tab() == L"dismiss 2");
+    for (int id = 3; id <= 12; ++id) {
+        CHECK(tab() == L"dismiss " + std::to_wstring(id));
+        const D2D1_RECT_F r = panel.KeyRectForTest();
+        CHECK(r.top >= panel.bounds.top);
+        CHECK(r.bottom <= panel.bounds.bottom);
+    }
+    CHECK(tab() == now);
+    CHECK(tab(true) == L"dismiss 12");
+
+    // Dismissed, the last one hands on to the one before; one in the middle to the next.
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone == std::vector<uint64_t>{12});
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    CHECK(tab(true) == L"dismiss 10");
+    panel.OnKeyDown(VK_SPACE);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+
+    // Wheeled out of view, Enter brings it back and does nothing else.
+    panel.OnMouseWheel(100.0f);
+    const size_t held = gone.size();
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone.size() == held);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    CHECK(panel.KeyRectForTest().bottom <= panel.bounds.bottom);
+
+    // A newer entry on top: the keys stay on theirs.
+    panel.earlier.insert(panel.earlier.begin(), entry(20, NoticeAction::None));
+    panel.Relayout(theme, 1.0f);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    // Theirs gone: no ring, Enter does nothing, and Tab goes on from there.
+    panel.earlier.resize(3);
+    panel.Relayout(theme, 1.0f);
+    CHECK(panel.KeyForTest().empty());
+    const size_t before = gone.size();
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone.size() == before);
+    CHECK(tab(true) == L"dismiss 2");
+
+    // A press takes the ring away; the card's button closes the panel and acts.
+    panel.OnMouseDown(D2D1::Point2F(panel.bounds.left + 2, panel.bounds.top + 2));
+    CHECK(panel.KeyForTest().empty());
+    CHECK(tab() == now);
+    panel.OnKeyDown(VK_SPACE);
+    CHECK(panel.Closed());
+    CHECK(acted == NowAction::UseAutoPreset);
 }
 
 TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon_set_enabled on Save") {

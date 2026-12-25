@@ -562,6 +562,7 @@ public:
     bool OnMouseMove(D2D1_POINT_2F pt) override;
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
+    bool OnKeyDown(UINT vk) override;
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
 protected:
     void Press(D2D1_POINT_2F pt) override;
@@ -580,7 +581,10 @@ public:
     };
     std::function<void(const Entry&)> on_stop, on_find;
 
+    // The keys stay on the recording they were on, or are dropped with it.
     void SetEntries(std::vector<Entry> entries);
+    // The placed pills' buttons, left to right.
+    void AppendStops(std::vector<Control*>& out);
     const std::vector<Entry>& Entries() const { return entries_; }
     // Places the pills left to right from `left`, centred on `cy`, ending before `right`.
     void Place(float left, float right, float cy, const Theme& theme, float s);

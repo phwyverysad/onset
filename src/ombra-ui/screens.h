@@ -215,6 +215,14 @@ struct AudioDeviceEntry {
     bool        input = false;  // a capture endpoint (Mic's picker), else a render endpoint
 };
 
+// What a screen's MoveFocus does at its first and last stop. The overlay's header follows the
+// screen in the Tab order, so there it leaves the screen, and enters it again from the header.
+enum class TabEnds {
+    Wrap,   // round to the other end
+    Leave,  // take the keys from the screen and return false
+    Enter,  // start at an end: the first stop, or the last going back
+};
+
 class ScreenHost {
 public:
     virtual ~ScreenHost() = default;
@@ -397,6 +405,12 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt);
     bool OnMouseUp(D2D1_POINT_2F pt);
     bool OnKeyDown(UINT vk);
+    // Tab and Shift+Tab over the tiles, the switch and the segment in them, and the offer's buttons.
+    // False when there is no stop left that way. Never wraps: the header always follows Home.
+    bool MoveFocus(bool back, TabEnds ends);
+    void FocusStop(Control* to);  // null takes the keys from all of Home
+    void FocusClipsTile() { FocusStop(&clips_card_); }
+    Control* FocusedForTest();
     // A start or stop still in flight is dropped with the window: Record takes clicks again.
     void OnOverlayHidden() { record_request_pending_ = false; record_changed_ms_ = 0; }
     bool QueryHoverTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
@@ -424,6 +438,11 @@ public:
     RecordTileControl& RecordTileForTest() { RefreshRecordTile(); return record_card_; }
 
 private:
+    struct Stop {
+        Control* control;
+        bool     live;  // shown and enabled: one that isn't keeps its place in the order
+    };
+    std::vector<Stop> KeyStops();
     ScreenHost* host_ = nullptr;
     D2D1_RECT_F bounds_{};
     bool  column_ = false;
@@ -816,6 +835,9 @@ public:
     const NavRail& RailForTest() const { return rail_; }
     const TabBar*  SubTabBarForTest() const { return tabs_.tabs.empty() ? nullptr : &tabs_; }
     const SaveBar& SettingsBarForTest() const { return save_bar_; }
+    // Moves the keys to `to` and takes them from everything else in Settings; null only takes them.
+    void FocusStop(Control* to);
+    bool MoveFocus(bool back, TabEnds ends = TabEnds::Wrap);  // Tab, Shift+Tab; false: no stop left that way
     std::vector<Control*> KeyStopsForTest() { return KeyStops(); }
     void EditAudioListForTest() { audio_edit_list_ = true; rows_dirty_ = true; }
     const std::wstring& LinkTextForTest() const { return link_text_; }
@@ -921,9 +943,6 @@ private:
     std::vector<Control*> KeyStops();
     struct KeyPlace;
     std::vector<Control*> PageStops() const;
-    // Moves the keys to `to` and takes them from everything else in Settings; null only takes them.
-    void FocusStop(Control* to);
-    bool MoveFocus(bool back);  // Tab, Shift+Tab
     void RevealFocus();
     std::optional<KeyPlace> PlaceOfFocus() const;
     // Appearance & Notifications: four section cards -- Look,

@@ -290,7 +290,10 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     clips_screen_ = std::make_unique<ClipsScreen>(this);
     setup_screen_ = std::make_unique<SetupScreen>(this);
 
-    for (IconButtonControl* b : {&bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->glyph = IconButtonControl::Glyph::Icon;
+    for (IconButtonControl* b : {&bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
+        b->glyph = IconButtonControl::Glyph::Icon;
+        b->ring_inside = true;
+    }
     bell_btn_.icon = IconType::Bell;
     bell_btn_.tooltip = ombra::Tr(L"Notifications");
     bell_btn_.on_click = [this]() { OpenNotifications(); };
@@ -687,7 +690,93 @@ void OverlayHost::ActivateScreen(ActiveScreen screen) {
         if (screen == ActiveScreen::Settings) settings_screen_->SyncMeters();
         else if (active_screen_ == ActiveScreen::Settings) settings_screen_->StopMeters();
     }
+    const ActiveScreen from = active_screen_;
     active_screen_ = screen;
+    if (screen == from) return;
+    ClearHeaderFocus();
+    ClearScreenFocus();
+    if (in_key_down_) FocusAfterSwitch(from);
+}
+
+std::vector<Control*> OverlayHost::HeaderStops() {
+    std::vector<Control*> stops;
+    if (active_screen_ == ActiveScreen::Setup) return stops;
+    rec_pills_.AppendStops(stops);
+    if (active_screen_ == ActiveScreen::Home) stops.push_back(&bell_btn_);
+    stops.push_back(&NavButton());
+    stops.push_back(&close_btn_);
+    return stops;
+}
+
+void OverlayHost::ClearHeaderFocus() {
+    std::vector<Control*> all{&bell_btn_, &gear_btn_, &back_btn_, &close_btn_};
+    rec_pills_.AppendStops(all);
+    for (Control* c : all) c->focused = c->focus_visible = false;
+    header_place_.reset();
+}
+
+void OverlayHost::ClearScreenFocus() {
+    if (home_screen_) home_screen_->FocusStop(nullptr);
+    if (settings_screen_) settings_screen_->FocusStop(nullptr);
+}
+
+void OverlayHost::FocusHeader(Control* to) {
+    ClearHeaderFocus();
+    const std::vector<Control*> stops = HeaderStops();
+    const auto it = std::find(stops.begin(), stops.end(), to);
+    if (it == stops.end()) return;
+    to->focused = to->focus_visible = true;
+    header_place_ = static_cast<size_t>(it - stops.begin());
+}
+
+void OverlayHost::FocusAfterSwitch(ActiveScreen from) {
+    if (active_screen_ == ActiveScreen::Settings && settings_screen_) {
+        settings_screen_->MoveFocus(false, TabEnds::Enter);
+    } else if (active_screen_ == ActiveScreen::Clips) {
+        FocusHeader(&back_btn_);  // the grid has no stops
+    } else if (active_screen_ == ActiveScreen::Home) {  // back on what opened the other screen
+        if (from == ActiveScreen::Settings) FocusHeader(&gear_btn_);
+        else if (from == ActiveScreen::Clips && home_screen_) home_screen_->FocusClipsTile();
+    }
+}
+
+bool OverlayHost::MoveKeyFocus(bool back) {
+    const std::vector<Control*> stops = HeaderStops();
+    if (stops.empty()) return false;
+    const auto screen = [&](TabEnds ends) {
+        if (active_screen_ == ActiveScreen::Home && home_screen_) return home_screen_->MoveFocus(back, ends);
+        if (active_screen_ == ActiveScreen::Settings && settings_screen_) return settings_screen_->MoveFocus(back, ends);
+        return false;
+    };
+    const int n = static_cast<int>(stops.size());
+    int at = -1;
+    for (int i = 0; i < n && at < 0; ++i)
+        if (stops[static_cast<size_t>(i)]->focused) at = i;
+    int to = back ? n - 1 : 0;
+    if (at >= 0 || header_place_) {
+        const int place = at >= 0 ? at : (std::min)(static_cast<int>(*header_place_), n);
+        const int next = back ? place - 1 : at >= 0 ? place + 1 : place;
+        if (next >= 0 && next < n) {
+            to = next;
+        } else if (screen(TabEnds::Enter)) {
+            ClearHeaderFocus();
+            return true;
+        }
+    } else if (screen(TabEnds::Leave)) {
+        return true;
+    }
+    FocusHeader(stops[static_cast<size_t>(to)]);
+    return true;
+}
+
+// A press takes the keys from wherever Tab left them; the screen clears its own when it gets it.
+bool OverlayHost::HeaderMouseDown(D2D1_POINT_2F pt) {
+    ClearHeaderFocus();
+    if (!close_btn_.OnMouseDown(pt) && !bell_btn_.OnMouseDown(pt) && !NavButton().OnMouseDown(pt) &&
+        !rec_pills_.OnMouseDown(pt))
+        return false;
+    ClearScreenFocus();
+    return true;
 }
 
 void OverlayHost::RefreshStatusNow() {
@@ -2385,6 +2474,8 @@ void OverlayHost::Hide() {
     if (settings_screen_) settings_screen_->StopMeters();
     if (setup_screen_) setup_screen_->CancelShortcutRecording();
     if (clips_screen_) clips_screen_->Leave();
+    ClearHeaderFocus();  // the controls outlive the window: the next open starts without a ring
+    ClearScreenFocus();
     on_external_return_ = nullptr;  // the next window is created topmost anyway
     external_left_ = false;
     // Replies still in flight are dropped with the window; the next open starts clean.
@@ -2708,6 +2799,11 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_KEYDOWN: {
             const UINT vk = static_cast<UINT>(wp);
+            in_key_down_ = true;
+            struct Done {
+                bool& flag;
+                ~Done() { flag = false; }
+            } done{in_key_down_};
             // The menu key opens on its press, as Explorer's does; the WM_CONTEXTMENU its release
             // brings then finds the menu open and does nothing.
             if (vk == VK_APPS && OnContextMenu(std::nullopt)) {
@@ -2769,8 +2865,24 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 break;
             }
+            if (vk == VK_TAB && GetKeyState(VK_CONTROL) >= 0 && MoveKeyFocus(GetKeyState(VK_SHIFT) < 0)) {
+                RenderFrame();
+                return 0;
+            }
+            // Only where Tab put the ring: after a click Space is still the clip player's.
+            if (vk == VK_SPACE || vk == VK_RETURN) {
+                const std::vector<Control*> header = HeaderStops();
+                const auto it = std::find_if(header.begin(), header.end(), [](const Control* c) { return c->focus_visible; });
+                if (it != header.end()) {
+                    space_used_ = vk == VK_SPACE;
+                    (*it)->OnKeyDown(vk);  // may destroy it (a pill) or close the overlay
+                    RenderFrame();
+                    return 0;
+                }
+            }
             if (active_screen_ == ActiveScreen::Home && home_screen_) {
                 if (home_screen_->OnKeyDown(vk)) {
+                    space_used_ = vk == VK_SPACE;
                     RenderFrame();
                     return 0;
                 }
@@ -2871,13 +2983,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
-            } else if (close_btn_.OnMouseDown(pt) || bell_btn_.OnMouseDown(pt)) {
-                RenderFrame();
-                return 0;
-            } else if (NavButton().OnMouseDown(pt)) {
-                RenderFrame();
-                return 0;
-            } else if (rec_pills_.OnMouseDown(pt)) {
+            } else if (HeaderMouseDown(pt)) {
                 RenderFrame();
                 return 0;
             } else if (active_screen_ == ActiveScreen::Home && home_screen_) {
