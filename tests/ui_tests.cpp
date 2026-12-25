@@ -273,6 +273,8 @@ public:
     // real out-of-order-arrival hazard async introduces.
     bool                          defer_set_config_replies = false;
     std::vector<std::function<void()>> pending_set_config_replies;
+    std::string defer_type;  // requests of this type wait in `deferred` for the test to run them
+    std::vector<std::function<void()>> deferred;
     void RequestAsync(JsonValue req, DWORD timeout_ms,
                       std::function<void(std::optional<JsonValue>)> on_result) override {
         const JsonValue* type = req.Find("type");
@@ -281,7 +283,9 @@ public:
             auto resp = pipe.Request(req, timeout_ms);
             if (on_result) on_result(resp);
         };
-        if (defer_set_config_replies && is_set_config) {
+        if (type && !defer_type.empty() && type->str == defer_type) {
+            deferred.push_back(std::move(run));
+        } else if (defer_set_config_replies && is_set_config) {
             pending_set_config_replies.push_back(std::move(run));
         } else {
             run();
@@ -4912,6 +4916,32 @@ TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild it
         const auto focused = FocusedIn(screen);
         REQUIRE(focused.size() == 1);
         CHECK(focused[0]->id == "addon-link");
+        // Enter submits it; what isn't a link is said there, with the field still in use.
+        CHECK(screen.IsEditingText());
+        for (wchar_t c : std::wstring(L"nonsense")) screen.OnChar(c);
+        CHECK(screen.OnKeyDown(VK_RETURN));
+        layout();
+        CHECK(screen.LinkErrorForTest() != L"");
+        REQUIRE(FocusedIn(screen).size() == 1);
+        CHECK(FocusedIn(screen)[0]->id == "addon-link");
+        // A link the engine can't look up: busy, then back in the field with the reason.
+        while (!FocusedIn(screen).empty() && screen.LinkTextForTest() != L"") screen.OnKeyDown(VK_BACK);
+        CHECK(screen.OnPaste(L"https://github.com/a/b"));
+        CHECK(screen.LinkTextForTest() == L"https://github.com/a/b");
+        host.defer_type = "addon_link";
+        CHECK(screen.OnKeyDown(VK_RETURN));
+        layout();
+        CHECK(FocusedIn(screen).empty());
+        REQUIRE(host.deferred.size() == 1);
+        host.deferred[0]();
+        layout();
+        CHECK(screen.LinkErrorForTest() != L"");
+        REQUIRE(FocusedIn(screen).size() == 1);
+        CHECK(FocusedIn(screen)[0]->id == "addon-link");
+        // Esc leaves the field, not the overlay.
+        CHECK(screen.IsEditingText());
+        CHECK(screen.OnKeyDown(VK_ESCAPE));
+        CHECK_FALSE(screen.IsEditingText());
     }
 }
 

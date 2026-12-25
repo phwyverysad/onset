@@ -699,7 +699,7 @@ public:
     bool OnPaste(const std::wstring& line);  // into that field; false: none is being edited
     // A text field has an edit in progress: Esc cancels that edit instead of closing the overlay.
     bool IsEditingText() const {
-        return TemplateFieldFocused();
+        return TemplateFieldFocused() || FocusedAddonTextField();
     }
     // A shortcut row is recording: the overlay sends it every key down/up (WM_SYSKEY* too) instead
     // of its usual handling, Esc and Alt+F4 included.
@@ -818,6 +818,8 @@ public:
     const SaveBar& SettingsBarForTest() const { return save_bar_; }
     std::vector<Control*> KeyStopsForTest() { return KeyStops(); }
     void EditAudioListForTest() { audio_edit_list_ = true; rows_dirty_ = true; }
+    const std::wstring& LinkTextForTest() const { return link_text_; }
+    const std::wstring& LinkErrorForTest() const { return link_error_; }
     void RebuildForTest() { RebuildGroupRows(current_dpi_scale_); }
     D2D1_RECT_F PageViewForTest() const { return scroll_area_.bounds; }
     float PageScrollForTest() const { return scroll_area_.scroll_y; }

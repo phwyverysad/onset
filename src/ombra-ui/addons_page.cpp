@@ -1860,6 +1860,10 @@ void SettingsScreen::RequestLinkOffer(const std::wstring& link, const std::strin
             std::wstring error;
             if (!ReplyOk(resp, &error)) {
                 (update_id.empty() ? link_error_ : link_update_error_) = error;
+                // Back to the field, disabled meanwhile, to correct it, unless the user is elsewhere.
+                if (update_id.empty() && link_open_ && !PlaceOfFocus() && !(key_place_ && key_place_->ring) &&
+                    !rail_.focused && !tabs_.focused)
+                    addon_text_edit_ = AddonTextEdit{"addon-link", link_text_.size(), true};
                 FetchAddonsAsync();  // the download may have shown an installed one has no update
             } else if (!update_id.empty()) {
                 if (offer) {

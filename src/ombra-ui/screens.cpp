@@ -7358,8 +7358,11 @@ bool SettingsScreen::OnKeyDown(UINT vk) {
         return true;
     }
     if (auto tf = FocusedAddonTextField()) {
-        // Enter and Esc leave the field; what was typed stays staged.
-        if (vk == VK_RETURN || vk == VK_ESCAPE) {
+        // Enter submits a field that has something to submit; else it leaves the field, as Esc does,
+        // and what was typed stays staged.
+        if (vk == VK_RETURN && tf->on_commit && !tf->text.empty()) {
+            tf->OnKeyDown(vk);
+        } else if (vk == VK_RETURN || vk == VK_ESCAPE) {
             key_place_ = PlaceOfFocus();
             if (key_place_) key_place_->ring = false;
             tf->focused = tf->focus_visible = false;
