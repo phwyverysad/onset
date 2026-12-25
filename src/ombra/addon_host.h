@@ -578,6 +578,7 @@ private:
     // Changed only under mutex_, then PanelsMovedLocked.
     PanelRegistry                                 panels_;
     bool                                          panels_on_ = true;
+    ULONGLONG                                     panels_back_at_ = 0;  // when they were last switched on again
     std::vector<std::string>                      quit_while_off_;  // add-ons whose game run ended by itself meanwhile
     // Reads the linked add-ons' manifests for AddonDevLink::panels, with the Developer switch on. Not under mutex_.
     void ReadDevPanels();

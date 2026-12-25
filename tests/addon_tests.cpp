@@ -1319,6 +1319,11 @@ TEST_CASE("addons host: an add-on that quit when its panels were switched off st
     CHECK(end->exit_code == 0);
     rig.host.SetPanelsOn(true);
     CHECK(wait_seen());
+    // On again before its end is seen.
+    rig.host.SetPanelsOn(false);
+    rig.host.SetPanelsOn(true);
+    REQUIRE(rig.End(1));
+    CHECK(wait_seen());
 }
 
 TEST_CASE("addons host: only a game's run with the scope shows panels") {

@@ -347,6 +347,7 @@ struct AddonHost::RunState {
     std::optional<Game>         game;               // a game run's; set before the run is served
     bool                        stopping = false;   // asked to end (under the host's mutex)
     std::optional<bool>         panels_told;        // the last "panels" event's word; none with no panel up (same mutex)
+    bool                        heard_off = false;  // that event came from all panels being switched off (same mutex)
     DerivedClip                 derived;
     std::wstring                written;  // the clip it finished
     // A frame pass's `ombra.exe export` (FramePass): its process, and the job that ends it with the run.
@@ -390,6 +391,9 @@ struct AddonHost::Run {
 };
 
 namespace {
+
+// One that quits this soon after all panels are switched on again does so for having been switched off.
+constexpr ULONGLONG kPanelsBackMs = 5000;
 
 constexpr uint64_t kNoGameSession = UINT64_MAX;  // RunForGame's: no game's end ends it
 
@@ -1601,8 +1605,10 @@ void AddonHost::SetPanelsOn(bool on) {
     if (panels_on_ == on) return;
     panels_on_ = on;
     // One may quit on hearing its panels aren't shown: it starts again in the same game.
-    if (on)
+    if (on) {
         for (const std::string& id : quit_while_off_) game_tries_.erase(id);
+        panels_back_at_ = GetTickCount64();
+    }
     quit_while_off_.clear();
     Log::Info("panels: switched %s", on ? "on" : "off");
     PanelsMovedLocked();
@@ -1662,6 +1668,7 @@ void AddonHost::TellPanelsLocked() {
         }
         if (state->panels_told == shown) continue;
         state->panels_told = shown;
+        if (!panels_on_) state->heard_off = true;
         JsonValue fields   = JsonValue::MakeObject();
         fields.Set("shown", JsonValue::MakeBool(shown));
         events_->PublishToAddon(state->id, "panels", fields);
@@ -2102,10 +2109,16 @@ void AddonHost::Exited(Run* run) {
         states_.erase(owned->run_id);
         DropAsksLocked(owned->run_id);
         ++ending_;
-        // Not started again for this game, until a crash below says it may be.
-        if (owned->game_session && !owned->stop_at && game_ && game_->session == owned->game_session)
+        // Not started again for this game, until a crash below says it may be, or the panels it quit
+        // over are switched on again. They may have been while it was ending.
+        DWORD code = 1;
+        GetExitCodeProcess(owned->process.process(), &code);
+        const bool over_panels = owned->state->heard_off && code == 0;
+        const bool panels_back = over_panels && panels_on_ && GetTickCount64() - panels_back_at_ < kPanelsBackMs;
+        if (owned->game_session && !owned->stop_at && !panels_back && game_ && game_->session == owned->game_session) {
             game_tries_[owned->id].done = true;
-        if (!panels_on_ && owned->game_session && !owned->stop_at) quit_while_off_.push_back(owned->id);
+            if (over_panels && !panels_on_) quit_while_off_.push_back(owned->id);
+        }
     }
     // Stop waits for this: past here the run is no longer in runs_, but `this` is still used.
     struct Done {
