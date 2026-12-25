@@ -57,6 +57,70 @@ msgstr "já existe uma predefinição com esse nome"
 msgid "another theme has that name"
 msgstr "já existe outro tema com esse nome"
 
+#: src/ombra/displays_down.h
+msgid "Your main display isn't recording"
+msgstr "Tela principal sem gravar"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} isn't recording"
+msgstr "Tela {0} sem gravar"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays isn't recording"
+msgid_plural "{0} of {1} displays aren't recording"
+msgstr[0] "{0} de {1} telas sem gravar"
+msgstr[1] "{0} de {1} telas sem gravar"
+
+#: src/ombra/displays_down.h
+msgid "Your main display wasn't recording"
+msgstr "Sua tela principal não estava sendo gravada"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} wasn't recording"
+msgstr "A tela {0} não estava sendo gravada"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays wasn't recording"
+msgid_plural "{0} of {1} displays weren't recording"
+msgstr[0] "{0} de {1} telas não estava sendo gravada"
+msgstr[1] "{0} de {1} telas não estavam sendo gravadas"
+
+#: src/ombra/displays_down.h
+msgid "No picture from your main display"
+msgstr "Sem imagem da tela principal"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from Display {0}"
+msgstr "Sem imagem da tela {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from {0} of {1} displays"
+msgid_plural "No picture from {0} of {1} displays"
+msgstr[0] "Sem imagem de {0} de {1} telas"
+msgstr[1] "Sem imagem de {0} de {1} telas"
+
+#: src/ombra/displays_down.h
+msgid "Recording, except your main display"
+msgstr "Gravando, exceto a tela principal"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except Display {0}"
+msgstr "Gravando, exceto a tela {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except {0} of {1} displays"
+msgid_plural "Recording, except {0} of {1} displays"
+msgstr[0] "Gravando, exceto {0} de {1} telas"
+msgstr[1] "Gravando, exceto {0} de {1} telas"
+
 #: src/ombra/engine_pipe.cpp
 msgid "Ombra — Instant Replay on"
 msgstr "Ombra — Replay instantâneo ligado"
@@ -79,6 +143,7 @@ msgid "Alt+F4 closes windows."
 msgstr "Alt+F4 fecha janelas."
 
 #: src/ombra/marker.cpp
+#: src/ombra-ui/addons_page.cpp
 msgid "Marker"
 msgstr "Marcador"
 
@@ -187,6 +252,16 @@ msgstr "{0} h"
 
 #: src/ombra/save_toast.h
 #: src/ombra-ui/toast_window.cpp
+msgid "Nothing to save"
+msgstr "Nada para salvar"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Recording has been down for {0}"
+msgstr "A gravação está parada há {0}"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording saved"
 msgstr "Gravação salva"
 
@@ -211,6 +286,11 @@ msgstr[1] "{0} clipes salvos"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "Last {0}"
+msgstr "Últimos {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "Saved {0} of {1} clip"
 msgid_plural "Saved {0} of {1} clips"
 msgstr[0] "{0} de {1} clipe salvo"
@@ -227,10 +307,11 @@ msgstr[1] "{0} de {1} partes salvas"
 msgid "Save again to retry the rest"
 msgstr "Salve de novo para tentar o resto"
 
-#. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
-msgid "Last {0}"
-msgstr "Últimos {0}"
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "See the log"
+msgstr "Veja o log"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
@@ -284,6 +365,14 @@ msgstr "Replay instantâneo desligado"
 msgid "Waiting for a game"
 msgstr "Aguardando um jogo"
 
+#: src/ombra/tray.cpp
+msgid "Not recording: GPU not responding"
+msgstr "Sem gravar: a GPU não responde"
+
+#: src/ombra/tray.cpp
+msgid "Not recording: capture keeps failing"
+msgstr "Sem gravar: a captura continua falhando"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/tray.cpp
 msgid "{0} · last {1}"
@@ -335,6 +424,45 @@ msgid "Ombra's engine didn't answer."
 msgstr "O motor do Ombra não respondeu."
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Needs a newer Ombra"
+msgstr "Precisa de um Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs Ombra {0} or newer"
+msgstr "Precisa do Ombra {0} ou mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs a newer Ombra"
+msgstr "{0} instalado  ·  {1} requer Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs Ombra {2} or newer"
+msgstr "{0} instalado  ·  {1} requer Ombra {2} ou mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} to {1}"
+msgstr "{0} para {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}."
+msgstr "Atualizado: {0}."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}, but couldn't look for the rest: {1}"
+msgstr "Atualizado: {0}. Não foi possível verificar o resto: {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Couldn't look for updates: {0}"
+msgstr "Não foi possível procurar atualizações: {0}"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "From a folder"
 msgstr "De uma pasta"
 
@@ -355,6 +483,15 @@ msgstr "Não foi possível ler o manifesto."
 msgid "Not allowed yet"
 msgstr "Ainda não permitido"
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update to {0} to use it"
+msgstr "Atualize para {0} para usar"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs an update from its author"
+msgstr "Precisa de uma atualização do autor"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Turned off: it crashed 3 times in 5 minutes"
 msgstr "Desligado: travou 3 vezes em 5 minutos"
@@ -363,6 +500,15 @@ msgstr "Desligado: travou 3 vezes em 5 minutos"
 #: src/ombra-ui/addons_page.cpp
 msgid "Needs {0} before it can run"
 msgstr "Precisa de {0} para funcionar"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Restart Counter-Strike 2 to get its events"
+msgstr "Reinicie o Counter-Strike 2 para receber os eventos"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} is out"
+msgstr "{0} instalado  ·  {1} disponível"
 
 #: src/ombra-ui/addons_page.cpp
 #: src/ombra-ui/screens.cpp
@@ -379,24 +525,12 @@ msgid "Runs on every saved clip"
 msgstr "Funciona em cada clipe salvo"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Read every clip Ombra saves, and any clip you use it on"
-msgstr "Ler cada clipe que o Ombra salva e qualquer clipe em que você o usa"
+msgid "All its games are off"
+msgstr "Todos os jogos dele estão desligados"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Read every clip Ombra saves"
-msgstr "Ler cada clipe que o Ombra salva"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Runs every time a clip is saved"
-msgstr "Funciona sempre que um clipe é salvo"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Run every time a clip is saved"
-msgstr "Funcionar sempre que um clipe é salvo"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Every time a clip is saved"
-msgstr "Sempre que um clipe é salvo"
+msgid "Runs while you play any game"
+msgstr "Funciona enquanto você joga qualquer jogo"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -406,6 +540,14 @@ msgstr "Funciona enquanto você joga {0}"
 #: src/ombra-ui/addons_page.cpp
 msgid "On"
 msgstr "Ligado"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves, and any clip you use it on"
+msgstr "Ler cada clipe que o Ombra salva e qualquer clipe em que você o usa"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Ombra saves"
+msgstr "Ler cada clipe que o Ombra salva"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Save clips from Instant Replay, and mark game moments in your clips and recordings"
@@ -436,6 +578,60 @@ msgid "Show its progress while it works"
 msgstr "Mostrar seu progresso enquanto trabalha"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Read your live Counter-Strike 2 match. Ombra keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off"
+msgstr "Ler sua partida de Counter-Strike 2 em andamento. Para isso, o Ombra mantém um pequeno arquivo de configuração na pasta do Counter-Strike 2 e o remove quando você desliga o complemento"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Use the internet and your local network. It can send out anything it can read"
+msgstr "Usar a internet e sua rede local. Ele pode enviar tudo o que consegue ler"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show its own windows. While it runs, it can see your screen"
+msgstr "Mostrar janelas próprias. Enquanto roda, ele pode ver sua tela"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "Isolado: ele não consegue abrir seus outros arquivos, programas ou jogos."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs when you pick “{0}” on a clip"
+msgstr "Funciona quando você escolhe “{0}” em um clipe"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "Funciona sempre que um clipe é salvo"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game"
+msgstr "Funciona só enquanto você joga"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game it covers"
+msgstr "Funciona só enquanto você joga um jogo compatível"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} marked"
+msgid_plural "{0} marked"
+msgstr[0] "{0} com marcador"
+msgstr[1] "{0} com marcador"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} clipped"
+msgid_plural "{0} clipped"
+msgstr[0] "{0} com clipe"
+msgstr[1] "{0} com clipe"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} off"
+msgid_plural "{0} off"
+msgstr[0] "{0} desligado"
+msgstr[1] "{0} desligados"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Couldn't install from that folder"
 msgstr "Não foi possível instalar dessa pasta"
 
@@ -458,12 +654,17 @@ msgstr "Instalar {0}?"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
-msgid "From {0}"
-msgstr "De {0}"
+msgid "From {0}, release {1}"
+msgstr "De {0}, versão {1}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "not checked by Ombra"
 msgstr "não verificado pelo Ombra"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "From {0}"
+msgstr "De {0}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "From Ombra's add-on catalog, checked against its checksum"
@@ -476,6 +677,10 @@ msgstr "Acesso total aos seus arquivos e à rede"
 #: src/ombra-ui/addons_page.cpp
 msgid "Like any program you install. Nothing holds it to the list below: that is its author's own description."
 msgstr "Como qualquer programa que você instala. Nada o limita à lista abaixo: é a descrição do próprio autor."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "Funcionar sempre que um clipe é salvo"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -503,14 +708,26 @@ msgstr "QUANDO ELE RODA"
 msgid "When you pick “{0}” on a clip"
 msgstr "Quando você escolhe “{0}” em um clipe"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "While you play any game"
+msgstr "Enquanto você joga qualquer jogo"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
 msgstr "Enquanto você joga {0}"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it can't open your other files, programs or games."
-msgstr "Isolado: ele não consegue abrir seus outros arquivos, programas ou jogos."
+msgid "Every time a clip is saved"
+msgstr "Sempre que um clipe é salvo"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "UPDATES"
+msgstr "ATUALIZAÇÕES"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Its new releases wait for you to press Update: nobody checks them"
+msgstr "As novas versões esperam você clicar em Atualizar: ninguém as verifica"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"
@@ -566,8 +783,25 @@ msgid "Its settings"
 msgstr "Configurações"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Downloading and checking it…"
+msgstr "Baixando e conferindo…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Try again"
+msgstr "Tentar de novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking at {0}…"
+msgstr "Verificando {0}…"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "More"
 msgstr "Mais"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update by itself"
+msgstr "Atualizar automaticamente"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Uninstall"
@@ -584,6 +818,63 @@ msgstr "Procurando complementos…"
 #: src/ombra-ui/addons_page.cpp
 msgid "No add-ons installed yet."
 msgstr "Nenhum complemento instalado ainda."
+
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Updates"
+msgstr "Atualizações"
+
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Check now"
+msgstr "Verificar agora"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update add-ons automatically"
+msgstr "Atualizar complementos automaticamente"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Add-ons from Ombra's catalog update when Ombra looks for its own updates. One that asks for more access waits for you."
+msgstr "Os complementos do catálogo do Ombra atualizam quando o Ombra procura as próprias atualizações. Um que peça mais acesso espera por você."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for Ombra's updates is off (Advanced), so they update only from Check now."
+msgstr "A busca por atualizações do Ombra está desligada (Avançado), então eles só atualizam com Verificar agora."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for updates…"
+msgstr "Procurando atualizações…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "An update waits for you above."
+msgstr "Há uma atualização esperando por você acima."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} updates wait for you above."
+msgstr "Há {0} atualizações esperando por você acima."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs an update from its author."
+msgstr "{0} precisa de uma atualização do autor."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need an update from their authors."
+msgstr "{0} complementos precisam de uma atualização dos autores."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every add-on is up to date."
+msgstr "Todos os complementos estão atualizados."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra"
+msgstr "Atualizar o Ombra"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Look for it"
+msgstr "Procurar"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Developer"
@@ -610,8 +901,24 @@ msgid "Linked add-ons show here once this is saved."
 msgstr "Os complementos vinculados aparecem aqui depois de salvar."
 
 #: src/ombra-ui/addons_page.cpp
+msgid "What it says it does"
+msgstr "O que ele diz fazer"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "What it can do"
+msgstr "O que ele pode fazer"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It has no settings."
+msgstr "Não tem configurações."
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Reset to defaults"
 msgstr "Restaurar padrões"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Clip"
+msgstr "Clipe"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Required"
@@ -620,10 +927,6 @@ msgstr "Obrigatório"
 #: src/ombra-ui/addons_page.cpp
 msgid "Needed before it can run"
 msgstr "Necessário para funcionar"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "It has no settings."
-msgstr "Não tem configurações."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -642,6 +945,113 @@ msgstr "Desinstalando…"
 msgid "It couldn't be installed."
 msgstr "Não foi possível instalar."
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to get the latest version of {0}"
+msgstr "Atualize o Ombra para ter a versão mais recente de {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use {0}"
+msgstr "Atualize o Ombra para usar {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to get the latest version of {0} add-ons"
+msgstr "Atualize o Ombra para ter a versão mais recente de {0} complementos"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use {0} add-ons"
+msgstr "Atualize o Ombra para usar {0} complementos"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Ombra to use or update {0} add-ons"
+msgstr "Atualize o Ombra para usar ou atualizar {0} complementos"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is ready to install."
+msgstr "O Ombra {0} está pronto para instalar."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is out."
+msgstr "O Ombra {0} foi lançado."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs a newer Ombra"
+msgstr "A versão mais recente de {0} precisa de um Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs a newer Ombra"
+msgstr "{0} precisa de um Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs Ombra {1}"
+msgstr "A versão mais recente de {0} precisa do Ombra {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs Ombra {1}"
+msgstr "{0} precisa do Ombra {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest versions of {0} add-ons need a newer Ombra"
+msgstr "As versões mais recentes de {0} complementos precisam de um Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Ombra"
+msgstr "{0} complementos precisam de um Ombra mais novo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Ombra to run or update"
+msgstr "{0} complementos precisam de um Ombra mais novo para rodar ou atualizar"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Ombra {0} is out and may be enough."
+msgstr "O Ombra {0} foi lançado e pode ser suficiente."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It isn't out yet."
+msgstr "Essa versão ainda não foi lançada."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It wasn't out when Ombra last looked."
+msgstr "Essa versão não tinha sido lançada na última verificação do Ombra."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "That isn't a GitHub link. Paste the address of an add-on's GitHub page, or of a list's .json file."
+msgstr "Isso não é um link do GitHub. Cole o endereço da página de um complemento no GitHub ou do arquivo .json de uma lista."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Search add-ons"
+msgstr "Buscar complementos"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Add from a link"
+msgstr "Adicionar por link"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "An add-on's GitHub page, or a list of add-ons that someone shares."
+msgstr "A página de um complemento no GitHub ou uma lista de complementos que alguém compartilha."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Not checked by Ombra. Before anything installs, you see what it can reach."
+msgstr "Não verificado pelo Ombra. Antes de instalar, você vê o que ele pode acessar."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Add"
+msgstr "Adicionar"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "No add-ons yet"
 msgstr "Ainda não há complementos"
@@ -653,14 +1063,6 @@ msgstr "Os complementos oficiais aparecem aqui quando forem publicados."
 #: src/ombra-ui/addons_page.cpp
 msgid "Couldn't get the list of add-ons"
 msgstr "Não foi possível obter a lista de complementos"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Try again"
-msgstr "Tentar de novo"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Search add-ons"
-msgstr "Buscar complementos"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -696,17 +1098,21 @@ msgid "Runs beside the game"
 msgstr "Rodam junto com o jogo"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Downloading and checking it…"
-msgstr "Baixando e conferindo…"
-
-#: src/ombra-ui/addons_page.cpp
 msgid "Installed"
 msgstr "Instalado"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Not checked by Ombra"
+msgstr "Não verificado pelo Ombra"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
-msgid "{0} installed  ·  {1} is out"
-msgstr "{0} instalado  ·  {1} disponível"
+msgid "A list shared by {0}  ·  not checked by Ombra"
+msgstr "Lista compartilhada por {0}  ·  não verificada pelo Ombra"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Remove this list"
+msgstr "Remover esta lista"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -732,6 +1138,7 @@ msgid "{0} MB"
 msgstr "{0} MB"
 
 #: src/ombra-ui/clips_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Open folder"
 msgstr "Abrir pasta"
@@ -828,21 +1235,17 @@ msgid "Click or press"
 msgstr "Clique ou pressione"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "Couldn't start the add-on"
-msgstr "Não foi possível iniciar o complemento"
-
-#. {0}, {1}... are filled in; keep them, in any order
-#: src/ombra-ui/clips_screen.cpp
-msgid "{0} is working on this clip"
-msgstr "{0} está trabalhando neste clipe"
-
-#: src/ombra-ui/clips_screen.cpp
 msgid "You can open the clip when it's done. Stopping it now throws away what it was making, not your clip."
 msgstr "Você pode abrir o clipe quando terminar. Parar agora descarta o que estava sendo criado, não o seu clipe."
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "It also skips the other saved clips waiting for it."
 msgstr "Os outros clipes salvos que estão na fila também serão ignorados."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/clips_screen.cpp
+msgid "{0} is working on this clip"
+msgstr "{0} está trabalhando neste clipe"
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "Stop it"
@@ -851,6 +1254,10 @@ msgstr "Parar"
 #: src/ombra-ui/clips_screen.cpp
 msgid "Let it finish"
 msgstr "Deixar terminar"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Couldn't start the add-on"
+msgstr "Não foi possível iniciar o complemento"
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip is in use"
@@ -982,6 +1389,14 @@ msgid "Turned off"
 msgstr "Desativado"
 
 #: src/ombra-ui/clips_screen.cpp
+msgid "Turned off after crashing"
+msgstr "Desativado após travar"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Needs an update"
+msgstr "Precisa de atualização"
+
+#: src/ombra-ui/clips_screen.cpp
 msgid "Not allowed"
 msgstr "Não permitido"
 
@@ -1080,6 +1495,123 @@ msgid "+{0} more"
 msgid_plural "+{0} more"
 msgstr[0] "+{0} mais"
 msgstr[1] "+{0} mais"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Last {0} min"
+msgstr "Últimos {0} min"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Last {0} s"
+msgstr "Últimos {0} s"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Encoder preset {0} can't keep up"
+msgstr "A predefinição {0} do codificador não dá conta"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "{0}: Ombra dropped {1}% of frames, so clips may stutter"
+msgstr "{0}: o Ombra descartou {1}% dos quadros, então os clipes podem travar"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgctxt "frame notice: the {1}"
+msgid "game"
+msgstr "o jogo"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "{0}: the {1} sent {2} of {3} fps; Ombra dropped none"
+msgstr "{0}: {1} enviou {2} de {3} fps; o Ombra não descartou nenhum"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "{0}: the {1} sent {2} of {3} fps"
+msgstr "{0}: {1} enviou {2} de {3} fps"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Restart {0} to record it"
+msgstr "Reinicie {0} para gravar"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "{0} can't be recorded in this fullscreen mode"
+msgstr "Não dá para gravar {0} neste modo de tela cheia"
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "It takes effect the next time you start the game."
+msgstr "Vale a partir da próxima vez que você abrir o jogo."
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "It runs in exclusive fullscreen."
+msgstr "Está em tela cheia exclusiva."
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "Not recording"
+msgstr "Não está gravando"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "The GPU stopped responding. Ombra keeps trying to start again."
+msgstr "A GPU parou de responder. O Ombra continua tentando retomar a gravação."
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Capture keeps failing. Ombra keeps trying to start again."
+msgstr "A captura continua falhando. O Ombra continua tentando retomar a gravação."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Encoding fell behind and Ombra dropped {0}% of frames. Auto switches to a faster preset when that happens."
+msgstr "A codificação ficou para trás e o Ombra descartou {0}% dos quadros. Quando isso acontece, Auto muda para uma predefinição mais rápida."
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Encoding takes most of each frame's time, so a busy scene can stutter. Auto switches to a faster preset when that happens."
+msgstr "A codificação ocupa a maior parte do tempo de cada quadro, então uma cena movimentada pode travar. Quando isso acontece, Auto muda para uma predefinição mais rápida."
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "How to fix"
+msgstr "Como resolver"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Use Auto"
+msgstr "Usar Auto"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Clear"
+msgstr "Limpar"
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr "Notificações"
+
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Now"
+msgstr "Agora"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Nothing is affecting your clips"
+msgstr "Nada está afetando seus clipes"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Earlier"
+msgstr "Anteriores"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Nothing earlier"
+msgstr "Nada anterior"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
@@ -1204,11 +1736,6 @@ msgstr "Visual"
 #: src/ombra-ui/screens.cpp
 msgid "Layout"
 msgstr "Layout"
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr "Notificações"
 
 #: src/ombra-ui/screens.cpp
 msgid "Advanced"
@@ -1360,6 +1887,14 @@ msgid "Bottom left"
 msgstr "Inferior esquerdo"
 
 #: src/ombra-ui/screens.cpp
+msgid "Top center"
+msgstr "Superior central"
+
+#: src/ombra-ui/screens.cpp
+msgid "Bottom center"
+msgstr "Inferior central"
+
+#: src/ombra-ui/screens.cpp
 msgid "Card"
 msgstr "Cartão"
 
@@ -1418,6 +1953,10 @@ msgstr "Constante (CBR)"
 #: src/ombra-ui/screens.cpp
 msgid "Constant quality"
 msgstr "Qualidade constante"
+
+#: src/ombra-ui/screens.cpp
+msgid "Auto"
+msgstr "Auto"
 
 #: src/ombra-ui/screens.cpp
 msgid "P1 - fastest"
@@ -1506,12 +2045,12 @@ msgid "Checking the space left"
 msgstr "Verificando o espaço livre"
 
 #: src/ombra-ui/screens.cpp
-msgid "Record"
-msgstr "Gravar"
+msgid "No picture right now"
+msgstr "Sem imagem agora"
 
 #: src/ombra-ui/screens.cpp
-msgid "Now"
-msgstr "Agora"
+msgid "Record"
+msgstr "Gravar"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -1552,6 +2091,10 @@ msgstr "O motor não respondeu."
 msgid "Not responding"
 msgstr "Sem resposta"
 
+#: src/ombra-ui/screens.cpp
+msgid "Trying again"
+msgstr "Tentando de novo"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} display"
@@ -1563,30 +2106,24 @@ msgstr[1] "{0} telas"
 msgid "Your display"
 msgstr "Sua tela"
 
-#. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "Last {0} min"
-msgstr "Últimos {0} min"
+msgid "None"
+msgstr "Nenhum"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "Last {0} s"
-msgstr "Últimos {0} s"
+msgid "{0}, Auto ({1})"
+msgstr "{0}, Auto ({1})"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: Ombra dropped {1}% of frames, so clips may stutter"
-msgstr "{0}: o Ombra descartou {1}% dos quadros, então os clipes podem travar"
+msgid "{0}, {1}"
+msgstr "{0}, {1}"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0}: the {1} sent {2} of {3} fps; Ombra dropped none"
-msgstr "{0}: {1} enviou {2} de {3} fps; o Ombra não descartou nenhum"
-
-#. {0}, {1}... are filled in; keep them, in any order
-#: src/ombra-ui/screens.cpp
-msgid "{0}: the {1} sent {2} of {3} fps"
-msgstr "{0}: {1} enviou {2} de {3} fps"
+msgid "Buffer: {0}%  •  RAM: {1} MB  •  Encoder: {2}"
+msgstr "Buffer: {0}%  •  RAM: {1} MB  •  Codificador: {2}"
 
 #: src/ombra-ui/screens.cpp
 msgid "Paused for this game"
@@ -1596,24 +2133,10 @@ msgstr "Pausado para este jogo"
 msgid "Waiting for the window"
 msgstr "Aguardando a janela"
 
-#: src/ombra-ui/screens.cpp
-msgid "None"
-msgstr "Nenhum"
-
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} (cross-GPU)"
 msgstr "{0} (entre GPUs)"
-
-#. {0}, {1}... are filled in; keep them, in any order
-#: src/ombra-ui/screens.cpp
-msgid "Buffer: {0}%  •  RAM: {1} MB  •  Encoder: {2}"
-msgstr "Buffer: {0}%  •  RAM: {1} MB  •  Codificador: {2}"
-
-#: src/ombra-ui/screens.cpp
-msgctxt "frame notice: the {1}"
-msgid "game"
-msgstr "o jogo"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -1633,13 +2156,21 @@ msgstr "Salvar um clipe não tem atalho. Defina um em Configurações."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "Restart {0} to record it"
-msgstr "Reinicie {0} para gravar"
+msgid "{0}: the GPU stopped responding. Ombra keeps trying."
+msgstr "{0}: a GPU parou de responder. O Ombra continua tentando."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
-msgid "{0} can't be recorded in this fullscreen mode"
-msgstr "Não dá para gravar {0} neste modo de tela cheia"
+msgid "{0}: capture keeps failing. Ombra keeps trying."
+msgstr "{0}: a captura continua falhando. O Ombra continua tentando."
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: the GPU stopped responding. Ombra keeps trying."
+msgstr "Sem gravar: a GPU parou de responder. O Ombra continua tentando."
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: capture keeps failing. Ombra keeps trying."
+msgstr "Sem gravar: a captura continua falhando. O Ombra continua tentando."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -1660,10 +2191,6 @@ msgid "This game can't be recorded in this fullscreen mode"
 msgstr "Não dá para gravar este jogo neste modo de tela cheia"
 
 #: src/ombra-ui/screens.cpp
-msgid "How to fix"
-msgstr "Como resolver"
-
-#: src/ombra-ui/screens.cpp
 msgid "Update now"
 msgstr "Atualizar agora"
 
@@ -1675,10 +2202,6 @@ msgstr "Baixar"
 #: src/ombra-ui/screens.cpp
 msgid "{0} can't be recorded right now"
 msgstr "Não dá para gravar {0} agora"
-
-#: src/ombra-ui/screens.cpp
-msgid "It runs in exclusive fullscreen."
-msgstr "Está em tela cheia exclusiva."
 
 #: src/ombra-ui/screens.cpp
 msgid "What's wrong"
@@ -1708,10 +2231,6 @@ msgstr "“Desabilitar otimizações de tela inteira” está marcada para {0} n
 #: src/ombra-ui/screens.cpp
 msgid "The game stays fullscreen. Only the way Windows shows it changes."
 msgstr "O jogo continua em tela cheia. Só muda a forma como o Windows o exibe."
-
-#: src/ombra-ui/screens.cpp
-msgid "It takes effect the next time you start the game."
-msgstr "Vale a partir da próxima vez que você abrir o jogo."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -2078,6 +2597,14 @@ msgid "Sound"
 msgstr "Som"
 
 #: src/ombra-ui/screens.cpp
+msgid "Edge"
+msgstr "Borda"
+
+#: src/ombra-ui/screens.cpp
+msgid "Attached grows out of the screen's edge. Floating sits just inside it."
+msgstr "Encaixado sai da borda da tela. Flutuante fica logo ao lado dela."
+
+#: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "Um cartão, ou uma pílula da largura do texto."
 
@@ -2358,10 +2885,6 @@ msgid "Edit list"
 msgstr "Editar lista"
 
 #: src/ombra-ui/screens.cpp
-msgid "Auto"
-msgstr "Auto"
-
-#: src/ombra-ui/screens.cpp
 msgid "Display's GPU; NVIDIA in games"
 msgstr "GPU da tela; NVIDIA nos jogos"
 
@@ -2472,17 +2995,17 @@ msgstr "Em {0}, ela grava em H.264."
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} lines along the bottom and {1} columns on the right that repeat the picture's edge"
-msgstr ""
+msgstr "{0} linhas embaixo e {1} colunas à direita que repetem a borda da imagem"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} lines along the bottom that repeat the picture's last line"
-msgstr ""
+msgstr "{0} linhas embaixo que repetem a última linha da imagem"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} columns on the right that repeat the picture's last column"
-msgstr ""
+msgstr "{0} colunas à direita que repetem a última coluna da imagem"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -2588,10 +3111,6 @@ msgid "Ombra starts in the background when you sign in, so the replay buffer is 
 msgstr "O Ombra inicia em segundo plano quando você entra no Windows, então o buffer de replay já está pronto antes do seu primeiro jogo."
 
 #: src/ombra-ui/screens.cpp
-msgid "Updates"
-msgstr "Atualizações"
-
-#: src/ombra-ui/screens.cpp
 msgid "Install now"
 msgstr "Instalar agora"
 
@@ -2602,10 +3121,6 @@ msgstr "Notas da versão"
 #: src/ombra-ui/screens.cpp
 msgid "Checking…"
 msgstr "Verificando…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check now"
-msgstr "Verificar agora"
 
 #: src/ombra-ui/screens.cpp
 msgid "Check for updates"
@@ -2937,10 +3452,6 @@ msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
 msgstr "Pressione o novo atalho. Backspace o desativa, Esc cancela."
 
 #: src/ombra-ui/screens.cpp
-msgid "Without a shortcut, open it from the tray icon"
-msgstr "Sem atalho, abra pelo ícone da bandeja"
-
-#: src/ombra-ui/screens.cpp
 msgid "Click a shortcut, then press the new keys. Each needs Ctrl, Alt or Win, so it can't fire while you type."
 msgstr "Clique em um atalho e pressione as novas teclas. Cada um precisa de Ctrl, Alt ou Win, para não disparar enquanto você digita."
 
@@ -2952,6 +3463,10 @@ msgstr "Salva os últimos {0} como clipe"
 #: src/ombra-ui/screens.cpp
 msgid "Saves the replay buffer as a clip"
 msgstr "Salva o buffer de replay como clipe"
+
+#: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
+msgstr "Sem atalho, abra pelo ícone da bandeja"
 
 #: src/ombra-ui/screens.cpp
 msgid "Not working: another app holds this shortcut. Pick another, or use Automatic below."
@@ -3423,6 +3938,11 @@ msgid "Most free space."
 msgstr "Mais espaço livre."
 
 #: src/ombra-ui/setup_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Not set"
+msgstr "Não definido"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Ombra can't bind that."
 msgstr "O Ombra não consegue usar isso."
 
@@ -3587,6 +4107,47 @@ msgid "Use recommended"
 msgstr "Usar o recomendado"
 
 #: src/ombra-ui/setup_screen.cpp
+msgid "Windows Security blocks Ombra here"
+msgstr "A Segurança do Windows bloqueia o Ombra aqui"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This drive is full"
+msgstr "Esta unidade está cheia"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Ombra can't create this folder"
+msgstr "O Ombra não consegue criar esta pasta"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This folder is read-only"
+msgstr "Esta pasta é somente leitura"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Saving here is blocked"
+msgstr "Salvar aqui está bloqueado"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/setup_screen.cpp
+msgid "Clips will go to {0} instead."
+msgstr "Os clipes irão para {0}."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Ombra, or pick another folder."
+msgstr "Permita o Ombra ou escolha outra pasta."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "No other folder takes clips either. Pick another one."
+msgstr "Nenhuma outra pasta aceita clipes. Escolha outra."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Pick another folder."
+msgstr "Escolha outra pasta."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Ombra"
+msgstr "Permitir o Ombra"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Your clips"
 msgstr "Seus clipes"
 
@@ -3679,10 +4240,6 @@ msgstr "Iniciar o Replay instantâneo"
 #: src/ombra-ui/toast_window.cpp
 msgid "Clip not saved"
 msgstr "Clipe não salvo"
-
-#: src/ombra-ui/toast_window.cpp
-msgid "See the log"
-msgstr "Veja o log"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Nothing new to save"
@@ -3832,6 +4389,14 @@ msgstr "Buffer reiniciado"
 msgid "The GPU stopped responding"
 msgstr "A GPU parou de responder"
 
+#: src/ombra-ui/toast_window.cpp
+msgid "Capture keeps failing"
+msgstr "A captura continua falhando"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Some displays aren't recording"
+msgstr "Algumas telas não estão sendo gravadas"
+
 #: src/ombra-ui/ui/containers.cpp
 msgid "Official"
 msgstr "Oficial"
@@ -3934,10 +4499,6 @@ msgstr "Redefinir"
 #: src/ombra-ui/ui/controls.cpp
 msgid "Ombra can't bind that key. Use a letter, digit, F-key or navigation key."
 msgstr "O Ombra não consegue usar essa tecla. Use uma letra, um número, uma tecla F ou uma tecla de navegação."
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Not set"
-msgstr "Não definido"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Close to the red Ombra uses for errors"
