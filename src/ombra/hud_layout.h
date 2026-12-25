@@ -44,6 +44,9 @@ bool      ValidateHudLayout(const JsonValue& v, std::string& err);
 HudLayout ParseHudLayout(const JsonValue& v);
 JsonValue SerializeHudLayout(const HudLayout& layout);
 
+// Whether two exe names are one game, as a layout tells them apart.
+bool SameHudGame(std::string_view a, std::string_view b);
+
 struct HudPlace {
     size_t   panel = 0;  // index into the panels given
     HudPanel how;

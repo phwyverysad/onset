@@ -261,6 +261,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/clip_player.cpp
     src/ombra-ui/frame_clock.cpp
     src/ombra-ui/overlay_window.cpp
+    src/ombra-ui/hud_edit.cpp
     src/ombra-ui/panel_stack.cpp
     src/ombra-ui/panel_window.cpp
     src/ombra-ui/popup_window.cpp
@@ -316,6 +317,7 @@ add_executable(ombra-tests
     tests/instance_tests.cpp
     tests/addon_tests.cpp
     tests/cs2_data_tests.cpp
+    tests/hud_edit_tests.cpp
     tests/hud_layout_tests.cpp
     tests/panel_layout_tests.cpp
     tests/panel_process_tests.cpp

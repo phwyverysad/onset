@@ -20,11 +20,6 @@ constexpr size_t kMaxGames = 256, kMaxPanels = 256, kMaxNameBytes = 260;
 constexpr const char* kSpots[] = {"top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"};
 constexpr const char* kSizes[] = {"small", "medium", "large"};  // by HudSize
 
-bool SameGame(std::string_view a, std::string_view b) {
-    const std::wstring wa = WideFromUtf8(std::string(a)), wb = WideFromUtf8(std::string(b));
-    return CompareStringOrdinal(wa.c_str(), static_cast<int>(wa.size()), wb.c_str(), static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
-}
-
 template <size_t N>
 bool OneOf(const char* const (&names)[N], const std::string& s) {
     return std::find(std::begin(names), std::end(names), s) != std::end(names);
@@ -68,6 +63,11 @@ bool ValidatePanel(const JsonValue& p, std::string& err) {
 
 }  // namespace
 
+bool SameHudGame(std::string_view a, std::string_view b) {
+    const std::wstring wa = WideFromUtf8(std::string(a)), wb = WideFromUtf8(std::string(b));
+    return CompareStringOrdinal(wa.c_str(), static_cast<int>(wa.size()), wb.c_str(), static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
+}
+
 double HudScale(HudSize size) {
     switch (size) {
         case HudSize::kSmall:  return 0.85;
@@ -88,7 +88,7 @@ bool ValidateHudLayout(const JsonValue& v, std::string& err) {
             err = "each layout needs \"game\", an exe's name or \"\" for all games";
             return false;
         }
-        if (std::any_of(games.begin(), games.end(), [&](const std::string& s) { return SameGame(s, game->str); })) {
+        if (std::any_of(games.begin(), games.end(), [&](const std::string& s) { return SameHudGame(s, game->str); })) {
             err = "a game has two layouts";
             return false;
         }
@@ -172,7 +172,7 @@ std::vector<HudPlace> ArrangeHud(const HudLayout& layout, std::string_view game,
     };
     if (!game.empty())
         for (const HudGame& g : layout)
-            if (!g.game.empty() && SameGame(g.game, game)) place(g);
+            if (!g.game.empty() && SameHudGame(g.game, game)) place(g);
     for (const HudGame& g : layout)
         if (g.game.empty()) place(g);
     for (size_t i = 0; i < up.size(); ++i) {
