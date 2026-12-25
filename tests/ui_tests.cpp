@@ -7832,6 +7832,42 @@ TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     CHECK(cancelled == 1);
 }
 
+TEST_CASE("overlay: the header's Back leaves an open clip for the grid, then the grid for Home") {
+    const std::wstring folder = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const ombra::test::H264Fixture& fx = ombra::test::StandardFixture();
+    std::vector<ombra::MuxAu> aus;
+    for (size_t i = 0; i < 60; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i});
+    REQUIRE(ombra::MuxWriteMp4(folder + L"\\Desktop 2026-10-19 10-00-00.mp4", fx.sps_pps, fx.width, fx.height, fx.fps, aus));
+
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.SwitchScreen(ActiveScreen::Clips);
+    ClipsScreen* clips = host.GetClipsScreen();
+    REQUIRE(clips);
+    for (int i = 0; i < 500 && clips->ClipCount() == 0; ++i) {  // the list comes from a worker
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        Sleep(10);
+    }
+    REQUIRE(clips->ClipCount() >= 1);
+    clips->OpenClipForTest(0);
+    REQUIRE(clips->PlayerOpen());
+    const auto press_back = [&] {
+        host.RenderForDriver();
+        const D2D1_RECT_F b = host.HeaderButtonBounds(false);
+        const LPARAM at = MAKELPARAM(static_cast<int>((b.left + b.right) / 2), static_cast<int>((b.top + b.bottom) / 2));
+        host.DispatchForDriver(WM_MOUSEMOVE, 0, at);
+        host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, at);
+        host.DispatchForDriver(WM_LBUTTONUP, 0, at);
+    };
+    press_back();
+    CHECK_FALSE(clips->PlayerOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Clips);
+    press_back();
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+}
+
 TEST_CASE("overlay: back from an external window it is topmost again and checks once") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));

@@ -298,7 +298,11 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     gear_btn_.on_click = [this]() { SwitchScreen(ActiveScreen::Settings); };
 
     back_btn_.icon = IconType::Back;
-    back_btn_.on_click = [this]() { SwitchScreen(ActiveScreen::Home); };
+    back_btn_.on_click = [this]() {
+        // One step back: an open clip was opened from the Clips grid.
+        if (active_screen_ == ActiveScreen::Clips && clips_screen_->PlayerOpen()) clips_screen_->CloseClip();
+        else SwitchScreen(ActiveScreen::Home);
+    };
 
     close_btn_.icon = IconType::Close;
     close_btn_.on_click = [this]() { CloseOverlay(); };

@@ -151,6 +151,7 @@ public:
     const std::wstring& Root() const { return root_; }
     size_t ClipCount() const { return clips_.size(); }
     bool PlayerOpen() const { return selected_ >= 0; }
+    void CloseClip();  // back to the grid
     int SelectedForTest() const { return selected_; }
     void OpenClipForTest(int index) { OpenClip(index); }
     // A refresh's reply holding these of the current entries, in this order.
@@ -209,7 +210,6 @@ private:
     void StartAddonAction(const std::string& addon, const std::string& action, const std::wstring& path);
     void DrawRun(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& thumb, const ClipAddonRun& run, size_t slot);
     void OpenClip(int index);
-    void CloseClip();
     void SetStatus(const std::wstring& text);
 
     // Player actions
