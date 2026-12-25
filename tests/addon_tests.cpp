@@ -1318,6 +1318,90 @@ TEST_CASE("addon manifest: the panels it lists, with a sample of each") {
     CHECK(error == "\"panels\" needs the \"panels\" scope");
 }
 
+TEST_CASE("addons host: the panels to arrange are listed with what they hold, or their samples") {
+    const ContainerCleanup cleanup{"stub-list-panels"};
+    const InstalledAddon   addon = InstallStub(
+        "stub-list-panels", "panels\n", false,
+        R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"],)"
+        R"("panels":[{"id":"stats","title":"Performance","sample":{"layout":{"text":"143"}}},{"id":"alone","title":"Alone"}],)"
+        R"("l10n":{"pt":{"panels":{"stats":{"title":"Desempenho"}}}})");
+    const InstalledAddon other = InstallStub(
+        "stub-list-other", "panels\n", false,
+        R"("triggers":["game"],"games":["ombra-next-game.exe"],"scopes":["panels"],"panels":[{"id":"x","title":"X"}])");
+    HostRig rig;
+    rig.host.SetLanguage([] { return std::string("pt-BR"); });
+    rig.host.SetPanelLook([](uint32_t) { return PanelsShown::kShown; }, 20);
+    rig.host.Scan();
+    CHECK(rig.host.ListPanels().panels.empty());  // neither is allowed yet
+    std::string error;
+    REQUIRE(ApproveAddon(addon, error));
+    REQUIRE(ApproveAddon(other, error));
+    const auto names = [](const AddonPanelList& l) {
+        std::vector<std::string> out;
+        for (const auto& p : l.panels) out.push_back(p.addon + ":" + p.id + (p.up ? ":up" : ""));
+        return out;
+    };
+    using Names = std::vector<std::string>;
+
+    AddonPanelList list = rig.host.ListPanels();
+    CHECK(list.game.empty());
+    REQUIRE(names(list) == Names{"stub-list-other:x", "stub-list-panels:alone", "stub-list-panels:stats"});
+    CHECK((list.panels[1].panel.type == JsonValue::Type::Null));
+    CHECK(list.panels[2].title == "Desempenho");
+    CHECK(list.panels[2].name == "Stub");
+    CHECK(list.panels[2].dir == addon.dir);
+    CHECK(list.panels[2].panel.Find("layout")->Find("text")->str == "143");
+    CHECK(rig.host.Running() == 0);
+
+    // One only the user's layout names, of an add-on that can run.
+    rig.host.SetHudLayout(ParseHudLayout(ParseJson(
+        R"([{"game":"","panels":[{"addon":"stub-list-panels","id":"old","hidden":true},{"addon":"gone","id":"x"}]}])")));
+    list = rig.host.ListPanels();
+    REQUIRE(names(list) == Names{"stub-list-other:x", "stub-list-panels:alone", "stub-list-panels:old", "stub-list-panels:stats"});
+    CHECK(list.panels[2].title.empty());
+    rig.host.SetHudLayout({});
+
+    {
+        FakeGame game;
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        const auto text = [&] {
+            list = rig.host.ListPanels();
+            for (const auto& p : list.panels)
+                if (p.id == "stats" && p.up) return p.panel.Find("layout")->Find("text")->str;
+            return std::string();
+        };
+        for (int i = 0; i < 1000 && text() != "seen"; ++i) Sleep(10);
+        CHECK(text() == "seen");
+        CHECK(list.game == "Ombra-Test-Game.exe");
+        CHECK(list.game_name == "Test Game");
+        CHECK(names(list) == Names{"stub-list-panels:alone", "stub-list-panels:stats:up"});
+        CHECK(list.panels[1].title == "Desempenho");
+        // Of the layouts, this game's counts and another's doesn't.
+        rig.host.SetHudLayout(ParseHudLayout(ParseJson(
+            R"([{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-list-panels","id":"here"}]},)"
+            R"({"game":"ombra-next-game.exe","panels":[{"addon":"stub-list-panels","id":"there"}]}])")));
+        CHECK(names(rig.host.ListPanels()) ==
+              Names{"stub-list-panels:alone", "stub-list-panels:here", "stub-list-panels:stats:up"});
+        rig.host.SetHudLayout({});
+        // Turned off, it goes from the list.
+        REQUIRE(rig.host.SetEnabled("stub-list-panels", false, error));
+        REQUIRE(RunningSoon(rig.host, 0));
+        CHECK(names(rig.host.ListPanels()).empty());
+        REQUIRE(rig.host.SetEnabled("stub-list-panels", true, error));
+    }
+
+    // A game no add-on starts with isn't waited on, but its end is seen.
+    FakeGame unknown(L"ombra-unknown-game.exe");
+    rig.host.SetGame(unknown.exe, "Unknown", unknown.pi.dwProcessId);
+    list = rig.host.ListPanels();
+    CHECK(list.game == "ombra-unknown-game.exe");
+    CHECK(list.panels.empty());
+    unknown.Quit();
+    list = rig.host.ListPanels();
+    CHECK(list.game.empty());
+    CHECK(list.panels.size() == 3);
+}
+
 TEST_CASE("addon manifest: only shows panels") {
     AddonManifest m;
     const auto    with = [&](std::initializer_list<AddonScope> scopes) {

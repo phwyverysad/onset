@@ -394,6 +394,15 @@
 //                      "needs_setting", or "broken" (a linked folder it can't run: only "addon",
 //                      "dev", "folder" and "error"; no switch, its id may be an installed add-on's).
 //                      The values are config's "addons".
+//   addon_panels    -> {}   (arranging the on-screen panels)
+//                   <- {"ok":true, "game"?:{"exe", "name"} (the one running),
+//                       "panels":[{"addon", "id", "name" (the add-on's), "title"? (when its
+//                       manifest lists it), "folder" (its pictures'), "up":bool,
+//                       "panel"? (as `panel` takes it: what it holds now, else its sample)}]}
+//                      Of the add-ons that can run, in the running game if there is one, and
+//                      any panel that is up; also with ui.panels off. Text in ui.language. Where
+//                      they go is config's ui.hud_layout, which may name panels not given here
+//                      (an add-on that is off, or for another game): keep those when saving it.
 //   addon_set_enabled -> {"addon":string, "enabled":bool}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      An allowed add-on's switch; on also undoes "crashed". Allows nothing.

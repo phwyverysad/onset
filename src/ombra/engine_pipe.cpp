@@ -508,6 +508,7 @@ struct PipeRequest {
     JsonValue OnAddonRuns();
     JsonValue OnAddonClipActions();
     JsonValue OnAddonList();
+    JsonValue OnAddonPanels();
     JsonValue OnAddonSetEnabled();
     JsonValue OnAddonUnlink();
     JsonValue OnAddonSetUpdates();
@@ -2053,6 +2054,34 @@ JsonValue PipeRequest::OnAddonList() {
     return resp;
 }
 
+// The panels to arrange. Where each one goes is config's ui.hud_layout.
+JsonValue PipeRequest::OnAddonPanels() {
+    AddonPanelList found;
+    if (api && api->addons) found = api->addons->ListPanels();
+    JsonValue list = JsonValue::MakeArray();
+    for (AddonPanelList::Item& p : found.panels) {
+        JsonValue entry = JsonValue::MakeObject();
+        entry.Set("addon", JsonValue::MakeStr(std::move(p.addon)));
+        entry.Set("id", JsonValue::MakeStr(std::move(p.id)));
+        entry.Set("name", JsonValue::MakeStr(std::move(p.name)));
+        if (!p.title.empty()) entry.Set("title", JsonValue::MakeStr(std::move(p.title)));
+        entry.Set("folder", JsonValue::MakeStr(NarrowUtf8(p.dir)));
+        entry.Set("up", JsonValue::MakeBool(p.up));
+        if (p.panel.type == JsonValue::Type::Object) entry.Set("panel", std::move(p.panel));
+        list.arr.push_back(std::move(entry));
+    }
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("ok", JsonValue::MakeBool(true));
+    if (!found.game.empty()) {
+        JsonValue game = JsonValue::MakeObject();
+        game.Set("exe", JsonValue::MakeStr(std::move(found.game)));
+        game.Set("name", JsonValue::MakeStr(std::move(found.game_name)));
+        resp.Set("game", std::move(game));
+    }
+    resp.Set("panels", std::move(list));
+    return resp;
+}
+
 JsonValue PipeRequest::OnAddonSetEnabled() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon   = req.Find("addon");
@@ -2919,6 +2948,7 @@ constexpr PipeCommand kPipeCommands[] = {
     {"addon_runs",                false, &PipeRequest::OnAddonRuns},
     {"addon_clip_actions",        false, &PipeRequest::OnAddonClipActions},
     {"addon_list",                false, &PipeRequest::OnAddonList},
+    {"addon_panels",              false, &PipeRequest::OnAddonPanels},
     {"addon_set_enabled",         false, &PipeRequest::OnAddonSetEnabled},
     {"addon_unlink",              false, &PipeRequest::OnAddonUnlink},
     {"addon_set_updates",         false, &PipeRequest::OnAddonSetUpdates},

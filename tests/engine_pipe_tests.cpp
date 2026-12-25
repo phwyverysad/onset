@@ -754,6 +754,10 @@ TEST_CASE("engine pipe: addon_run goes to the add-on host, internal only") {
     CHECK(IsBool(rig.ApiRequest("addon_clip_actions").Find("ok"), false));
     CHECK(rig.Request("addon_list").Find("addons")->type == JsonValue::Type::Array);
     CHECK(IsBool(rig.ApiRequest("addon_list").Find("ok"), false));
+    const JsonValue panels = rig.Request("addon_panels");
+    CHECK(panels.Find("panels")->arr.empty());
+    CHECK_FALSE(panels.Find("game"));
+    CHECK(IsBool(rig.ApiRequest("addon_panels").Find("ok"), false));
     JsonValue toggle = JsonValue::MakeObject();
     toggle.Set("addon", JsonValue::MakeStr("not-installed"));
     CHECK(rig.Request("addon_set_enabled", toggle).Find("error")->str == "expected {\"addon\":string, \"enabled\":bool}");

@@ -212,6 +212,7 @@ struct AddonListing {
     AddonManifest  manifest;    // its text in Ombra's language; a kBroken link: only its id
     bool           dev = false;  // a developer's linked add-on
     std::wstring   dev_folder;   // its folder
+    std::wstring   dir;          // where its files are: dev_folder, or where it is installed
     std::wstring   icon;         // AddonIconPath
     bool           bundled = false;  // comes with Ombra: a switch, no update or uninstall of its own
     AddonListState state = AddonListState::kReady;
@@ -221,6 +222,21 @@ struct AddonListing {
     std::string    source;           // AddonApproval::source
     bool           updates = true;   // AddonApproval::updates
     bool           cs2_restart = false;  // the CS2 that is running posts to it only once restarted
+};
+
+// The panels the user can arrange, whether they are up or not.
+struct AddonPanelList {
+    struct Item {
+        std::string  addon, id;
+        std::string  name;   // the add-on's, in Ombra's language, as `title`
+        std::string  title;  // empty: its manifest doesn't list this panel
+        std::wstring dir;    // where its pictures are
+        bool         up = false;
+        JsonValue    panel;  // what ParsePanelLayout takes: what it holds now, else its sample; Null: neither
+    };
+    std::string       game;       // the running game's exe, as ui.hud_layout names it; empty: none
+    std::string       game_name;
+    std::vector<Item> panels;     // by add-on and id, as ArrangeHud is given the ones that are up
 };
 
 // An add-on's clip actions as the clip menu lists them, its text in Ombra's language.
@@ -417,6 +433,9 @@ public:
     JsonValue Panel(uint64_t run_id, const JsonValue& req);
     // What every add-on has up now.
     std::vector<PanelRegistry::Panel> Panels() const { return panels_.All(); }
+    // The panels of the add-ons that can run (while a game runs: in that game), and any that are up. Those
+    // are the ones a manifest lists, an add-on has up, or the user's layout names. Starts nothing.
+    AddonPanelList ListPanels() const;
     // The screen, looked at once a second while a panel is up, by default; tests answer themselves.
     // Before the first run.
     void SetPanelLook(PanelWatch::Look look, DWORD period_ms) {

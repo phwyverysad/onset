@@ -419,6 +419,16 @@ bool CoversGame(const AddonManifest& m, const std::wstring& exe) {
     });
 }
 
+// Whether process `pid` still runs `exe`. Asks for no more than a look, which a protected game allows too.
+bool StillRuns(DWORD pid, const std::wstring& exe) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    DWORD      code = 0;
+    const bool runs = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE && SameText(ProcessImagePath(h), exe);
+    CloseHandle(h);
+    return runs;
+}
+
 // Whether `m` starts with a game that `before` (null: nothing) doesn't start with.
 bool RunsWithMoreGames(const AddonManifest& m, const AddonManifest* before) {
     if (!HasTrigger(m.triggers, AddonTrigger::kGame)) return false;
@@ -768,6 +778,7 @@ std::vector<AddonListing> AddonHost::List() const {
             AddonListing entry;
             entry.manifest = a.manifest;
             entry.bundled  = a.bundled;
+            entry.dir      = a.dir;
             entry.icon     = AddonIconPath(a.dir, a.manifest);
             out.push_back(std::move(entry));
         }
@@ -780,6 +791,7 @@ std::vector<AddonListing> AddonHost::List() const {
         AddonListing entry;
         entry.dev        = true;
         entry.dev_folder = link.folder;
+        entry.dir        = link.folder;
         std::string                  error;
         std::optional<AddonManifest> m = ReadDevManifest(link.folder, error, platform_);
         const auto same = std::find_if(out.begin(), out.begin() + installed,
@@ -1692,6 +1704,54 @@ bool AddonHost::HasPanels() const {
     return std::any_of(installed_.begin(), installed_.end(),
                        [](const InstalledAddon& a) { return HasScope(a.manifest.scopes, AddonScope::kPanels); }) ||
            (dev_on && std::any_of(dev_links_.begin(), dev_links_.end(), [](const AddonDevLink& l) { return l.panels; }));
+}
+
+AddonPanelList AddonHost::ListPanels() const {
+    const std::vector<AddonListing> addons   = List();
+    const std::string               language = Language();  // reads the config: not under mutex_
+    AddonPanelList                  out;
+    std::map<std::pair<std::string, std::string>, AddonPanelList::Item> found;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // game_ outlives a game that no add-on starts with.
+    const bool in_game = game_ && StillRuns(game_->pid, game_->exe);
+    if (in_game) {
+        out.game      = HudGameLocked();
+        out.game_name = game_->name;
+    }
+    for (const AddonListing& a : addons) {
+        const AddonManifest& m = a.manifest;
+        if (a.state != AddonListState::kReady || !HasScope(m.scopes, AddonScope::kPanels) ||
+            !HasTrigger(m.triggers, AddonTrigger::kGame))
+            continue;
+        if (in_game && (!CoversGame(m, game_->exe) || AddonGameSwitchedOff(m, out.game, stored_settings_.Find(m.id)))) continue;
+        for (const AddonPanel& p : m.panels) found[{m.id, p.id}] = {m.id, p.id, m.name, p.title, a.dir, false, p.sample};
+        // One it doesn't list, and may have taken down on hearing the user hid it, can still be put back.
+        for (const HudGame& g : hud_) {
+            if (in_game && !g.game.empty() && !SameFileName(g.game, out.game)) continue;  // another game's
+            for (const HudPanel& p : g.panels)
+                if (p.addon == m.id) found.try_emplace({m.id, p.id}, AddonPanelList::Item{m.id, p.id, m.name, {}, a.dir, false, {}});
+        }
+    }
+    for (PanelRegistry::Panel& p : panels_.All()) {
+        const auto run = states_.find(p.run_id);
+        if (run == states_.end() || run->second->stopping || !run->second->game) continue;
+        const RunState& state = *run->second;
+        if (state.game->pid && (!in_game || !OverGameLocked(state))) continue;
+        AddonPanelList::Item& item = found[{p.addon, p.id}];
+        if (item.addon.empty()) {
+            const AddonManifest m = LocalizedAddonManifest(state.manifest, language);
+            item.addon = p.addon;
+            item.id    = p.id;
+            item.name  = m.name;
+            for (const AddonPanel& listed : m.panels)
+                if (listed.id == p.id) item.title = listed.title;
+        }
+        item.dir   = state.dir;  // a developer's runs from a copy
+        item.up    = true;
+        item.panel = std::move(p.panel);
+    }
+    for (auto& [key, item] : found) out.panels.push_back(std::move(item));
+    return out;
 }
 
 void AddonHost::RefreshPanels() {
