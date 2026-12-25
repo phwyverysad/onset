@@ -7677,6 +7677,16 @@ TEST_CASE("overlay: the Space that opens a name field types nothing into it, the
     CHECK(ombra::WriteJsonCompact(*staged).find("Mine b") != std::string::npos);
 }
 
+TEST_CASE("ui: the key that opened the colour editor doesn't start its hex field") {
+    ColorEditorPopup editor;
+    for (const wchar_t ch : {L'\r', L' ', L'z'}) {
+        editor.OnChar(ch);
+        CHECK_FALSE(editor.HexField().focused);
+    }
+    editor.OnChar(L'a');
+    CHECK(editor.HexField().focused);
+}
+
 TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));

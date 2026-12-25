@@ -2653,9 +2653,10 @@ bool ColorEditorPopup::OnKeyDown(UINT vk) {
 }
 
 bool ColorEditorPopup::OnChar(wchar_t ch) {
-    if (!hex_.focused) {  // typing anywhere goes to the hex, starting over
+    if (!hex_.focused) {  // typing a colour anywhere goes to the hex, starting over
+        if (ch != L'#' && !iswxdigit(ch)) return true;  // the Enter or Space that opened this, too
         hex_.focused = true;
-        if (ch == L'#' || iswxdigit(ch)) hex_.text.clear();
+        hex_.text.clear();
         hex_.SetCaret(std::wstring::npos);
     }
     hex_.OnChar(ch);
