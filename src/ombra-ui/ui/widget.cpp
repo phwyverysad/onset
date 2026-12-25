@@ -280,10 +280,17 @@ bool Widget::OnKeyDown(UINT) {
 
 // --- ScrollAreaWidget ----------------------------------------------------------------------------
 
+D2D1_RECT_F ScrollAreaWidget::ClipRect(const Theme& theme, float dpi_scale) const {
+    const float room = theme.size.focus_room() * dpi_scale;
+    const float below = content_height - scroll_y - (bounds.bottom - bounds.top);  // content past the bottom edge
+    return D2D1::RectF(bounds.left - room, bounds.top - std::clamp(room - scroll_y, 0.0f, room), bounds.right + room,
+                       bounds.bottom + std::clamp(room - below, 0.0f, room));
+}
+
 void ScrollAreaWidget::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
     if (!visible) return;
 
-    D2D1_RECT_F clip = bounds;
+    const D2D1_RECT_F clip = ClipRect(theme, dpi_scale);
     dc->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
 

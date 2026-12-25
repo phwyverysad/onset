@@ -174,6 +174,9 @@ public:
     float scrollbar_room_dip = 14.0f;  // right strip the children leave free; the thumb is centred in it
     std::vector<std::shared_ptr<Widget>> children;
 
+    // What Draw clips to: `bounds`, plus the focus ring's room at the sides and past the content's
+    // first and last line. Content scrolled out still ends at `bounds`.
+    D2D1_RECT_F ClipRect(const Theme& theme, float dpi_scale) const;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) override;
     bool HitTest(D2D1_POINT_2F pt) const override;
     bool OnMouseMove(D2D1_POINT_2F pt) override;

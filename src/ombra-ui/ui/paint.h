@@ -84,8 +84,8 @@ struct Paint {
     }
     // The keyboard focus ring, 2 DIP, outside the control with a 2 DIP gap.
     void Focus(const D2D1_RECT_F& r, float radius) const {
-        const float g = t.size.space_xxs() * s;
-        Stroke(D2D1::RectF(r.left - 2 * g, r.top - 2 * g, r.right + 2 * g, r.bottom + 2 * g), radius + 2 * g, t.color.focus, 2.0f);
+        const float o = t.size.focus_room() * s;
+        Stroke(D2D1::RectF(r.left - o, r.top - o, r.right + o, r.bottom + o), radius + o, t.color.focus, 2.0f);
     }
     // The same just inside `r`: a row as wide as its card has no room outside.
     void FocusInside(const D2D1_RECT_F& r, float radius) const {

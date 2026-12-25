@@ -4544,6 +4544,11 @@ TEST_CASE("ui: Tab goes round every stop of a Settings page and Shift+Tab back, 
             const bool top_in = r.top - y >= view.top - 0.5f && r.top - y < view.bottom;
             const bool fits = r.bottom - r.top <= view.bottom - view.top;
             if (!top_in || (fits && r.bottom - y > view.bottom + 0.5f)) problems.insert(where + ": out of view: " + want);
+            const D2D1_RECT_F clip = screen.ScrollAreaForTest().ClipRect(host.GetTheme(), 1.0f);
+            const float room = host.GetTheme().size.focus_room() - 0.01f;
+            if (r.left - room < clip.left || r.right + room > clip.right || r.top - y - room < clip.top ||
+                (fits && r.bottom - y + room > clip.bottom))
+                problems.insert(where + ": ring cut off: " + want);
         };
         for (const auto& id : ids) step(id);
         step(ids.front());

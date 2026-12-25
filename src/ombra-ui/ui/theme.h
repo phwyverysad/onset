@@ -107,6 +107,7 @@ struct Sizes {
     bool card_lines = true;  // ui.card_borders: a card's 1 DIP outline (Paint::CardEdge); controls keep theirs
     float S(float dip) const { return static_cast<float>(static_cast<int>(dip * density + 0.5f)); }
     float space_xxs() const { return S(2); }
+    float focus_room() const { return 2 * space_xxs(); }  // how far the focus ring reaches outside its control
     float space_xs() const  { return S(4); }
     float space_sm() const  { return S(8); }
     float space_md() const  { return S(12); }
