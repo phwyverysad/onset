@@ -108,9 +108,10 @@ public:
     // Records on the calling thread until it ends. `now` reads the clock; `wait` is called when
     // everything there is was written (live: a short sleep; tests: feed the ring and move a
     // synthetic clock). `started` is called once: true when the first file opens, false when the
-    // recording ends before that. Never dies.
+    // recording ends before that. `waiting` is called before each wait for the first file, with
+    // whether the picture is gone (an outage, a dark display). Never dies.
     Result Run(const std::function<int64_t()>& now, const std::function<void()>& wait,
-               const std::function<void(bool)>& started = {});
+               const std::function<void(bool)>& started = {}, const std::function<void(bool)>& waiting = {});
     // Leaves ctx->open_recordings, after which the engine may tear the context down: called once
     // nothing reads it any more (also by the destructor). StopClipsAndWait waits for it.
     void Close();
@@ -172,9 +173,10 @@ struct RecordingResults {
 // record_failed (a monitor wrote nothing it should have).
 const wchar_t* RecordEndToast(const RecordingResults& result);
 
-// What the engine tells the user about a recording. Both run on a recording thread.
+// What the engine tells the user about a recording. They run on a recording thread, one at a time.
 struct RecordFeedback {
     std::function<void()>                        started;  // once, when the first file opens
+    std::function<void()>                        waiting;  // at most once, before `started`: every monitor's picture is gone
     std::function<void(const RecordingResults&)> ended;    // once, when every file is finished
 };
 

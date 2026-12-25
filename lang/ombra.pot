@@ -4294,6 +4294,14 @@ msgid "Recording started"
 msgstr ""
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Not recording yet"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Starts when the picture is back"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Nothing to record"
 msgstr ""
 

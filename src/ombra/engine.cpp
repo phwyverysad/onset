@@ -1019,6 +1019,7 @@ int RunEngine(int argc, wchar_t** argv) {
     pipe_api.record_feedback = [](const std::string& app) {
         RecordFeedback feedback;
         feedback.started = [name = WideFromUtf8(app)] { SpawnAppToast(L"record_started", name); };
+        feedback.waiting = [name = WideFromUtf8(app)] { SpawnAppToast(L"record_waiting", name); };
         feedback.ended   = [name = WideFromUtf8(app)](const RecordingResults& r) {
             NoticeParams p;
             p.app         = name;
@@ -1042,6 +1043,7 @@ int RunEngine(int argc, wchar_t** argv) {
         };
         RecordFeedback feedback;
         feedback.started = [toast] { toast(L"record_started", 0); };
+        feedback.waiting = [toast] { toast(L"record_waiting", 0); };
         feedback.ended   = [toast](const RecordingResults& r) {
             toast(RecordEndToast(r), r.Seconds(), LastResortOf(r.monitors));
         };

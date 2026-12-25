@@ -319,7 +319,8 @@ bool RecordingSession::FinishPart(Part& part) {
 }
 
 RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& now, const std::function<void()>& wait,
-                                               const std::function<void(bool)>& started) {
+                                               const std::function<void(bool)>& started,
+                                               const std::function<void(bool)>& waiting) {
     ComInit com;  // the AAC encoder SettleClip may open
     const auto begun = std::chrono::steady_clock::now();
     bool told = false;
@@ -357,6 +358,9 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
         part->last_drain = t;
     };
 
+    const auto outage = [&] { return ctx_->supervisor && ctx_->supervisor->CurrentOutage(); };
+    const auto no_target = [&] { return ctx_->supervisor && ctx_->supervisor->WaitingForTarget(); };
+
     for (;;) {
         // Stopped: footage from before the stop is still written, waiting kRecordStopGraceSeconds
         // at most for what the encoder hasn't delivered yet.
@@ -380,7 +384,11 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
                 pin.Unpin();  // not across the wait: Ring::Init waits for every pin
                 if (grace_over) break;
                 // The picture was there and comes back (an outage, a dark display): wait for it.
-                if (stale || (ctx_->supervisor && ctx_->supervisor->CurrentOutage())) no_footage_since = t;
+                const bool out = outage();
+                if (stale || out) no_footage_since = t;
+                // `stale` alone isn't enough: a live start is, for a frame. With a dark display or a
+                // closed window it is what makes this wait at all.
+                if (paths_.empty() && !stopping && waiting) waiting(out || (stale && no_target()));
                 if (paths_.empty() && t - no_footage_since > SecondsToQpc(kRecordStartSeconds, qpc_freq_)) {
                     end = RecordEnd::kNoFootage;
                     break;
@@ -431,6 +439,8 @@ RecordingSession::Result RecordingSession::Run(const std::function<int64_t()>& n
                         end = RecordEnd::kWriteFailed;
                         break;
                     }
+                    // The picture went between the start and its first keyframe.
+                    if (paths_.empty() && !stopping && waiting) waiting(outage() || no_target());
                     wait();
                     continue;
                 }
@@ -595,6 +605,9 @@ std::shared_ptr<RecordingGroup> StartRecording(const std::vector<SaveContext*>& 
         std::atomic<size_t>            remaining{0};
         std::atomic<size_t>            not_started{0};
         std::atomic<bool>              told{false};
+        std::mutex                     start_mutex;  // one of `started` and `waiting` at a time, in order
+        size_t                         waiting = 0;  // monitors whose picture is gone; under start_mutex
+        bool                           told_waiting = false;  // under start_mutex
         std::shared_ptr<void>          hold;  // the last thread drops it, before it reports and Closes
         RecordFeedback                 feedback;
     };
@@ -610,6 +623,7 @@ std::shared_ptr<RecordingGroup> StartRecording(const std::vector<SaveContext*>& 
     // A monitor's first frame (true) or its end before one (false): Started is true at the first
     // true, false once every monitor said false.
     const auto tell = [op, events, app = request.app, id = request.id](bool ok) {
+        std::lock_guard<std::mutex> lock(op->start_mutex);
         if (ok) {
             if (op->told.exchange(true)) return;
             op->started.set_value(true);
@@ -674,7 +688,28 @@ std::shared_ptr<RecordingGroup> StartRecording(const std::vector<SaveContext*>& 
     for (size_t k = 0; k < opened.size(); ++k) {
         std::thread([op, tell, finish, session = group->sessions_[k], i = opened[k]] {
             Log::SetThreadName("recording");
-            RecordingSession::Result r = session->Run(QpcNow, [] { Sleep(kRecordPollMs); }, tell);
+            bool waited = false;  // counted in op->waiting
+            // Told when no monitor is left that could start now: one with a picture is about to.
+            const auto waiting = [&](bool gone) {
+                if (!gone && !waited) return;
+                std::lock_guard<std::mutex> lock(op->start_mutex);
+                if (gone != waited) {
+                    waited = gone;
+                    gone ? ++op->waiting : --op->waiting;
+                }
+                if (!gone || op->told || op->told_waiting || op->waiting < op->not_started) return;
+                op->told_waiting = true;
+                if (op->feedback.waiting) op->feedback.waiting();
+            };
+            const auto tell_mine = [&](bool ok) {
+                if (waited) {
+                    std::lock_guard<std::mutex> lock(op->start_mutex);
+                    --op->waiting;
+                    waited = false;
+                }
+                tell(ok);
+            };
+            RecordingSession::Result r = session->Run(QpcNow, [] { Sleep(kRecordPollMs); }, tell_mine, waiting);
             op->result.monitors[i] = std::move(r);
             if (op->remaining.fetch_sub(1) == 1) {
                 op->hold.reset();  // capture may disarm: nothing reads the rings for this any more

@@ -3829,6 +3829,14 @@ msgid "Recording started"
 msgstr "录制已开始"
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Not recording yet"
+msgstr "尚未开始录制"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Starts when the picture is back"
+msgstr "画面恢复后开始"
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Nothing to record"
 msgstr "没有可录制的内容"
 

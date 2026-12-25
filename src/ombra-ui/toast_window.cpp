@@ -155,6 +155,8 @@ const ToastEntry* ToastEntries(size_t* count) {
         {L"buffer_off", I::Replay, N_(L"Buffer off"), L"", T::Muted, false},
         // A recording's start and end (recording.h RecordEndToast). Saved gains its length (save_toast.h).
         {L"record_started", I::Record, N_(L"Recording started"), L"", T::Success, false},
+        // Started while the picture is gone (RecordFeedback::waiting); "Recording started" follows it.
+        {L"record_waiting", I::Record, N_(L"Not recording yet"), N_(L"Starts when the picture is back"), T::Warning, false},
         {L"record_saved", I::Record, N_(L"Recording saved"), L"", T::Success, false},
         {L"record_nothing", I::Alert, N_(L"Nothing to record"), L"", T::Warning, false},
         {L"record_disk_low", I::Alert, N_(L"Recording saved"), N_(L"Disk nearly full"), T::Warning, false},

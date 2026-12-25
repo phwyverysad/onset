@@ -143,7 +143,9 @@ public:
                            if (video_on) video = video_on(now_s);
                            FeedTo(static_cast<uint64_t>(std::llround(now_s * StandardFixture().fps)));
                        },
-                       [&](bool ok) { started.push_back(ok); });
+                       [&](bool ok) { started.push_back(ok); }, [&](bool gone) {
+                           if (gone) waited_at.push_back(now_s);
+                       });
     }
 
     Ring                           ring;
@@ -156,6 +158,7 @@ public:
     uint64_t                       stopped   = 0;  // `appended` when the recording was stopped
     double                         now_s     = 0;
     std::vector<bool>              started;
+    std::vector<double>            waited_at;  // when Run said the picture is gone
 
 private:
     int64_t freq_;
@@ -474,6 +477,66 @@ TEST_CASE("recording: with nothing buffered it waits out an outage, then its sta
     });
     CHECK(r.end == RecordEnd::kNoFootage);
     CHECK(rig.now_s == doctest::Approx(30.0 + kRecordStartSeconds).epsilon(0.02));
+    REQUIRE_FALSE(rig.waited_at.empty());  // said from the start, and only during the outage
+    CHECK(rig.waited_at.front() == doctest::Approx(0.0));
+    CHECK(rig.waited_at.back() < 30.2);
+    rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("recording: started while the display is dark it says it waits for the picture") {
+    RecordRig rig(L"dark-start");
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    rig.FeedTo(120);  // old footage, then nothing
+    rig.now_s = 40.0;
+    rig.video = false;
+    rig.FeedTo(2400);
+    supervisor.TestSetWaitingForTarget(true);
+    auto rec = rig.Open(40.0, 0.0);
+    REQUIRE(rec);
+    CHECK(rig.Run(*rec, 45.0, [](double) { return false; }).outcome == SaveOutcome::kNothingNew);
+    REQUIRE_FALSE(rig.waited_at.empty());
+    CHECK(rig.waited_at.front() == doctest::Approx(40.0));
+    rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("recording: an outage between the start and its first keyframe says it waits for the picture") {
+    RecordRig rig(L"outage-before-keyframe");
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    rig.FeedTo(140);
+    rig.now_s = 140.0 / 60;
+    rig.video = false;
+    supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now(), true});
+    RecordRequest req;
+    req.start_qpc = req.floor_qpc = rig.Tick(130);  // nothing older may be used, and 130 is no keyframe
+    auto rec = RecordingSession::Open(&rig.ctx, req, nullptr, nullptr);
+    REQUIRE(rec);
+    rig.Run(*rec, 8.0, [&](double s) {
+        if (s > 5.0) supervisor.TestSetOutage(std::nullopt);
+        return false;
+    });
+    REQUIRE_FALSE(rig.waited_at.empty());
+    CHECK(rig.waited_at.front() < 3.0);
+    CHECK(rig.waited_at.back() < 5.2);
+    CHECK(rig.started == std::vector<bool>{false});
+    rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("recording: a live start never says it waits for the picture") {
+    RecordRig rig(L"live-start");
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    rig.FeedTo(120);
+    rig.now_s = 2.05;  // past the newest frame, as a press is
+    auto rec = rig.Open(2.05, 0.0);
+    REQUIRE(rec);
+    CHECK(rig.Run(*rec, 5.0).outcome == SaveOutcome::kSaved);
+    CHECK(rig.started == std::vector<bool>{true});
+    CHECK(rig.waited_at.empty());
     rig.ctx.supervisor = nullptr;
 }
 
@@ -589,6 +652,64 @@ TEST_CASE("replay reach: a recording's footage with the switch off is its own; s
     ApplyReplayReach(ctxs, quiet_state, false, false, rig.At(16));
     ApplyReplayReach(ctxs, quiet_state, true, false, rig.At(17));
     CHECK(rig.ctx.replay_floor_qpc.load() == rig.At(10));
+}
+
+TEST_CASE("recording group: with every picture gone it says so once, then that it started") {
+    RecordRig first(L"group-wait-a"), second(L"group-wait-b");
+    PipelineSupervisor first_sup(60, 10000, 2, &first.ring), second_sup(60, 10000, 2, &second.ring);
+    first.ctx.supervisor  = &first_sup;
+    second.ctx.supervisor = &second_sup;
+    const RecordingOutage outage{std::chrono::steady_clock::now(), true};
+    bool one_live = false;
+    SUBCASE("both down") {}
+    bool other_goes = false;
+    SUBCASE("one live") { one_live = true; }
+    SUBCASE("one back, then the other goes") { one_live = other_goes = true; }
+    for (PipelineSupervisor* sup : {&first_sup, &second_sup}) {
+        sup->SetArmed(true);
+        if (!one_live || sup == &second_sup) sup->TestSetOutage(outage);
+    }
+    std::mutex mutex;
+    std::vector<std::string> told;
+    const auto say = [&](const char* what) {
+        std::lock_guard<std::mutex> lock(mutex);
+        told.push_back(what);
+    };
+    const auto heard = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        return told;
+    };
+    RecordFeedback feedback;
+    feedback.started = [&] { say("started"); };
+    feedback.waiting = [&] { say("waiting"); };
+    RecordRequest req;
+    req.start_qpc = QpcNow();
+    auto group = StartRecording({&first.ctx, &second.ctx}, req, nullptr, feedback);
+    REQUIRE(group);
+    if (!one_live) {
+        for (int i = 0; i < 200 && heard().empty(); ++i) Sleep(10);
+        CHECK(heard() == std::vector<std::string>{"waiting"});
+    } else {
+        Sleep(200);  // the live one has no frame yet: nothing to say
+        CHECK(heard().empty());
+    }
+    if (other_goes) {
+        first_sup.TestSetOutage(std::nullopt);
+        Sleep(200);
+        second_sup.TestSetOutage(outage);
+        Sleep(200);  // the first is about to start
+        CHECK(heard().empty());
+    }
+    first_sup.TestSetOutage(std::nullopt);
+    first.EndNow(0);
+    first.FeedTo(120);
+    REQUIRE(group->Started().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    CHECK(group->Started().get());
+    group->Stop();
+    StopClipsAndWait(&first.ctx);
+    StopClipsAndWait(&second.ctx);
+    CHECK(heard() == (one_live ? std::vector<std::string>{"started"} : std::vector<std::string>{"waiting", "started"}));
+    first.ctx.supervisor = second.ctx.supervisor = nullptr;
 }
 
 TEST_CASE("recording group: every monitor in one folder; the hold goes before the last session closes") {

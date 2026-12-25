@@ -31,6 +31,7 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"addon_saved", ToastRow::kClipSaved, ToastSound::kSuccess},
     {L"addon_done", ToastRow::kClipSaved, ToastSound::kSuccess},
     {L"record_started", ToastRow::kRecording, ToastSound::kSuccess},
+    {L"record_waiting", ToastRow::kRecording, ToastSound::kNeutral},  // answers the press; the outage has its own
     {L"record_saved", ToastRow::kRecording, ToastSound::kSuccess},
     {L"record_nothing", ToastRow::kRecording, ToastSound::kNeutral},
     {L"record_recovered", ToastRow::kRecording, ToastSound::kSuccess},
