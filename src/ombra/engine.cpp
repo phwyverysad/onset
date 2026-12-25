@@ -1971,19 +1971,17 @@ int RunEngine(int argc, wchar_t** argv) {
                     if (ui_path.empty()) return nullptr;
                     return StartUi(ui_path, L"--panels " + std::to_wstring(reinterpret_cast<uintptr_t>(feed)), {feed});
                 },
-                // In a corner the toasts don't use.
+                // Those the user hasn't placed go in a corner the toasts don't use.
                 [&cfg](PanelFeed& feed) {
                     const std::string toasts = ReadLiveConfig(cfg, [](const Config& c) { return c.ui_toast_position; });
-                    for (PanelFeed::Item& item : feed.panels) {
-                        item.spot     = toasts == "top_left" ? "top_right" : "top_left";
-                        item.attached = true;
-                        item.in_clips = true;
-                    }
+                    for (PanelFeed::Item& item : feed.panels)
+                        if (item.spot.empty()) item.spot = toasts == "top_left" ? "top_right" : "top_left";
                 });
         }
         addon_host->SetBundledRoot(BundledAddonsRoot());
         addon_host->Scan();
         // After Scan: it may queue a sync, which mustn't find no add-ons yet.
+        addon_host->SetHudLayout(ParseHudLayout(cfg_result.raw.at("ui.hud_layout")));
         addon_host->SetPanelsOn(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_panels; }));
         g_addon_triggers.Attach(addon_host.get());
         pipe_api.addons = addon_host.get();

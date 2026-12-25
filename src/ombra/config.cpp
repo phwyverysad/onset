@@ -3,6 +3,7 @@
 
 #include "ombra/audio_tracks.h"
 #include "ombra/games.h"
+#include "ombra/hud_layout.h"
 #include "ombra/hotkey_spec.h"
 #include "ombra/i18n.h"
 
@@ -700,6 +701,10 @@ std::string DescribeNonDefaultSettings(const Config& cfg, const RawConfigMap& ra
     }
     for (const auto& [key, value] : raw) {
         if (value.type == JsonValue::Type::Null) continue;
+        if (key == "ui.hud_layout") {  // names games and add-ons
+            if (!value.arr.empty()) add(key, JsonValue::MakeStr(std::to_string(value.arr.size()) + " layouts"));
+            continue;
+        }
         if (key != "addons") {
             add(key, value);
             continue;
@@ -718,6 +723,7 @@ bool ValidateRawConfigValue(const std::string& key, const JsonValue& value, std:
     if (key == "audio.sources") return IsAudioSourcesArray(value, err);
     if (key == "games.list") return ValidateGamesList(value, err);
     if (key == "ui.themes") return ValidateUserThemes(value, err);
+    if (key == "ui.hud_layout") return ValidateHudLayout(value, err);
     if (key == "addons") return ValidateAddonSettingsShape(value, err);
     err = "unknown raw key";  // should never happen -- RawConfigKeys() is the only source of names
     return false;

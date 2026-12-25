@@ -15,6 +15,8 @@ std::string WritePanelFeed(const PanelFeed& feed) {
         v.Set("attached", JsonValue::MakeBool(p.attached));
         v.Set("in_clips", JsonValue::MakeBool(p.in_clips));
         v.Set("panel", p.panel);
+        v.Set("scale", JsonValue::MakeNum(p.scale));
+        if (p.opacity) v.Set("opacity", JsonValue::MakeNum(*p.opacity));
         panels.arr.push_back(std::move(v));
     }
     JsonValue line = JsonValue::MakeObject();
@@ -46,7 +48,10 @@ std::optional<PanelFeed> ReadPanelFeed(const std::string& line) {
                         *attached = field(p, "attached", Type::Bool), *in_clips = field(p, "in_clips", Type::Bool),
                         *panel = field(p, "panel", Type::Object);
         if (!addon || !id || !dir || !spot || !attached || !in_clips || !panel) return std::nullopt;
-        feed.panels.push_back({addon->str, id->str, WideFromUtf8(dir->str), spot->str, attached->b, in_clips->b, *panel});
+        PanelFeed::Item& item = feed.panels.emplace_back(
+            PanelFeed::Item{addon->str, id->str, WideFromUtf8(dir->str), spot->str, attached->b, in_clips->b, *panel});
+        if (const JsonValue* scale = field(p, "scale", Type::Number)) item.scale = scale->num;
+        if (const JsonValue* opacity = field(p, "opacity", Type::Number)) item.opacity = opacity->num;
     }
     return feed;
 }

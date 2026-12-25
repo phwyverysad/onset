@@ -324,6 +324,7 @@ const FieldFormEntry kFieldForms[] = {
     { "log.max_bytes",             FieldForm::Hidden },
     { "save.overlap_policy",       FieldForm::Hidden },
     { "ui.panels",                 FieldForm::Hidden },    // the eye in the overlay's header
+    { "ui.hud_layout",             FieldForm::Hidden },
     { "record.start_back",         FieldForm::Hidden },    // the Record card's Now / N s ago picker, on Home
     { "developer.addons",          FieldForm::Custom },    // Add-ons > Developer
     { "updates.addons",            FieldForm::Custom },    // Add-ons page's Updates card (BuildAddonsPage)

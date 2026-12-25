@@ -32,6 +32,7 @@
 #include "ombra/addon_manifest.h"
 #include "ombra/cs2_data.h"
 #include "ombra/panel_process.h"
+#include "ombra/hud_layout.h"
 #include "ombra/panel_registry.h"
 #include "ombra/panel_watch.h"
 #include "ombra/perf_feed.h"
@@ -431,6 +432,9 @@ public:
     // The user's switch for all panels (`ui.panels`). Off, none are drawn, the game isn't looked at, and
     // an add-on that only shows panels doesn't run; the others are told theirs aren't shown.
     void SetPanelsOn(bool on);
+    // Where the user wants panels, and which are hidden (`ui.hud_layout`). Hidden ones aren't drawn, and with
+    // nothing else up the game isn't looked at; a run whose panels are all hidden is told they aren't shown.
+    void SetHudLayout(HudLayout layout);
     // Whether an add-on that shows panels is installed, or linked with the Developer switch on.
     bool HasPanels() const;
     // A setting that `prepare` reads changed.
@@ -578,8 +582,9 @@ private:
     // Changed only under mutex_, then PanelsMovedLocked.
     PanelRegistry                                 panels_;
     bool                                          panels_on_ = true;
-    ULONGLONG                                     panels_back_at_ = 0;  // when they were last switched on again
-    std::vector<std::string>                      quit_while_off_;  // add-ons whose game run ended by itself meanwhile
+    HudLayout                                     hud_;
+    // Add-ons whose game run ended by itself on hearing the user doesn't want its panels shown, and those panels.
+    std::vector<std::pair<std::string, std::vector<std::string>>> quit_unshown_;
     // Reads the linked add-ons' manifests for AddonDevLink::panels, with the Developer switch on. Not under mutex_.
     void ReadDevPanels();
     void KeepDevPanels(const AddonManifest& m);  // of a linked add-on, just read; not under mutex_
@@ -593,10 +598,23 @@ private:
     // The panels up or the game changed: looks at the game while there are any, and tells the runs.
     void PanelsMovedLocked();
     void PanelsChanged();
+    struct PlacedPanel {
+        PanelRegistry::Panel panel;
+        HudPanel             how;
+    };
+    // What is up and not hidden, as the user arranged it for the game now.
+    std::vector<PlacedPanel> PlacedLocked() const;
+    void TellAndDrawLocked(std::vector<PlacedPanel> placed);
     // A "panels" event to each run with a panel up whose last one no longer holds.
-    void TellPanelsLocked();
+    void TellPanelsLocked(const std::vector<PlacedPanel>& placed);
     // Has the panels over the game drawn, or none while they can't be seen.
-    void DrawPanelsLocked();
+    void DrawPanelsLocked(std::vector<PlacedPanel> placed);
+    // The user changed what they want shown: an add-on that quit over a panel now wanted may start again
+    // in the same game.
+    void HudChangedLocked();
+    // Whether the user wants any of these panels of `addon` shown in the game now.
+    bool WantedLocked(const std::string& addon, const std::vector<std::string>& panels) const;
+    std::string HudGameLocked() const;  // the game now as the layout names it; empty: none
     bool OverGameLocked(const RunState& state) const;  // the game now is the one it runs for
     // Everything a run asked for that lasts until its end.
     void DropAsksLocked(uint64_t run_id);

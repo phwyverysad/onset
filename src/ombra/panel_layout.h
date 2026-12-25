@@ -93,5 +93,7 @@ bool ValidPanelId(std::string_view id);
 // Null with `error`, a sentence that names the place ("layout.row[1].size must be ..."): a mistake is
 // told, never guessed around, unknown fields included.
 std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string& error);
+// Gives the card this opacity in place of all the add-on chose, its background colour's own too.
+void SetCardOpacity(PanelLayout& layout, double opacity);
 
 }  // namespace ombra

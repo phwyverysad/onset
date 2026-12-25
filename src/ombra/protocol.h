@@ -227,7 +227,7 @@
 //                      run is asked to stop. After the first one goes up, and at each change while one is, comes
 //                        {"type":"event","event":"panels","shown":bool}
 //                      with whether it can be seen over the game now (never while the user has all
-//                      panels switched off, `ui.panels`).
+//                      panels switched off, `ui.panels`, or hid every one this run has up).
 //                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
 //                      (not a game's run).
 //

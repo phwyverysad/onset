@@ -711,6 +711,8 @@ JsonValue PipeRequest::OnSetConfig() {
         }
         if (std::find(raw_written.begin(), raw_written.end(), "ui.themes") != raw_written.end())
             SetTrayUserThemes(ParseUserThemes((*raw_store)["ui.themes"]));
+        if (api && api->addons && std::find(raw_written.begin(), raw_written.end(), "ui.hud_layout") != raw_written.end())
+            api->addons->SetHudLayout(ParseHudLayout((*raw_store)["ui.hud_layout"]));
         // Each changed add-on's next run gets its values; a running one hears them now. Not when
         // config.json kept the old ones: a run would use values the next start forgets.
         if (!raw_save_failed && std::find(raw_written.begin(), raw_written.end(), "addons") != raw_written.end() &&

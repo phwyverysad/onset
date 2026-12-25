@@ -1209,6 +1209,40 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     for (int i = 0; i < 1000 && launches < 2; ++i) Sleep(10);
     REQUIRE(launches == 2);
     CHECK(WaitForSingleObject(drawing, 200) == WAIT_TIMEOUT);
+    // As the user arranged it, at once.
+    const auto arrange = [&](const std::string& json) { rig.host.SetHudLayout(ParseHudLayout(ParseJson(json))); };
+    const std::string everywhere =
+        R"({"game":"","panels":[{"addon":"stub-panels","id":"stats","spot":"bottom_left","attached":false,"in_clips":false,"size":"large","opacity":0.5}]})";
+    arrange("[" + everywhere + "]");
+    const auto fed_at = [&](const std::string& spot) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            std::lock_guard<std::mutex> lock(fed_mutex);
+            if (!fed.empty() && fed.back().panels.size() == 1 && fed.back().panels[0].spot == spot) return true;
+        }
+        return false;
+    };
+    REQUIRE(fed_at("bottom_left"));
+    {
+        std::lock_guard<std::mutex> lock(fed_mutex);
+        const PanelFeed::Item&      item = fed.back().panels[0];
+        CHECK_FALSE(item.attached);
+        CHECK_FALSE(item.in_clips);
+        CHECK(item.scale == HudScale(HudSize::kLarge));
+        CHECK(item.opacity == 0.5);
+    }
+    // Hidden in this game alone: nothing is drawn, nor the screen looked at.
+    arrange("[" + everywhere + R"(,{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-panels","id":"stats","hidden":true}]}])");
+    REQUIRE(wait_text("unseen"));
+    CHECK(ended_by_itself());
+    Sleep(50);  // a look under way ends
+    const int hidden_looks = looks;
+    Sleep(100);
+    CHECK(looks == hidden_looks);
+    arrange("[]");
+    REQUIRE(wait_text("seen"));
+    REQUIRE(fed_at(""));
+    for (int i = 0; i < 1000 && launches < 3; ++i) Sleep(10);
+    REQUIRE(launches == 3);
     game.Quit();
     CHECK(ended_by_itself());
     const std::optional<AddonRunEnd> end = rig.End(0);
@@ -1323,6 +1357,20 @@ TEST_CASE("addons host: an add-on that quit when its panels were switched off st
     rig.host.SetPanelsOn(false);
     rig.host.SetPanelsOn(true);
     REQUIRE(rig.End(1));
+    REQUIRE(wait_seen());
+    // Over its only panel being hidden just the same, whatever else is arranged meanwhile.
+    const HudLayout hidden =
+        ParseHudLayout(ParseJson(R"([{"game":"","panels":[{"addon":"stub-quit-panels","id":"stats","hidden":true}]}])"));
+    REQUIRE(hidden.size() == 1);
+    rig.host.SetHudLayout(hidden);
+    REQUIRE(rig.End(2));
+    Sleep(100);  // its end is dealt with
+    HudLayout other = hidden;
+    other[0].panels.push_back({"another-addon", "x", "top_left"});
+    rig.host.SetHudLayout(other);  // still hidden: it stays away
+    Sleep(500);
+    CHECK(rig.host.Running() == 0);
+    rig.host.SetHudLayout({});
     CHECK(wait_seen());
 }
 

@@ -347,7 +347,8 @@ struct AddonHost::RunState {
     std::optional<Game>         game;               // a game run's; set before the run is served
     bool                        stopping = false;   // asked to end (under the host's mutex)
     std::optional<bool>         panels_told;        // the last "panels" event's word; none with no panel up (same mutex)
-    bool                        heard_off = false;  // that event came from all panels being switched off (same mutex)
+    std::vector<std::string>    unwanted;           // the panels it had up when it last heard the user wants none of them (same mutex)
+    ULONGLONG                   wanted_again_at = 0;  // when they wanted one again after that; 0: not since (same mutex)
     DerivedClip                 derived;
     std::wstring                written;  // the clip it finished
     // A frame pass's `ombra.exe export` (FramePass): its process, and the job that ends it with the run.
@@ -392,7 +393,7 @@ struct AddonHost::Run {
 
 namespace {
 
-// One that quits this soon after all panels are switched on again does so for having been switched off.
+// One that quits this soon after the user wants its panels again does so for what it heard before.
 constexpr ULONGLONG kPanelsBackMs = 5000;
 
 constexpr uint64_t kNoGameSession = UINT64_MAX;  // RunForGame's: no game's end ends it
@@ -1557,21 +1558,35 @@ JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
 }
 
 void AddonHost::PanelsMovedLocked() {
-    const uint32_t pid = game_ && !stopped_ && panels_on_ && panels_.Any() ? game_->pid : 0;
+    std::vector<PlacedPanel> placed = PlacedLocked();
+    const uint32_t           pid    = game_ && !stopped_ && panels_on_ && !placed.empty() ? game_->pid : 0;
     if (!panel_watch_ && pid) {
         panel_watch_ = std::make_unique<PanelWatch>(look_for_panels_, [this] { PanelsChanged(); }, panel_period_ms_);
     }
     if (panel_watch_) panel_watch_->Watch(pid);
-    TellPanelsLocked();
-    DrawPanelsLocked();
+    TellAndDrawLocked(std::move(placed));
+}
+
+std::vector<AddonHost::PlacedPanel> AddonHost::PlacedLocked() const {
+    std::vector<PanelRegistry::Panel>                up = panels_.All();
+    std::vector<std::pair<std::string, std::string>> names;
+    for (const PanelRegistry::Panel& p : up) names.emplace_back(p.addon, p.id);
+    std::vector<PlacedPanel> out;
+    for (HudPlace& place : ArrangeHud(hud_, HudGameLocked(), names))
+        if (!place.how.hidden) out.push_back({std::move(up[place.panel]), std::move(place.how)});
+    return out;
+}
+
+void AddonHost::TellAndDrawLocked(std::vector<PlacedPanel> placed) {
+    TellPanelsLocked(placed);
+    DrawPanelsLocked(std::move(placed));
 }
 
 void AddonHost::PanelsChanged() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_) return;
     if (const std::optional<PanelsShown> now = panel_watch_->Now()) Log::Info("panels: %s", PanelsShownName(*now));
-    TellPanelsLocked();
-    DrawPanelsLocked();
+    TellAndDrawLocked(PlacedLocked());
 }
 
 bool AddonHost::OverGameLocked(const RunState& state) const {
@@ -1581,11 +1596,11 @@ bool AddonHost::OverGameLocked(const RunState& state) const {
                            : SameText(ExeNameOf(game_->exe), ExeNameOf(state.game->exe));
 }
 
-void AddonHost::DrawPanelsLocked() {
+void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
     if (!launch_panels_) return;
     std::optional<PanelFeed> feed;
     if (!stopped_ && game_ && panel_watch_ && panel_watch_->Now() == PanelsShown::kShown) {
-        for (PanelRegistry::Panel& panel : panels_.All()) {
+        for (auto& [panel, how] : placed) {
             const auto it = states_.find(panel.run_id);
             if (it == states_.end() || it->second->stopping || !OverGameLocked(*it->second)) continue;
             if (!feed) feed = PanelFeed{game_->pid, {}};
@@ -1594,6 +1609,11 @@ void AddonHost::DrawPanelsLocked() {
             item.id    = std::move(panel.id);
             item.dir   = it->second->dir;
             item.panel = std::move(panel.panel);
+            item.spot     = std::move(how.spot);
+            item.attached = how.attached;
+            item.in_clips = how.in_clips;
+            item.scale    = HudScale(how.size);
+            item.opacity  = how.opacity;
         }
     }
     if (!panel_process_ && feed) panel_process_ = std::make_unique<PanelProcess>(launch_panels_, prepare_panels_, panel_times_);
@@ -1604,16 +1624,41 @@ void AddonHost::SetPanelsOn(bool on) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (panels_on_ == on) return;
     panels_on_ = on;
-    // One may quit on hearing its panels aren't shown: it starts again in the same game.
-    if (on) {
-        for (const std::string& id : quit_while_off_) game_tries_.erase(id);
-        panels_back_at_ = GetTickCount64();
-    }
-    quit_while_off_.clear();
     Log::Info("panels: switched %s", on ? "on" : "off");
+    HudChangedLocked();
+}
+
+void AddonHost::SetHudLayout(HudLayout layout) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    hud_ = std::move(layout);
+    HudChangedLocked();
+}
+
+void AddonHost::HudChangedLocked() {
+    std::erase_if(quit_unshown_, [&](const auto& quit) {
+        if (!WantedLocked(quit.first, quit.second)) return false;
+        game_tries_.erase(quit.first);
+        return true;
+    });
+    // Also for a run that took its panels down on hearing it, which is told no more.
+    for (const auto& [run_id, state] : states_) {
+        if (state->unwanted.empty()) continue;
+        if (!WantedLocked(state->id, state->unwanted)) state->wanted_again_at = 0;
+        else if (!state->wanted_again_at) state->wanted_again_at = GetTickCount64();
+    }
     PanelsMovedLocked();
     QueueSyncLocked();
 }
+
+bool AddonHost::WantedLocked(const std::string& addon, const std::vector<std::string>& panels) const {
+    if (!panels_on_) return false;
+    std::vector<std::pair<std::string, std::string>> names;
+    for (const std::string& id : panels) names.emplace_back(addon, id);
+    const std::vector<HudPlace> places = ArrangeHud(hud_, HudGameLocked(), names);
+    return std::any_of(places.begin(), places.end(), [](const HudPlace& p) { return !p.how.hidden; });
+}
+
+std::string AddonHost::HudGameLocked() const { return game_ ? NarrowUtf8(ExeNameOf(game_->exe)) : std::string(); }
 
 void AddonHost::ReadDevPanels() {
     if (!dev_enabled_ || !dev_enabled_()) return;
@@ -1649,7 +1694,7 @@ void AddonHost::RefreshPanels() {
 }
 
 // By states_, not runs_: a run may put a panel up before Start has listed it there.
-void AddonHost::TellPanelsLocked() {
+void AddonHost::TellPanelsLocked(const std::vector<PlacedPanel>& placed) {
     if (stopped_ || !events_) return;
     for (const auto& [run_id, state] : states_) {
         if (!state->game || state->stopping) continue;
@@ -1660,15 +1705,24 @@ void AddonHost::TellPanelsLocked() {
         // Its game went: it is asked to stop next, which says enough.
         if (state->game->pid && !OverGameLocked(*state)) continue;
         // One from the command line outlives its game, and hears that it went.
-        bool shown = false;
-        if (panels_on_ && OverGameLocked(*state)) {
+        bool       shown  = false;
+        const bool wanted = panels_on_ && std::any_of(placed.begin(), placed.end(),
+                                                      [id = run_id](const PlacedPanel& p) { return p.panel.run_id == id; });
+        if (!wanted) {
+            state->unwanted.clear();
+            for (const PanelRegistry::Panel& p : panels_.All())
+                if (p.run_id == run_id) state->unwanted.push_back(p.id);
+            state->wanted_again_at = 0;
+        } else if (!state->unwanted.empty() && !state->wanted_again_at) {
+            state->wanted_again_at = GetTickCount64();
+        }
+        if (wanted && OverGameLocked(*state)) {
             const std::optional<PanelsShown> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
             if (!now) continue;  // the first look is on its way, and tells
             shown = *now == PanelsShown::kShown;
         }
         if (state->panels_told == shown) continue;
         state->panels_told = shown;
-        if (!panels_on_) state->heard_off = true;
         JsonValue fields   = JsonValue::MakeObject();
         fields.Set("shown", JsonValue::MakeBool(shown));
         events_->PublishToAddon(state->id, "panels", fields);
@@ -2110,14 +2164,16 @@ void AddonHost::Exited(Run* run) {
         DropAsksLocked(owned->run_id);
         ++ending_;
         // Not started again for this game, until a crash below says it may be, or the panels it quit
-        // over are switched on again. They may have been while it was ending.
+        // over are wanted again. They may have been while it was ending.
         DWORD code = 1;
         GetExitCodeProcess(owned->process.process(), &code);
-        const bool over_panels = owned->state->heard_off && code == 0;
-        const bool panels_back = over_panels && panels_on_ && GetTickCount64() - panels_back_at_ < kPanelsBackMs;
+        const RunState& state       = *owned->state;
+        const bool      over_panels = !state.unwanted.empty() && code == 0 &&
+                                 (!state.wanted_again_at || GetTickCount64() - state.wanted_again_at < kPanelsBackMs);
+        const bool      panels_back = over_panels && WantedLocked(owned->id, state.unwanted);
         if (owned->game_session && !owned->stop_at && !panels_back && game_ && game_->session == owned->game_session) {
             game_tries_[owned->id].done = true;
-            if (over_panels && !panels_on_) quit_while_off_.push_back(owned->id);
+            if (over_panels) quit_unshown_.emplace_back(owned->id, state.unwanted);
         }
     }
     // Stop waits for this: past here the run is no longer in runs_, but `this` is still used.
@@ -2199,6 +2255,7 @@ void AddonHost::SetGame(const std::wstring& exe, const std::string& name, DWORD 
     PanelsMovedLocked();
     if (SameText(ExeNameOf(exe), WideFromUtf8(kCs2Exe))) cs2_game_ = game_;
     game_tries_.clear();
+    quit_unshown_.clear();
     QueueSyncLocked();
 }
 
@@ -2344,6 +2401,7 @@ void AddonHost::SyncGames() {
             game_.reset();
             PanelsMovedLocked();
             game_tries_.clear();
+            quit_unshown_.clear();
         }
     }
     if (covering.empty()) CloseGame();

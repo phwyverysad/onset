@@ -448,6 +448,11 @@ struct SettingMeta {
        by id in ui.theme (a rename keeps the selection). Drawn by the theme gallery, never a row. */ \
     X("ui.themes", Tier::Common, "Appearance", ApplyTier::Free, true, "Your themes", \
       "Themes you made: a name and six colours each.", "") \
+    /* hud_layout.h: where the user put add-ons' panels, for all games and for single ones, and how
+       each looks. The engine's AddonHost takes it live. Never logged or reported beyond its length:
+       it names games and add-ons. Never a row. */ \
+    X("ui.hud_layout", Tier::Common, "Add-ons", ApplyTier::Free, true, "HUD layout", \
+      "Where add-ons' panels go over the game, and how each one looks.", "") \
     /* {<add-on id>: {<setting id>: value}}: what each add-on's declared settings hold (addon_manifest.h).
        Its own key and no dots below it, because add-on ids have dots. set_config replaces one
        add-on's object at a time (null removes it), checked against that add-on's manifest; values

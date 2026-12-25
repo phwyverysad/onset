@@ -82,7 +82,8 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
             return p.view && p.item.addon == item.addon && p.item.id == item.id;
         });
         Panel panel;
-        if (old != panels_.end() && old->item.dir == item.dir && ombra::JsonEquals(old->item.panel, item.panel)) {
+        if (old != panels_.end() && old->item.dir == item.dir && ombra::JsonEquals(old->item.panel, item.panel) &&
+            old->item.scale == item.scale && old->item.opacity == item.opacity) {
             panel = std::move(*old);
         } else {
             std::string error;
@@ -91,6 +92,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
                 ombra::Log::Warn("panels: %s/%s isn't shown: %s", item.addon.c_str(), item.id.c_str(), error.c_str());
                 continue;
             }
+            if (item.opacity) SetCardOpacity(*layout, *item.opacity);
             panel.view = std::make_unique<PanelView>();
             panel.view->Set(std::move(*layout), [&](const std::string& path) {
                 return Load(item.dir + L"\\" + ombra::WideFromUtf8(path));
@@ -109,7 +111,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
 void PanelBoard::Place(const Theme& t, const RECT& area, float s) {
     std::vector<StackPanel> stack;
     for (const Panel& p : panels_) {
-        const D2D1_SIZE_F size = p.view->Measure(t, s);
+        const D2D1_SIZE_F size = p.view->Measure(t, s * static_cast<float>(p.item.scale));
         stack.push_back({ParseToastSpot(p.item.spot), p.item.attached, p.item.in_clips, static_cast<int>(size.width),
                          static_cast<int>(size.height)});
     }
@@ -129,7 +131,10 @@ void PanelBoard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const Sta
         shape = DrawAttachedShape(dc, w.spot, rect(w.shape), ToastCard::EdgeRadius(t, s), bands);
         if (!shape) return;
     }
-    for (const StackWindow::Item& i : w.items) panels_[i.panel].view->Draw(dc, t, s, rect(i.rect), shape.Get());
+    for (const StackWindow::Item& i : w.items) {
+        const Panel& p = panels_[i.panel];
+        p.view->Draw(dc, t, s * static_cast<float>(p.item.scale), rect(i.rect), shape.Get());
+    }
 }
 
 std::vector<int64_t> PanelBoard::Look(const StackWindow& w) const {

@@ -122,6 +122,15 @@ TEST_CASE("config: add-on settings load as one key and only their ids are descri
     }
 }
 
+TEST_CASE("config: the HUD layout is described without the games and add-ons it names") {
+    RawConfigMap raw;
+    raw["ui.hud_layout"] = ParseJson(R"([{"game":"cs2.exe","panels":[{"addon":"some-addon","id":"stats"}]}])");
+    const std::string text = DescribeNonDefaultSettings(Config{}, raw);
+    CHECK(text.find("ui.hud_layout=") != std::string::npos);
+    CHECK(text.find("cs2") == std::string::npos);
+    CHECK(text.find("some-addon") == std::string::npos);
+}
+
 TEST_CASE("config: DiffAudioSources matches sources by id") {
     AudioSourceSpec desktop;
     desktop.id = "desktop";

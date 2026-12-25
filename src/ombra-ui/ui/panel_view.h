@@ -30,7 +30,7 @@ public:
     const ombra::PanelLayout& Layout() const { return layout_; }
 
     // The card's size in whole pixels at scale `s`, at most kPanelMaxWidth x kPanelMaxHeight DIPs.
-    // The theme's font scale must be `s`.
+    // `s` needn't be the theme's font scale: only the font's name is taken from there.
     D2D1_SIZE_F Measure(const Theme& t, float s);
 
     // The card and what is in it. `shape`: only what is in it, kept inside the attached shape it is

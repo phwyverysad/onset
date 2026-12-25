@@ -43,6 +43,8 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     PanelFeed feed;
     feed.game_pid = 4242;
     feed.panels   = {Item("fps", R"(a \"line\"\n)"), Item("hp", "100", "bottom_right", true)};
+    feed.panels[1].scale   = 1.25;
+    feed.panels[1].opacity = 0.4;
     const std::string line = WritePanelFeed(feed);
     CHECK(line.find('\n') == line.size() - 1);
     const auto back = ReadPanelFeed(line);
@@ -55,6 +57,10 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     CHECK(back->panels[1].id == "hp");
     CHECK(back->panels[1].spot == "bottom_right");
     CHECK(back->panels[1].in_clips);
+    CHECK(back->panels[0].scale == 1);
+    CHECK_FALSE(back->panels[0].opacity);
+    CHECK(back->panels[1].scale == 1.25);
+    CHECK(back->panels[1].opacity == 0.4);
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1)"));
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1,"panels":[{}]})"));
 }
@@ -80,6 +86,28 @@ TEST_CASE("only the window whose panel changed looks different") {
     REQUIRE(board.Windows().size() == 2);
     CHECK(board.Look(board.Windows()[0]) != fps);
     CHECK(board.Look(board.Windows()[1]) == hp);
+}
+
+TEST_CASE("the user's size and opacity for a panel redraw it, and its size changes its card") {
+    Fonts      fonts;
+    PanelBoard board;
+    PanelFeed  feed = Feed({Item("fps", "60")});
+    const auto place = [&] {
+        board.Set(feed);
+        board.Place(fonts.theme, kArea, 1.0f);
+        REQUIRE(board.Windows().size() == 1);
+        return board.Look(board.Windows()[0]);
+    };
+    const auto width  = [&] { return board.Windows()[0].bounds.right - board.Windows()[0].bounds.left; };
+    const auto before = place();
+    const LONG w      = width();
+    CHECK(place() == before);
+    feed.panels[0].opacity = 0.4;
+    CHECK(place() != before);
+    CHECK(width() == w);
+    feed.panels[0].scale = 1.25;
+    place();
+    CHECK(width() > w);
 }
 
 TEST_CASE("panels in one spot share a window unless clips treat them differently") {

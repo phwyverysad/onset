@@ -256,7 +256,7 @@ inline constexpr const char* kUsageSettingsChangedOnly[] = {"output.filename", "
 inline constexpr const char* kUsageSettingsNever[] = {"output.root",      "buffer.file_path", "capture.target_window",
                                                       "capture.monitors", "audio.sources",    "games.list",
                                                       "ui.themes",        "engine.autotune",  "diagnostics.sharing",
-                                                      "addons"};
+                                                      "addons",           "ui.hud_layout"};
 
 // The allow-listed part of SerializeConfigFlat's output: kUsageSettingsSent as they are, except
 // ui.accent's #rrggbb as "custom", ui.theme's user<n> as "user" and an encode.preset outside auto and p1-p7

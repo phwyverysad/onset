@@ -138,3 +138,12 @@ TEST_CASE("panel layout: the panel's own fields") {
     CHECK(Parse(R"({"panel":"p","layout":{"text":"a"}})", error));
     CHECK(error.empty());
 }
+
+TEST_CASE("panel layout: the user's opacity replaces the add-on's, in its background colour too") {
+    std::string error;
+    auto        layout = Parse(R"({"panel":"p","background":"#20304080","layout":{"text":"a"}})", error);
+    REQUIRE(layout);
+    SetCardOpacity(*layout, 0.5);
+    CHECK(layout->opacity == 0.5);
+    CHECK(layout->background->rgba == 0x203040FFu);
+}

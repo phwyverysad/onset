@@ -293,4 +293,9 @@ std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string&
     return out;
 }
 
+void SetCardOpacity(PanelLayout& layout, double opacity) {
+    layout.opacity = opacity;
+    if (layout.background) layout.background->rgba |= 0xFF;
+}
+
 }  // namespace ombra
