@@ -44,6 +44,8 @@ struct AudioTrackHub::Source {
     int64_t              last_audible_qpc = 0;  // QPC of the last packet with an audible sample
     int                  audible_threshold = AudioTrackSource::kAudibleLoopback;
     int64_t              resync_logged_at = INT64_MIN / 2;  // timeline frame of the last resync logged
+    int64_t              appended  = 0;      // frames delivered since the last encode pass
+    bool                 ahead     = false;  // stamped past staging's reach (DropAheadLocked)
 
     int16_t* At(int64_t frame) { return buf.data() + static_cast<size_t>(frame % kStageFrames) * 2; }
 };
@@ -283,6 +285,7 @@ int64_t AudioTrackHub::Append(size_t source, const int16_t* samples, size_t samp
             s.resync_logged_at = pos;
         }
         s.oldest    = (std::min)(s.oldest, pos);
+        s.first     = (std::min)(s.first, pos);
         s.write_pos = pos;
     }
     if (s.encoded_through > s.write_pos) {
@@ -296,7 +299,32 @@ int64_t AudioTrackHub::Append(size_t source, const int16_t* samples, size_t samp
         ++s.write_pos;
     }
     s.oldest = (std::max)(s.oldest, s.write_pos - kStageFrames);
+    s.appended += frames - skip;
     return late;
+}
+
+// A source stamped further ahead than staging holds is overwritten before the cursors get there: its
+// audio is lost, and what is staged would only play at the wrong time.
+void AudioTrackHub::DropAheadLocked(bool resumed) {
+    std::lock_guard<std::mutex> lock(sources_mutex_);
+    const int64_t now = last_target_ + static_cast<int64_t>(kLagSeconds * kSampleRate);
+    for (size_t i = 0; i < sources_.size(); ++i) {
+        Source&       s = *sources_[i];
+        const int64_t appended = s.appended;
+        s.appended = 0;
+        if (!s.live || s.write_pos < 0) continue;
+        const int64_t by = s.write_pos - now;
+        if (by <= kStageFrames) {
+            if (by <= kStageFrames / 2) s.ahead = false;
+            continue;
+        }
+        if (!s.ahead)
+            Log::Warn("audio: source %zu (%s) is stamped %lld s ahead of the clock: its audio is lost", i,
+                      s.id.c_str(), static_cast<long long>(by / kSampleRate));
+        s.ahead = true;
+        s.first = s.oldest = s.write_pos;
+        if (!resumed) overrun_frames_.fetch_add(static_cast<uint64_t>(appended), std::memory_order_relaxed);
+    }
 }
 
 void AudioTrackHub::EncodeThrough(int64_t target_qpc) { EncodeThrough(target_qpc, false); }
@@ -318,6 +346,7 @@ bool AudioTrackHub::EncodeThrough(int64_t target_qpc, bool hold_idle_cursors) {
     } else {
         // No pass ran while the hub slept, so the cursors still stand where it was suspended. A save's
         // pass reaches past the lag, where packets are still to come: its cursors stop short of it.
+        DropAheadLocked(/*resumed=*/resuming_);
         if (resuming_) {
             resuming_ = false;
             const int64_t from = hold_idle_cursors ? target - static_cast<int64_t>(kLagSeconds * kSampleRate) : target;

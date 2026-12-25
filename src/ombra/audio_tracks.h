@@ -199,9 +199,9 @@ public:
     size_t TrackRingCapacity() const;  // the current Sizing's per-track budget
 
     // Audio lost without an error reaching the user, cumulative, in 48 kHz frames summed over
-    // tracks (a source in a group and in Full Mix counts twice).
+    // tracks (a source in a group and in Full Mix counts twice; one stamped ahead counts once).
     struct Losses {
-        uint64_t overrun_frames = 0;  // aged out of staging before its track mixed it
+        uint64_t overrun_frames = 0;  // aged out of staging before its track mixed it, or stamped past its reach
         uint64_t late_frames    = 0;  // arrived behind a track's encode cursor, never encoded
         uint64_t failed_frames  = 0;  // skipped because an AAC encoder failed to open or encode
         uint64_t encoder_errors = 0;  // those failures
@@ -218,6 +218,7 @@ private:
     bool    EncodeThrough(int64_t target_qpc, bool hold_idle_cursors);
     void    Wake() { SetEvent(wake_); }
     void    EncodeTrackLocked(Track& t, int64_t target_frame, bool hold_idle_cursor);
+    void    DropAheadLocked(bool resumed);  // `resumed`: what came while suspended isn't a loss
     void    RebuildTracksLocked();
     void    ProbeEncoderLocked();
     void    DrainClipLocked(ClipAudio& clip, int64_t end_slot);

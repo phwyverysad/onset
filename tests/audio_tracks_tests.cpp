@@ -192,6 +192,75 @@ TEST_CASE("audio hub: loss counters stay zero when paced, and count overrun and 
         CHECK(hub.GetLosses().late_frames == 0);
     }
 
+    // Seen from a wireless headset's loopback: stamps days ahead of the clock from the first packet.
+    SUBCASE("stamps ahead of what staging holds: every packet counts as lost") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+        const int64_t ahead = 100 * kRate;
+        for (int64_t f = 0; f < 2 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            hub.Append(1, packet.data(), packet.size(), qpc_at(ahead + f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);  // once, though two tracks mix it
+        CHECK(hub.GetLosses().late_frames == 0);
+        for (int64_t f = 2 * kRate; f < 3 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);  // nothing arrived, nothing more lost
+        for (int64_t f = 3 * kRate; f < 4 * kRate; f += kPacket) {  // the stamps are right again
+            for (size_t s : {size_t{0}, size_t{1}}) hub.Append(s, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
+    SUBCASE("stamps that jump ahead later: what is delivered counts, not the time that passes") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+        const auto run = [&](int64_t from, int64_t to, int64_t ahead, bool b) {
+            for (int64_t f = from; f < to; f += kPacket) {
+                hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+                if (b) hub.Append(1, packet.data(), packet.size(), qpc_at(f + ahead));
+                hub.EncodeThrough(qpc_at(f + kPacket));
+            }
+        };
+        run(0, 6 * kRate, 0, true);
+        CHECK(hub.GetLosses().overrun_frames == 0);
+        run(6 * kRate, 7 * kRate, 100 * kRate, true);
+        CHECK(hub.GetLosses().overrun_frames == kRate);
+        run(7 * kRate, 9 * kRate, 0, false);
+        CHECK(hub.GetLosses().overrun_frames == kRate);
+        run(9 * kRate, 10 * kRate, 100 * kRate, true);  // after a pause, still ahead
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
+    SUBCASE("a save of an earlier window doesn't take a source that came after it for one ahead") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(20.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, false);
+        for (int64_t f = 0; f < 12 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            if (f >= 10 * kRate) hub.Append(1, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        hub.Collect(qpc_at(0), qpc_at(2 * kRate));
+        CHECK(hub.GetLosses().overrun_frames == 0);
+    }
+
+    SUBCASE("stamps a little ahead: mixed later, not lost") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}}, false);
+        for (int64_t f = 0; f < 6 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f + kRate));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 0);
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
     SUBCASE("a packet behind the encode cursor counts as late") {
         AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
         hub.SetSources({{"A", "a"}}, false);
