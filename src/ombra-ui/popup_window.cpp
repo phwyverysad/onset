@@ -3,6 +3,8 @@
 #include "ombra-ui/popup_window.h"
 
 #include "ombra-ui/monitor_adapter.h"
+#include "ombra-ui/ui/theme.h"
+#include "ombra/config.h"
 #include "ombra/log.h"
 #include "ombra/resource.h"
 
@@ -125,8 +127,18 @@ bool PopupSurface::Create(const PopupGraphics& g, HWND hwnd, int width, int heig
     hr = target->SetRoot(visual.Get());
     if (FAILED(hr)) return false;
 
+    return TakeBuffer(g);
+}
+
+bool PopupSurface::Resize(const PopupGraphics& g, int width, int height) {
+    g.dc->SetTarget(nullptr);
+    bitmap.Reset();
+    return SUCCEEDED(swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)) && TakeBuffer(g);
+}
+
+bool PopupSurface::TakeBuffer(const PopupGraphics& g) {
     ComPtr<IDXGISurface> surface;
-    hr = swapchain->GetBuffer(0, IID_PPV_ARGS(&surface));
+    HRESULT hr = swapchain->GetBuffer(0, IID_PPV_ARGS(&surface));
     if (FAILED(hr)) return false;
 
     D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
@@ -179,6 +191,17 @@ HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, c
     // With `in_captures` nothing is set: the default affinity lets capture see it.
     if (!in_captures) SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     return hwnd;
+}
+
+void ApplyPopupTheme(Theme& theme, const ombra::ConfigLoadResult& loaded) {
+    if (const auto it = loaded.raw.find("ui.themes"); it != loaded.raw.end())
+        theme.user_themes = ombra::ParseUserThemes(it->second);
+    theme.ApplyThemeKey(loaded.config.ui_theme);  // re-applies the accent below
+    theme.ApplyAccentKey(loaded.config.ui_accent);  // a preset or "#rrggbb"
+    theme.ApplyUiConfig([&](const char* key) -> const ombra::JsonValue* {  // ui.corners
+        const auto it = loaded.raw.find(key);
+        return it == loaded.raw.end() ? nullptr : &it->second;
+    });
 }
 
 // Does `w` cover all of `monitor`, taskbar included: a fullscreen or borderless game, not the desktop.

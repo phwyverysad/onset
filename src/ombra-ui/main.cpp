@@ -13,6 +13,7 @@
 #include "ombra/brand.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
+#include "ombra-ui/panel_window.h"
 #include "ombra-ui/toast_window.h"
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/widget.h"
@@ -1120,9 +1121,10 @@ int RunUi() {
         ombra_ui::SetLevelReaderFactory(ombra_ui::MakeWasapiLevelReader);
     }
 
-    // Before the first line: toasts are their own processes (T), the rest is the overlay (U).
+    // Before the first line: toasts are their own processes (T), so are the panels (P), the rest is the overlay (U).
     const bool toast = argv && argc > 1 && std::wstring(argv[1]) == L"--toast";
-    Log::SetProcessTag(toast ? 'T' : 'U');
+    const bool panels = argv && argc > 1 && std::wstring(argv[1]) == L"--panels";
+    Log::SetProcessTag(toast ? 'T' : panels ? 'P' : 'U');
     Log::SetThreadName("main");
     Log::Init();
     // Toasts start one process per save; their lines carry the pid already, a header each is noise.
@@ -1182,6 +1184,13 @@ int RunUi() {
         // --toast <event> --sound-only: the popup's row is off, its sound's on (engine.cpp SpawnToast).
         const bool sound_only = argc == 4 && std::wstring(argv[3]) == L"--sound-only";
         const int rc = ombra_ui::RunToast(event, std::move(waits), info, sound_only);
+        LocalFree(argv);
+        return rc;
+    }
+    if (panels) {
+        // --panels <feed>: the read end of a pipe the engine made inheritable for this process.
+        const HANDLE feed = argc > 2 ? reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(argv[2], nullptr, 10))) : nullptr;
+        const int    rc   = feed ? ombra_ui::RunPanels(feed) : 2;
         LocalFree(argv);
         return rc;
     }

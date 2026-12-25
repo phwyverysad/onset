@@ -1,0 +1,47 @@
+// The add-ons' on-screen panels, drawn by a process of their own (ombra-ui --panels HANDLE) that
+// lives only while one is up over a game. PanelBoard is what it draws, without a window.
+#pragma once
+
+#include "ombra-ui/panel_stack.h"
+#include "ombra-ui/ui/panel_view.h"
+#include "ombra/panel_feed.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ombra_ui {
+
+class PanelBoard {
+public:
+    // What is up from now on. A panel sent as it was keeps its view and its revision.
+    void Set(const ombra::PanelFeed& feed);
+    // Measures them and places them in `area`, on the desktop. The theme's font scale must be `s`.
+    void Place(const Theme& t, const RECT& area, float s);
+    const std::vector<StackWindow>& Windows() const { return windows_; }
+    void Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const StackWindow& w);
+    // Differs from another window's, or the same one's before, if it would be drawn differently.
+    // Of one scale and theme.
+    std::vector<int64_t> Look(const StackWindow& w) const;
+
+private:
+    struct Panel {
+        ombra::PanelFeed::Item     item;
+        std::unique_ptr<PanelView> view;
+        int64_t                    revision = 0;
+    };
+    std::shared_ptr<const FileIcon> Picture(const std::wstring& path);
+
+    std::vector<Panel>       panels_;
+    std::vector<StackWindow> windows_;
+    int64_t                  revisions_ = 0;
+    std::map<std::wstring, std::shared_ptr<const FileIcon>> pictures_;  // by file, null: refused
+};
+
+// Draws what comes over `feed` (ombra/panel_feed.h) until it ends. Returns the process's exit code;
+// not 0 when drawing failed, a lost graphics device included: the engine starts a new one.
+int RunPanels(HANDLE feed);
+
+}  // namespace ombra_ui

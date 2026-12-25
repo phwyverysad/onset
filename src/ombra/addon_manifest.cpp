@@ -864,34 +864,6 @@ std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::str
     return m;
 }
 
-bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) {
-    if (size > kAddonIconMaxBytes) {
-        error = "\"icon\" is over " + std::to_string(kAddonIconMaxBytes / 1024) + " KB";
-        return false;
-    }
-    // The signature, then the header chunk (its length is always 13): width and height, big-endian.
-    constexpr std::string_view kStart("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
-    if (head.size() < kAddonIconHeadBytes || head.compare(0, kStart.size(), kStart) != 0) {
-        error = "\"icon\" isn't a PNG";
-        return false;
-    }
-    const auto number = [&](size_t at) {
-        uint32_t n = 0;
-        for (size_t i = 0; i < 4; ++i) n = n << 8 | static_cast<uint8_t>(head[at + i]);
-        return n;
-    };
-    const uint32_t w = number(16), h = number(20);
-    if (w == 0 || w != h) {
-        error = "\"icon\" isn't square";
-        return false;
-    }
-    if (w > kAddonIconMaxPx) {
-        error = "\"icon\" is over " + std::to_string(kAddonIconMaxPx) + " pixels a side";
-        return false;
-    }
-    return true;
-}
-
 std::wstring AddonIconPath(const std::wstring& dir, const AddonManifest& m) {
     return m.icon.empty() ? std::wstring() : dir + L"\\" + WideFromUtf8(m.icon);
 }

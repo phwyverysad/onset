@@ -12,7 +12,13 @@
 
 #include <string>
 
+namespace ombra {
+struct ConfigLoadResult;
+}
+
 namespace ombra_ui {
+
+struct Theme;
 
 struct PopupGraphics {
     Microsoft::WRL::ComPtr<ID3D11Device>        d3d;
@@ -41,13 +47,21 @@ struct PopupSurface {
     // Leaves `bitmap` as `g.dc`'s target. The visual tree is not committed: the caller does that,
     // with its first animation if it has one, so no frame shows before.
     bool Create(const PopupGraphics& g, HWND hwnd, int width, int height);
+    // Another size, its content gone. `g.dc` must not be drawing. Leaves `bitmap` as its target.
+    bool Resize(const PopupGraphics& g, int width, int height);
     void Reset();
+
+private:
+    bool TakeBuffer(const PopupGraphics& g);
 };
 
 // A hidden topmost popup of the class `cls` (registered on first use), in physical pixels. Clicks go
 // through it to the game. `param` reaches `proc` with WM_NCCREATE. Without `in_captures`, screen
 // capture never sees it. Null on failure, logged.
 HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, const RECT& at, bool in_captures, void* param);
+
+// The user's theme, accent and corners, as the overlay has them.
+void ApplyPopupTheme(Theme& theme, const ombra::ConfigLoadResult& loaded);
 
 // Does `w` cover all of `monitor`, taskbar included: a fullscreen or borderless game, not the desktop.
 bool CoversMonitor(HWND w, const RECT& monitor);

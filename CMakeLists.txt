@@ -175,6 +175,7 @@ add_library(ombra_core STATIC
     src/ombra/addon_catalog.cpp
     src/ombra/addon_host.cpp
     src/ombra/cs2_data.cpp
+    src/ombra/panel_feed.cpp
     src/ombra/panel_layout.cpp
     src/ombra/panel_registry.cpp
     src/ombra/panel_visibility.cpp
@@ -259,6 +260,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/frame_clock.cpp
     src/ombra-ui/overlay_window.cpp
     src/ombra-ui/panel_stack.cpp
+    src/ombra-ui/panel_window.cpp
     src/ombra-ui/popup_window.cpp
     src/ombra-ui/toast_window.cpp
     src/ombra-ui/notifications_panel.cpp
@@ -280,7 +282,8 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/ui/widget.cpp)
 target_link_libraries(ombra_ui_core PUBLIC
     ombra_common
-    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi mfplat mfuuid winmm)
+    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi shcore mfplat mfuuid winmm)
+# shcore: GetDpiForMonitor, a panel's scale before it has a window (panel_window.cpp).
 # winmm: PlaySoundW, the toast's sound (toast_window.cpp).
 # d2d1/dwrite/dcomp/dxgi/d3d11/windowscodecs: overlay_window.cpp + ui/*.cpp --
 # the D3D11/DComp/Direct2D overlay and its offscreen-PNG test/snapshot path.
@@ -316,6 +319,7 @@ add_executable(ombra-tests
     tests/panel_stack_tests.cpp
     tests/panel_visibility_tests.cpp
     tests/panel_watch_tests.cpp
+    tests/panel_window_tests.cpp
     tests/perf_feed_tests.cpp
     tests/events_tests.cpp
     tests/log_tests.cpp
@@ -445,6 +449,8 @@ add_executable(ombra-ui WIN32
     src/ombra/av1.cpp
     src/ombra/addon_path.cpp
     src/ombra/panel_layout.cpp
+    src/ombra/panel_feed.cpp
+    src/ombra/panel_visibility.cpp
     src/ombra/hevc.cpp
     src/ombra-ui/ombra-ui.rc
     src/ombra-ui/fonts.rc

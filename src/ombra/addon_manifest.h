@@ -10,6 +10,7 @@
 // Ombra doesn't know are ignored, so a newer manifest still loads where it asks for nothing new.
 #pragma once
 
+#include "ombra/addon_path.h"
 #include "ombra/json.h"
 #include "ombra/marker.h"
 
@@ -207,13 +208,6 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
 std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::string& error,
                                                const AddonPlatform& platform = ThisAddonPlatform());
 
-// An add-on's picture: a square PNG. The limits keep a stranger's file cheap to decode.
-inline constexpr size_t   kAddonIconMaxBytes  = 512 * 1024;
-inline constexpr uint32_t kAddonIconMaxPx     = 1024;  // each side
-inline constexpr size_t   kAddonIconHeadBytes = 24;
-// Judges a picture by its file's `size` and first kAddonIconHeadBytes (`head`), before anything
-// decodes it. False with `error` (one sentence, about "icon").
-bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error);
 // Where `m`'s picture is, its add-on being in `dir`; empty when it has none.
 std::wstring AddonIconPath(const std::wstring& dir, const AddonManifest& m);
 

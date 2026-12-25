@@ -998,14 +998,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     toast.SetHoldMs(static_cast<ULONGLONG>((std::clamp)(static_cast<int>(cfg.ui_toast_duration), 1, 15)) * 1000);
     toast.SetSound(&cfg, event);  // a pending save's becomes its result's
     if (!toast.InitGraphics(/*warp=*/false, mon)) return 1;
-    if (const auto it = loaded.raw.find("ui.themes"); it != loaded.raw.end())
-        toast.GetTheme().user_themes = ombra::ParseUserThemes(it->second);
-    toast.GetTheme().ApplyThemeKey(cfg.ui_theme);  // re-applies the accent below
-    toast.GetTheme().ApplyAccentKey(cfg.ui_accent);  // a preset or "#rrggbb"
-    toast.GetTheme().ApplyUiConfig([&](const char* key) -> const ombra::JsonValue* {  // ui.corners
-        const auto it = loaded.raw.find(key);
-        return it == loaded.raw.end() ? nullptr : &it->second;
-    });
+    ApplyPopupTheme(toast.GetTheme(), loaded);
 
     // The window is created once, at its final resting spot, and never moved again: repositioning
     // a topmost/NOREDIRECTIONBITMAP/DComp popup with SetWindowPos on every ~15-33ms timer tick was visibly
