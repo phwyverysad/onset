@@ -53,5 +53,6 @@ try {
         if (Test-Path $exe) { Start-Process $exe -WindowStyle Hidden; Write-Host "restarted the engine" }
         if ($home_) { $env:OMBRA_HOME = $home_ }
     }
-    Remove-Item $stopped -ErrorAction SilentlyContinue
+    # A failed link leaves no exe to start: the next build does it.
+    if (-not $restart -or (Test-Path $exe)) { Remove-Item $stopped -ErrorAction SilentlyContinue }
 }
