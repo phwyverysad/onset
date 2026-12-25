@@ -7322,6 +7322,15 @@ bool SettingsScreen::OnMouseUp(D2D1_POINT_2F pt) {
     return false;
 }
 
+bool SettingsScreen::OnPaste(const std::wstring& line) {
+    // Held, as in OnChar.
+    if (auto tf = template_field_.lock(); tf && tf->focused) tf->Paste(line);
+    else if (auto af = FocusedAddonTextField()) af->Paste(line);
+    else return false;
+    if (host_) host_->RequestRepaint();
+    return true;
+}
+
 bool SettingsScreen::OnChar(wchar_t ch) {
     // Held while the field restages and the page rebuilds under it.
     if (auto tf = template_field_.lock(); tf && tf->focused) {

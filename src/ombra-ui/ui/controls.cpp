@@ -1512,6 +1512,49 @@ bool TextFieldControl::OnKeyDown(UINT vk) {
     return true;
 }
 
+namespace {
+// What a field takes of a pasted line: the characters it accepts, cut where it is full, never
+// through a surrogate pair. `has` is what the field already holds.
+std::wstring PastePart(const std::wstring& line, const std::function<bool(wchar_t)>& accept, const std::wstring& has,
+                       size_t max_length, size_t max_bytes) {
+    const auto high = [](wchar_t c) { return c >= 0xD800 && c < 0xDC00; };
+    const auto bytes_of = [](wchar_t c) -> size_t {  // half of a pair: half of its four
+        return c < 0x80 ? 1 : c < 0x800 || (c >= 0xD800 && c < 0xE000) ? 2 : 3;
+    };
+    size_t bytes = 0;
+    for (wchar_t c : has) bytes += bytes_of(c);
+    std::wstring out;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const size_t n = high(line[i]) && i + 1 < line.size() ? 2 : 1;
+        bool ok = n == 2 || !high(line[i]);  // a lone half: the clipboard's text was cut there
+        size_t add = 0;
+        for (size_t k = i; k < i + n; ++k) {
+            ok = ok && line[k] >= 0x20 && line[k] != 0x7f && (!accept || accept(line[k]));
+            add += bytes_of(line[k]);
+        }
+        if (ok) {
+            if (max_length && has.size() + out.size() + n > max_length) break;
+            if (max_bytes && bytes + add > max_bytes) break;
+            out.append(line, i, n);
+            bytes += add;
+        }
+        i += n - 1;
+    }
+    return out;
+}
+}  // namespace
+
+bool TextFieldControl::Paste(const std::wstring& line) {
+    if (!focused) return false;
+    const std::wstring part = PastePart(line, accept_char, text, max_length, max_paste_bytes);
+    if (part.empty()) return true;
+    const size_t c = Caret();
+    text.insert(c, part);
+    caret_ = c + part.size();
+    if (on_edit) on_edit(text);
+    return true;
+}
+
 bool TextFieldControl::OnChar(wchar_t ch) {
     if (!focused || ch < 0x20 || ch == 0x7f) return false;  // control characters come as keys
     if (accept_char && !accept_char(ch)) return true;
@@ -1758,6 +1801,18 @@ bool TemplateFieldControl::OnChar(wchar_t ch) {
     SetCaret(caret_);
     text.insert(caret_, 1, ch);
     ++caret_;  // closing a "}" may have just made a chip; the caret already sits after it
+    selected_chip = -1;
+    Changed();
+    return true;
+}
+
+bool TemplateFieldControl::Paste(const std::wstring& line) {
+    if (!focused) return false;
+    const std::wstring part = PastePart(line, accept_char, text, 0, 0);
+    if (part.empty()) return true;
+    SetCaret(caret_);
+    text.insert(caret_, part);
+    caret_ += part.size();
     selected_chip = -1;
     Changed();
     return true;
@@ -2652,6 +2707,15 @@ bool ColorEditorPopup::OnKeyDown(UINT vk) {
     return true;  // modal
 }
 
+void ColorEditorPopup::OnPaste(const std::wstring& line) {
+    uint32_t v = 0;
+    if (!ParseHex(line, &v)) return;
+    hex_.focused = true;
+    hex_.text = HexText(v);  // in place of what is there
+    hex_.SetCaret(std::wstring::npos);
+    if (hex_.on_edit) hex_.on_edit(hex_.text);
+}
+
 bool ColorEditorPopup::OnChar(wchar_t ch) {
     if (!hex_.focused) {  // typing a colour anywhere goes to the hex, starting over
         if (ch != L'#' && !iswxdigit(ch)) return true;  // the Enter or Space that opened this, too
@@ -2757,6 +2821,11 @@ bool TextPromptPopup::OnKeyDown(UINT vk) {
     field_.focused = true;
     field_.OnKeyDown(vk);  // Enter reaches field_.on_commit
     return true;
+}
+
+void TextPromptPopup::OnPaste(const std::wstring& line) {
+    field_.focused = true;
+    field_.Paste(line);
 }
 
 bool TextPromptPopup::OnChar(wchar_t ch) {

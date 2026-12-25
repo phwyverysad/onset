@@ -1469,7 +1469,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
             field->SetCaret(addon_text_edit_->caret);
         }
         addon_text_fields_.push_back(field);
-        const size_t max_bytes = s.max_length;
+        const size_t max_bytes = field->max_paste_bytes = s.max_length;
         const std::wstring built = field->text;
         const size_t built_caret = field->focused ? field->Caret() : built.size();
         std::weak_ptr<TextFieldControl> weak = field;

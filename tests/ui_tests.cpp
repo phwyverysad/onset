@@ -7677,6 +7677,73 @@ TEST_CASE("overlay: the Space that opens a name field types nothing into it, the
     CHECK(ombra::WriteJsonCompact(*staged).find("Mine b") != std::string::npos);
 }
 
+TEST_CASE("overlay: a paste types the clipboard's first line into the field in use") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(kLook);
+    screen->OpenThemeGalleryForTest(true);
+    host.RenderForDriver();
+    host.PasteText(L"nowhere to go");
+    Control* rename = nullptr;
+    for (Control* c : screen->KeyStopsForTest())
+        if (c->id == "theme-rename") rename = c;
+    REQUIRE(rename);
+    rename->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);  // still down: its guard isn't for a paste
+    REQUIRE(host.PopupOpen());
+    host.PasteText(L" \r\n");
+    host.PasteText(L"\r\n  and yours \t\r\nsecond line");
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    const auto staged = screen->StagedValueForTest("ui.themes");
+    REQUIRE(staged);
+    CHECK(ombra::WriteJsonCompact(*staged).find("\"Mineand yours\"") != std::string::npos);
+}
+
+TEST_CASE("ui: a paste is one edit, cut where the field is full and never through a character") {
+    TextFieldControl f;
+    int edits = 0;
+    f.on_edit = [&](const std::wstring&) { ++edits; };
+    CHECK_FALSE(f.Paste(L"x"));
+    f.focused = true;
+    f.text = L"ad";
+    f.SetCaret(1);
+    CHECK(f.Paste(L"b\tc"));
+    CHECK(f.text == L"abcd");
+    CHECK(f.Caret() == 3);
+    CHECK(edits == 1);
+    f.max_length = 5;
+    f.Paste(L"\xD83D\xDE00z");  // no room for the pair, so nothing after it either
+    CHECK(f.text == L"abcd");
+    f.max_length = 6;
+    f.Paste(L"\xD83D\xDE00z");
+    CHECK(f.text == L"abc\xD83D\xDE00" L"d");
+    f.max_length = 0;
+    f.max_paste_bytes = 9;
+    f.Paste(L"\x00E9" L"b");  // one byte left
+    CHECK(f.text == L"abc\xD83D\xDE00" L"d");
+    f.Paste(L"b");
+    CHECK(f.text.size() == 7);
+
+    ColorEditorPopup editor;
+    Theme theme;
+    editor.SetColor(0x3d7eff);
+    editor.Place(D2D1::RectF(0, 0, 10, 10), D2D1::RectF(0, 0, 1000, 1000), theme, 1.0f);
+    editor.OnPaste(L"red");
+    CHECK(editor.HexField().text == L"#3d7eff");
+    editor.HexField().focused = true;
+    editor.OnPaste(L"112233");
+    CHECK(editor.HexField().text == L"#112233");
+    CHECK(editor.Color() == 0x112233);
+}
+
 TEST_CASE("ui: the key that opened the colour editor doesn't start its hex field") {
     ColorEditorPopup editor;
     for (const wchar_t ch : {L'\r', L' ', L'z'}) {

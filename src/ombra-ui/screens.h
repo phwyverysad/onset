@@ -696,6 +696,7 @@ public:
     bool OnKeyDown(UINT vk);
     // WM_CHAR, for the text field being edited (if any).
     bool OnChar(wchar_t ch);
+    bool OnPaste(const std::wstring& line);  // into that field; false: none is being edited
     // A text field has an edit in progress: Esc cancels that edit instead of closing the overlay.
     bool IsEditingText() const {
         return TemplateFieldFocused();

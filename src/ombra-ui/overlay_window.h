@@ -91,6 +91,7 @@ public:
     D2D1_RECT_F HeaderButtonBounds(bool close) const;  // gear (Home) / back (Settings), or close
     D2D1_RECT_F BellBounds() const { return bell_btn_.bounds; }  // empty off Home
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
+    void PasteText(const std::wstring& text);  // into the field in use, if any
     bool PopupOpen() const { return active_popup_ && active_popup_->visible; }
     float DpiScale() const { return dpi_scale_; }
 

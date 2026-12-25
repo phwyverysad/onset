@@ -282,6 +282,7 @@ public:
     virtual void Place(const D2D1_RECT_F& anchor, const D2D1_RECT_F& view, const Theme& theme, float s) = 0;
     bool HitTest(D2D1_POINT_2F pt) const override { (void)pt; return visible; }
     virtual bool OnChar(wchar_t ch) { (void)ch; return true; }  // modal: no key reaches the page under it
+    virtual void OnPaste(const std::wstring& line) { (void)line; }
     virtual void OnMouseWheel(float delta) { (void)delta; }
     // A popup that finished (a pick, Esc, a click outside) says so here; the host destroys it after
     // the event that closed it, never from inside its own callback.
@@ -485,6 +486,7 @@ public:
     bool mono = false;
     float width_dip = 240.0f;
     size_t max_length = 0;                          // 0: no limit
+    size_t max_paste_bytes = 0;                     // the text's UTF-8 length a paste stops at; 0: no limit
     std::function<bool(wchar_t)> accept_char;       // null accepts any printable character
     std::function<void(const std::wstring&)> on_edit;    // every change while typing
     std::function<void(const std::wstring&)> on_commit;  // Enter
@@ -494,6 +496,7 @@ public:
     // While `focused`: Backspace, Delete, Left/Right, Home/End and Enter; Esc is the owner's.
     bool OnKeyDown(UINT vk) override;
     bool OnChar(wchar_t ch);
+    bool Paste(const std::wstring& line);  // what of it the field takes, as one edit; false: not focused
     size_t Caret() const { return (std::min)(caret_, text.size()); }
     void SetCaret(size_t c) { caret_ = c; }
 protected:
@@ -534,6 +537,7 @@ public:
     bool OnMouseMove(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
     bool OnChar(wchar_t ch);
+    bool Paste(const std::wstring& line);  // what of it the field takes, as one edit; false: not focused
     CursorKind CursorAt(D2D1_POINT_2F pt) const override;
 
 protected:
@@ -727,6 +731,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
     bool OnChar(wchar_t ch) override;
+    void OnPaste(const std::wstring& line) override;
 
 private:
     bool TryCommit();  // false (and the reason under the field) when `validate` refuses
@@ -761,6 +766,7 @@ public:
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
     bool OnChar(wchar_t ch) override;
+    void OnPaste(const std::wstring& line) override;
 
 private:
     enum class Drag { None, Square, Hue };

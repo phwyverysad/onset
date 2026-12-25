@@ -2602,6 +2602,35 @@ LRESULT CALLBACK OverlayHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+namespace {
+// Empty when it holds no text, or another app has it open.
+std::wstring ClipboardText(HWND owner) {
+    std::wstring text;
+    if (NativeWindowBlocked(L"clipboard: paste") || !OpenClipboard(owner)) return text;
+    if (HANDLE mem = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* p = static_cast<const wchar_t*>(GlobalLock(mem))) {
+            // Bounded: whoever put it there may have left out the terminator, or copied a whole book.
+            text.assign(p, wcsnlen(p, (std::min)(GlobalSize(mem) / sizeof(wchar_t), size_t{4096})));
+            GlobalUnlock(mem);
+        }
+    }
+    CloseClipboard();
+    return text;
+}
+}  // namespace
+
+void OverlayHost::PasteText(const std::wstring& text) {
+    // Every field is one line: the first line that has something, without the blanks around it.
+    const size_t from = text.find_first_not_of(L" \t\r\n");
+    if (from == std::wstring::npos) return;
+    const std::wstring line = text.substr(from, text.find_first_of(L"\r\n", from) - from);
+    const std::wstring trimmed = line.substr(0, line.find_last_not_of(L" \t") + 1);
+    if (active_modal_ && active_modal_->visible) return;
+    if (active_popup_ && active_popup_->visible) active_popup_->OnPaste(trimmed);
+    else if (active_screen_ != ActiveScreen::Settings || !settings_screen_ || !settings_screen_->OnPaste(trimmed)) return;
+    RenderFrame();
+}
+
 LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     NoteInput(msg, wp, lp);  // for UserMovedForeground, before any handler below returns early
     // Back from the window OpenExternalWindow made room for. Input counts as well as activation:
@@ -2762,6 +2791,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_CHAR:
             if (wp == L' ' && space_used_) return 0;
+            if (wp == 0x16) {  // Ctrl+V, on any layout
+                if (!(lp & (1 << 30))) PasteText(ClipboardText(hwnd_));
+                return 0;
+            }
             if (!(active_modal_ && active_modal_->visible) && active_popup_ && active_popup_->visible) {
                 active_popup_->OnChar(static_cast<wchar_t>(wp));
                 RenderFrame();
