@@ -7,7 +7,7 @@
 // window's own message handler; nothing appears on screen and nothing takes focus. The process is
 // always an isolated instance (OMBRA_HOME = %TEMP%\ombra-drive\home, set in main.cpp before
 // anything reads it). --engine starts an isolated ombra.exe there with a copy of the user's
-// config.json (--fresh: defaults), so Save applies to the isolated config.
+// config.json (--fresh: defaults, and no add-ons), so Save applies to the isolated config.
 // Isolated engines show no tray icon, bind no hotkeys, spawn no toasts and run no Auto-Tune
 // benchmark; this one's saves go to the sandbox (RedirectOutputs). It still captures the desktop
 // and audio like the real one. --keep leaves it running for the next --drive run. Folder pickers
@@ -284,6 +284,17 @@ private:
         const std::wstring dst = sandbox.config_dir + L"\\config.json";
         if (opt_.fresh) {
             DeleteFileW(dst.c_str());
+            // Installed and linked add-ons with their approvals, which an earlier run left. A link
+            // inside is removed, never followed.
+            for (const wchar_t* dir : {L"\\addons", L"\\addon-dev"}) {
+                std::error_code ec;
+                std::filesystem::remove_all(sandbox.data_dir + dir, ec);
+                if (ec) {
+                    std::printf("FAIL  --fresh could not clear %s%s (%s)\n", Narrow(sandbox.data_dir).c_str(), Narrow(dir).c_str(),
+                                ec.message().c_str());
+                    return false;
+                }
+            }
         } else {
             const ombra::InstancePaths real = ombra::ResolveInstancePaths(L"");
             if (!real.config_dir.empty()) CopyFileW((real.config_dir + L"\\config.json").c_str(), dst.c_str(), FALSE);
