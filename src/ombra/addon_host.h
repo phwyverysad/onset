@@ -31,6 +31,7 @@
 #include "ombra/addon_dev.h"
 #include "ombra/addon_manifest.h"
 #include "ombra/cs2_data.h"
+#include "ombra/perf_feed.h"
 #include "ombra/events.h"
 #include "ombra/pipe.h"
 
@@ -406,6 +407,15 @@ public:
     JsonValue FailText(uint64_t run_id, const JsonValue& req);
     // cs2_data: the socket Counter-Strike 2 posts to, and its token (Cs2Data::Listen). Once a run.
     JsonValue Cs2Socket(uint64_t run_id);
+    // numbers {"want"}: the performance numbers a game's run gets as events from now on (perf_feed.h).
+    JsonValue Numbers(uint64_t run_id, const JsonValue& req);
+    // The frames Ombra's clips lost over the last kDroppedSeconds. Before the first run.
+    void SetDroppedFrames(PerfFeed::Dropped dropped) { dropped_frames_ = std::move(dropped); }
+    // Windows' counters, read once a second, by default; tests answer themselves. Before the first run.
+    void SetPerfSource(std::function<std::unique_ptr<PerfSource>()> make, DWORD period_ms) {
+        make_perf_source_ = std::move(make);
+        perf_period_ms_   = period_ms;
+    }
 
     // The exe that runs frame passes (`export`): this process's own by default (ombra.exe); tests
     // point it at the one built beside them.
@@ -533,6 +543,12 @@ private:
     JsonValue                                     stored_settings_ = JsonValue::MakeObject();  // config "addons"
     std::function<std::string()>                  language_;
     EventHub*                                     events_ = nullptr;
+    PerfFeed::Dropped                             dropped_frames_;
+    std::function<std::unique_ptr<PerfSource>()>  make_perf_source_ = MakeWindowsPerfSource;
+    DWORD                                         perf_period_ms_   = 1000;
+    // Made by the first `numbers` request (under mutex_), kept until this goes. Its Drop and Set may
+    // be called under mutex_; it calls nothing of ours.
+    std::unique_ptr<PerfFeed>                     perf_;
 
     std::optional<Game>      game_;            // under mutex_
     std::optional<Game>      cs2_game_;        // the last CS2 seen: it may run on behind another game

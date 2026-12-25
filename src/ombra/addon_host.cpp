@@ -343,6 +343,8 @@ struct AddonHost::RunState {
     HANDLE                      process = nullptr;  // PROCESS_DUP_HANDLE: handles go into it
     DWORD                       pid = 0;            // that process; `process` keeps the id its own
     bool                        cs2_open = false;   // it has CS2's listening socket (Cs2Socket)
+    std::optional<Game>         game;               // a game run's; set before the run is served
+    bool                        stopping = false;   // asked to end (under the host's mutex)
     DerivedClip                 derived;
     std::wstring                written;  // the clip it finished
     // A frame pass's `ombra.exe export` (FramePass): its process, and the job that ends it with the run.
@@ -1465,6 +1467,71 @@ JsonValue AddonHost::Cs2Socket(uint64_t run_id) {
     return resp;
 }
 
+JsonValue AddonHost::Numbers(uint64_t run_id, const JsonValue& req) {
+    const JsonValue* want_v = req.Find("want");
+    if (!want_v || want_v->type != JsonValue::Type::Array)
+        return Refused("bad_request", "\"want\" must be a list of numbers' names");
+    PerfNumbers want = 0;
+    for (const JsonValue& v : want_v->arr) {
+        const std::optional<PerfNumber> n = v.type == JsonValue::Type::String ? PerfNumberOf(v.str) : std::nullopt;
+        if (!n) {
+            std::string names;
+            for (const PerfNumberName& known : kPerfNumberNames) names += (names.empty() ? "" : ", ") + std::string(known.name);
+            return Refused("bad_request", "\"want\" has something that isn't one of " + names);
+        }
+        want |= static_cast<uint32_t>(*n);
+    }
+    const std::shared_ptr<RunState> state = StateOf(run_id);
+    if (!state) return Refused("not_allowed", "this connection has no run");
+    if (!state->game) return Refused("not_allowed", "only a run started by a game gets its numbers");
+    Game      game = *state->game;
+    PerfFeed* feed = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopped_ || state->stopping) return Refused("not_allowed", "this run is ending");
+        // Started from the command line, not by the game: it gets the one that runs now, if any.
+        if (!game.pid && game_ && SameText(ExeNameOf(game_->exe), game.exe)) game = *game_;
+        if (!game.pid && (want & kGamePerfNumbers)) return Refused("no_game", "the game isn't running: start it, then ask again");
+        if (!perf_ && want) {
+            perf_ = std::make_unique<PerfFeed>(
+                make_perf_source_(),
+                [events = events_](const std::string& addon, PerfNumbers, const PerfReading& r) {
+                    if (!events) return;
+                    JsonValue  numbers = JsonValue::MakeObject();
+                    const auto set     = [&](const char* name, const std::optional<double>& v, double steps) {
+                        if (v) numbers.Set(name, JsonValue::MakeNum(std::round(*v * steps) / steps));
+                    };
+                    set("fps", r.fps, 10);
+                    set("gpu_load", r.gpu_load, 1);
+                    set("gpu_temp", r.gpu_temp, 1);
+                    set("gpu_power", r.gpu_power, 1);
+                    set("gpu_memory_clock", r.gpu_memory_clock, 1);
+                    set("dropped", r.dropped, 1);
+                    JsonValue fields = JsonValue::MakeObject();
+                    fields.Set("numbers", std::move(numbers));
+                    events->PublishToAddon(addon, "numbers", fields);
+                },
+                dropped_frames_, perf_period_ms_);
+        }
+        feed = perf_.get();
+    }
+    JsonValue unreadable = JsonValue::MakeArray();
+    if (feed) {
+        std::shared_ptr<PerfFeed::Game> opened =
+            want & kGamePerfNumbers ? feed->OpenGame(game.session, game.pid, game.exe) : nullptr;
+        if (opened && !PerfFeed::Readable(*opened))
+            for (const PerfNumberName& n : kPerfNumberNames)
+                if (HasNumber(want & kGamePerfNumbers, n.number)) unreadable.arr.push_back(JsonValue::MakeStr(n.name));
+        std::lock_guard<std::mutex> lock(mutex_);
+        // Its end may have come meanwhile, and dropped what it asked before this.
+        if (stopped_ || state->stopping || !states_.count(run_id)) return Refused("not_allowed", "this run is ending");
+        feed->Set(run_id, state->id, std::move(opened), want);
+    }
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("unreadable", std::move(unreadable));
+    return resp;
+}
+
 JsonValue AddonHost::FramePass(uint64_t run_id, const JsonValue& req) {
     const std::shared_ptr<RunState> state = StateOf(run_id);
     if (!state) return Refused("not_allowed", "this connection has no clip");
@@ -1762,6 +1829,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     state->action   = action;
     state->dev      = dev;
     state->manifest = m;
+    if (for_game) state->game = what.game;
 
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -1857,6 +1925,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             states_.erase(run->run_id);
+            if (perf_) perf_->Drop(run->run_id);
         }
         run->process.Close();
         EndState(*state);
@@ -1887,6 +1956,7 @@ void AddonHost::Exited(Run* run) {
         owned = std::move(*it);
         runs_.erase(it);
         states_.erase(owned->run_id);
+        if (perf_) perf_->Drop(owned->run_id);
         ++ending_;
         // Not started again for this game, until a crash below says it may be.
         if (owned->game_session && !owned->stop_at && game_ && game_->session == owned->game_session)
@@ -2292,6 +2362,8 @@ void AddonHost::SyncSaved() {
 void AddonHost::EndGameRunLocked(Run& run) {
     if (run.stop_at) return;
     run.stop_at = GetTickCount64() + kAddonStopGraceMs;
+    run.state->stopping = true;
+    if (perf_) perf_->Drop(run.run_id);
     if (events_) events_->PublishToAddon(run.id, "stopping", JsonValue::MakeObject());
     ArmTimerLocked();
 }
@@ -2388,6 +2460,7 @@ void AddonHost::Stop() {
         saved_new_.clear();
         saved_waiting_.clear();
     }
+    if (perf_) perf_->Stop();
     // stopped_ lets nothing be queued any more; what already was finds it set.
     if (sync_work_) WaitForThreadpoolWorkCallbacks(sync_work_, TRUE);
     if (saved_work_) WaitForThreadpoolWorkCallbacks(saved_work_, TRUE);

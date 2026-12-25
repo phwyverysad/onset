@@ -650,6 +650,24 @@ public:
         if (!text.empty()) fields.Set("text", Json(text));
         return Ok(Request("progress", std::move(fields)));
     }
+    // Scope performance, in a game run: from now on a "numbers" event comes once a second, its
+    // "numbers" holding those of `names` that could be read just then: "fps", "gpu_load", "gpu_temp",
+    // "gpu_power", "gpu_memory_clock", "dropped" (README "Performance numbers"). Calling it again
+    // replaces the list; an empty one ends the events. `unreadable` gets the names this game doesn't
+    // let Ombra read. Error: no_game (a run from the command line, and the game isn't running yet).
+    bool WatchNumbers(const std::vector<std::string>& names, std::vector<std::string>* unreadable = nullptr) {
+        Json want = Json::Array();
+        for (const std::string& n : names) want.Push(Json(n));
+        Json fields = Json::Object();
+        fields.Set("want", std::move(want));
+        const Json reply = Request("numbers", std::move(fields));
+        if (!Ok(reply)) return false;
+        if (unreadable) {
+            unreadable->clear();
+            for (const Json& n : reply["unreadable"].Items()) unreadable->push_back(n.String());
+        }
+        return true;
+    }
     // Lines into Ombra's log, named after the add-on (no scope needed). Each line is cut at 1000
     // bytes; Ombra's log keeps the first 500 lines of a run. A developer's add-on's lines also
     // show in `ombra addon run` and on its card.

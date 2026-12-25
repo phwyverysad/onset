@@ -637,6 +637,10 @@ msgid "Show its own windows. While it runs, it can see your screen"
 msgstr "Mostrar janelas próprias. Enquanto roda, ele pode ver sua tela"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "See how your game and graphics card are doing, like fps and temperature"
+msgstr "Ver o desempenho do seu jogo e da placa de vídeo, como fps e temperatura"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
 msgstr "Isolado: ele não consegue abrir seus outros arquivos, programas ou jogos."
 
@@ -4709,6 +4713,3 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "Saves and trims, and \"Nothing new to save\"."
-#~ msgstr "Salvamentos e cortes, e \"Nada novo para salvar\"."

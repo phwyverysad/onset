@@ -174,6 +174,7 @@ add_library(ombra_core STATIC
     src/ombra/addon_catalog.cpp
     src/ombra/addon_host.cpp
     src/ombra/cs2_data.cpp
+    src/ombra/perf_feed.cpp
     src/ombra/addon_dev.cpp
     src/ombra/derived_clip.cpp
     src/ombra/frame_pass.cpp
@@ -192,7 +193,7 @@ target_link_libraries(ombra_core PUBLIC
     puff
     vpl
     d3d11 dxgi windowsapp user32 ole32 mfplat mfuuid mfreadwrite shell32 pdh winmm version windowscodecs
-    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv ws2_32)
+    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv ws2_32 ntdll)
 
 # The executables' icon, rendered at build time from the brand mark (src/ombra/brand_mark.h) so it
 # can't drift from the tray and overlay. Both .rc files embed it through OBJECT_DEPENDS, which also
@@ -302,6 +303,7 @@ add_executable(ombra-tests
     tests/instance_tests.cpp
     tests/addon_tests.cpp
     tests/cs2_data_tests.cpp
+    tests/perf_feed_tests.cpp
     tests/events_tests.cpp
     tests/log_tests.cpp
     tests/exit_watchdog_tests.cpp

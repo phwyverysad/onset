@@ -626,6 +626,10 @@ msgid "Show its own windows. While it runs, it can see your screen"
 msgstr "显示自己的窗口。运行期间，它可以看到你的屏幕"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "See how your game and graphics card are doing, like fps and temperature"
+msgstr "查看游戏和显卡的运行情况，例如帧率和温度"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
 msgstr "相互隔离：它无法打开你的其他文件、程序或游戏。"
 
@@ -4682,6 +4686,3 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
-
-#~ msgid "Saves and trims, and \"Nothing new to save\"."
-#~ msgstr "保存与裁剪，以及“没有新的内容可保存”。"

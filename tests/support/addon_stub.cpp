@@ -49,6 +49,9 @@
 //   cs2-refused, cs2-failed         cs2_data is refused with not_allowed, or failed
 //   cs2-off                         cs2_data is refused: the user switched CS2 off for it
 //   cs2-broken <message>            cs2_data is answered, but Open is "failed", its message starting so
+//   numbers                         numbers: an unknown name is refused; then gpu_temp 61 and dropped 3
+//                                   come until "stopping"
+//   numbers-refused                 numbers is refused with not_allowed
 //   cs2-crash                       cs2_data, then exits as crash
 //   log <code>                      log "first\r\nsecond\x07line  " and "third", then exits <code>
 // Windows subsystem, so it never opens a console window.
@@ -485,6 +488,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
 
     if (mode == L"exit") return 0;
     if (mode.rfind(L"cs2", 0) == 0) return Cs2Mode(mode, lines[1]);
+    if (mode == L"numbers-refused") {
+        if (!g_ombra.Hello()) return 4;
+        return !g_ombra.WatchNumbers({"fps"}) && g_ombra.ErrorCode() == "not_allowed" ? 0 : 10;
+    }
+    if (mode == L"numbers") {
+        if (!g_ombra.Hello()) return 4;
+        std::vector<std::string> unreadable;
+        if (g_ombra.WatchNumbers({"fps", "moon_phase"}) || g_ombra.ErrorCode() != "bad_request") return 10;
+        if (!g_ombra.WatchNumbers({"gpu_temp", "dropped"}, &unreadable) || !unreadable.empty()) return 11;
+        ombra::Json event;
+        while (g_ombra.NextEvent(event)) {
+            if (event["event"].String() == "stopping") return 0;
+            if (event["event"].String() != "numbers") continue;
+            const ombra::Json& now = event["numbers"];
+            if (now.Has("fps") || now["dropped"].Number() != 3) return 12;
+            if (now.Has("gpu_temp") && now["gpu_temp"].Number() != 61) return 13;
+            if (now.Has("gpu_temp") && !g_ombra.Log("got the temperature")) return 14;
+        }
+        return 6;
+    }
     if (mode.rfind(L"game", 0) == 0) {
         ombra::Run run;
         if (!g_ombra.Hello(&run)) return 4;

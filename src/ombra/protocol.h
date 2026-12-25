@@ -209,6 +209,17 @@
 //                      over HTTP), once per run: a WSAPROTOCOL_INFOW as hex, for WSASocketW in the
 //                      add-on's process. Every post of CS2's has "auth":{"token":<token>}; refuse
 //                      any other. Errors: failed (CS2 isn't installed, its port was taken...).
+//   numbers         -> {"want":[string]}                      (scope performance; a game's run)
+//                   <- {"unreadable":[string]}   the wanted ones this game doesn't let Ombra read
+//                      From then on, once a second until the run is asked to stop:
+//                        {"type":"event","event":"numbers","numbers":{<name>:number, ...}}
+//                      with the wanted ones that could be read just then; the rest are left out,
+//                      never 0. Asking again replaces the list, [] ends it. Names: "fps" (the
+//                      game's), "gpu_load" (percent, of the GPU the game renders on, every program
+//                      counted), "gpu_temp" (Celsius), "gpu_power" (percent of what it may draw),
+//                      "gpu_memory_clock" (MHz), "dropped" (frames Ombra's clips lost in the last
+//                      10 s). Errors: bad_request (an unknown name), no_game (started from the command
+//                      line, before its game), not_allowed (not a game's run).
 //
 // Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
 // ombra-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,

@@ -238,6 +238,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `clip_write` | Writing one new clip beside it (`WriteClip`, `FinishClip`). |
 | `progress` | Showing progress on the clip while it works (`Progress`). |
 | `cs2_data` | Reading [a game's live match data](#counter-strike-2). |
+| `performance` | Reading [the game's performance numbers](#performance-numbers). |
 | `internet` | Connecting to the internet, for a confined add-on. |
 | `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
@@ -344,6 +345,35 @@ clips are never joined to yours.
 
 One add-on has one run at a time. `Mark`, `SaveClip` and `HoldClip` fail with `replay_off` while Instant Replay
 is off or nothing is being recorded; that is no reason to exit.
+
+### Performance numbers
+
+With the `performance` scope, a game run can ask for numbers about the game and the graphics card.
+Name the ones you use: Ombra reads nothing else, and nothing at all until you ask.
+
+```cpp
+if (!ombra.WatchNumbers({"fps", "gpu_temp"})) return 1;
+ombra::Json event;
+while (ombra.NextEvent(event)) {
+    if (event["event"].String() == "stopping") return 0;
+    if (event["event"].String() != "numbers") continue;
+    const ombra::Json& now = event["numbers"];     // once a second
+    if (now["fps"].IsNumber()) Show(now["fps"].Number());
+}
+```
+
+| Number | What it is |
+|---|---|
+| `fps` | Frames the game presented a second, averaged over the last second. |
+| `gpu_load` | How busy the graphics card the game renders on is, in percent, with every program counted. |
+| `gpu_temp` | Its temperature in Celsius. |
+| `gpu_power` | Its power draw, in percent of what it may draw. |
+| `gpu_memory_clock` | Its memory clock in MHz. |
+| `dropped` | Frames Ombra's clips lost in the last 10 seconds. 0 is the normal value. |
+
+A number that can't be read is missing from the event, never 0: a driver may not report one (some laptops have no `gpu_power`), a minimized
+game renders nothing, and `dropped` needs Instant Replay on. Some games may not let other programs read
+theirs; the reply's `unreadable` names those right away.
 
 ### Live match data
 
@@ -501,6 +531,7 @@ you're done with them.
 | `progress` (progress) | `fraction`? (0..1), `text`? (at most 128 bytes) | `{}` |
 | `frame_pass` (clip_read, clip_write) | `label`?, `fps`? | `handle`: a pipe to Ombra's exporter |
 | `cs2_data` (cs2_data) | none | `socket`: a `WSAPROTOCOL_INFOW` as hex, for `WSASocketW` in your process: a listening TCP socket on 127.0.0.1 where Counter-Strike 2 posts JSON over HTTP. `token`: what `auth.token` holds in CS2's posts; refuse any other. Once per run. Errors: `failed`, `bad_request` |
+| `numbers` (performance) | `want`: a list of [names](#performance-numbers). It replaces the last one; `[]` ends it | `unreadable`: the names this game doesn't let Ombra read. Error: `no_game` (a run you started from the command line before its game). Then, once a second, `{"type":"event","event":"numbers","numbers":{"fps":143.2}}`. Game runs only |
 | `fail` (none) | `text` (1-120 bytes, one line: the sentence the user sees if you then exit non-zero) | `{}` |
 | `log` (none) | `text` (each line cut at 1000 bytes; Ombra keeps a run's first 500 lines) | `{}` |
 

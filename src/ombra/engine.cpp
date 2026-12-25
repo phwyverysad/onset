@@ -1943,6 +1943,14 @@ int RunEngine(int argc, wchar_t** argv) {
         addon_host->SetLanguage([&cfg] { return ResolveUiLanguage(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_language; })); });
         addon_host->SetEvents(&events);
         addon_host->SetStoredSettings(raw_config.at("addons"));
+        addon_host->SetDroppedFrames([&pipelines]() -> std::optional<double> {
+            const int64_t from = QpcNow() - static_cast<int64_t>(kDroppedSeconds * static_cast<double>(QpcFrequency()));
+            std::optional<double> dropped;  // a ring that isn't recorded into has nothing that new
+            for (const auto& mp : pipelines)
+                if (const FrameHealth h = mp->ring.GetFrameHealth(from); h.frames > 0)
+                    dropped = dropped.value_or(0) + static_cast<double>(h.dropped);
+            return dropped;
+        });
         pipe_server->SetConnectionEnded([&app_clips](uint64_t connection) { app_clips.Release(connection); });
         pipe_server->SetAddonHello([host = addon_host.get()](const PipeCaller& caller, JsonValue& resp) {
             host->AddHelloFields(caller, resp);

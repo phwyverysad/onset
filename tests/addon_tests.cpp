@@ -751,6 +751,7 @@ struct HostRig {
                           if (t == "frame_pass") return host.FramePass(caller.addon_run_id, req);
                           if (t == "log") return host.LogText(caller.addon_run_id, req);
                           if (t == "fail") return host.FailText(caller.addon_run_id, req);
+                          if (t == "numbers") return host.Numbers(caller.addon_run_id, req);
                           if (t == "cs2_data") return cs2_reply ? *cs2_reply : host.Cs2Socket(caller.addon_run_id);
                           return JsonValue::MakeObject();
                       },
@@ -1033,6 +1034,89 @@ TEST_CASE("addons host: Counter-Strike 2 switched off in an add-on's settings ha
     CHECK(end->exit_code == 0);
     game.Quit();
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-cs2-switch", error), error);
+}
+
+namespace {
+
+// Counters of a game that renders all the time; `reads` counts what was asked of it.
+struct BusyGameSource final : PerfSource {
+    struct Counted final : Game {
+        explicit Counted(std::atomic<int>& r) : reads(r) {}
+        bool Read(std::vector<NodeCounters>& out) override {
+            const uint32_t n = static_cast<uint32_t>(++reads);
+            out              = {{{LUID{1, 0}, 0}, n * 60, n * 1000ull}};
+            return true;
+        }
+        std::atomic<int>& reads;
+    };
+    explicit BusyGameSource(std::atomic<int>& r) : reads(r) {}
+    std::unique_ptr<Game> Open(DWORD, const std::wstring&) override { return std::make_unique<Counted>(reads); }
+    std::optional<uint64_t> NodeBusy(const GpuNode&) override { return std::nullopt; }
+    GpuSensors Sensors(const LUID&) override { return {61.0, std::nullopt, std::nullopt}; }
+    int64_t Now() override { return static_cast<int64_t>(GetTickCount64()) * 10000 + ++at; }
+    std::atomic<int>& reads;
+    int64_t           at = 0;
+};
+
+}  // namespace
+
+TEST_CASE("addons host: a game add-on gets the numbers it asks for until its game ends") {
+    const ContainerCleanup cleanup{"stub-numbers"};
+    const InstalledAddon   addon = InstallStub("stub-numbers", "numbers\n", false,
+                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["performance"])");
+    std::atomic<int> reads{0}, made{0};
+    HostRig          rig;
+    rig.host.SetPerfSource([&] { ++made; return std::make_unique<BusyGameSource>(reads); }, 20);
+    rig.host.SetDroppedFrames([] { return std::optional<double>(3); });
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    CHECK(made == 0);  // nothing is set up before an add-on asks
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    for (int i = 0; i < 1000 && reads < 10; ++i) Sleep(10);
+    REQUIRE(reads >= 10);
+    CHECK(made == 1);
+    game.Quit();
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
+    Sleep(50);  // a read under way ends
+    const int after = reads;
+    Sleep(100);
+    CHECK(reads == after);
+}
+
+TEST_CASE("addons host: only a game's run gets performance numbers") {
+    const ContainerCleanup cleanup{"stub-clip-numbers"};
+    const InstalledAddon   addon = InstallStub(
+        "stub-clip-numbers", "numbers-refused\n", false,
+        R"("triggers":["clip_action"],"clip_actions":[{"id":"blur","title":"Blur"}],"scopes":["performance"])");
+    std::atomic<int> made{0}, reads{0};
+    HostRig          rig;
+    rig.host.SetPerfSource([&] { ++made; return std::make_unique<BusyGameSource>(reads); }, 20);
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    REQUIRE_MESSAGE(rig.host.RunClipAction("stub-clip-numbers", "blur", AClip(L"numbers-clip.mp4"), error), error);
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
+    CHECK(made == 0);
+}
+
+TEST_CASE("addons host: a game add-on without the scope is refused performance numbers") {
+    const ContainerCleanup cleanup{"stub-no-numbers"};
+    const InstalledAddon   addon = InstallStub("stub-no-numbers", "numbers-refused\n", false, kGameTriggers);
+    HostRig                rig;
+    std::string            error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
 }
 
 TEST_CASE("addons host: a game add-on that ignores its game's end is ended") {

@@ -75,6 +75,7 @@ enum class AddonScope : uint32_t {
     kCs2Data    = 1u << 7,  // Counter-Strike 2's live match data (cs2_data.h)
     kInternet   = 1u << 8,  // confined: reach the internet, on some networks local devices too, never this PC's own servers
     kWindow     = 1u << 9,  // confined: show windows on the user's desktop, where it can see the screen
+    kPerformance = 1u << 10,  // the running game's performance numbers (perf_feed.h)
 };
 using AddonScopes = uint32_t;  // AddonScope bits
 const char* AddonScopeName(AddonScope scope);
