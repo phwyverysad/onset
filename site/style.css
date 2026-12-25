@@ -230,6 +230,19 @@ h2 span { color: var(--text3); }
 .points span { display: block; margin-top: 8px; font-size: 14px; line-height: 1.5; color: var(--text2); }
 
 
+/* Add-ons: the recording cards with a picture on top; the third is an empty place for your own. */
+#addons { --w: min(940px, 84vw); }
+#addons h2, #cli h2 { text-wrap: balance; }
+#addons .points img, #addons .plus { display: block; width: 44px; height: 44px; margin-bottom: 14px; border-radius: 10px; }
+#addons .plus { border: 1.5px dashed var(--line2); background: linear-gradient(var(--text3) 0 0) 50% / 14px 1.5px no-repeat, linear-gradient(var(--text3) 0 0) 50% / 1.5px 14px no-repeat; }
+#addons .tag { margin-left: 6px; font-style: normal; font-weight: 400; vertical-align: 2px; }
+
+#cli { --w: min(860px, 64vw); }
+#cli .alts { margin-top: 26px; }
+#cli .note { line-height: 1.6; }
+#cli .note code { font-family: var(--mono); font-size: 13px; color: var(--text2); white-space: nowrap; }
+@media (max-width: 900px) { #cli .alt code { white-space: normal; overflow-wrap: anywhere; } #cli .alt code span { white-space: nowrap; } }
+
 #facts { --w: min(860px, 64vw); }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 26px; }
 .facts > div { padding: 20px 20px 22px; border-radius: var(--rc); background: var(--card); border: 1px solid var(--line); }
