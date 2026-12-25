@@ -84,7 +84,7 @@ bool ValidateHudLayout(const JsonValue& v, std::string& err) {
             return false;
         }
         if (std::any_of(games.begin(), games.end(), [&](const std::string& s) { return SameGame(s, game->str); })) {
-            err = "\"" + game->str + "\" has two layouts";
+            err = "a game has two layouts";
             return false;
         }
         games.push_back(game->str);
@@ -96,7 +96,7 @@ bool ValidateHudLayout(const JsonValue& v, std::string& err) {
         for (const JsonValue& p : panels->arr) {
             if (!ValidatePanel(p, err)) return false;
             if (!seen.emplace(p.Find("addon")->str, p.Find("id")->str).second) {
-                err = "a layout names \"" + p.Find("id")->str + "\" twice";
+                err = "a layout names one panel twice";
                 return false;
             }
         }

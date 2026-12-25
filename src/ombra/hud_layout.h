@@ -36,7 +36,7 @@ struct HudGame {
 };
 using HudLayout = std::vector<HudGame>;
 
-// Validate says what's wrong; Parse of an invalid value returns nothing.
+// Validate says what's wrong, naming no game or add-on (it is logged); Parse of an invalid value returns nothing.
 bool      ValidateHudLayout(const JsonValue& v, std::string& err);
 HudLayout ParseHudLayout(const JsonValue& v);
 JsonValue SerializeHudLayout(const HudLayout& layout);

@@ -435,6 +435,7 @@ public:
     // Where the user wants panels, and which are hidden (`ui.hud_layout`). Hidden ones aren't drawn, and with
     // nothing else up the game isn't looked at; a run whose panels are all hidden is told they aren't shown.
     void SetHudLayout(HudLayout layout);
+    HudLayout Hud() const;
     // Whether an add-on that shows panels is installed, or linked with the Developer switch on.
     bool HasPanels() const;
     // A setting that `prepare` reads changed.

@@ -1634,6 +1634,11 @@ void AddonHost::SetHudLayout(HudLayout layout) {
     HudChangedLocked();
 }
 
+HudLayout AddonHost::Hud() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return hud_;
+}
+
 void AddonHost::HudChangedLocked() {
     std::erase_if(quit_unshown_, [&](const auto& quit) {
         if (!WantedLocked(quit.first, quit.second)) return false;

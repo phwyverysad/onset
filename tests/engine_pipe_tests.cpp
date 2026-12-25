@@ -1346,6 +1346,31 @@ TEST_CASE("engine pipe: preview_config prices a quality change without applying 
     CHECK(rig.cfg.encode_quality_preset == before);
 }
 
+TEST_CASE("engine pipe: a HUD layout set through set_config is stored and applied at once, a bad one neither") {
+    HandlerRig rig;
+    AddonHost  host([](HANDLE pipe, PipeCaller) { CloseHandle(pipe); return false; }, [] { return std::wstring(); });
+    rig.api.addons = &host;
+    const auto set = [&](const char* layout) {
+        JsonValue patch = JsonValue::MakeObject();
+        patch.Set("ui.hud_layout", ParseJson(layout));
+        return IsBool(rig.SetConfig(std::move(patch)).Find("ok"), true);
+    };
+    const auto applied = [&] {
+        const HudLayout hud = host.Hud();
+        return hud.size() == 1 && hud[0].game == "game.exe" && hud[0].panels.size() == 1 && hud[0].panels[0].hidden;
+    };
+    CHECK(set(R"([{"game":"game.exe","panels":[{"addon":"a","id":"stats","hidden":true}]}])"));
+    CHECK(applied());
+    CHECK_FALSE(set(R"([{"game":"game.exe","panels":[{"addon":"a","id":"stats","spot":"middle"}]}])"));
+    CHECK(applied());
+    const JsonValue  resp   = rig.Request("get_config");
+    const JsonValue* stored = resp.Find("config")->Find("ui.hud_layout");
+    REQUIRE(stored);
+    CHECK(ParseHudLayout(*stored).size() == 1);
+    CHECK(set("[]"));
+    CHECK(host.Hud().empty());
+}
+
 TEST_CASE("engine pipe: raw keys set through set_config come back from get_config") {
     HandlerRig rig;
     JsonValue monitors = JsonValue::MakeArray();
