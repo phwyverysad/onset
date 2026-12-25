@@ -667,6 +667,7 @@ struct ConfigLoadResult {
     Config                   config;
     std::vector<ConfigIssue> issues;
     bool                     file_existed = false;
+    bool                     unreadable   = false;  // it is there but couldn't be opened: SaveConfig refuses
     std::wstring             path;
     // wmain resolves pipelines from raw.at("capture.monitors") via ResolveCaptureMonitors() below.
     RawConfigMap             raw;

@@ -11,6 +11,7 @@
 #include "ombra/paths.h"
 #include "ombra/util.h"
 
+#include <atomic>
 #include <windows.h>
 #include <knownfolders.h>
 #include <shlobj.h>
@@ -1323,6 +1324,39 @@ JsonValue SerializeConfig(const Config& cfg) {
     return root;
 }
 
+// Someone else has the file open for a moment (a toast starting, a virus scanner).
+bool HeldByAnother(DWORD error) { return error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION; }
+constexpr int   kHeldTries  = 20;
+constexpr DWORD kHeldWaitMs = 25;
+
+enum class ConfigRead { kRead, kMissing, kUnreadable };
+
+// config.json's text, without a BOM. kUnreadable is not kMissing: nothing may be written over it then.
+ConfigRead ReadConfigText(const std::wstring& path, std::string& text) {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int tries = 1;; ++tries) {
+        file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) break;
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return ConfigRead::kMissing;
+        if (tries >= kHeldTries || !HeldByAnother(error)) return ConfigRead::kUnreadable;
+        Sleep(kHeldWaitMs);
+    }
+    text.clear();
+    char  buf[16 * 1024];
+    DWORD got = 0;
+    BOOL  ok  = FALSE;
+    while ((ok = ReadFile(file, buf, sizeof(buf), &got, nullptr)) && got) text.append(buf, got);
+    CloseHandle(file);
+    if (!ok) return ConfigRead::kUnreadable;
+    if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
+    return ConfigRead::kRead;
+}
+
+// The last LoadConfig couldn't read the file: what it returned are stand-ins, never to be saved.
+std::atomic<bool> g_config_stands_in{false};
+
 // Atomic config writes prevent settings loss:
 // every prior writer opened config.json directly with std::ofstream(..., trunc), so a crash, kill,
 // or power loss between the open and the final flush left a truncated or half-written file on
@@ -1349,7 +1383,14 @@ bool WriteConfigFileAtomic(const std::wstring& path, const JsonValue& root) {
             return false;
         }
     }
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    const bool  read_only  = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY);
+    // A file someone is reading can't be replaced: they are done in milliseconds.
+    for (int tries = 1; !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); ++tries) {
+        if (tries < kHeldTries && !read_only && HeldByAnother(GetLastError())) {
+            Sleep(kHeldWaitMs);
+            continue;
+        }
         DeleteFileW(tmp.c_str());  // best-effort; a stray .tmp left behind is harmless either way
         return false;
     }
@@ -1475,8 +1516,16 @@ ConfigLoadResult LoadConfig() {
     CreateDirectoryW(dir.c_str(), nullptr);
     result.path = dir + L"\\config.json";
 
-    std::ifstream in(result.path, std::ios::binary);
-    if (!in) {
+    std::string      text;
+    const ConfigRead read = ReadConfigText(result.path, text);
+    result.unreadable     = read == ConfigRead::kUnreadable;
+    g_config_stands_in    = result.unreadable;
+    if (result.unreadable) {
+        result.file_existed = true;
+        result.issues.push_back({"", "could not open config.json — using built-in defaults for this run; settings can't be saved"});
+        return result;
+    }
+    if (read == ConfigRead::kMissing) {
         result.file_existed = false;
         if (!WriteConfigFile(result.path, result.config)) {
             result.issues.push_back({"", "could not write default config.json — using built-in "
@@ -1485,15 +1534,6 @@ ConfigLoadResult LoadConfig() {
         return result;
     }
     result.file_existed = true;
-
-    std::stringstream ss;
-    ss << in.rdbuf();
-    in.close();  // the migration below may replace the file, which an open handle blocks
-    std::string text = ss.str();
-    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF) {
-        text.erase(0, 3);
-    }
 
     JsonValue root;
     try {
@@ -1534,6 +1574,7 @@ ConfigLoadResult LoadConfig() {
 }
 
 bool SaveConfig(const Config& cfg) {
+    if (g_config_stands_in) return false;
     const std::wstring dir = ConfigDirW();
     if (dir.empty()) return false;
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -1542,21 +1583,10 @@ bool SaveConfig(const Config& cfg) {
     JsonValue root;
     root.type = JsonValue::Type::Object;
     {
-        // Scoped so the handle closes before WriteConfigFileAtomic's MoveFileExW below --
-        // otherwise the rename tries to replace a path this same process still has open for read,
-        // fails (silently, since every caller of SaveConfig drops its bool return), and config.json
-        // never actually changes. Confirmed live: 2026-09-17's "audio.per_app_mode toggle reverts
-        // after restart" report traced to exactly this on a config.json that already existed.
-        std::ifstream in(path, std::ios::binary);
-        if (in) {
-            std::stringstream ss;
-            ss << in.rdbuf();
-            std::string text = ss.str();
-            if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-                static_cast<unsigned char>(text[1]) == 0xBB &&
-                static_cast<unsigned char>(text[2]) == 0xBF) {
-                text.erase(0, 3);
-            }
+        std::string      text;
+        const ConfigRead read = ReadConfigText(path, text);
+        if (read == ConfigRead::kUnreadable) return false;  // what is in it would be lost
+        if (read == ConfigRead::kRead) {
             try {
                 JsonValue parsed = ParseJson(text);
                 if (parsed.type == JsonValue::Type::Object) root = std::move(parsed);
@@ -1586,18 +1616,10 @@ bool SaveRawConfigValues(const RawConfigMap& values) {
     JsonValue root;
     root.type = JsonValue::Type::Object;
     {
-        // Scoped so the handle closes before WriteConfigFileAtomic's rename -- see SaveConfig's
-        // comment above, same bug, same fix.
-        std::ifstream in(path, std::ios::binary);
-        if (in) {
-            std::stringstream ss;
-            ss << in.rdbuf();
-            std::string text = ss.str();
-            if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-                static_cast<unsigned char>(text[1]) == 0xBB &&
-                static_cast<unsigned char>(text[2]) == 0xBF) {
-                text.erase(0, 3);
-            }
+        std::string      text;
+        const ConfigRead read = ReadConfigText(path, text);
+        if (read == ConfigRead::kUnreadable) return false;  // what is in it would be lost
+        if (read == ConfigRead::kRead) {
             try {
                 JsonValue parsed = ParseJson(text);
                 if (parsed.type == JsonValue::Type::Object) root = std::move(parsed);
