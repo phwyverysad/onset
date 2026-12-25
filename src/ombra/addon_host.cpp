@@ -1831,6 +1831,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     caller.addon        = id;
     caller.addon_scopes = m.scopes;
     caller.addon_dev    = dev != nullptr;
+    caller.addon_bundled = addon->Kind() == AddonKind::kBundled;
     caller.addon_run    = JsonValue::MakeObject();
     if (for_game) {  // which game, not where it is installed
         caller.addon_run.Set("trigger", JsonValue::MakeStr("game"));

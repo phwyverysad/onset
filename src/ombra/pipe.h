@@ -70,6 +70,7 @@ struct PipeCaller {
     // A developer's add-on (addon_dev.h): it may sit at a breakpoint before its hello, so it has
     // no hello deadline.
     bool        addon_dev = false;
+    bool        addon_bundled = false;  // one that comes with Ombra (AddonKind::kBundled)
     // What Ombra started it for (addon_host.h), sent as the hello reply's "run"; Null sends none.
     JsonValue addon_run;
     // The run its requests act on (AddonHost::ClipRead...); 0 for an app.

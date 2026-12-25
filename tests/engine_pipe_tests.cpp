@@ -1117,6 +1117,11 @@ TEST_CASE("engine pipe api: marker checks its fields, the footage and the per-ap
     const std::vector<Marker> both = rig.markers.Between(0, (std::numeric_limits<int64_t>::max)());
     REQUIRE(both.size() == 2);
     CHECK(std::any_of(both.begin(), both.end(), [](const Marker& m) { return m.owner == "Stub"; }));
+    CHECK(std::none_of(both.begin(), both.end(), [](const Marker& m) { return m.bundled; }));
+    addon.addon_bundled = true;
+    CHECK(ErrorOf(rig.ApiRequest("marker", at(-1.5), &addon)) == "");
+    const std::vector<Marker> with_ours = rig.markers.Between(0, (std::numeric_limits<int64_t>::max)());
+    CHECK(std::count_if(with_ours.begin(), with_ours.end(), [](const Marker& m) { return m.bundled; }) == 1);
 
     // Recording: now is covered, though the newest frame trails it.
     rig.supervisor.SetArmed(true);

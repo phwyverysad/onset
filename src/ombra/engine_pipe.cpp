@@ -1307,6 +1307,7 @@ JsonValue PipeRequest::OnApiMarker() {
     marker.label     = std::move(label);
     marker.owner     = caller->app;
     marker.important = important_v && important_v->b;
+    marker.bundled   = caller->addon_bundled;
     // Every script using the command line is one app ("--as" only names it), so they share a cap.
     const MarkerTimeline::AddResult added = save_ctx.markers->Add(marker, AppKeyOf(*caller), reach.oldest_qpc);
     if (added != MarkerTimeline::AddResult::kAdded)

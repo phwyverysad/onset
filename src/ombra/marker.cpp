@@ -77,7 +77,7 @@ std::string MarkerChapterTitle(const Marker& marker) {
         return title;
     }
     std::string title = marker.label.empty() ? InfoOf(marker.type).title : marker.label;
-    if (!marker.owner.empty()) title += " \xC2\xB7 " + marker.owner;  // " · "
+    if (!marker.owner.empty() && !marker.bundled) title += " \xC2\xB7 " + marker.owner;  // " · "
     return title;
 }
 
@@ -133,6 +133,7 @@ MuxMarkers MarkersForFile(const std::vector<Marker>& markers, const FileClock& c
         if (!m.label.empty()) item.Set("label", JsonValue::MakeStr(m.label));
         if (!m.owner.empty()) item.Set("app", JsonValue::MakeStr(m.owner));
         if (m.important) item.Set("important", JsonValue::MakeBool(true));
+        if (m.bundled) item.Set("bundled", JsonValue::MakeBool(true));
         list.arr.push_back(std::move(item));
     }
     if (list.arr.empty()) return out;
@@ -160,7 +161,7 @@ bool ParseMarkersTag(const std::string& json, JsonValue& root, const JsonValue*&
     return list && list->type == JsonValue::Type::Array;
 }
 
-// One tag item's type, label, app and flag. A kind this build doesn't know reads as generic.
+// One tag item's type, label, app and flags. A kind this build doesn't know reads as generic.
 Marker MarkerFromTagItem(const JsonValue& item) {
     Marker m;
     const auto text = [&](const char* key) {
@@ -173,8 +174,12 @@ Marker MarkerFromTagItem(const JsonValue& item) {
         if (kind == t.name) m.type = t.type;
     m.label = text("label");
     m.owner = text("app");
-    const JsonValue* imp = item.Find("important");
-    m.important = imp && imp->type == JsonValue::Type::Bool && imp->b;
+    const auto flag = [&](const char* key) {
+        const JsonValue* f = item.Find(key);
+        return f && f->type == JsonValue::Type::Bool && f->b;
+    };
+    m.important = flag("important");
+    m.bundled   = flag("bundled");
     return m;
 }
 
@@ -191,7 +196,7 @@ std::vector<FileMarker> ReadFileMarkers(const std::string& json) {
         const JsonValue* ms = item.Find("ms");
         if (!ms || ms->type != JsonValue::Type::Number || !(ms->num >= 0.0) || !std::isfinite(ms->num)) continue;
         Marker m = MarkerFromTagItem(item);
-        out.push_back({ms->num / 1000.0, m.type, std::move(m.label), std::move(m.owner), m.important});
+        out.push_back({ms->num / 1000.0, m.type, std::move(m.label), std::move(m.owner), m.important, m.bundled});
     }
     std::stable_sort(out.begin(), out.end(), [](const FileMarker& a, const FileMarker& b) { return a.at_s < b.at_s; });
     return out;

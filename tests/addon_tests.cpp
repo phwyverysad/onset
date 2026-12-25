@@ -758,7 +758,11 @@ struct HostRig {
     std::mutex               mutex;
     std::vector<std::string> ended_ids;
     std::vector<AddonRunEnd> ends;
-    AddonHost                host{[this](HANDLE pipe, PipeCaller caller) { return server.ServeAddon(pipe, std::move(caller)); },
+    std::atomic<bool>        served_bundled{false};  // the last run's PipeCaller::addon_bundled
+    AddonHost                host{[this](HANDLE pipe, PipeCaller caller) {
+                       served_bundled = caller.addon_bundled;
+                       return server.ServeAddon(pipe, std::move(caller));
+                   },
                    [this] { return root; },
                    [this](const std::string& id, const AddonRunEnd& end) {
                        std::lock_guard<std::mutex> lock(mutex);
@@ -3860,6 +3864,7 @@ TEST_CASE("addons bundled: runs confined without being allowed, and only its swi
     std::optional<AddonRunEnd> end = rig.End(0);
     REQUIRE(end);
     CHECK(end->exit_code == 0);  // the hello names the action and clip, else 3; confined
+    CHECK(rig.served_bundled);
 
     // It is Ombra's: nothing else installs, links, updates or removes it.
     CHECK_FALSE(rig.host.LinkDev(folder.wstring(), linked, error));

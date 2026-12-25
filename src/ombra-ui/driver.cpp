@@ -608,12 +608,12 @@ private:
                     {0.96, T::kGameEnd, "VALORANT", "Ombra", false},
                 };
                 static const M kFew[] = {
-                    {0.35, T::kKill, "", "Tracker", false}, {0.88, T::kClipSaved, "", "Ombra", false},
+                    {0.35, T::kKill, "", "Tracker", false}, {0.60, T::kKill, "", "Game events", false}, {0.88, T::kClipSaved, "", "Ombra", false},
                 };
                 const bool few = arg(2) == "few";
                 std::vector<ombra::FileMarker> out;
                 for (const M& m : few ? std::span<const M>(kFew) : std::span<const M>(kMatch))
-                    out.push_back({m.f * d, m.t, m.label, m.app, m.important});
+                    out.push_back({m.f * d, m.t, m.label, m.app, m.important, m.app == std::string_view("Game events")});
                 cs->SetClipMarkersForTest(i, std::move(out));
                 return Settle();
             }
