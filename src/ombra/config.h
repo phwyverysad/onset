@@ -406,7 +406,7 @@ struct SettingMeta {
       "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", "", ApplyTier::Free, true, \
       "Notification position", "Where save/buffer popups appear on screen.", \
       "Toasts slide in from the screen edge nearest their place.") \
-    X(ui_toast_attach, "ui.toast_attach", "floating", "floating|attached", Tier::Common, "Notifications", \
+    X(ui_toast_attach, "ui.toast_attach", "attached", "floating|attached", Tier::Common, "Notifications", \
       "floating|attached", "", ApplyTier::Free, true, \
       "Notification edge", "Attached: popups grow out of the screen's edge. Floating: just inside it.", "") \
     X(ui_toast_style, "ui.toast_style", "card", "card|compact", Tier::Common, "Notifications", \

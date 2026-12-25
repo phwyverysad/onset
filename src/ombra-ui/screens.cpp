@@ -2900,7 +2900,7 @@ std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const Fi
     card.time_bar = bool_of("ui.toast_time_bar", true);
     card.bar_fill = 0.6f;  // a still from mid-hold, as --toasttest draws it
 
-    card.attached = str_of("ui.toast_attach", "floating") == "attached";
+    card.attached = str_of("ui.toast_attach", "attached") == "attached";
 
     std::vector<std::string> options(kToastSpots);
     for (const auto& opt : spec.enum_options) {
