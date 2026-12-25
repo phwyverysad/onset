@@ -1865,8 +1865,9 @@ void KeyCaptureControl::OnCaptureKey(UINT vk, bool down) {
     if (!recording_) return;
     held_mods_ = ModsHeldNow();
     if (!down || ombra::IsModifierVk(vk)) return;
-    if (vk == VK_ESCAPE && held_mods_ == 0) {
+    if ((vk == VK_ESCAPE || (vk == VK_BACK && can_clear)) && held_mods_ == 0) {
         EndRecording();
+        if (vk == VK_BACK && !spec.empty() && on_commit) on_commit(L"");
         return;
     }
     const ombra::HotkeyCombo combo{held_mods_, vk};
@@ -1929,10 +1930,12 @@ void KeyCaptureControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (recording_) total += (caps.empty() ? 0.0f : gap) + h;
     float x = r.right - px - total;
 
-    if (!caps.empty() && !recording_) {
-        // Hover: a layer behind the keys only, so the row still reads as text and keys.
+    if (!recording_) {
+        // Hover: a layer behind the keys (or "Not set") only, so the row still reads as text and keys.
         const float g = z.space_xs() * s;
-        p.Fill(D2D1::RectF(x - g, r.top - g, x + total + g, r.bottom + g), rad, pressed ? c.PressedLayer() : c.HoverLayer(Hover()));
+        const float left = caps.empty() ? r.right - px - p.TextW(ombra::Tr(L"Not set"), TypeRole::Body) - g : x;
+        p.Fill(D2D1::RectF(left - g, r.top - g, r.right - px + g, r.bottom + g), rad,
+               pressed ? c.PressedLayer() : c.HoverLayer(Hover()));
     }
     auto draw_cap = [&](const std::wstring& k, float w, bool waiting) {
         const auto cap = D2D1::RectF(x, r.top, x + w, r.bottom);

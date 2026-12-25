@@ -1627,6 +1627,10 @@ msgid_plural "Press {0} to save the last {1} seconds"
 msgstr[0] "Pressione {0} para salvar o último {1} segundo"
 msgstr[1] "Pressione {0} para salvar os últimos {1} segundos"
 
+#: src/ombra-ui/screens.cpp
+msgid "Saving a clip has no shortcut. Set one in Settings."
+msgstr "Salvar um clipe não tem atalho. Defina um em Configurações."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "Restart {0} to record it"
@@ -2929,8 +2933,12 @@ msgid "unknown"
 msgstr "desconhecido"
 
 #: src/ombra-ui/screens.cpp
-msgid "Press the new shortcut. Esc cancels."
-msgstr "Pressione o novo atalho. Esc cancela."
+msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
+msgstr "Pressione o novo atalho. Backspace o desativa, Esc cancela."
+
+#: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
+msgstr "Sem atalho, abra pelo ícone da bandeja"
 
 #: src/ombra-ui/screens.cpp
 msgid "Click a shortcut, then press the new keys. Each needs Ctrl, Alt or Win, so it can't fire while you type."

@@ -1059,16 +1059,15 @@ namespace {
 
 struct HotkeyField {
     const char*        key;
-    std::string Config::* field;
-    bool               optional;  // empty is "no shortcut"; the others always have one
+    std::string Config::* field;  // empty: no shortcut
 };
 constexpr HotkeyField kHotkeyFields[] = {
-    {"hotkeys.save_replay", &Config::hotkeys_save_replay, false},
-    {"hotkeys.toggle_buffer", &Config::hotkeys_toggle_buffer, true},
-    {"hotkeys.toggle_record", &Config::hotkeys_toggle_record, true},
-    {"hotkeys.bookmark", &Config::hotkeys_bookmark, true},
-    {"hotkeys.screenshot", &Config::hotkeys_screenshot, false},
-    {"hotkeys.overlay", &Config::hotkeys_overlay, false},
+    {"hotkeys.save_replay", &Config::hotkeys_save_replay},
+    {"hotkeys.toggle_buffer", &Config::hotkeys_toggle_buffer},
+    {"hotkeys.toggle_record", &Config::hotkeys_toggle_record},
+    {"hotkeys.bookmark", &Config::hotkeys_bookmark},
+    {"hotkeys.screenshot", &Config::hotkeys_screenshot},
+    {"hotkeys.overlay", &Config::hotkeys_overlay},
 };
 
 // A hotkey this patch set is kept only if it's bindable and no other action already uses the same
@@ -1087,7 +1086,7 @@ void ValidateHotkeyFields(Config& cfg, const HotkeySnapshot& before, const FlatM
     for (size_t i = 0; i < std::size(kHotkeyFields); ++i) {
         const HotkeyField& hf = kHotkeyFields[i];
         if (!flat.count(hf.key) || cfg.*hf.field == before[i]) continue;
-        if ((cfg.*hf.field).empty() && hf.optional) continue;
+        if ((cfg.*hf.field).empty()) continue;
         HotkeyCombo combo;
         const HotkeyProblem problem = ParseHotkeySpec(cfg.*hf.field, combo) ? ValidateHotkeyCombo(combo)
                                                                              : HotkeyProblem::Unparseable;

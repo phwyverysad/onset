@@ -4990,6 +4990,27 @@ TEST_CASE("ui: a shortcut another action already uses is refused against the sta
     CHECK(p.screen.StagedValueForTest("hotkeys.save_replay") == nullptr);
 }
 
+TEST_CASE("ui: Backspace while recording takes any shortcut away") {
+    HotkeysPage p;
+    for (const char* key : {"hotkeys.save_replay", "hotkeys.overlay"}) {
+        CAPTURE(key);
+        auto row = p.screen.ShortcutRowForTest(key).capture;
+        REQUIRE(row);
+        REQUIRE_FALSE(row->spec.empty());
+        row->BeginRecording();
+        p.screen.OnShortcutKey(VK_BACK, true);
+        CHECK_FALSE(p.screen.IsRecordingShortcut());
+        CHECK(p.host.hotkey_suspends.back() == false);
+        const auto* staged = p.screen.StagedValueForTest(key);
+        REQUIRE(staged);
+        CHECK(staged->str.empty());
+        p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto v = p.screen.ShortcutRowForTest(key);
+        CHECK(v.capture->spec.empty());
+        CHECK(v.reset->visible);  // back to the default
+    }
+}
+
 TEST_CASE("ui: reset to a default another action took records with the reason, in one click") {
     HotkeysPage p;
     p.screen.ApplySettingChangeForTest("hotkeys.save_replay", ombra::JsonValue::MakeStr("F13"));
@@ -5004,6 +5025,42 @@ TEST_CASE("ui: reset to a default another action took records with the reason, i
     CHECK(v.capture->Refusal().find(L"Screenshot") != std::wstring::npos);
     CHECK(v.row->help == v.capture->Refusal());
     CHECK(p.host.hotkey_suspends.back() == true);
+}
+
+TEST_CASE("ui: Backspace takes no shortcut away where the field can't be cleared") {
+    KeyCaptureControl c;
+    c.spec = L"Alt+F10";
+    c.can_clear = false;
+    c.validate = [](const std::wstring&) { return std::wstring(L"no"); };
+    bool committed = false;
+    c.on_commit = [&](const std::wstring&) { committed = true; };
+    SetHeldModsSourceForTest([]() -> UINT { return 0; });
+    c.BeginRecording();
+    c.OnCaptureKey(VK_BACK, true);
+    CHECK_FALSE(committed);
+    CHECK(c.Recording());
+    c.OnCaptureKey(VK_ESCAPE, true);
+    CHECK_FALSE(c.Recording());
+    SetHeldModsSourceForTest(nullptr);
+}
+
+TEST_CASE("ui: with every shortcut off, Settings doesn't claim they work and says how to open the overlay") {
+    HotkeysPage p;
+    const auto method_note = [&](const char* status) {
+        p.screen.ApplyHotkeyStatusForTest(ombra::ParseJson(status));
+        p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto card = ContainerTitled(p.screen, L"Troubleshooting");
+        REQUIRE(card);
+        return std::dynamic_pointer_cast<SettingRow>(card->rows.at(0))->note;
+    };
+    CHECK(method_note(R"({"hotkeys":{"policy":"auto","bindings":[
+        {"key":"hotkeys.overlay","spec":"Alt+Z","backend":"poll","ok":true}]}})") == L"All shortcuts working, via polling.");
+    CHECK(method_note(R"({"hotkeys":{"policy":"auto","bindings":[]}})").empty());
+
+    CHECK(p.screen.ShortcutRowForTest("hotkeys.overlay").row->help == L"Opens and closes this overlay");
+    p.screen.ApplySettingChangeForTest("hotkeys.overlay", ombra::JsonValue::MakeStr(""));
+    p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    CHECK(p.screen.ShortcutRowForTest("hotkeys.overlay").row->help == L"Without a shortcut, open it from the tray icon");
 }
 
 TEST_CASE("ui: Buffer on/off has no shortcut by default; one set is taken away by the row's reset") {

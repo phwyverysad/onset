@@ -134,10 +134,13 @@ TEST_CASE("config: a hotkey patch is canonicalised, and a bad or duplicate one i
     r = ApplyConfigPatch(cfg, Patch("hotkeys.toggle_record", ""));
     CHECK_FALSE(Rejected(r, "hotkeys.toggle_record"));
     CHECK(cfg.hotkeys_toggle_record.empty());
-    // An action with a default always keeps a shortcut.
+    // One with a default too, and none clashes with none.
     r = ApplyConfigPatch(cfg, Patch("hotkeys.overlay", ""));
-    CHECK(Rejected(r, "hotkeys.overlay"));
-    CHECK(cfg.hotkeys_overlay == "Alt+Z");
+    CHECK_FALSE(Rejected(r, "hotkeys.overlay"));
+    CHECK(cfg.hotkeys_overlay.empty());
+    r = ApplyConfigPatch(cfg, Patch("hotkeys.save_replay", ""));
+    CHECK_FALSE(Rejected(r, "hotkeys.save_replay"));
+    CHECK(cfg.hotkeys_save_replay.empty());
 }
 
 TEST_CASE("migration: a config from before Record's default keeps its keys; a current one is untouched") {
@@ -248,8 +251,11 @@ TEST_CASE("hotkey registry: an action with no shortcut is neither bound nor repo
     reg.ApplyPending();
     CHECK(reg.Status().bindings.size() == 1);
 
-    // Empty for an action with a default: its default, as any unparseable spec.
+    // Empty for an action with a default: none either. Unparseable: its default.
     reg.RequestBindings(HotkeyPolicy::kPolling, {{"hotkeys.save_replay", ""}});
+    reg.ApplyPending();
+    CHECK(reg.Status().bindings.empty());
+    reg.RequestBindings(HotkeyPolicy::kPolling, {{"hotkeys.save_replay", "garbage"}});
     reg.ApplyPending();
     REQUIRE(reg.Status().bindings.size() == 1);
     CHECK(reg.Status().bindings[0].spec == "Ctrl+Alt+Shift+F20");

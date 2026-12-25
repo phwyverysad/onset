@@ -424,9 +424,7 @@ void HotkeyRegistry::ApplyPending() {
     } else {
         for (const auto& a : actions_) {
             const std::string& configured = wanted.specs[a.key];
-            // Empty is "no shortcut" for an action with none by default (Record): nothing to bind or
-            // report. An action with a default falls back to it below.
-            if (configured.empty() && a.default_spec.empty()) continue;
+            if (configured.empty()) continue;  // no shortcut: nothing to bind or report
             HotkeyCombo combo;
             std::string spec = configured;
             if (!ParseHotkeySpec(configured, combo)) {

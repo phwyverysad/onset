@@ -569,14 +569,16 @@ protected:
 };
 
 // Hotkey: keycaps. A click records a new combo in place: held modifiers show live as keycaps, the
-// first non-modifier key commits, Esc cancels, a click elsewhere cancels. Ported from the old
-// ShortcutRowWidget (itself modelled on OBS's UI/hotkey-edit.cpp @30.2.3). Keys don't come through
+// first non-modifier key commits, Backspace alone commits none (can_clear), Esc or a click elsewhere
+// cancels. Ported from the old ShortcutRowWidget (itself modelled on OBS's UI/hotkey-edit.cpp
+// @30.2.3). Keys don't come through
 // OnKeyDown: while it records, the overlay routes every key down/up (WM_SYSKEYDOWN too: Alt combos
 // never arrive as WM_KEYDOWN) to SettingsScreen, which calls OnCaptureKey.
 class KeyCaptureControl : public Control {
 public:
     std::wstring spec;   // canonical "Ctrl+Alt+Key" (hotkey_spec.h); empty = not set
     float width_dip = 180.0f;
+    bool can_clear = true;  // Backspace commits "no shortcut"
     // Why `candidate` can't be bound here ("already used by Screenshot."), or "" if it can.
     std::function<std::wstring(const std::wstring& candidate)> validate;
     std::function<void(const std::wstring& spec)> on_commit;

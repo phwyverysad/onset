@@ -2142,6 +2142,10 @@ msgid_plural "Press {0} to save the last {1} seconds"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/ombra-ui/screens.cpp
+msgid "Saving a clip has no shortcut. Set one in Settings."
+msgstr ""
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0}: the GPU stopped responding. Ombra keeps trying."
@@ -3436,7 +3440,7 @@ msgid "unknown"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Press the new shortcut. Esc cancels."
+msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
@@ -3450,6 +3454,10 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Saves the replay buffer as a clip"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
@@ -3916,6 +3924,11 @@ msgstr ""
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Most free space."
+msgstr ""
+
+#: src/ombra-ui/setup_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Not set"
 msgstr ""
 
 #: src/ombra-ui/setup_screen.cpp
@@ -4474,10 +4487,6 @@ msgstr ""
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Ombra can't bind that key. Use a letter, digit, F-key or navigation key."
-msgstr ""
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Not set"
 msgstr ""
 
 #: src/ombra-ui/ui/controls.cpp

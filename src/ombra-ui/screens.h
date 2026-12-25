@@ -440,6 +440,7 @@ private:
     ActionTileControl clips_card_;
     std::wstring      hint_keys_;         // hotkeys.save_replay
     std::wstring      hint_suffix_ = L"to save your replay";
+    std::vector<std::wstring> HintKeys() const;
     D2D1_RECT_F       hint_bounds_{};     // "Press [keys] to save ...", under the tiles
     D2D1_RECT_F       stats_bounds_{};    // live stats line, under the hint
 
@@ -708,6 +709,7 @@ public:
     void CancelShortcutRecording();
     // --snapshots only: what get_status would report for hotkeys; `failed_key` is left unregistered.
     void SeedHotkeyStatusForSnapshot(const char* backend, const char* failed_key = nullptr);
+    void ApplyHotkeyStatusForTest(const ombra::JsonValue& status) { ApplyHotkeyStatus(status); rows_dirty_ = true; }
     // --snapshots only: the row for `key` shows recording with `held_mods` down and `error` under it.
     void SeedShortcutRecordingForSnapshot(const char* key, UINT held_mods, const std::wstring& error);
     struct ShortcutRowView {

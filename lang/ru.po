@@ -1637,6 +1637,10 @@ msgstr[0] "{0} — сохранить последнюю {1} секунду"
 msgstr[1] "{0} — сохранить последние {1} секунды"
 msgstr[2] "{0} — сохранить последние {1} секунд"
 
+#: src/ombra-ui/screens.cpp
+msgid "Saving a clip has no shortcut. Set one in Settings."
+msgstr "Для сохранения клипа не задана горячая клавиша. Задайте её в настройках."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "Restart {0} to record it"
@@ -2942,8 +2946,12 @@ msgid "unknown"
 msgstr "неизвестно"
 
 #: src/ombra-ui/screens.cpp
-msgid "Press the new shortcut. Esc cancels."
-msgstr "Нажмите новое сочетание клавиш. Esc — отмена."
+msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
+msgstr "Новое сочетание. Backspace — отключить, Esc — отмена."
+
+#: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
+msgstr "Без горячей клавиши открывайте из значка в трее"
 
 #: src/ombra-ui/screens.cpp
 msgid "Click a shortcut, then press the new keys. Each needs Ctrl, Alt or Win, so it can't fire while you type."

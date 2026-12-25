@@ -272,7 +272,7 @@ struct SettingMeta {
       "Placeholders: {game} {date} {time} {monitor_suffix}.", "") \
     X(hotkeys_save_replay, "hotkeys.save_replay", "Alt+F10", Tier::Preset, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Save replay hotkey", "Saves the last buffer.seconds of footage.", \
+      "Save replay hotkey", "Saves the last buffer.seconds of footage. Empty: no shortcut.", \
       "Alt+F10 is also ShadowPlay's default — sharing it is a known interaction, not a bug.") \
     X(hotkeys_toggle_buffer, "hotkeys.toggle_buffer", "", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
@@ -286,10 +286,10 @@ struct SettingMeta {
       "Empty: no shortcut.", "") \
     X(hotkeys_screenshot, "hotkeys.screenshot", "Alt+F1", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Screenshot hotkey", "Saves a single frame from the newest buffered access unit.", "") \
+      "Screenshot hotkey", "Saves a single frame from the newest buffered access unit. Empty: no shortcut.", "") \
     X(hotkeys_overlay, "hotkeys.overlay", "Alt+Z", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Overlay hotkey", "Opens the in-game overlay.", "")
+      "Overlay hotkey", "Opens the in-game overlay. Empty: no shortcut; the tray menu opens it.", "")
 
 // field, key, default, allowed, tier, group, presets, unit, apply, implemented, title, help, tradeoff
 #define OMBRA_CONFIG_ENUMS(X) \

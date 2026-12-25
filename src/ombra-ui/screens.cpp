@@ -843,6 +843,7 @@ void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::J
             }
             if (const auto* v = cfg->Find("hotkeys.save_replay"); v && v->type == ombra::JsonValue::Type::String) {
                 hint_keys_ = Utf8ToWide(v->str);
+                if (hint_keys_.empty()) hint_suffix_ = ombra::Tr(L"Saving a clip has no shortcut. Set one in Settings.");
             }
             if (const auto* v = cfg->Find("hotkeys.toggle_record"); v && v->type == ombra::JsonValue::Type::String) {
                 record_card_.stop_keys = Utf8ToWide(v->str);
@@ -1192,16 +1193,21 @@ float HomeScreen::OutageWidth(const Theme& t, float s) const {
            paint::Paint{nullptr, t, s}.TextW(OutageText(), TypeRole::Label) + 1;
 }
 
+std::vector<std::wstring> HomeScreen::HintKeys() const {
+    if (hint_suffix_.find(L"{0}") == std::wstring::npos) return {};  // no shortcut, so no keys in the line
+    return paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
+}
+
 float HomeScreen::HintPlateWidth(float s) const {
     if (!host_) return 0.0f;
     const Theme& t = host_->GetTheme();
     const paint::Paint p{nullptr, t, s};
     const float sp = t.size.space_sm() * s;
-    const std::vector<std::wstring> keys = paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
+    const std::vector<std::wstring> keys = HintKeys();
     const auto [press, suffix] = HintParts(hint_suffix_);
     const float hint_w = (press.empty() ? 0.0f : p.TextW(press, TypeRole::Body) + sp) +
                          p.Keys(keys, 0, 0, t.size.control_xs() * s, false) +
-                         (suffix.empty() ? 0.0f : sp + p.TextW(suffix, TypeRole::Body));
+                         (suffix.empty() ? 0.0f : (keys.empty() ? 0.0f : sp) + p.TextW(suffix, TypeRole::Body));
     const float stats_w = live_stats_str_.empty() ? 0.0f : p.TextW(live_stats_str_, TypeRole::Caption);
     // As Draw, without its clamp to the hint bounds (those come from this width).
     return (std::max)((std::max)({hint_w, stats_w, OutageWidth(t, s)}) + 2 * t.size.space_md() * s, UpdateWidth(s));
@@ -1306,12 +1312,12 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
     clips_card_.Draw(dc, theme, s);
 
     // "Press [Alt] [F10] to save the last 60 seconds", centred under the tiles.
-    const std::vector<std::wstring> keys = paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
+    const std::vector<std::wstring> keys = HintKeys();
     const auto [press, suffix] = HintParts(hint_suffix_);
     const float sp = theme.size.space_sm() * s, kh = hint_bounds_.bottom - hint_bounds_.top;
     const float pw = press.empty() ? 0.0f : p.TextW(press, TypeRole::Body), sw = suffix.empty() ? 0.0f : p.TextW(suffix, TypeRole::Body);
     const float kw = p.Keys(keys, 0, 0, kh, false);
-    const float hint_w = (press.empty() ? 0.0f : pw + sp) + kw + (suffix.empty() ? 0.0f : sp + sw);
+    const float hint_w = (press.empty() ? 0.0f : pw + sp) + kw + (suffix.empty() ? 0.0f : (keys.empty() ? 0.0f : sp) + sw);
     D2D1_RECT_F hint_plate{};
     float plates_bottom = 0;  // the lowest plate so far: the next goes under it
     {
@@ -1370,7 +1376,7 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         hx += pw + sp;
     }
     p.Keys(keys, hx, paint::Cy(hint_bounds_), kh);
-    hx += kw + sp;
+    if (!keys.empty()) hx += kw + sp;
     if (!suffix.empty())
         p.Text(suffix, TypeRole::Body, D2D1::RectF(hx, hint_bounds_.top, hx + sw + 1, hint_bounds_.bottom), c.text);
 
@@ -4907,7 +4913,7 @@ void SettingsScreen::RefreshShortcutLine(const std::string& key) {
     const bool refusing = capture->Recording() && !capture->Refusal().empty();
     row->help = !capture->Recording() ? it->second.detail
               : refusing              ? capture->Refusal()
-                                      : std::wstring(ombra::Tr(L"Press the new shortcut. Esc cancels."));
+                                      : std::wstring(ombra::Tr(L"Press the new shortcut. Backspace turns it off, Esc cancels."));
     row->help_tone = refusing ? SettingRow::Tone::Warning : SettingRow::Tone::Neutral;
 }
 
@@ -4972,6 +4978,8 @@ void SettingsScreen::BuildShortcutsPage() {
                               : std::wstring(ombra::Tr(L"Saves the replay buffer as a clip"));
         }
         const std::string spec_now = effective_str(d.key);
+        if (key == "hotkeys.overlay" && spec_now.empty())
+            refs.detail = ombra::Tr(L"Without a shortcut, open it from the tray icon");
         refs.default_spec = Utf8ToWide(kDefaults.*d.field);
 
         auto row = std::make_shared<SettingRow>();
@@ -5098,7 +5106,7 @@ void SettingsScreen::BuildShortcutsPage() {
         if (!failed.empty()) {
             method->note_tone = SettingRow::Tone::Error;
             method->note = ombra::TrF(L"Not working: {0}.", {failed});
-        } else {
+        } else if (!by_backend.empty()) {  // none bound: the rows already say "Not set"
             method->note_tone = SettingRow::Tone::Good;
             std::wstring how;
             for (const auto& [backend, n] : by_backend) {

@@ -240,9 +240,12 @@ ButtonControl& SetupScreen::Button(const std::string& name, const std::wstring& 
 
 KeyCaptureControl& SetupScreen::KeyField(const std::string& name, std::string* spec, const std::string* other) {
     auto& c = Get<KeyCaptureControl>(name);
+    c.can_clear = false;  // nothing here says Backspace would; Settings does
     if (!c.Recording()) c.spec = Wide(*spec);
     const paint::Paint measure{dc_, *theme_, s_};
-    c.width_dip = c.Recording() ? 88.0f : measure.Keys(paint::SplitKeys(c.spec), 0, 0, theme_->size.control_xs() * s_, false) / s_ + 8;
+    c.width_dip = c.Recording() ? 88.0f
+                : c.spec.empty() ? measure.TextW(Tr(L"Not set"), TypeRole::Body) / s_ + 2 * theme_->size.space_sm()
+                                 : measure.Keys(paint::SplitKeys(c.spec), 0, 0, theme_->size.control_xs() * s_, false) / s_ + 8;
     c.validate = [this, other](const std::wstring& candidate) -> std::wstring {
         ombra::HotkeyCombo want, theirs;
         if (!ombra::ParseHotkeySpec(Narrow(candidate), want)) return Tr(L"" OMBRA_PRODUCT_NAME " can't bind that.");
