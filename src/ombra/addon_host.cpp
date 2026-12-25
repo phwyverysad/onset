@@ -335,6 +335,7 @@ struct AddonHost::RunState {
     std::atomic<bool>           ended = false;  // set under `mutex`
     std::string                 id, name, action;
     std::wstring                icon;      // AddonRunEnd::icon
+    std::wstring                dir;       // the folder it runs from; set before it is served
     AddonManifest               manifest;  // as the run started (its settings' declarations)
     std::wstring                clip;  // ClipInsideRoot's path
     std::wstring                asked;  // the path the run was started with (Runs reports it)
@@ -1554,6 +1555,7 @@ void AddonHost::PanelsMovedLocked() {
     }
     if (panel_watch_) panel_watch_->Watch(pid);
     TellPanelsLocked();
+    DrawPanelsLocked();
 }
 
 void AddonHost::PanelsChanged() {
@@ -1561,6 +1563,38 @@ void AddonHost::PanelsChanged() {
     if (stopped_) return;
     if (const std::optional<PanelsShown> now = panel_watch_->Now()) Log::Info("panels: %s", PanelsShownName(*now));
     TellPanelsLocked();
+    DrawPanelsLocked();
+}
+
+bool AddonHost::OverGameLocked(const RunState& state) const {
+    if (!game_ || !state.game) return false;
+    // One from the command line has no game of its own: any that its add-on is for will do.
+    return state.game->pid ? game_->session == state.game->session
+                           : SameText(ExeNameOf(game_->exe), ExeNameOf(state.game->exe));
+}
+
+void AddonHost::DrawPanelsLocked() {
+    if (!launch_panels_) return;
+    std::optional<PanelFeed> feed;
+    if (!stopped_ && game_ && panel_watch_ && panel_watch_->Now() == PanelsShown::kShown) {
+        for (PanelRegistry::Panel& panel : panels_.All()) {
+            const auto it = states_.find(panel.run_id);
+            if (it == states_.end() || it->second->stopping || !OverGameLocked(*it->second)) continue;
+            if (!feed) feed = PanelFeed{game_->pid, {}};
+            PanelFeed::Item& item = feed->panels.emplace_back();
+            item.addon = std::move(panel.addon);
+            item.id    = std::move(panel.id);
+            item.dir   = it->second->dir;
+            item.panel = std::move(panel.panel);
+        }
+    }
+    if (!panel_process_ && feed) panel_process_ = std::make_unique<PanelProcess>(launch_panels_, prepare_panels_, panel_times_);
+    if (panel_process_) panel_process_->Show(std::move(feed));
+}
+
+void AddonHost::RefreshPanels() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (panel_process_) panel_process_->Refresh();
 }
 
 // By states_, not runs_: a run may put a panel up before Start has listed it there.
@@ -1573,10 +1607,10 @@ void AddonHost::TellPanelsLocked() {
             continue;
         }
         // Its game went: it is asked to stop next, which says enough.
-        if (state->game->pid && (!game_ || game_->session != state->game->session)) continue;
+        if (state->game->pid && !OverGameLocked(*state)) continue;
         // One from the command line outlives its game, and hears that it went.
         bool shown = false;
-        if (game_ && SameText(ExeNameOf(game_->exe), ExeNameOf(state->game->exe))) {
+        if (OverGameLocked(*state)) {
             const std::optional<PanelsShown> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
             if (!now) continue;  // the first look is on its way, and tells
             shown = *now == PanelsShown::kShown;
@@ -1928,6 +1962,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         addon->entry_path = slot + L"\\" + WideFromUtf8(m.entry);
     }
     state->icon = AddonIconPath(addon->dir, m);
+    state->dir  = addon->dir;
 
     bool                        changed = false;
     std::optional<AddonProcess> process = LaunchAddon(*addon, approval->entry_sha256, error, &changed);
@@ -2528,6 +2563,7 @@ void AddonHost::Stop() {
     }
     if (perf_) perf_->Stop();
     if (panel_watch_) panel_watch_->Stop();
+    if (panel_process_) panel_process_->Stop();
     // stopped_ lets nothing be queued any more; what already was finds it set.
     if (sync_work_) WaitForThreadpoolWorkCallbacks(sync_work_, TRUE);
     if (saved_work_) WaitForThreadpoolWorkCallbacks(saved_work_, TRUE);

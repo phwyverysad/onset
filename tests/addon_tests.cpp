@@ -1127,8 +1127,38 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     std::atomic<PanelsShown> screen{PanelsShown::kShown};
     std::atomic<int>         looks{0};
     std::atomic<uint32_t>    looked_for{0};
-    HostRig                  rig;
+    // The stub in the drawing process's place, and what it would be sent.
+    std::mutex             fed_mutex;
+    std::vector<PanelFeed> fed;
+    HANDLE                 drawing = nullptr;  // the last one
+    std::atomic<int>       launches{0};
+    HostRig                rig;
     rig.host.SetPanelLook([&](uint32_t pid) { looked_for = pid; ++looks; return screen.load(); }, 20);
+    PanelProcess::Times times;
+    times.linger_ms = 50;
+    rig.host.SetPanelProcess(
+        [&](HANDLE feed) -> HANDLE {
+            wchar_t self[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, self, MAX_PATH);
+            const std::wstring  exe = (fs::path(self).parent_path() / L"ombra-addon-stub.exe").wstring();
+            std::wstring        cmd = L"\"" + exe + L"\" --panels " + std::to_wstring(reinterpret_cast<uintptr_t>(feed)) + L" " +
+                               TestOutputPath(L"addon-panels-told.txt");
+            STARTUPINFOW        si{sizeof(si)};
+            PROCESS_INFORMATION pi{};
+            if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+                return nullptr;
+            CloseHandle(pi.hThread);
+            std::lock_guard<std::mutex> lock(fed_mutex);
+            if (drawing) CloseHandle(drawing);
+            DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &drawing, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            ++launches;
+            return pi.hProcess;
+        },
+        [&](PanelFeed& feed) {
+            std::lock_guard<std::mutex> lock(fed_mutex);
+            fed.push_back(feed);
+        },
+        times);
     const auto wait_text = [&](const std::string& text) {
         for (int i = 0; i < 1000; ++i) {
             const auto up = rig.host.Panels();
@@ -1147,11 +1177,40 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
     REQUIRE(wait_text("seen"));
     CHECK(looked_for == game.pi.dwProcessId);
+    const auto fed_text = [&](const std::string& text) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            std::lock_guard<std::mutex> lock(fed_mutex);
+            if (!fed.empty() && fed.back().panels.size() == 1 &&
+                fed.back().panels[0].panel.Find("layout")->Find("text")->str == text)
+                return true;
+        }
+        return false;
+    };
+    REQUIRE(fed_text("seen"));
+    {
+        std::lock_guard<std::mutex> lock(fed_mutex);
+        CHECK(fed.back().game_pid == game.pi.dwProcessId);
+        CHECK(fed.back().panels[0].addon == "stub-panels");
+        CHECK(fed.back().panels[0].dir == addon.dir);
+    }
+    CHECK(launches == 1);
+    const auto ended_by_itself = [&] {
+        DWORD code = STILL_ACTIVE;
+        WaitForSingleObject(drawing, 5000);
+        GetExitCodeProcess(drawing, &code);
+        return code == 0;
+    };
+    CHECK(WaitForSingleObject(drawing, 200) == WAIT_TIMEOUT);
     screen = PanelsShown::kFullscreen;
     REQUIRE(wait_text("unseen"));
+    CHECK(ended_by_itself());
     screen = PanelsShown::kShown;
     REQUIRE(wait_text("seen"));
+    for (int i = 0; i < 1000 && launches < 2; ++i) Sleep(10);
+    REQUIRE(launches == 2);
+    CHECK(WaitForSingleObject(drawing, 200) == WAIT_TIMEOUT);
     game.Quit();
+    CHECK(ended_by_itself());
     const std::optional<AddonRunEnd> end = rig.End(0);
     REQUIRE(end);
     CHECK(end->exit_code == 0);

@@ -31,6 +31,7 @@ public:
     struct Panel {
         std::string addon, id;
         JsonValue   panel;
+        uint64_t    run_id = 0;  // whose it is
     };
 
     // `changed`: All() differs from before. On the caller's thread, perhaps under its locks, so it

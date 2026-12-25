@@ -397,8 +397,45 @@ HANDLE     g_last_toast_process = nullptr;
 bool       g_last_toast_is_outage = false;  // it says recording is down (CloseOutageToast)
 bool       g_last_toast_is_save   = false;  // it waits for a save's result or shows it (SpawnSaveToast)
 
-// `inherit` handles (already inheritable) pass to the toast and nothing else does: the explicit
-// handle list keeps every other inheritable handle in the engine out of the child.
+// Starts ombra-ui.exe with `args`. The `inherit` handles (already inheritable) pass to it and nothing
+// else does: the explicit handle list keeps every other inheritable handle in the engine out of it.
+// Its process handle, the caller's to close; null when it didn't start.
+HANDLE StartUi(const std::wstring& ui_path, const std::wstring& args, const std::vector<HANDLE>& inherit) {
+    std::wstring cmdline = L"\"" + ui_path + L"\" " + args;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    // No "app starting" cursor while it starts: it takes no input.
+    si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
+    std::vector<uint8_t> attr_storage;
+    DWORD flags = 0;
+    if (!inherit.empty()) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        attr_storage.resize(size);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_storage.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
+            !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                       const_cast<HANDLE*>(inherit.data()),
+                                       inherit.size() * sizeof(HANDLE), nullptr, nullptr)) {
+            Log::Warn("StartUi: handle list setup failed (err=%lu)", GetLastError());
+            return nullptr;
+        }
+        flags = EXTENDED_STARTUPINFO_PRESENT;
+    }
+    PROCESS_INFORMATION pi{};
+    const BOOL created = CreateProcessW(ui_path.c_str(), cmdline.data(), nullptr, nullptr,
+                                        inherit.empty() ? FALSE : TRUE, flags, nullptr, nullptr,
+                                        &si.StartupInfo, &pi);
+    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!created) {
+        Log::Warn("StartUi: CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
+        return nullptr;
+    }
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+// `inherit`: as StartUi.
 // A sound-only toast (`popup` false) has no window to replace: it neither kills the popup on
 // screen nor takes its slot, so the next popup doesn't cut its sound short.
 // Returns the process id, 0 when none started.
@@ -407,8 +444,6 @@ DWORD SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inh
     if (Instance().isolated) return 0;
     const std::wstring ui_path = ResolveOmbraUiExePath();
     if (ui_path.empty()) return 0;
-
-    std::wstring cmdline = L"\"" + ui_path + L"\" --toast " + args;
 
     std::lock_guard<std::mutex> lock(g_toast_mutex);
     if (popup && g_last_toast_process) {
@@ -424,44 +459,17 @@ DWORD SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inh
         g_last_toast_process = nullptr;
     }
 
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    // No "app starting" cursor while the toast process starts: it never takes input.
-    si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
-    std::vector<uint8_t> attr_storage;
-    DWORD flags = 0;
-    if (!inherit.empty()) {
-        SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-        attr_storage.resize(size);
-        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_storage.data());
-        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
-            !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                       const_cast<HANDLE*>(inherit.data()),
-                                       inherit.size() * sizeof(HANDLE), nullptr, nullptr)) {
-            Log::Warn("SpawnToast: handle list setup failed (err=%lu)", GetLastError());
-            return 0;
-        }
-        flags = EXTENDED_STARTUPINFO_PRESENT;
-    }
-    PROCESS_INFORMATION pi{};
-    const BOOL created = CreateProcessW(ui_path.c_str(), cmdline.data(), nullptr, nullptr,
-                                        inherit.empty() ? FALSE : TRUE, flags, nullptr, nullptr,
-                                        &si.StartupInfo, &pi);
-    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
-    if (!created) {
-        Log::Warn("SpawnToast: CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
-        return 0;
-    }
-    CloseHandle(pi.hThread);
+    const HANDLE process = StartUi(ui_path, L"--toast " + args, inherit);
+    if (!process) return 0;
+    const DWORD pid = GetProcessId(process);
     if (popup) {
-        g_last_toast_process   = pi.hProcess;
+        g_last_toast_process   = process;
         g_last_toast_is_outage = args.starts_with(L"recording_down");  // each of its events
         g_last_toast_is_save   = args.starts_with(L"save --wait");
     } else {
-        CloseHandle(pi.hProcess);
+        CloseHandle(process);
     }
-    return pi.dwProcessId;
+    return pid;
 }
 
 // Recording is back: the toast saying it's down goes. Drawn on the GPU that hung, it may only get
@@ -1955,6 +1963,24 @@ int RunEngine(int argc, wchar_t** argv) {
         pipe_server->SetAddonHello([host = addon_host.get()](const PipeCaller& caller, JsonValue& resp) {
             host->AddHelloFields(caller, resp);
         });
+        // An isolated instance (OMBRA_HOME) puts nothing on the user's screen.
+        if (!Instance().isolated) {
+            addon_host->SetPanelProcess(
+                [](HANDLE feed) -> HANDLE {
+                    const std::wstring ui_path = ResolveOmbraUiExePath();
+                    if (ui_path.empty()) return nullptr;
+                    return StartUi(ui_path, L"--panels " + std::to_wstring(reinterpret_cast<uintptr_t>(feed)), {feed});
+                },
+                // In a corner the toasts don't use.
+                [&cfg](PanelFeed& feed) {
+                    const std::string toasts = ReadLiveConfig(cfg, [](const Config& c) { return c.ui_toast_position; });
+                    for (PanelFeed::Item& item : feed.panels) {
+                        item.spot     = toasts == "top_left" ? "top_right" : "top_left";
+                        item.attached = true;
+                        item.in_clips = true;
+                    }
+                });
+        }
         addon_host->SetBundledRoot(BundledAddonsRoot());
         addon_host->Scan();
         g_addon_triggers.Attach(addon_host.get());

@@ -76,7 +76,7 @@ bool PanelRegistry::Has(uint64_t run_id) const {
 std::vector<PanelRegistry::Panel> PanelRegistry::All() const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Panel>          out;
-    for (const auto& [key, entry] : panels_) out.push_back({key.first, key.second, entry.panel});
+    for (const auto& [key, entry] : panels_) out.push_back({key.first, key.second, entry.panel, entry.run_id});
     return out;
 }
 

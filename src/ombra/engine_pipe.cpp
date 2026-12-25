@@ -845,6 +845,9 @@ JsonValue PipeRequest::OnSetConfig() {
     if (api && api->addons && live_res.ok &&
         std::find(live_res.accepted.begin(), live_res.accepted.end(), "developer.addons") != live_res.accepted.end())
         api->addons->DevSwitched();
+    if (api && api->addons && live_res.ok &&
+        std::find(live_res.accepted.begin(), live_res.accepted.end(), "ui.toast_position") != live_res.accepted.end())
+        api->addons->RefreshPanels();  // they keep out of the toasts' corner
     if (HotkeyRegistry* hk = g_hotkeys_for_engine.load(); hk && live_res.ok &&
         std::any_of(live_res.accepted.begin(), live_res.accepted.end(),
                     [](const std::string& key) { return key.rfind("hotkeys.", 0) == 0; })) {

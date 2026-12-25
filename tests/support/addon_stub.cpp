@@ -445,6 +445,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         Sleep(60000);
         return 0;
     }
+    if (const wchar_t* feed = std::wcsstr(cmdline, L"--panels ")) {  // stands in for ombra-ui --panels
+        wchar_t*          end  = nullptr;
+        const HANDLE      pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(feed + 9, &end, 10)));
+        const std::wstring how = Trim(*end ? end + 1 : end);  // "deaf": never reads; "once": dies at the first line; else the file it copies to
+        if (how == L"deaf") {
+            Sleep(60000);
+            return 0;
+        }
+        const HANDLE out = how == L"once" ? nullptr
+                                          : CreateFileW(how.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                                        OPEN_ALWAYS, 0, nullptr);
+        char  buf[4096];
+        DWORD got = 0;
+        while (ReadFile(pipe, buf, sizeof(buf), &got, nullptr) && got) {
+            if (!out) return 7;
+            DWORD put = 0;
+            WriteFile(out, buf, got, &put, nullptr);
+        }
+        return 0;
+    }
     if (const wchar_t* name = std::wcsstr(cmdline, L"--on-desktop=")) {  // DesktopMode's child
         const std::string at = ObjectName(GetThreadDesktop(GetCurrentThreadId()));
         return at == ombra::Narrow(Trim(name + 13)) ? static_cast<int>(kOnDesktopExit) : 0;

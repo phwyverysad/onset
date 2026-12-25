@@ -31,6 +31,7 @@
 #include "ombra/addon_dev.h"
 #include "ombra/addon_manifest.h"
 #include "ombra/cs2_data.h"
+#include "ombra/panel_process.h"
 #include "ombra/panel_registry.h"
 #include "ombra/panel_watch.h"
 #include "ombra/perf_feed.h"
@@ -421,6 +422,14 @@ public:
         look_for_panels_ = std::move(look);
         panel_period_ms_ = period_ms;
     }
+    // What draws the panels (panel_process.h). Without it they are only kept. Before the first run.
+    void SetPanelProcess(PanelProcess::Launch launch, PanelProcess::Prepare prepare, PanelProcess::Times times = {}) {
+        launch_panels_  = std::move(launch);
+        prepare_panels_ = std::move(prepare);
+        panel_times_    = times;
+    }
+    // A setting that `prepare` reads changed.
+    void RefreshPanels();
     // The frames Ombra's clips lost over the last kDroppedSeconds. Before the first run.
     void SetDroppedFrames(PerfFeed::Dropped dropped) { dropped_frames_ = std::move(dropped); }
     // Windows' counters, read once a second, by default; tests answer themselves. Before the first run.
@@ -566,11 +575,18 @@ private:
     PanelWatch::Look                              look_for_panels_ = LookForPanels;
     DWORD                                         panel_period_ms_ = 1000;
     std::unique_ptr<PanelWatch>                   panel_watch_;  // as perf_, by the first panel
+    PanelProcess::Launch                          launch_panels_;
+    PanelProcess::Prepare                         prepare_panels_;
+    PanelProcess::Times                           panel_times_;
+    std::unique_ptr<PanelProcess>                 panel_process_;  // as panel_watch_; its Show only stores
     // The panels up or the game changed: looks at the game while there are any, and tells the runs.
     void PanelsMovedLocked();
     void PanelsChanged();
     // A "panels" event to each run with a panel up whose last one no longer holds.
     void TellPanelsLocked();
+    // Has the panels over the game drawn, or none while they can't be seen.
+    void DrawPanelsLocked();
+    bool OverGameLocked(const RunState& state) const;  // the game now is the one it runs for
     // Everything a run asked for that lasts until its end.
     void DropAsksLocked(uint64_t run_id);
 
