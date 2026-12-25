@@ -16,7 +16,8 @@
 // language (`commit ui.language` doesn't).
 //
 // A target is "text" (exact match, else prefix; "text"#2 = second match in draw order, default
-// the top-most), key:<setting.key>, x,y, gear, back, close or bell. Commands (one per line, # comments):
+// the top-most; "text" in "row" = the match level with another text, as "Its settings" in "Game
+// events"), key:<setting.key>, x,y, gear, back, close or bell. Commands (one per line, # comments):
 //   home | settings | clips | setup | rail NAME|N | tab N|"label"
 //   seedclips N [SECONDS]: N short cuts of the user's newest clips into the sandbox's clips folder
 //     (the only folder the Clips screen lists in an isolated instance); the originals are only read
@@ -418,8 +419,32 @@ private:
         }
     }
 
+    // "text" in "row": of the texts matching TEXT, the one level with ROW's text (a title beside or
+    // just above it). A row without one is a miss, not the next row's.
+    std::optional<Hit> TargetInRow(const std::string& text, const std::string& row) {
+        const auto anchor = Target(row);
+        if (!anchor) return std::nullopt;
+        bool exact = false;
+        const std::wstring needle = Widen(Unquote(text));
+        const float y = Center(anchor->rect).y;
+        const DrawnText* best = nullptr;
+        float best_dy = 36.0f * opt_.dpi;
+        for (const DrawnText* t : FindText(needle, &exact)) {
+            const float dy = std::abs(Center(t->rect).y - y);
+            if (dy < best_dy) best = t, best_dy = dy;
+        }
+        if (!best) {
+            std::printf("  no text matching %s in the row of %s\n", text.c_str(), row.c_str());
+            PrintNearMatches(needle);
+            return std::nullopt;
+        }
+        return Hit{best->rect, "\"" + Narrow(best->text) + "\" in " + anchor->what};
+    }
+
     std::optional<Hit> Target(const std::string& spec) {
         Frame();
+        if (const size_t in = spec.find("\" in \""); spec.rfind('"', 0) == 0 && in != std::string::npos)
+            return TargetInRow(spec.substr(0, in + 1), spec.substr(in + 5));
         if (spec.size() >= 2 && spec[0] == '"') {
             const size_t close = spec.find('"', 1);
             const std::wstring needle = Widen(spec.substr(1, close - 1));
@@ -472,8 +497,15 @@ private:
         ++fails_;
     }
 
-    void Execute(const std::vector<std::string>& w) {
-        const std::string& c = w[0];
+    void Execute(std::vector<std::string> w) {
+        const std::string c = w[0];
+        // `"text" in "row"` is one target.
+        if (c == "click" || c == "rclick" || c == "hover" || c == "drag" || c == "scroll" || c == "glide")
+            for (size_t i = 2; i + 1 < w.size(); ++i)
+                if (w[i] == "in" && w[i - 1][0] == '"' && w[i + 1][0] == '"') {
+                    w[i - 1] += " in " + w[i + 1];
+                    w.erase(w.begin() + static_cast<ptrdiff_t>(i), w.begin() + static_cast<ptrdiff_t>(i) + 2);
+                }
         auto arg = [&](size_t i) -> std::string { return i < w.size() ? w[i] : std::string(); };
 
         if (c == "echo") return;
