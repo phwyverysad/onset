@@ -1611,7 +1611,7 @@ bool AddonHost::OverGameLocked(const RunState& state) const {
 void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
     if (!launch_panels_) return;
     std::optional<PanelFeed> feed;
-    if (!stopped_ && game_ && panel_watch_ && panel_watch_->Now() == PanelsShown::kShown) {
+    if (!stopped_ && panel_holds_.empty() && game_ && panel_watch_ && panel_watch_->Now() == PanelsShown::kShown) {
         for (auto& [panel, how] : placed) {
             const auto it = states_.find(panel.run_id);
             if (it == states_.end() || it->second->stopping || !OverGameLocked(*it->second)) continue;
@@ -1650,6 +1650,14 @@ void AddonHost::SetHudLayout(HudLayout layout) {
 HudLayout AddonHost::Hud() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return hud_;
+}
+
+void AddonHost::HoldPanels(uint64_t connection, bool on) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool held = !panel_holds_.empty();
+    if (on) panel_holds_.insert(connection);
+    else panel_holds_.erase(connection);
+    if (held != !panel_holds_.empty() && !stopped_) DrawPanelsLocked(PlacedLocked());
 }
 
 void AddonHost::HudChangedLocked() {

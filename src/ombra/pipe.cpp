@@ -245,7 +245,7 @@ bool IsCommandLineClient(DWORD pid, const std::wstring& exe) {
            IsSiblingImage(exe, L"ombra.exe");
 }
 
-PipeServer::PipeServer(Handler internal, ApiHandler api, InternalGate gate, EventHub* events)
+PipeServer::PipeServer(Handler internal, Handler api, InternalGate gate, EventHub* events)
     : handler_(std::move(internal)),
       api_handler_(std::move(api)),
       internal_gate_(gate ? std::move(gate) : InternalGate([](DWORD pid, const std::wstring& exe) {
@@ -589,7 +589,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
 
         if (*surface == PipeSurface::kInternal) {
             // The overlay hears events as apps do, paths included: it is Ombra's own.
-            if (!reply(type == "subscribe" && events_ ? Subscribe(request, true, subscription) : handler_(request)))
+            if (!reply(type == "subscribe" && events_ ? Subscribe(request, true, subscription) : handler_(request, caller)))
                 break;
             continue;
         }

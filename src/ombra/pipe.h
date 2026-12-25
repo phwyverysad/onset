@@ -54,7 +54,8 @@ HANDLE AcquireEngineInstanceLock();
 // is ever constructed to take ownership of it.
 void ReleaseEngineInstanceLock(HANDLE lock);
 
-// Who is on the other end of an API connection: the hello's "app", and what the kernel says.
+// Who is on the other end of a connection: the hello's "app" (empty for the overlay, on the internal
+// surface), and what the kernel says.
 struct PipeCaller {
     std::string  app;
     DWORD        pid = 0;
@@ -93,15 +94,14 @@ public:
     // Called once per complete, post-hello message. Returning a JsonValue whose "type"/"ok"/"id"
     // fields are unset is fine — the transport fills in "type" and "id" from the request and
     // defaults "ok" to true if the handler didn't set it explicitly false.
-    using Handler    = std::function<JsonValue(const JsonValue& request)>;
-    using ApiHandler = std::function<JsonValue(const JsonValue& request, const PipeCaller& caller)>;
+    using Handler = std::function<JsonValue(const JsonValue& request, const PipeCaller& caller)>;
     // Decides whether a client may use the internal surface. The default allows this process
     // (in-process tests) and IsSiblingOverlay.
     using InternalGate = std::function<bool(DWORD pid, const std::wstring& exe)>;
 
     // Without `api`, an API hello is refused with not_allowed. With `events` (outliving this), the
     // `subscribe` is the transport's on both surfaces: it pushes the hub's events down that connection.
-    explicit PipeServer(Handler internal, ApiHandler api = nullptr, InternalGate gate = nullptr,
+    explicit PipeServer(Handler internal, Handler api = nullptr, InternalGate gate = nullptr,
                         EventHub* events = nullptr);
     ~PipeServer();
 
@@ -158,7 +158,7 @@ private:
     JsonValue Subscribe(const JsonValue& req, bool privileged, std::unique_ptr<Subscription>& subscription);
 
     Handler                  handler_;
-    ApiHandler               api_handler_;
+    Handler                  api_handler_;
     InternalGate             internal_gate_;
     InternalGate             command_line_gate_ = IsCommandLineClient;
     AddonHello               addon_hello_;

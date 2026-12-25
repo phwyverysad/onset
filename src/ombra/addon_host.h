@@ -49,6 +49,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -455,6 +456,9 @@ public:
     // nothing else up the game isn't looked at; a run whose panels are all hidden is told they aren't shown.
     void SetHudLayout(HudLayout layout);
     HudLayout Hud() const;
+    // While any connection (PipeCaller::connection) holds them, no panels are drawn: the overlay shows them
+    // itself for the user to arrange. Add-ons aren't told; to them the panels are where they were.
+    void HoldPanels(uint64_t connection, bool on);
     // Whether an add-on that shows panels is installed, or linked with the Developer switch on.
     bool HasPanels() const;
     // A setting that `prepare` reads changed.
@@ -603,6 +607,7 @@ private:
     PanelRegistry                                 panels_;
     bool                                          panels_on_ = true;
     HudLayout                                     hud_;
+    std::set<uint64_t>                            panel_holds_;  // the connections in HoldPanels
     // Add-ons whose game run ended by itself on hearing the user doesn't want its panels shown, and those panels.
     std::vector<std::pair<std::string, std::vector<std::string>>> quit_unshown_;
     // Reads the linked add-ons' manifests for AddonDevLink::panels, with the Developer switch on. Not under mutex_.

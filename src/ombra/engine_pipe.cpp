@@ -509,6 +509,7 @@ struct PipeRequest {
     JsonValue OnAddonClipActions();
     JsonValue OnAddonList();
     JsonValue OnAddonPanels();
+    JsonValue OnPanelsHold();
     JsonValue OnAddonSetEnabled();
     JsonValue OnAddonUnlink();
     JsonValue OnAddonSetUpdates();
@@ -2082,6 +2083,15 @@ JsonValue PipeRequest::OnAddonPanels() {
     return resp;
 }
 
+JsonValue PipeRequest::OnPanelsHold() {
+    if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
+    const JsonValue* on = req.Find("on");
+    if (!on || on->type != JsonValue::Type::Bool) return InternalResult(false, "expected {\"on\":bool}");
+    if (!caller || !caller->connection) return InternalResult(false, "no connection to hold them for");
+    api->addons->HoldPanels(caller->connection, on->b);
+    return InternalResult(true, nullptr);
+}
+
 JsonValue PipeRequest::OnAddonSetEnabled() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon   = req.Find("addon");
@@ -2949,6 +2959,7 @@ constexpr PipeCommand kPipeCommands[] = {
     {"addon_clip_actions",        false, &PipeRequest::OnAddonClipActions},
     {"addon_list",                false, &PipeRequest::OnAddonList},
     {"addon_panels",              false, &PipeRequest::OnAddonPanels},
+    {"panels_hold",               false, &PipeRequest::OnPanelsHold},
     {"addon_set_enabled",         false, &PipeRequest::OnAddonSetEnabled},
     {"addon_unlink",              false, &PipeRequest::OnAddonUnlink},
     {"addon_set_updates",         false, &PipeRequest::OnAddonSetUpdates},

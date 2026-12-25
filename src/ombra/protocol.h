@@ -403,6 +403,11 @@
 //                      any panel that is up; also with ui.panels off. Text in ui.language. Where
 //                      they go is config's ui.hud_layout, which may name panels not given here
 //                      (an add-on that is off, or for another game): keep those when saving it.
+//   panels_hold     -> {"on":bool}   (while the overlay shows the panels itself, to arrange them)
+//                   <- {"ok":true} | {"ok":false, "error":string}
+//                      On, none are drawn over the game until off or this connection's end, so clips of
+//                      that time lack them too. They go just after the reply. Add-ons aren't told:
+//                      their "panels" event still says shown. Keep the connection open.
 //   addon_set_enabled -> {"addon":string, "enabled":bool}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      An allowed add-on's switch; on also undoes "crashed". Allows nothing.

@@ -741,7 +741,7 @@ struct HostRig {
     EventHub     events;
     std::optional<JsonValue> cs2_reply;  // answers cs2_data instead of the host; set before a run
     // An add-on's requests go to the host as engine_pipe.cpp sends them; the rest answer {}.
-    PipeServer server{[](const JsonValue&) { return JsonValue::MakeObject(); },
+    PipeServer server{[](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                       [this](const JsonValue& req, const PipeCaller& caller) {
                           const JsonValue*   type = req.Find("type");
                           const std::string  t    = type ? type->str : std::string();
@@ -1245,6 +1245,18 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     REQUIRE(fed_at(""));
     for (int i = 0; i < 1000 && launches < 3; ++i) Sleep(10);
     REQUIRE(launches == 3);
+    // Held by the overlay: nothing is drawn until the last one lets go, and the add-on hears nothing of it.
+    rig.host.HoldPanels(7, true);
+    rig.host.HoldPanels(8, true);
+    CHECK(ended_by_itself());
+    rig.host.HoldPanels(7, false);
+    rig.host.HoldPanels(7, false);
+    Sleep(100);
+    CHECK(launches == 3);
+    CHECK(wait_text("seen"));
+    rig.host.HoldPanels(8, false);
+    for (int i = 0; i < 1000 && launches < 4; ++i) Sleep(10);
+    REQUIRE(launches == 4);
     game.Quit();
     CHECK(ended_by_itself());
     const std::optional<AddonRunEnd> end = rig.End(0);

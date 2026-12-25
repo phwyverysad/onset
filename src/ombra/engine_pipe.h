@@ -224,7 +224,7 @@ JsonValue HandlePipeRequest(const JsonValue& req, Config& cfg, PipelineSuperviso
                              PipeSurface surface = PipeSurface::kInternal,
                              // What the public API acts through; nullptr refuses clip.
                              const PipeApi* api = nullptr,
-                             // Who sent an API request; nullptr is an app with no rights.
+                             // Who sent it; nullptr is an app with no rights (or, inside, no connection).
                              const PipeCaller* caller = nullptr);
 
 }  // namespace ombra

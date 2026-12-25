@@ -758,6 +758,11 @@ TEST_CASE("engine pipe: addon_run goes to the add-on host, internal only") {
     CHECK(panels.Find("panels")->arr.empty());
     CHECK_FALSE(panels.Find("game"));
     CHECK(IsBool(rig.ApiRequest("addon_panels").Find("ok"), false));
+    JsonValue hold = JsonValue::MakeObject();
+    CHECK(rig.Request("panels_hold", hold).Find("error")->str == "expected {\"on\":bool}");
+    hold.Set("on", JsonValue::MakeBool(true));
+    CHECK(IsBool(rig.Request("panels_hold", hold).Find("ok"), false));  // no connection to end it
+    CHECK(IsBool(rig.ApiRequest("panels_hold", hold).Find("ok"), false));
     JsonValue toggle = JsonValue::MakeObject();
     toggle.Set("addon", JsonValue::MakeStr("not-installed"));
     CHECK(rig.Request("addon_set_enabled", toggle).Find("error")->str == "expected {\"addon\":string, \"enabled\":bool}");

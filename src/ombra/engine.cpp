@@ -1918,11 +1918,13 @@ int RunEngine(int argc, wchar_t** argv) {
             return HandlePipeRequest(req, cfg, supervisor, controller, save_ctx, gpu_summary,
                                       tray.get(), &screenshot_ctx, &autotune_ctx, &pipelines,
                                       &raw_config, &memory_layout, &audio_control,
-                                      ReplayFeedback(cfg, caller ? WideFromUtf8(caller->app) : std::wstring{}),
+                                      ReplayFeedback(cfg, surface == PipeSurface::kApi ? WideFromUtf8(caller->app) : std::wstring{}),
                                       surface, &pipe_api, caller);
         };
         pipe_server = std::make_unique<PipeServer>(
-            [handle](const JsonValue& req) { return handle(req, PipeSurface::kInternal, nullptr); },
+            [handle](const JsonValue& req, const PipeCaller& caller) {
+                return handle(req, PipeSurface::kInternal, &caller);
+            },
             [handle](const JsonValue& req, const PipeCaller& caller) {
                 return handle(req, PipeSurface::kApi, &caller);
             },
@@ -1959,7 +1961,10 @@ int RunEngine(int argc, wchar_t** argv) {
                     dropped = dropped.value_or(0) + static_cast<double>(h.dropped);
             return dropped;
         });
-        pipe_server->SetConnectionEnded([&app_clips](uint64_t connection) { app_clips.Release(connection); });
+        pipe_server->SetConnectionEnded([&app_clips, host = addon_host.get()](uint64_t connection) {
+            app_clips.Release(connection);
+            host->HoldPanels(connection, false);
+        });
         pipe_server->SetAddonHello([host = addon_host.get()](const PipeCaller& caller, JsonValue& resp) {
             host->AddHelloFields(caller, resp);
         });

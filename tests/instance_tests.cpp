@@ -162,7 +162,7 @@ double NumOf(const JsonValue& resp, const char* key) {
 class EchoServer {
 public:
     EchoServer()
-        : server_([this](const JsonValue& req) {
+        : server_([this](const JsonValue& req, const PipeCaller&) {
               handled.fetch_add(1);
               JsonValue resp = JsonValue::MakeObject();
               resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
@@ -176,7 +176,7 @@ public:
 }  // namespace
 
 TEST_CASE("pipe server: a message that never ends is dropped, and the server keeps serving") {
-    PipeServer server([](const JsonValue& req) {
+    PipeServer server([](const JsonValue& req, const PipeCaller&) {
         JsonValue resp = JsonValue::MakeObject();
         resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
         return resp;
@@ -212,7 +212,7 @@ TEST_CASE("pipe client: lost replies retry values but never repeat actions") {
         retry = true;
     }
     std::atomic<int> actions{0};
-    PipeServer server([&](const JsonValue& req) {
+    PipeServer server([&](const JsonValue& req, const PipeCaller&) {
         if (StrOf(req, "type") == type && actions.fetch_add(1) == 0) Sleep(150);
         JsonValue resp = JsonValue::MakeObject();
         resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
@@ -244,7 +244,7 @@ TEST_CASE("pipe client: a handshake nobody answers leaves no connection behind")
 }
 
 TEST_CASE("pipe server: a client that never reads can't hang Stop, and its reply still arrives") {
-    PipeServer server([](const JsonValue&) { return JsonValue::MakeObject(); });
+    PipeServer server([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); });
     REQUIRE(server.Start());
     RawPipeClient client;
     REQUIRE(client.Connected());
@@ -455,7 +455,7 @@ class TwoSurfaceServer {
 public:
     explicit TwoSurfaceServer(PipeServer::InternalGate gate = nullptr)
         : server_(
-              [this](const JsonValue&) {
+              [this](const JsonValue&, const PipeCaller&) {
                   internal.fetch_add(1);
                   return JsonValue::MakeObject();
               },
@@ -779,7 +779,7 @@ namespace {
 class EventServer {
 public:
     EventServer()
-        : server_([](const JsonValue&) { return JsonValue::MakeObject(); },
+        : server_([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                   [](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); }, nullptr, &hub) {}
 
     EventHub   hub;  // declared first: outlives the server's connections
@@ -1047,7 +1047,7 @@ PipeCaller AddonRecord(AddonScopes scopes) {
 class AddonServer {
 public:
     AddonServer()
-        : server_([](const JsonValue&) { return JsonValue::MakeObject(); },
+        : server_([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                   [this](const JsonValue&, const PipeCaller& caller) {
                       api.fetch_add(1);
                       JsonValue resp = JsonValue::MakeObject();
@@ -1069,7 +1069,7 @@ public:
 TEST_CASE("pipe server: each connection has a number of its own, told when it ends") {
     std::mutex            mutex;
     std::vector<uint64_t> asked, ended;
-    PipeServer server([](const JsonValue&) { return JsonValue::MakeObject(); },
+    PipeServer server([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                       [&](const JsonValue&, const PipeCaller& caller) {
                           std::lock_guard<std::mutex> lock(mutex);
                           asked.push_back(caller.connection);
