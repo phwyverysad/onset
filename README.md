@@ -89,7 +89,7 @@ Notifications sit in any corner or at the middle of the top or bottom edge, floa
 it, as a card or a compact line, with or without details and a time bar. Each
 event, from a saved clip to a problem, has its own popup and sound switch.
 
-<a href="#make-it-yours"><img src="docs/img/readme/notifications.jpg" alt="Six notifications: a clip saving and saved, a recording saved and nothing new to save, as cards with a details line and time bar and as compact pills"></a>
+<a href="#make-it-yours"><img src="docs/img/readme/notifications.jpg" alt="Six notifications: a clip saving and saved, a recording saved and nothing new to save, as cards with a details line and time bar and as compact pills, attached to the top edge or floating at the bottom"></a>
 
 ## Features
 
