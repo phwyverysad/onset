@@ -10,10 +10,11 @@
 // A confined add-on (the default) runs in its own AppContainer, named after its id, with no
 // capability but the internet's, given with scope "internet": it can't open Ombra's pipe by name,
 // read the user's files, reach loopback, or open other processes. It runs on a hidden desktop, where
-// it can't see the screen, unless scope "window" lets it show windows on the user's; its environment
-// holds only what Windows needs. Some of the user's registry stays readable, saved environment
-// variables among it. The container gets read+execute on the add-on's own folder, which it needs to
-// load its DLLs; a bundled add-on whose folder can't be granted runs from a copy (AddonRunSlot).
+// it can't see the screen (shared with the other add-ons started there, closed to other sandboxed
+// programs), unless scope "window" lets it show windows on the user's; its environment holds only
+// what Windows needs. Some of the user's registry stays readable, saved environment variables among
+// it. The container gets read+execute on the add-on's own folder, which it needs to load its DLLs; a
+// bundled add-on whose folder can't be granted runs from a copy (AddonRunSlot).
 // A full-access add-on runs as a normal process with the user's rights.
 //
 // Either way it runs in a job object that kills it when Ombra closes the job (engine exit, or

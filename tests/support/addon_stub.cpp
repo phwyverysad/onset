@@ -8,6 +8,10 @@
 //                                   (the Win32 error of each, 0 for success); whether it can copy
 //                                   the screen, has the variables OMBRA_TEST_SECRET and SystemRoot,
 //                                   and holds the internet capability
+//   window                          opens a window; one JSON line with where it is and which messages
+//                                   reached it from itself, then, sent a byte, one with those since
+//   reach <window> <thread>         sends them to another add-on's window, then one line on what it sees
+//   desktop <station\name>          one line: whether a process it starts gets onto that desktop
 //   exit                            exits 0 at once (a clip action that finished)
 //   crash                          exits at once with an access-violation exit code (no real
 //                                   fault: a fault would raise a crash dialog on a test machine)
@@ -60,7 +64,8 @@
 
 namespace {
 
-constexpr int kCrashExit = static_cast<int>(0xC0000005);
+constexpr int   kCrashExit     = static_cast<int>(0xC0000005);
+constexpr DWORD kOnDesktopExit = 42;
 
 ombra::Connection g_ombra;
 
@@ -140,6 +145,116 @@ bool HasInternet() {
     for (DWORD i = 0; i < groups->GroupCount; ++i)
         if (EqualSid(groups->Groups[i].Sid, sid)) return true;
     return false;
+}
+
+void Say(HANDLE pipe, const std::string& line) {
+    DWORD wrote = 0;
+    WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
+}
+
+std::string ObjectName(HANDLE object) {
+    wchar_t name[128] = L"";
+    DWORD   needed    = 0;
+    GetUserObjectInformationW(object, UOI_NAME, name, sizeof(name), &needed);
+    return ombra::Narrow(name);
+}
+
+// What reached the "window" mode's window and thread, one letter each.
+std::string g_received;
+
+LRESULT CALLBACK ReceivingProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CLOSE: g_received += 'c'; return 0;
+        case WM_COPYDATA: g_received += 'd'; return TRUE;
+        case WM_APP: g_received += 'a'; return 0;
+        case WM_SETTEXT: g_received += 's'; break;
+        default: break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Sends window `hwnd` of thread `thread` one of each message ReceivingProc and WindowMode note.
+void SendEach(HWND hwnd, DWORD thread) {
+    DWORD_PTR      result = 0;
+    char           byte   = 1;
+    COPYDATASTRUCT data{1, 1, &byte};
+    SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 2000, &result);
+    SendMessageTimeoutW(hwnd, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"changed"), SMTO_ABORTIFHUNG, 2000, &result);
+    PostMessageW(hwnd, WM_APP, 0, 0);
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    PostThreadMessageW(thread, WM_APP + 1, 0, 0);
+}
+
+// Opens a window and says where it is and what reached it from itself; once the test sends a byte,
+// says what reached it from others.
+int WindowMode(HANDLE pipe) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc   = ReceivingProc;
+    wc.hInstance     = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"OmbraStubWindow";
+    RegisterClassW(&wc);
+    const HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"private title", WS_OVERLAPPED, 0, 0, 10, 10, nullptr,
+                                      nullptr, wc.hInstance, nullptr);
+    const auto pump = [](DWORD ms) {
+        const ULONGLONG until = GetTickCount64() + ms;
+        for (ULONGLONG now = GetTickCount64(); now < until; now = GetTickCount64()) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(until - now), QS_ALLINPUT);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (!msg.hwnd && msg.message == WM_APP + 1) g_received += 't';
+                DispatchMessageW(&msg);
+            }
+        }
+    };
+    SendEach(hwnd, GetCurrentThreadId());
+    pump(100);
+    Say(pipe, "{\"self\":\"" + g_received + "\",\"hwnd\":" +
+                  std::to_string(static_cast<unsigned long>(reinterpret_cast<uintptr_t>(hwnd))) +
+                  ",\"thread\":" + std::to_string(GetCurrentThreadId()) + ",\"station\":\"" +
+                  ObjectName(GetProcessWindowStation()) + "\",\"desktop\":\"" +
+                  ObjectName(GetThreadDesktop(GetCurrentThreadId())) + "\"}\n");
+    g_received.clear();
+    DWORD waiting = 0;
+    while (PeekNamedPipe(pipe, nullptr, 0, nullptr, &waiting, nullptr) && !waiting) pump(20);
+    pump(100);
+    Say(pipe, "{\"others\":\"" + g_received + "\"}\n");
+    return 0;
+}
+
+// Tries to reach another add-on's window, then says how much of it can be seen.
+int ReachMode(HANDLE pipe, HWND hwnd, DWORD thread) {
+    SendEach(hwnd, thread);
+    wchar_t title[64] = L"";
+    GetWindowTextW(hwnd, title, 64);
+    const HWND found = FindWindowW(L"OmbraStubWindow", nullptr);
+    Say(pipe, "{\"exists\":" + std::string(IsWindow(hwnd) ? "true" : "false") + ",\"found\":" +
+                  (found ? "true" : "false") + ",\"title\":\"" + ombra::Narrow(title) + "\",\"desktop\":\"" +
+                  ObjectName(GetThreadDesktop(GetCurrentThreadId())) + "\"}\n");
+    return 0;
+}
+
+// Whether a process this one starts gets onto `desktop` ("station\desktop").
+int DesktopMode(HANDLE pipe, std::wstring desktop) {
+    SetErrorMode(SEM_FAILCRITICALERRORS);  // the child inherits it: refused, it ends without a dialog
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(self) + L"\" --on-desktop=" + desktop.substr(desktop.find(L'\\') + 1);
+    STARTUPINFOW si{};
+    si.cb        = sizeof(si);
+    si.lpDesktop = desktop.data();
+    PROCESS_INFORMATION pi{};
+    DWORD               code = 0;
+    const bool started = CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    if (started) {
+        if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 1000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    Say(pipe, "{\"started\":" + std::string(started ? "true" : "false") + ",\"there\":" +
+                  (code == kOnDesktopExit ? "true" : "false") + ",\"code\":" + std::to_string(code) + "}\n");
+    return 0;
 }
 
 // Copies all of `from` (from its start) into `to`.
@@ -327,6 +442,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         Sleep(60000);
         return 0;
     }
+    if (const wchar_t* name = std::wcsstr(cmdline, L"--on-desktop=")) {  // DesktopMode's child
+        const std::string at = ObjectName(GetThreadDesktop(GetCurrentThreadId()));
+        return at == ombra::Narrow(Trim(name + 13)) ? static_cast<int>(kOnDesktopExit) : 0;
+    }
     const wchar_t* arg = std::wcsstr(cmdline, L"--ombra-pipe=");
     if (!arg) return 2;
     const HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(arg + 13, nullptr, 10)));
@@ -357,6 +476,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         DWORD wrote = 0;
         WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
     }
+    if (mode == L"window") return WindowMode(pipe);
+    if (mode == L"reach")
+        return ReachMode(pipe, reinterpret_cast<HWND>(static_cast<uintptr_t>(std::wcstoul(lines[1].c_str(), nullptr, 10))),
+                         std::wcstoul(lines[2].c_str(), nullptr, 10));
+    if (mode == L"desktop") return DesktopMode(pipe, lines[1]);
     if (!g_ombra.Open()) return 2;
 
     if (mode == L"exit") return 0;

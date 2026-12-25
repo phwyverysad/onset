@@ -633,6 +633,54 @@ TEST_CASE("addons: a confined add-on talks only over the connection it was hande
     }
 }
 
+TEST_CASE("addons: confined add-ons can't reach each other's windows, nor one on the screen their desktop") {
+    const ContainerCleanup cleanup[] = {{"stub-window-a"}, {"stub-reach"}, {"stub-inside"}, {"stub-outside"}};
+    const auto start = [](const InstalledAddon& addon, HANDLE& pipe) {
+        std::string                 error;
+        std::optional<AddonProcess> process = LaunchAddon(addon, "", error);
+        REQUIRE_MESSAGE(process, error);
+        pipe = process->TakePipe();
+        return process;
+    };
+    HANDLE     window_pipe = nullptr, reach_pipe = nullptr, inside_pipe = nullptr, outside_pipe = nullptr;
+    const auto window = start(InstallStub("stub-window-a", "window\n"), window_pipe);
+    const std::string opened = ReadLineFrom(window_pipe, 10000);
+    CAPTURE(opened);
+    REQUIRE_FALSE(opened.empty());
+    const JsonValue at = ParseJson(opened);
+    CHECK(at.Find("self")->str == "dsact");  // each kind arrives when it may
+
+    const auto number = [&](const char* key) { return std::to_string(static_cast<unsigned long>(at.Find(key)->num)); };
+    const auto reach  = start(InstallStub("stub-reach", "reach\n" + number("hwnd") + "\n" + number("thread") + "\n"),
+                              reach_pipe);
+    // It tried, and sees the window: they do share the desktop.
+    CHECK(ReadLineFrom(reach_pipe, 15000).rfind(R"({"exists":true,"found":true,)", 0) == 0);
+    DWORD      wrote = 0;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!WriteFile(window_pipe, "\n", 1, nullptr, &ov)) GetOverlappedResult(window_pipe, &ov, &wrote, TRUE);
+    CloseHandle(ov.hEvent);
+    CHECK(ReadLineFrom(window_pipe, 10000) == R"({"others":""})");
+
+    const std::string hidden = "desktop\n" + at.Find("station")->str + "\\" + at.Find("desktop")->str + "\n";
+    {
+        const auto inside = start(InstallStub("stub-inside", hidden), inside_pipe);
+        CHECK(ReadLineFrom(inside_pipe, 15000).rfind(R"({"started":true,"there":true,)", 0) == 0);
+        CloseHandle(inside_pipe);
+        REQUIRE(WaitForSingleObject(inside->process(), 5000) == WAIT_OBJECT_0);  // its folder is replaced next
+    }
+    // Scope "window" keeps an add-on on the user's desktop: an outsider to the hidden one, also when
+    // it was let onto that before (an update that adds the scope).
+    for (const char* id : {"stub-outside", "stub-inside"}) {
+        CAPTURE(id);
+        const auto outside =
+            start(InstallStub(id, hidden, false, R"("triggers":["clip_saved"],"scopes":["window"])"), outside_pipe);
+        CHECK(ReadLineFrom(outside_pipe, 15000).rfind(R"({"started":true,"there":false,)", 0) == 0);
+        CloseHandle(outside_pipe);
+    }
+    for (HANDLE pipe : {window_pipe, reach_pipe}) CloseHandle(pipe);
+}
+
 TEST_CASE("addons: closing an add-on ends its process, and an exit reaches its connection") {
     const ContainerCleanup cleanup{"stub-wait"};
     const InstalledAddon   addon = InstallStub("stub-wait", "wait\n");

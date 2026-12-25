@@ -198,50 +198,60 @@ bool MakeConnection(Handle& server, Handle& client, std::string& error) {
 // user's desktop an AppContainer can copy the whole screen (GDI), which neither its missing
 // capabilities nor the job's UI limits stop; and from a second desktop on the user's own window
 // station it can switch back.
+//
+// Confined add-ons share it, and each is let in by its own SID when it starts. They see each other's
+// windows there, but Windows delivers no message from one container's process to another's window.
 struct HiddenDesktop {
     std::mutex   mutex;
-    bool         tried = false;  // tried once only: a retry would switch stations under running threads
-    std::wstring path;  // "station\desktop" once made; both stay open for the process's life
+    bool         tried   = false;    // tried once only: a retry would switch stations under running threads
+    HDESK        desktop = nullptr;  // once made; it and its station stay open for the process's life
+    std::wstring path;               // "station\desktop"
 };
 HiddenDesktop& TheHiddenDesktop() {
     static HiddenDesktop d;
     return d;
 }
 
-// Lets every AppContainer attach to `station`. Windows keeps one unnamed station per logon session,
-// so another program may have made it: its DACL is added to, never replaced.
-bool LetContainersIn(HWINSTA station) {
-    PSID containers = nullptr;  // ALL APPLICATION PACKAGES
-    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &containers)) return false;
+// Adds `access` for `sid` to the DACL of a window station or desktop; 0 takes away what it had.
+bool LetIn(HANDLE object, PSID sid, ACCESS_MASK access) {
     PACL                 dacl = nullptr, updated = nullptr;
     PSECURITY_DESCRIPTOR sd   = nullptr;
-    DWORD rc = GetSecurityInfo(station, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr,
+    DWORD rc = GetSecurityInfo(object, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr,
                                &sd);
     if (rc == ERROR_SUCCESS && dacl) {  // no DACL: everyone is let in already
         EXPLICIT_ACCESSW grant{};
-        grant.grfAccessPermissions =
-            WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS | READ_CONTROL;
-        grant.grfAccessMode       = GRANT_ACCESS;
-        grant.grfInheritance      = NO_INHERITANCE;
-        grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-        grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-        grant.Trustee.ptstrName   = static_cast<LPWSTR>(containers);
+        grant.grfAccessPermissions = access;
+        grant.grfAccessMode        = access ? GRANT_ACCESS : REVOKE_ACCESS;
+        grant.grfInheritance       = NO_INHERITANCE;
+        grant.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+        grant.Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        grant.Trustee.ptstrName    = static_cast<LPWSTR>(sid);
         rc = SetEntriesInAclW(1, &grant, dacl, &updated);
         if (rc == ERROR_SUCCESS)
-            rc = SetSecurityInfo(station, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated,
+            rc = SetSecurityInfo(object, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated,
                                  nullptr);
     }
     if (updated) LocalFree(updated);
     if (sd) LocalFree(sd);
-    LocalFree(containers);
-    if (rc != ERROR_SUCCESS) Log::Warn("addons: letting add-ons onto their window station failed (%lu)", rc);
+    if (rc != ERROR_SUCCESS) Log::Warn("addons: changing who may use the add-ons' desktop failed (%lu)", rc);
+    SetLastError(rc);
     return rc == ERROR_SUCCESS;
 }
 
-// The hidden desktop's path, making it the first time; empty when that failed.
-std::wstring HiddenDesktopPath() {
-    HiddenDesktop&              hidden = TheHiddenDesktop();
-    std::lock_guard<std::mutex> lock(hidden.mutex);
+// Lets every AppContainer attach to `station`; which of them get onto the desktop there is the
+// desktop's to say. Windows keeps one unnamed station per logon session, so another program may have
+// made it: its DACL is added to, never replaced.
+bool LetContainersIn(HWINSTA station) {
+    PSID containers = nullptr;  // ALL APPLICATION PACKAGES
+    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &containers)) return false;
+    const bool ok = LetIn(station, containers,
+                          WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS | READ_CONTROL);
+    LocalFree(containers);
+    return ok;
+}
+
+// The hidden desktop's path, making it the first time; empty when that failed. `hidden.mutex` is held.
+std::wstring HiddenDesktopPath(HiddenDesktop& hidden) {
     if (hidden.tried) return hidden.path;
     hidden.tried = true;
     const HWINSTA home    = GetProcessWindowStation();
@@ -252,13 +262,12 @@ std::wstring HiddenDesktopPath() {
     }
     wchar_t station_name[128] = L"";
     DWORD   needed            = 0;
-    // Add-ons may use the desktop but not change who may; its low label lets their threads attach.
+    // No add-on is let in yet (HiddenDesktopFor does that); the low label lets their threads attach.
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!GetUserObjectInformationW(station, UOI_NAME, station_name, sizeof(station_name), &needed) ||
         !LetContainersIn(station) ||
-        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            // 0x200c7: read, write and list objects, create windows and menus; no hooks, no switching.
-            L"D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;0x200c7;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr)) {
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;OW)(A;;GA;;;SY)S:(ML;;NW;;;LW)",
+                                                              SDDL_REVISION_1, &sd, nullptr)) {
         Log::Warn("addons: preparing the add-ons' window station failed (%lu)", GetLastError());
         CloseWindowStation(station);
         return {};
@@ -282,8 +291,27 @@ std::wstring HiddenDesktopPath() {
         CloseWindowStation(station);
         return {};
     }
-    hidden.path = std::wstring(station_name) + L"\\" + name;
+    hidden.desktop = desktop;
+    hidden.path    = std::wstring(station_name) + L"\\" + name;
     return hidden.path;
+}
+
+// The hidden desktop's path, with the container `sid` let onto it; empty when either failed.
+std::wstring HiddenDesktopFor(PSID sid) {
+    // It may use the desktop, but not hook or switch it, or change who may.
+    constexpr ACCESS_MASK kUse = DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_ENUMERATE |
+                                 DESKTOP_CREATEWINDOW | DESKTOP_CREATEMENU | READ_CONTROL;
+    HiddenDesktop&              hidden = TheHiddenDesktop();
+    std::lock_guard<std::mutex> lock(hidden.mutex);
+    const std::wstring          path = HiddenDesktopPath(hidden);
+    return !path.empty() && LetIn(hidden.desktop, sid, kUse) ? path : std::wstring();
+}
+
+// Keeps the container `sid` off the hidden desktop: an update may have moved its add-on to the user's.
+bool KeepOffHiddenDesktop(PSID sid) {
+    HiddenDesktop&              hidden = TheHiddenDesktop();
+    std::lock_guard<std::mutex> lock(hidden.mutex);
+    return !hidden.desktop || LetIn(hidden.desktop, sid, 0);
 }
 
 // The environment a confined add-on starts with: what Windows and the C runtime look for, nothing
@@ -315,7 +343,11 @@ std::wstring ConfinedEnvironment() {
 
 }  // namespace
 
-bool PrepareAddonDesktop() { return !HiddenDesktopPath().empty(); }
+bool PrepareAddonDesktop() {
+    HiddenDesktop&              hidden = TheHiddenDesktop();
+    std::lock_guard<std::mutex> lock(hidden.mutex);
+    return !HiddenDesktopPath(hidden).empty();
+}
 
 bool MakeAddonConnection(HANDLE& server, HANDLE& client, std::string& error) {
     Handle s, c;
@@ -409,7 +441,8 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
     std::wstring desktop, environment;
     if (confined) {
         environment = ConfinedEnvironment();
-        if (!HasScope(m.scopes, AddonScope::kWindow) && (desktop = HiddenDesktopPath()).empty()) {
+        if (HasScope(m.scopes, AddonScope::kWindow) ? !KeepOffHiddenDesktop(sid.sid)
+                                                    : (desktop = HiddenDesktopFor(sid.sid)).empty()) {
             error = "couldn't create the add-on's sandbox";
             return std::nullopt;
         }
