@@ -201,9 +201,11 @@ size_t FlightRecorder::FormatSummary(char* out, size_t cap, double seconds) cons
     uint64_t bytes = 0;
     uint32_t max_bytes = 0, max_encode = 0;
     int64_t  max_encode_qpc = 0;
+    int64_t  oldest_qpc     = newest.qpc;
     for (uint64_t i = first; i < head; ++i) {
         FlightRecord r;
         if (!Read(i, r)) continue;
+        if (n == 0) oldest_qpc = r.qpc;
         encode[n++] = r.encode_us;
         late += (r.flags & FlightRecord::kLate) != 0;
         dup += (r.flags & FlightRecord::kDuplicate) != 0;
@@ -220,7 +222,7 @@ size_t FlightRecorder::FormatSummary(char* out, size_t cap, double seconds) cons
         }
     }
     if (n == 0) return 0;
-    const double span = static_cast<double>(newest.qpc - from_qpc) / static_cast<double>(QpcFrequency());
+    const double span = static_cast<double>(newest.qpc - oldest_qpc) / static_cast<double>(QpcFrequency());
     uint32_t     sorted[kCapacity];
     std::copy(encode, encode + n, sorted);
     std::sort(sorted, sorted + n);

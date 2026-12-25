@@ -103,6 +103,18 @@ TEST_CASE("flight recorder: the summary covers the last seconds, with counts and
     CHECK(t.find(" 4F") == std::string::npos);  // the first tick is outside the window
 }
 
+TEST_CASE("flight recorder: the summary says how long its ticks really cover") {
+    FlightRecorder r("young");
+    for (int i = 0; i <= 30; ++i) {
+        FlightRecord rec;
+        rec.qpc = 1000000 + static_cast<int64_t>(i) * Freq() / 60;
+        r.Push(rec);
+    }
+    const std::string s = r.Summary(2.0);
+    INFO(s);
+    CHECK(s.find("last 0.5 s: 31 ticks") != std::string::npos);
+}
+
 TEST_CASE("flight recorder: OMBRA_FLIGHT_DIR writes every record to a CSV") {
     FlightDir out(L"flight-csv");
     {
