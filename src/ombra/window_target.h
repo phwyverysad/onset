@@ -34,6 +34,9 @@ struct WindowCandidate {
     bool         foreground     = false;
     bool         covers_monitor = false;  // fills its monitor (borderless or exclusive fullscreen)
     int64_t      area = 0;                // window rect, px
+    uint32_t     pid  = 0;
+    bool         click_through = false;   // an overlay that lets clicks and usually the picture through
+    int          left = 0, top = 0, right = 0, bottom = 0;  // that rect; empty while minimized
 };
 
 bool WindowMatchesTarget(const WindowTarget& target, const WindowCandidate& w);

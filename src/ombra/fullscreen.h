@@ -42,6 +42,9 @@ bool AnyDisplayOwnedExclusively();
 // Whether this window's process is that program. Asks about the process only while there is one, so
 // a game in any other mode is never queried.
 bool OwnsDisplayExclusively(uint64_t window);
+// Whether this window's process has its display in any fullscreen mode, the ones Windows optimizes
+// included: no other program's window is seen over it then. False when Windows doesn't say.
+bool GameOwnsDisplay(uint64_t window);
 
 // Which process is in exclusive fullscreen, remembered while its window is minimized: opening the
 // overlay minimizes such a game, and the overlay is where the user reads about it.

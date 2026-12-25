@@ -104,7 +104,8 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
             auto* c = reinterpret_cast<Ctx*>(lparam);
             if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
             if (hwnd == GetShellWindow()) return TRUE;
-            if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+            const LONG ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if (ex_style & WS_EX_TOOLWINDOW) return TRUE;
             // Cloaked: e.g. UWP shell surfaces that report visible but are never composited.
             BOOL cloaked = FALSE;
             if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
@@ -118,6 +119,8 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
 
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
+            w.pid        = pid;
+            w.click_through = (ex_style & WS_EX_LAYERED) && (ex_style & WS_EX_TRANSPARENT);
             w.image_path = ProcessImagePath(pid);
             if (IsOmbraImage(Lower(w.image_path))) return TRUE;
 
@@ -125,6 +128,7 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
             w.foreground = hwnd == c->foreground;
             RECT rc{};
             if (!w.minimized && GetWindowRect(hwnd, &rc)) {
+                w.left = rc.left, w.top = rc.top, w.right = rc.right, w.bottom = rc.bottom;
                 w.area = static_cast<int64_t>(rc.right - rc.left) * (rc.bottom - rc.top);
                 MONITORINFO mi{};
                 mi.cbSize = sizeof(mi);
