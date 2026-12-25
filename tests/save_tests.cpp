@@ -299,9 +299,26 @@ TEST_CASE("save: the toast's detail names the clip's real length and its game") 
     CHECK(SavedToastText(info).detail == L"2 of 3 displays weren't recording");
     info.displays_down = {};
 
+    info.held = true;  // a held clip may have ended minutes before its result
+    CHECK(SavedToastText(info).detail == L"30 s · VALORANT");
+    info.held = false;
+
     SetToastGame(info, L"");
     CHECK(ToastGame(info).empty());  // off a game: the length alone
     CHECK(SavedToastText(info).detail == L"Last 30 s");
+}
+
+TEST_CASE("save: a held clip's toast leads with the clip's title") {
+    CHECK(HeldClipText(L"3K").title == L"Clipping 3K");
+    CHECK(HeldClipText(L"3K").detail == L"Saves by itself");
+    CHECK(HeldClipText(L"").title == L"Clip saves by itself");
+    SaveToastInfo info;
+    SetToastTitle(info, L"3K\r\n on\tMirage");
+    CHECK(ToastTitle(info) == L"3K onMirage");
+    SetToastTitle(info, std::wstring(kToastAppUnits - 1, L'a') + L"\xD83D\xDE00");
+    CHECK(ToastTitle(info) == std::wstring(kToastAppUnits - 1, L'a'));  // never half an emoji
+    SetToastTitle(info, L"");
+    CHECK(ToastTitle(info).empty());
 }
 
 TEST_CASE("save: an app's toast always names the app, the detail only while the line is on") {

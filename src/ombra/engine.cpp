@@ -395,22 +395,26 @@ BOOL WINAPI EngineConsoleCtrlHandler(DWORD ctrl_type) {
 std::mutex g_toast_mutex;
 HANDLE     g_last_toast_process = nullptr;
 bool       g_last_toast_is_outage = false;  // it says recording is down (CloseOutageToast)
+bool       g_last_toast_is_save   = false;  // it waits for a save's result or shows it (SpawnSaveToast)
 
 // `inherit` handles (already inheritable) pass to the toast and nothing else does: the explicit
 // handle list keeps every other inheritable handle in the engine out of the child.
 // A sound-only toast (`popup` false) has no window to replace: it neither kills the popup on
 // screen nor takes its slot, so the next popup doesn't cut its sound short.
-void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inherit, bool popup = true) {
+// Returns the process id, 0 when none started.
+DWORD SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inherit, bool popup = true) {
     // An isolated instance (OMBRA_HOME: tests, ombra-ui --drive) puts nothing on the user's screen.
-    if (Instance().isolated) return;
+    if (Instance().isolated) return 0;
     const std::wstring ui_path = ResolveOmbraUiExePath();
-    if (ui_path.empty()) return;
+    if (ui_path.empty()) return 0;
 
     std::wstring cmdline = L"\"" + ui_path + L"\" --toast " + args;
 
     std::lock_guard<std::mutex> lock(g_toast_mutex);
     if (popup && g_last_toast_process) {
         if (WaitForSingleObject(g_last_toast_process, 0) == WAIT_TIMEOUT) {
+            // A save's answer matters more than word that a clip is being held.
+            if (g_last_toast_is_save && args.starts_with(L"clip_held")) return 0;
             // Still showing a previous toast — best-effort kill so it doesn't linger with stale
             // state once this newer one replaces it. Ignore failure: it may have just exited on
             // its own between the wait above and this call.
@@ -436,7 +440,7 @@ void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inhe
                                        const_cast<HANDLE*>(inherit.data()),
                                        inherit.size() * sizeof(HANDLE), nullptr, nullptr)) {
             Log::Warn("SpawnToast: handle list setup failed (err=%lu)", GetLastError());
-            return;
+            return 0;
         }
         flags = EXTENDED_STARTUPINFO_PRESENT;
     }
@@ -447,15 +451,17 @@ void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inhe
     if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
     if (!created) {
         Log::Warn("SpawnToast: CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
-        return;
+        return 0;
     }
     CloseHandle(pi.hThread);
     if (popup) {
         g_last_toast_process   = pi.hProcess;
         g_last_toast_is_outage = args.starts_with(L"recording_down");  // each of its events
+        g_last_toast_is_save   = args.starts_with(L"save --wait");
     } else {
         CloseHandle(pi.hProcess);
     }
+    return pi.dwProcessId;
 }
 
 // Recording is back: the toast saying it's down goes. Drawn on the GPU that hung, it may only get
@@ -499,9 +505,11 @@ struct SaveToastSignal {
     HANDLE ok = nullptr, nothing_new = nullptr, failed = nullptr, engine = nullptr, elsewhere = nullptr;
     HANDLE changed = nullptr;  // auto-reset: the end or the names moved (Extend), not a result
     HANDLE info = nullptr;  // a SaveToastInfo (save_toast.h), written before the result's event
+    DWORD  pid = 0;         // the toast's process; 0 when none started
     std::mutex                mutex;  // end_qpc, apps: an app's clip is extended from pipe threads
     int64_t                   end_qpc = 0;
     std::vector<std::wstring> apps;   // every app that asked for this clip, first first
+    bool                      held = false;  // SaveToastInfo::held; set before Resolve
     ~SaveToastSignal() {
         for (HANDLE h : {ok, nothing_new, failed, engine, elsewhere, changed, info})
             if (h) CloseHandle(h);
@@ -528,6 +536,9 @@ struct SaveToastSignal {
             UnmapViewOfFile(view);
         }
         SetEvent(changed);
+        // No result will come of it: the held notice may take its place.
+        std::lock_guard<std::mutex> toast_lock(g_toast_mutex);
+        if (pid && g_last_toast_process && GetProcessId(g_last_toast_process) == pid) g_last_toast_is_save = false;
     }
     void Resolve(const ReplaySaveResults& r) {
         SaveToastInfo summary;
@@ -544,6 +555,7 @@ struct SaveToastSignal {
             out->seconds = summary.seconds;
             out->down_seconds = static_cast<float>(r.down_seconds);
             out->displays_down = r.displays_down;
+            out->held = held;
             out->partly = PartlySavedOf(r);
             SetToastGame(*out, r.game);
             SetToastLastResort(*out, LastResortOf(r.monitors));
@@ -582,7 +594,7 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>&
     std::wstring args = L"save --wait";
     for (HANDLE h : handles)
         args += L" " + std::to_wstring(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-    SpawnToastProcess(args, handles);
+    sig->pid = SpawnToastProcess(args, handles);
     return sig;
 }
 
@@ -591,11 +603,12 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>&
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
 // the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
-// toast names. `icon`: an add-on's picture. `partly`: what a save that failed did write.
+// toast names. `icon`: an add-on's picture. `partly`: what a save that failed did write. `title`: a
+// held clip's.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
                    const std::wstring& reason = {}, const LastResort& last_resort = {},
                    const DisplaysDown& displays_down = {}, const std::wstring& icon = {},
-                   const PartlySaved& partly = {}) {
+                   const PartlySaved& partly = {}, const std::wstring& title = {}) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE info = CreateFileMappingW(INVALID_HANDLE_VALUE, &inheritable, PAGE_READWRITE, 0,
                                      sizeof(SaveToastInfo), nullptr);
@@ -610,6 +623,7 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         static_cast<SaveToastInfo*>(view)->displays_down = displays_down;
         static_cast<SaveToastInfo*>(view)->partly        = partly;
         SetToastReason(*static_cast<SaveToastInfo*>(view), reason);
+        SetToastTitle(*static_cast<SaveToastInfo*>(view), title);
         SetToastIcon(*static_cast<SaveToastInfo*>(view), icon);
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
         UnmapViewOfFile(view);
@@ -1011,35 +1025,43 @@ int RunEngine(int argc, wchar_t** argv) {
         SpawnAppToast(on ? L"buffer_on" : L"buffer_off", WideFromUtf8(app));
     };
     // A tool's clip is never silent: its toast follows no toast setting, counts down while the clip
-    // takes footage and names every app whose request joined it. A held clip's comes with the result:
-    // when it ends isn't known, and a toast up for minutes would cover the game.
-    pipe_api.clip_feedback = [](int64_t until_qpc, const std::string& app, bool hold) {
+    // takes footage and names every app whose request joined it. A held clip gets
+    // a short one as the hold starts, so nobody saves by hand what is on its way, and another with the
+    // result: when it ends isn't known, and a toast up for minutes would cover the game.
+    pipe_api.clip_feedback = [](int64_t until_qpc, const ClipRequest& request) {
         struct State {
             std::mutex                       mutex;  // requests join on pipe threads, the clip ends on its own
             std::vector<std::wstring>        apps;
+            std::wstring                     title;  // the last one given, as the file's
             std::shared_ptr<SaveToastSignal> toast;  // null while held
             bool                             held = false;
+            void Hold() {
+                held = true;
+                if (toast) toast->Withdraw();
+                toast.reset();
+                SpawnAppToast(L"clip_held", ToastAppNames(apps), 0, 0, {}, {}, {}, {}, {}, title);
+            }
         };
         auto state  = std::make_shared<State>();
-        state->apps = {WideFromUtf8(app)};
-        state->held = hold;
-        if (!hold) state->toast = SpawnSaveToast(state->apps, until_qpc);
+        state->apps  = {WideFromUtf8(request.app)};
+        if (!ClipTitleForName(request.title).empty()) state->title = request.title;
+        if (request.hold) state->Hold();
+        else state->toast = SpawnSaveToast(state->apps, until_qpc);
         ClipFeedback feedback;
         feedback.done = [state](const ReplaySaveResults& r) {
             std::lock_guard<std::mutex> lock(state->mutex);
             NoteSaveResult(r, state->apps.front());
             if (state->held) state->toast = SpawnSaveToast(state->apps);
-            if (state->toast) state->toast->Resolve(r);
+            if (!state->toast) return;
+            state->toast->held = state->held;
+            state->toast->Resolve(r);
         };
-        feedback.extended = [state](int64_t until, const std::string& by, bool holds) {
+        feedback.extended = [state](int64_t until, const ClipRequest& by) {
             std::lock_guard<std::mutex> lock(state->mutex);
-            const std::wstring name = WideFromUtf8(by);
+            const std::wstring name = WideFromUtf8(by.app);
             if (std::find(state->apps.begin(), state->apps.end(), name) == state->apps.end()) state->apps.push_back(name);
-            if (holds && !state->held) {
-                state->held = true;
-                if (state->toast) state->toast->Withdraw();
-                state->toast.reset();
-            }
+            if (!ClipTitleForName(by.title).empty()) state->title = by.title;
+            if (by.hold && !state->held) state->Hold();
             if (state->toast) state->toast->Extend(until, name);
         };
         return feedback;

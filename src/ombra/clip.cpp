@@ -577,7 +577,7 @@ std::optional<AppClips::Started> AppClips::Request(const std::string& app,
             auto& holders = it->second.holders;
             if (request.hold && std::find(holders.begin(), holders.end(), request.holder) == holders.end())
                 holders.push_back(request.holder);
-            if (it->second.extended) it->second.extended(until, request.app, request.hold);
+            if (it->second.extended) it->second.extended(until, request);
             return Started{it->second.id, true, it->second.group->Done()};
         }
         it->second.group->Release();
@@ -588,7 +588,7 @@ std::optional<AppClips::Started> AppClips::Request(const std::string& app,
     numbered.id = id;
     // Its markers are this app's (every command-line script is one app): not another app's.
     numbered.marker_app = app;
-    ClipFeedback made = feedback ? feedback(until, request.app, request.hold) : ClipFeedback{};
+    ClipFeedback made = feedback ? feedback(until, request) : ClipFeedback{};
     auto group = StartClip(contexts, numbered, std::move(made.done));
     Started started{id, false, group->Done()};
     if (started.done.wait_for(std::chrono::seconds(0)) != std::future_status::ready)

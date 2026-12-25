@@ -336,7 +336,8 @@ ombra.HoldClip(15, 10, "4K");   // a minute later: the same clip, longer, now "4
 ombra.ReleaseClip();            // the round is over: it ends 10 s after the 4K
 ```
 
-Release it as soon as nothing can follow: the user sees "Clip saved" only then. The end of your run
+The user sees "Clipping 3K" with the title the clip has when the hold starts, or "Clip saves by itself" without one,
+and nothing for the calls that join it. Release it as soon as nothing can follow: "Clip saved" shows only then. The end of your run
 releases it too, and so do 5 minutes from the first call; whatever came after the last moment's
 `after` is cut. An earlier start only reaches as far as the footage Ombra still keeps. Other add-ons'
 clips are never joined to yours.

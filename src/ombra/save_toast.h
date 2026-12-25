@@ -56,6 +56,11 @@ struct SaveToastInfo {
     FolderRefusal folder_reason = FolderRefusal::kBlocked;
     // Nothing was saved because recording is down: for how long, written with the result; else 0.
     float    down_seconds = 0;
+    // The clip was held open (clip.h ClipRequest::hold): it may have ended long before its result.
+    bool     held = false;
+    // The title of a clip that starts being held, written before the toast starts; empty for none
+    // or anything else. Read it through ToastTitle.
+    wchar_t  title[kToastAppUnits + 1] = {};
     // The displays that don't record while others do: at the save (written with the result), or what
     // a "recording is down" toast is about.
     DisplaysDown displays_down;
@@ -120,6 +125,28 @@ inline std::wstring ToastGame(const SaveToastInfo& info) {
     size_t n = 0;
     while (n < kToastAppUnits && info.game[n]) ++n;
     return std::wstring(info.game, n);
+}
+
+// Copies a clip's title in without control characters, cut to the buffer on a code-point boundary.
+// Engine side, before the spawn.
+inline void SetToastTitle(SaveToastInfo& info, std::wstring_view title) {
+    size_t n = 0;
+    for (const wchar_t c : title) {
+        if (c < 0x20 || c == 0x7F) continue;
+        if (n == kToastAppUnits) {
+            if (info.title[n - 1] >= 0xD800 && info.title[n - 1] <= 0xDBFF) --n;  // a split pair
+            break;
+        }
+        info.title[n++] = c;
+    }
+    info.title[n] = L'\0';
+}
+
+// The title from a mapping another process wrote: bounded even if it isn't terminated.
+inline std::wstring ToastTitle(const SaveToastInfo& info) {
+    size_t n = 0;
+    while (n < kToastAppUnits && info.title[n]) ++n;
+    return std::wstring(info.title, n);
 }
 
 // A field another process may be writing (atomic_ref<const T> is C++26): loads never write, so a
@@ -237,6 +264,13 @@ inline ToastText PendingSaveText(int64_t end_qpc, int64_t now_qpc, int64_t freq)
     return {Tr(L"Recording clip"), TrF(L"{0} left", {n}), n};
 }
 
+// A clip that starts being held (a 3K that may become a 4K): what it is of, and that nobody needs to
+// press save for it. Never "saved": its file is finished when the hold ends.
+inline ToastText HeldClipText(std::wstring_view title) {
+    if (title.empty()) return {Tr(L"Clip saves by itself"), Tr(L"No need to press anything"), {}};
+    return {TrF(L"Clipping {0}", {std::wstring(title)}), Tr(L"Saves by itself"), {}};
+}
+
 // When that text next changes: the next whole second of the countdown, or the end; 0 for none.
 inline int64_t PendingTitleChangeQpc(int64_t end_qpc, int64_t now_qpc, int64_t freq) {
     const int64_t left = ClipSecondsLeft(end_qpc, now_qpc, freq);
@@ -291,7 +325,8 @@ inline ToastText RecordingRecoveredText(double seconds, uint32_t count) {
     return t;
 }
 
-// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT". A display that wasn't
+// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT"; a held clip's footage may
+// have ended minutes ago, so its length stands alone: "1 min 24 s · Counter-Strike 2". A display that wasn't
 // recording takes the line's place: "Your main display wasn't recording" leaves no room beside it.
 inline ToastText SavedToastText(const SaveToastInfo& info) {
     ToastText t;
@@ -300,7 +335,7 @@ inline ToastText SavedToastText(const SaveToastInfo& info) {
     if (info.seconds > 0) t.stat = FormatClipLength(info.seconds);
     t.detail = info.displays_down.Partial()
         ? DisplaysWerentRecordingText(info.displays_down)
-        : JoinToastDetail({t.stat.empty() ? std::wstring{} : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
+        : JoinToastDetail({t.stat.empty() || info.held ? t.stat : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
     return t;
 }
 

@@ -244,6 +244,25 @@ msgstr "Gravando clipe"
 msgid "{0} left"
 msgstr "faltam {0}"
 
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip saves by itself"
+msgstr "O clipe é salvo automaticamente"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "No need to press anything"
+msgstr "Não precisa apertar nada"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Clipping {0}"
+msgstr "Clipando {0}"
+
+#: src/ombra/save_toast.h
+msgid "Saves by itself"
+msgstr "Salva automaticamente"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
 msgid "{0} min {1} s"
@@ -4678,11 +4697,3 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#. {0}, {1}... are filled in; keep them, in any order
-#~ msgid "{0}: the GPU stopped responding. Ombra keeps trying."
-#~ msgstr "{0}: a GPU parou de responder. O Ombra continua tentando."
-
-#. {0}, {1}... are filled in; keep them, in any order
-#~ msgid "{0}: capture keeps failing. Ombra keeps trying."
-#~ msgstr "{0}: a captura continua falhando. O Ombra continua tentando."

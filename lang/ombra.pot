@@ -244,6 +244,25 @@ msgstr ""
 msgid "{0} left"
 msgstr ""
 
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip saves by itself"
+msgstr ""
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "No need to press anything"
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Clipping {0}"
+msgstr ""
+
+#: src/ombra/save_toast.h
+msgid "Saves by itself"
+msgstr ""
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
 msgid "{0} min {1} s"

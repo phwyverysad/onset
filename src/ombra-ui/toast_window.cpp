@@ -126,6 +126,8 @@ const ToastEntry* ToastEntries(size_t* count) {
     using T = ToastTone;
     static const ToastEntry kEntries[] = {
         {L"save", I::None, N_(L"Saving clip…"), L"", T::Neutral, true},
+        // A clip that starts being held; names its title (save_toast.h HeldClipText).
+        {L"clip_held", I::None, N_(L"Clip saves by itself"), N_(L"No need to press anything"), T::Neutral, true},
         // Gains its length and game once the engine says (save_toast.h SavedToastText).
         {L"save_ok", I::None, N_(L"Clip saved"), L"", T::Success, true},
         {L"save_failed", I::Alert, N_(L"Clip not saved"), N_(L"See the log"), T::Danger, false},
@@ -214,6 +216,7 @@ void ShowLastResort(ToastInfo* info, const std::wstring& event, const ombra::Las
 // add-on's own sentence as `note`): the popup and the Notifications panel word an event alike.
 void ApplyEventParams(const std::wstring& event, const ombra::NoticeParams& params, ToastInfo* info,
                       std::wstring* note) {
+    if (event == L"clip_held") info->text = ombra::HeldClipText(params.title);
     if (event == L"record_saved") info->text = ombra::RecordingSavedText(params.seconds);
     if (event == L"record_recovered") info->text = ombra::RecordingRecoveredText(params.seconds, params.count);
     if (event == L"save_recording_down") info->text = ombra::SaveRecordingDownText(params.seconds);
@@ -348,6 +351,7 @@ public:
                 info_seconds = saved->seconds;
                 info_count   = saved->clips;
                 info_reason  = ombra::ToastReason(*saved);
+                info_title   = ombra::ToastTitle(*saved);
                 info_icon    = ombra::ToastIcon(*saved);
                 last_resort  = ombra::ToastLastResort(*saved);
                 displays_down = saved->displays_down;
@@ -360,6 +364,7 @@ public:
     float info_seconds = 0;  // the length a one-shot toast's mapping names (a recording's); 0: none
     uint32_t info_count = 0;  // and how many files it covers (recovered recordings)
     std::wstring info_reason;  // an add-on's failure in its own words; empty: none
+    std::wstring info_title;   // a held clip's title; empty: none
     std::wstring info_icon;    // an add-on's picture file; empty: none
     // Reads `path` for the card, sharp up to 320%. One that is gone or can't be read leaves the
     // event's icon.
@@ -1169,6 +1174,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.seconds     = toast.info_seconds;
     params.count       = toast.info_count;
     params.reason      = toast.info_reason;
+    params.title       = toast.info_title;
     params.last_resort = toast.last_resort;
     params.displays_down = toast.displays_down;
     params.partly        = toast.partly;
@@ -1253,7 +1259,8 @@ int RunToastTest(const std::wstring& out_png_path, const std::wstring& event, bo
     ToastWindow toast;
     ApplyEventParams(event, params, &info, &toast.note);
     toast.note = reason;  // any event's, for wording trials
-    if (!title.empty()) info.text.title = title;
+    if (event == L"clip_held") info.text = ombra::HeldClipText(title);  // the clip's own title
+    else if (!title.empty()) info.text.title = title;
     if (!detail.empty()) info.text.detail = detail;
     toast.info = info;
     toast.app = app;

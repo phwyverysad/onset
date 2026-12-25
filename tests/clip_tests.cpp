@@ -634,7 +634,7 @@ TEST_CASE("clip: requests that join a held clip leave one file, from the earlies
         };
         AppClips clips;
         int      done = 0;
-        const StartClipFeedback feedback = [&](int64_t, const std::string&, bool) {
+        const StartClipFeedback feedback = [&](int64_t, const ClipRequest&) {
             return ClipFeedback{[&](const ReplaySaveResults&) { ++done; }, {}};
         };
         // 4 s in, reaching back to 3 s; then one that reaches back to the start; then an untitled one.
@@ -793,11 +793,11 @@ TEST_CASE("clip: an app's request during its own open clip extends it; another a
     AppClips clips;
     int feedbacks = 0;
     std::vector<std::pair<int64_t, std::string>> started, extensions;
-    const StartClipFeedback feedback = [&](int64_t until, const std::string& app, bool) {
+    const StartClipFeedback feedback = [&](int64_t until, const ClipRequest& by) {
         ++feedbacks;
-        started.emplace_back(until, app);
+        started.emplace_back(until, by.app);
         ClipFeedback made;
-        made.extended = [&](int64_t new_until, const std::string& by, bool) { extensions.emplace_back(new_until, by); };
+        made.extended = [&](int64_t new_until, const ClipRequest& joined) { extensions.emplace_back(new_until, joined.app); };
         return made;
     };
     const auto after = static_cast<int64_t>(std::llround(req.after_seconds * static_cast<double>(QpcFrequency())));

@@ -128,15 +128,15 @@ using SaveFeedback = std::function<void(const ReplaySaveResults&)>;
 using StartSaveFeedback = std::function<SaveFeedback()>;
 
 // What an app's clip (clip.h AppClips) tells its toast: `done` with the result, as a save's;
-// `extended` each time a request joins it, with the clip's new end, that request's app and whether
-// it holds the clip (ClipRequest::hold: the end may move on for minutes).
+// `extended` each time a request joins it, with the clip's new end and that request (clip.h; one that
+// holds the clip may move the end on for minutes).
+struct ClipRequest;
 struct ClipFeedback {
-    SaveFeedback                                                    done;
-    std::function<void(int64_t until_qpc, const std::string& app, bool hold)> extended;
+    SaveFeedback                                                         done;
+    std::function<void(int64_t until_qpc, const ClipRequest& request)> extended;
 };
-// Made once per new clip, with the end its footage runs to (event + after), its request's app and
-// whether that holds it.
-using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const std::string& app, bool hold)>;
+// Made once per new clip, with the end its footage runs to (event + after) and its request.
+using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const ClipRequest& request)>;
 
 // Claims all available rings before returning, then saves them concurrently at one timestamp.
 // The caller may wait for the result (pipe) or discard the future (hotkey). Feedback resolves

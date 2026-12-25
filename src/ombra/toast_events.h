@@ -12,8 +12,8 @@ namespace ombra {
 
 enum class ToastRow { kClipSaved, kRecording, kScreenshots, kBookmarks, kBuffer, kProblems };
 
-// The three sounds (src/ombra-ui/sounds, scripts/toast-sounds.py). kNone: the pending "save",
-// whose result makes the sound.
+// The three sounds (src/ombra-ui/sounds, scripts/toast-sounds.py). kNone: the pending "save" and a
+// clip that starts being held, whose result makes the sound.
 enum class ToastSound { kNone, kSuccess, kProblem, kNeutral };
 
 // Every event ombra-ui's LookupToastInfo knows (a ui test checks both ways). The rule: a failure,
@@ -23,6 +23,7 @@ enum class ToastSound { kNone, kSuccess, kProblem, kNeutral };
 struct ToastEventRow { std::wstring_view event; ToastRow row; ToastSound sound; };
 inline constexpr ToastEventRow kToastEventRows[] = {
     {L"save", ToastRow::kClipSaved, ToastSound::kNone},
+    {L"clip_held", ToastRow::kClipSaved, ToastSound::kNone},
     {L"save_ok", ToastRow::kClipSaved, ToastSound::kSuccess},
     {L"save_nothing_new", ToastRow::kClipSaved, ToastSound::kNeutral},
     {L"trim_saved", ToastRow::kClipSaved, ToastSound::kSuccess},

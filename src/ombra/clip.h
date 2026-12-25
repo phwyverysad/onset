@@ -222,7 +222,7 @@ private:
     struct Open {
         uint64_t                   id = 0;
         std::shared_ptr<ClipGroup> group;
-        std::function<void(int64_t, const std::string&, bool)> extended;  // its ClipFeedback's
+        std::function<void(int64_t, const ClipRequest&)> extended;  // its ClipFeedback's
         std::vector<uint64_t>      holders = {};  // held until the last lets go
     };
     std::mutex                       mutex_;  // held across StartClip: one app can't open two at once

@@ -3820,9 +3820,9 @@ TEST_CASE("ui: a toast's sound follows its row's Sound switch, apart from its po
     using ombra::ToastSound;
     for (const auto& r : ombra::kToastEventRows) {
         CAPTURE(ombra::NarrowUtf8(std::wstring(r.event)));
-        // Every problem sounds like one; only the pending save has none (its result makes it).
+        // Every problem sounds like one; only a pending save and a held clip have none (the result makes it).
         CHECK((r.row == ombra::ToastRow::kProblems) == (r.sound == ToastSound::kProblem));
-        CHECK((r.sound == ToastSound::kNone) == (r.event == L"save"));
+        CHECK((r.sound == ToastSound::kNone) == (r.event == L"save" || r.event == L"clip_held"));
     }
     CHECK(ombra::ToastSoundFor(L"save_nothing_new") == ToastSound::kNeutral);
     CHECK(ombra::ToastSoundFor(L"not_an_event") == ToastSound::kProblem);
