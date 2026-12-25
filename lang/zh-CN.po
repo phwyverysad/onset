@@ -626,8 +626,8 @@ msgid "Show its own windows. While it runs, it can see your screen"
 msgstr "显示自己的窗口。运行期间，它可以看到你的屏幕"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "See how your game and graphics card are doing, like fps and temperature"
-msgstr "查看游戏和显卡的运行情况，例如帧率和温度"
+msgid "Read your game's fps and GPU stats"
+msgstr "读取游戏帧率和显卡数据"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Show things over your game"
@@ -4690,3 +4690,6 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
+
+#~ msgid "See how your game and graphics card are doing, like fps and temperature"
+#~ msgstr "查看游戏和显卡的运行情况，例如帧率和温度"

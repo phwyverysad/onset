@@ -637,7 +637,7 @@ msgid "Show its own windows. While it runs, it can see your screen"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-msgid "See how your game and graphics card are doing, like fps and temperature"
+msgid "Read your game's fps and GPU stats"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp

@@ -637,8 +637,8 @@ msgid "Show its own windows. While it runs, it can see your screen"
 msgstr "Mostrar janelas próprias. Enquanto roda, ele pode ver sua tela"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "See how your game and graphics card are doing, like fps and temperature"
-msgstr "Ver o desempenho do seu jogo e da placa de vídeo, como fps e temperatura"
+msgid "Read your game's fps and GPU stats"
+msgstr "Ler o fps do seu jogo e os dados da GPU"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Show things over your game"
@@ -4717,3 +4717,6 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "See how your game and graphics card are doing, like fps and temperature"
+#~ msgstr "Ver o desempenho do seu jogo e da placa de vídeo, como fps e temperatura"

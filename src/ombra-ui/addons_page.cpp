@@ -775,7 +775,7 @@ AccessCard::Line ScopeLine(const std::string& scope, bool on_save, bool in_menu)
     if (scope == "cs2_data") return {IconType::Eye, Tr(L"Read your live Counter-Strike 2 match. " OMBRA_PRODUCT_NAME " keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off")};
     if (scope == "internet") return {IconType::Globe, Tr(L"Use the internet and your local network. It can send out anything it can read")};
     if (scope == "window") return {IconType::AppWindow, Tr(L"Show its own windows. While it runs, it can see your screen")};
-    if (scope == "performance") return {IconType::Eye, Tr(L"See how your game and graphics card are doing, like fps and temperature")};
+    if (scope == "performance") return {IconType::Eye, Tr(L"Read your game's fps and GPU stats")};
     if (scope == "panels") return {IconType::Monitor, Tr(L"Show things over your game")};
     return {IconType::Alert, ombra::WideFromUtf8(scope)};  // a newer engine's scope: its name, not nothing
 }
