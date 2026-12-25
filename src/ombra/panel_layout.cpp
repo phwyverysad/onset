@@ -174,6 +174,7 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
     }
     Fields f(v, where, error);
     f.Number("grow", 0, 100, out.grow);
+    f.Number("opacity", 0, 1, out.opacity);
     const auto size = [&](double min_width) {
         f.Number("width", min_width, kPanelMaxWidth, out.width);
         f.Number("height", 1, kPanelMaxHeight, out.height);

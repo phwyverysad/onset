@@ -239,7 +239,12 @@ void PanelView::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const D2D1
 }
 
 void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b, const D2D1_RECT_F& r) const {
-    const PanelNode&   n = *b.node;
+    const PanelNode& n = *b.node;
+    if (n.opacity <= 0) return;  // it keeps its place
+    // Together: parts that overlap must not show through each other.
+    const bool faded = n.opacity < 1;
+    if (faded) dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                    D2D1::IdentityMatrix(), static_cast<float>(n.opacity)), nullptr);
     const paint::Paint p{dc, t, s};
     const float        w = (std::max)(0.0f, r.right - r.left), h = (std::max)(0.0f, r.bottom - r.top);
     switch (n.type) {
@@ -333,6 +338,7 @@ void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b,
             DrawGraph(dc, p, n, r, ColorOf(n.color, t, false), s);
             break;
     }
+    if (faded) dc->PopLayer();
 }
 
 ComPtr<ID2D1PathGeometry> DrawAttachedShape(ID2D1DeviceContext* dc, ToastSpot spot, const D2D1_RECT_F& card, float radius,

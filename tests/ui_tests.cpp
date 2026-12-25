@@ -2965,6 +2965,23 @@ TEST_CASE("panel view: grow, bars and own colours land where they should") {
     CHECK(h.Pixel(250, 40).a == 0);
 }
 
+TEST_CASE("panel view: an item's opacity fades all it holds as one, and keeps its place") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+        {"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5},
+        {"row":[{"bar":1,"width":40,"height":40,"color":"#ffffff"}],"background":"#ff0000","opacity":0.5},
+        {"row":[{"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5}],"opacity":0.5},
+        {"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0},
+        {"bar":1,"width":40,"height":40,"color":"#ffffff"}],"gap":0}})");
+    CHECK(DrawPanel(h, *view).width == 200);
+    Near(h.Pixel(20, 20), 0.5f, 0.5f, 0.5f);
+    Near(h.Pixel(60, 20), 0.5f, 0.5f, 0.5f);  // no red through the bar
+    Near(h.Pixel(100, 20), 0.25f, 0.25f, 0.25f);
+    Near(h.Pixel(140, 20), 0, 0, 0);
+    Near(h.Pixel(180, 20), 1, 1, 1);  // and what follows isn't faded
+}
+
 TEST_CASE("panel view: a tight row never draws a picture or bar over what is beside it") {
     HeadlessDraw h(500, 100);
     REQUIRE(h.ok);

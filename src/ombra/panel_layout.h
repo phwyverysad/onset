@@ -42,6 +42,7 @@ struct PanelNode {
 
     // Every node: its share of the space its row or column has left over (0: its own size only).
     double grow = 0;
+    double opacity = 1;  // 0..1, of all it draws; a row's or column's children fade with it, as one
 
     // Rows and columns
     std::vector<PanelNode> children;

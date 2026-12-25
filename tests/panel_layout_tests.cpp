@@ -30,7 +30,7 @@ TEST_CASE("panel layout: every part with its fields and defaults") {
         "layout":{"column":[
             {"row":[{"icon":"gauge","color":"muted"},{"text":"143","size":20,"weight":"bold","min_width":40,"align":"end"}],"gap":4},
             {"picture":"img/logo.png","width":32,"height":16,"radius":3},
-            {"bar":0.25,"color":"#ff0000","track":"muted","grow":1},
+            {"bar":0.25,"color":"#ff0000","track":"muted","grow":1,"opacity":0.4},
             {"graph":[1,2.5,-3],"min":0,"max":10}],"pad":8,"background":"accent"}})", error);
     INFO(error);
     REQUIRE(p);
@@ -67,6 +67,8 @@ TEST_CASE("panel layout: every part with its fields and defaults") {
     CHECK(root.children[2].value == 0.25);
     CHECK((root.children[2].color == PanelColor{PanelColor::Kind::kOwn, 0xff0000ff}));
     CHECK(root.children[2].grow == 1);
+    CHECK(root.children[2].opacity == 0.4);
+    CHECK(root.opacity == 1);
     CHECK(root.children[3].points == std::vector<double>{1, 2.5, -3});
     CHECK(root.children[3].low == 0.0);
     CHECK(root.children[3].high == 10.0);
@@ -91,6 +93,7 @@ TEST_CASE("panel layout: a mistake is told with its place") {
     CHECK(LayoutError(R"({"text":5})") == "layout.text must be one line of text, at most 256 bytes");
     CHECK(LayoutError(R"({"text":"a","weight":"heavy"})") == "layout.weight must be one of normal, medium, semibold, bold");
     CHECK(LayoutError(R"({"icon":"nope"})") == "layout.icon isn't one of Ombra's icons");
+    CHECK(LayoutError(R"({"row":[{"icon":"bell","opacity":1.5}]})") == "layout.row[0].opacity must be a number from 0 to 1");
     CHECK(LayoutError(R"({"bar":1.5})") == "layout.bar must be a number from 0 to 1");
     CHECK(LayoutError(R"({"graph":[1,"2"]})") == "layout.graph must be a list of at most 120 numbers");
     CHECK(LayoutError(R"({"graph":[],"min":5,"max":5})") == "layout.max must be more than min");
