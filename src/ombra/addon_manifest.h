@@ -144,6 +144,14 @@ struct AddonGameSettings {
     std::vector<std::string> settings;     // ids of its other settings, in order
 };
 
+// An on-screen panel the add-on may put up, told ahead so that the user can arrange it while the
+// add-on isn't running. One it doesn't list can still go up.
+struct AddonPanel {
+    std::string id;      // the "panel" of its requests
+    std::string title;   // what the user sees
+    JsonValue   sample;  // an example of it, as its request ("panel" set): ParsePanelLayout takes it; Null: none
+};
+
 // One language's text for what Ombra shows from a manifest; an empty or missing string keeps the
 // manifest's own.
 struct AddonSettingText {
@@ -155,6 +163,7 @@ struct AddonText {
     std::map<std::string, std::string>      clip_actions;  // action id -> title
     std::map<std::string, AddonSettingText> settings;      // setting id -> text
     std::map<std::string, AddonSettingText> games;         // a game's exe as declared -> text (no options)
+    std::map<std::string, std::string>      panels;        // panel id -> title
 };
 
 struct AddonManifest {
@@ -174,8 +183,9 @@ struct AddonManifest {
     std::vector<std::string>     games;         // exe names or kAddonAnyGame; non-empty exactly when kGame
     std::vector<AddonSetting>    settings;
     std::vector<AddonGameSettings> game_settings;  // a setting is in at most one of them
+    std::vector<AddonPanel>      panels;       // only with the panels scope
     std::map<std::string, AddonText> l10n;     // language code ("pt-BR", "de") -> its text
-    // What parsing left out without refusing the manifest (an l10n entry that isn't valid text):
+    // What parsing left out without refusing the manifest (an l10n entry that isn't valid text, a panel's bad sample):
     // logged by whoever reads it.
     std::vector<std::string>     warnings;
 };

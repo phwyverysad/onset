@@ -149,6 +149,7 @@ itself.
 | `clip_actions` | With the `clip_action` trigger: the clip menu items, each an `id` and a `title`. |
 | `games` | With the `game` trigger: 1-32 games by their exe's name, like `"cs2.exe"`, or `"*"` for every game in the user's Games list. |
 | `settings` | Optional: what the user can set for it (below). |
+| `panels` | Optional, with the `panels` scope: the [panels](#on-screen-panels) it shows. |
 | `l10n` | Optional: its text in other languages (below). |
 
 Ombra refuses a manifest with an unknown scope, trigger or access value instead of guessing.
@@ -408,6 +409,19 @@ third argument of `ShowPanel` changes the card around the layout: `background`, 
 `opacity`, `font`. Ombra's own card lets some of the game through (`opacity` 0.72); a `background` of
 yours is drawn as given. A user's own choice of opacity replaces the card's, and that of the layout's outermost
 item: to fade something as your data changes, set it on an item inside. A mistake is refused with `bad_request` and a sentence that names its place.
+
+You can list your panels in the manifest, at most 32, each with a sample. Nothing shows the samples yet: they
+are for a coming way to arrange panels while your add-on isn't running.
+
+```json
+"panels": [
+  { "id": "stats", "title": "Performance",
+    "sample": { "layout": { "row": [ { "icon": "gauge" }, { "text": "143", "weight": "bold" }, { "text": "fps", "color": "muted" } ] } } }
+]
+```
+
+`id` is the name you give `ShowPanel`, `title` what the user sees. `sample` holds a `layout` and, beside it, the
+card's options if you use them; make it look like the real panel on a normal day. `l10n` can translate a title: `"panels": { "stats": { "title": "..." } }`.
 
 Panels can't be seen all the time: not in a game's own "Fullscreen" mode, nor while something else covers
 the game, nor while the user has their HUD switched off in the overlay. An add-on that can do nothing

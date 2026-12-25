@@ -18,6 +18,7 @@
 #include "ombra/json.h"
 #include "ombra/mux.h"
 #include "ombra/paths.h"
+#include "ombra/panel_layout.h"
 #include "ombra/pipe.h"
 #include "ombra/util.h"
 #include "ombra/update.h"
@@ -1254,6 +1255,67 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     const int after = looks;
     Sleep(100);
     CHECK(looks == after);
+}
+
+TEST_CASE("addon manifest: the panels it lists, with a sample of each") {
+    const auto parse = [](const std::string& scope, const std::string& more, std::string& error) {
+        return ParseAddonManifest(R"({"id":"a","name":"A","version":"1.0.0","author":"A","api":1,"entry":"a.exe",)"
+                                  R"("triggers":["game"],"games":["a.exe"],"scopes":[")" + scope + R"("],)" + more + "}", error);
+    };
+    std::string error;
+    auto        m = parse("panels",
+                          R"("panels":[{"id":"stats","title":"Performance","sample":{"background":"#102030","layout":{"text":"143"}}},)"
+                          R"({"id":"timer","title":"Round timer"}],)"
+                          R"("l10n":{"pt":{"panels":{"stats":{"title":"Desempenho"},"gone":{"title":"X"}}}})", error);
+    INFO(error);
+    REQUIRE(m);
+    REQUIRE(m->panels.size() == 2);
+    CHECK(m->panels[0].id == "stats");
+    CHECK(m->panels[0].title == "Performance");
+    const auto layout = ParsePanelLayout(m->panels[0].sample, error);
+    REQUIRE(layout);
+    CHECK(layout->id == "stats");
+    CHECK(layout->root.text == "143");
+    CHECK(layout->background);
+    CHECK((m->panels[1].sample.type == JsonValue::Type::Null));
+    CHECK(m->warnings.size() == 1);  // "gone"
+    const AddonManifest pt = LocalizedAddonManifest(*m, "pt-BR");
+    CHECK(pt.panels[0].title == "Desempenho");
+    CHECK(pt.panels[1].title == "Round timer");
+
+    // A whole request pasted in is the sample of the panel it is under.
+    m = parse("panels", R"("panels":[{"id":"stats","title":"P","sample":{"type":"panel","id":5,"panel":"x","layout":{"text":"a"}}}])", error);
+    REQUIRE(m);
+    CHECK(m->panels[0].sample.Find("panel")->str == "stats");
+    CHECK_FALSE(m->panels[0].sample.Find("type"));
+    CHECK_FALSE(m->panels[0].sample.Find("id"));
+    CHECK(m->warnings.empty());
+    for (const char* text : {R"([{"id":"stats"}])", R"({"stats":"Desempenho"})"}) {
+        INFO(text);
+        m = parse("panels", std::string(R"("panels":[{"id":"stats","title":"P"}],"l10n":{"pt":{"panels":)") + text + "}}", error);
+        REQUIRE(m);
+        REQUIRE(m->warnings.size() == 1);
+        CHECK(m->warnings[0].find("object") != std::string::npos);
+    }
+
+    // A sample it can't draw is left out, and said; the panel stays.
+    for (const char* sample : {"1", "{}", R"({"layout":{"text":1}})", R"({"layout":{"text":"a"},"colour":"#fff"})"}) {
+        INFO(sample);
+        m = parse("panels", std::string(R"("panels":[{"id":"stats","title":"P","sample":)") + sample + "}]", error);
+        REQUIRE(m);
+        REQUIRE(m->panels.size() == 1);
+        CHECK((m->panels[0].sample.type == JsonValue::Type::Null));
+        REQUIRE(m->warnings.size() == 1);
+        CHECK(m->warnings[0].find("stats") != std::string::npos);
+    }
+    for (const char* wrong : {"{}", "[1]", R"([{"id":"stats"}])", R"([{"id":"Stats","title":"P"}])",
+                              R"([{"id":"a","title":"P"},{"id":"a","title":"Q"}])"}) {
+        INFO(wrong);
+        CHECK_FALSE(parse("panels", std::string(R"("panels":)") + wrong, error));
+        CHECK(error.find("panel") != std::string::npos);
+    }
+    CHECK_FALSE(parse("clips", R"("panels":[{"id":"a","title":"P"}])", error));
+    CHECK(error == "\"panels\" needs the \"panels\" scope");
 }
 
 TEST_CASE("addon manifest: only shows panels") {

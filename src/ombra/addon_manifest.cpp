@@ -5,6 +5,7 @@
 #include "ombra/app_name.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
+#include "ombra/panel_layout.h"
 #include "ombra/paths.h"
 #include "ombra/protocol.h"
 #include "ombra/util.h"
@@ -292,6 +293,47 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
     return s;
 }
 
+// "panels", once `m` has its scopes.
+bool ParsePanels(const JsonValue& list, AddonManifest& m, std::string& error) {
+    if (!HasScope(m.scopes, AddonScope::kPanels)) {
+        error = "\"panels\" needs the \"panels\" scope";
+        return false;
+    }
+    if (list.type != JsonValue::Type::Array || list.arr.size() > kListMax) {
+        error = "\"panels\" must be a list of at most " + std::to_string(kListMax) + " panels";
+        return false;
+    }
+    for (const JsonValue& e : list.arr) {
+        const JsonValue *id = e.Find("id"), *title = e.Find("title");
+        if (!id || id->type != JsonValue::Type::String || !ValidPanelId(id->str) || !title ||
+            title->type != JsonValue::Type::String || !ValidAppName(title->str)) {
+            error = "each panel needs an \"id\" (1-32 of a-z, 0-9, - and _) and a \"title\" (1-64 visible bytes)";
+            return false;
+        }
+        if (std::any_of(m.panels.begin(), m.panels.end(), [&](const AddonPanel& p) { return p.id == id->str; })) {
+            error = "panel \"" + id->str + "\" is listed twice";
+            return false;
+        }
+        AddonPanel panel{id->str, title->str, {}};
+        // Only seen while arranging, so a mistake in it costs the sample, not the add-on.
+        if (const JsonValue* sample = e.Find("sample")) {
+            std::string why = "must be an object";
+            if (sample->type == JsonValue::Type::Object) {
+                panel.sample = *sample;
+                std::erase_if(panel.sample.obj, [](const auto& f) { return f.first == "type" || f.first == "id"; });  // a pasted request's
+                panel.sample.Set("panel", JsonValue::MakeStr(panel.id));
+                if (ParsePanelLayout(panel.sample, why)) why.clear();
+            }
+            if (!why.empty()) {
+                panel.sample = {};
+                m.warnings.push_back("panel \"" + panel.id + "\" has a sample Ombra can't draw: " + why);
+            }
+        }
+        m.panels.push_back(std::move(panel));
+    }
+    return true;
+}
+
 // "game_settings", once `m` has its games and settings.
 bool ParseGameSettings(const JsonValue& list, AddonManifest& m, std::string& error) {
     if (list.type != JsonValue::Type::Array || list.arr.size() > kListMax) {
@@ -445,6 +487,24 @@ void ParseL10n(const JsonValue& l10n, AddonManifest& m) {
                 L10nString(gt, "title", kAppNameMaxBytes, text.title, where, m.warnings);
                 L10nString(gt, "description", kDescriptionMaxBytes, text.description, where, m.warnings);
                 t.games[declared->game] = std::move(text);
+            }
+        }
+        const JsonValue* panels = entry.Find("panels");
+        if (panels && panels->type != JsonValue::Type::Object) {
+            m.warnings.push_back("l10n " + at + "\"panels\" isn't an object of panels; left out");
+        } else if (panels) {
+            for (const auto& [pid, pt] : panels->obj) {
+                if (std::none_of(m.panels.begin(), m.panels.end(), [&](const AddonPanel& p) { return p.id == pid; })) {
+                    m.warnings.push_back("l10n " + at + "names panel \"" + pid + "\", which isn't declared");
+                    continue;
+                }
+                if (pt.type != JsonValue::Type::Object) {
+                    m.warnings.push_back("l10n " + at + "panel \"" + pid + "\" must be an object with a \"title\"; left out");
+                    continue;
+                }
+                std::string title;
+                L10nString(pt, "title", kAppNameMaxBytes, title, at + "panel \"" + pid + "\" ", m.warnings);
+                if (!title.empty()) t.panels[pid] = std::move(title);
             }
         }
         m.l10n[code] = std::move(t);
@@ -754,6 +814,7 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
     }
     if (const JsonValue* games = root.Find("game_settings"); games && !ParseGameSettings(*games, m, error))
         return std::nullopt;
+    if (const JsonValue* panels = root.Find("panels"); panels && !ParsePanels(*panels, m, error)) return std::nullopt;
     // Only changes what is shown, so a mistake in it costs that text, not the add-on.
     if (const JsonValue* l10n = root.Find("l10n")) ParseL10n(*l10n, m);
     return m;
@@ -786,6 +847,8 @@ AddonManifest LocalizedAddonManifest(const AddonManifest& m, const std::string& 
         if (!it->second.title.empty()) g.title = it->second.title;
         if (!it->second.description.empty()) g.description = it->second.description;
     }
+    for (AddonPanel& p : out.panels)
+        if (const auto it = t.panels.find(p.id); it != t.panels.end()) p.title = it->second;
     return out;
 }
 
