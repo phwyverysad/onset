@@ -402,8 +402,8 @@ A layout is one of these, and rows and columns hold more of them (64 in all, 6 d
 | `bar` | 0 to 1 | `width`, `height`, `color`, `track` |
 | `graph` | a list of up to 120 numbers, oldest first | `width`, `height`, `color`, `min`, `max` |
 
-All take `grow`: their share of the space left over. Colors are `text`, `muted`, `accent`, `success`,
-`warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
+All take `grow`, their share of the space left over, and `opacity`, 0 to 1; a row or column fades with
+all it holds. Colors are `text`, `muted`, `accent`, `success`, `warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
 third argument of `ShowPanel` changes the card around the layout: `background`, `radius`, `pad`,
 `opacity`, `font`. Ombra's own card lets some of the game through (`opacity` 0.72); a `background` of
 yours is drawn as given. A mistake is refused with `bad_request` and a sentence that names its place.
