@@ -2505,6 +2505,23 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     RebuildGroupRows(current_dpi_scale_);
 }
 
+bool SettingsScreen::SeedAddonsReplyForSnapshot(const JsonValue& reply) {
+    const JsonValue* list = reply.Find("addons");
+    if (!Flag(reply, "ok") || !list || list->type != JsonValue::Type::Array) return false;
+    ++addons_generation_;
+    ApplyAddonsReply(&reply);
+    const UINT px = IconPixels(Sizes{}.control_lg());
+    const auto load = [&](const std::wstring& icon) {
+        if (!icon.empty()) game_icons_[{icon, px}] = std::make_shared<const FileIcon>(LoadFileIcon(icon, px));
+    };
+    for (const AddonView& a : addons_) {
+        load(a.icon);
+        for (const AddonView::Game& g : a.game_settings) load(g.icon);
+    }
+    RebuildGroupRows(current_dpi_scale_);
+    return true;
+}
+
 bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
     static const char* const kStates[] = {"list",    "loading",   "missing",   "offline",   "stale",      "downloading",
                                           "refused", "offer",     "link",      "linkchecking", "linkbad", "linknone",

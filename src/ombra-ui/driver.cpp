@@ -52,6 +52,7 @@
 //   fixture games: 14 detected games (two switched off), two that looked like one, three added by hand
 //   fixture catalog STATE: Add-ons > Browse (list | loading | missing | offline | stale | downloading |
 //     refused | offer) over the installed add-ons of `fixture addons`;
+//   fixture addons reply:FILE: the add-ons in FILE, an engine's `addons` reply as JSON
 //   fixture addons [OFFER]: add-ons in each state (a crash, a missing setting, not allowed, too new), two developer links;
 //     OFFER opens the access card for a sample install: confined | full | fullanon (no author) | cs2 | update |
 //     catalogupdate (from the catalog, pressed on Installed) |
@@ -644,6 +645,17 @@ private:
             }
             if (arg(1) == "games") {
                 s->SeedGamesForSnapshot();
+                return Settle();
+            }
+            if (arg(1) == "addons" && arg(2).rfind("reply:", 0) == 0) {
+                std::ifstream in(std::filesystem::path(ombra::WideFromUtf8(arg(2).substr(6))), std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                try {
+                    if (!s->SeedAddonsReplyForSnapshot(ombra::ParseJson(text)))
+                        return Fail("fixture addons reply: not an ok reply with an addons list");
+                } catch (const std::string& e) {
+                    return Fail(("fixture addons reply: " + e).c_str());
+                }
                 return Settle();
             }
             if (arg(1) == "addons") {  // fixture addons [confined|full|fullanon|cs2|update|catalogupdate|updaterunning|refused|linkbehind|cs2restart|blocked]

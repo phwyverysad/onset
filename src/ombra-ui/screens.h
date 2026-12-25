@@ -638,6 +638,8 @@ public:
     void ApplyAddonsReply(const ombra::JsonValue* resp);
     // --snapshots and --drive: add-ons in every state (a crash, a missing setting, a broken link).
     void SeedAddonsForSnapshot();
+    // An engine's `addons` reply, its pictures loaded at once (a snapshot never pumps the async load).
+    bool SeedAddonsReplyForSnapshot(const ombra::JsonValue& reply);
     // An addon_install_offer reply, as installing from a folder applies it ("" or a refusal
     // closes the card). Public for tests.
     void ApplyAddonOfferReply(const ombra::JsonValue* resp);
