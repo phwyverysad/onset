@@ -91,6 +91,8 @@ public:
     SetupScreen* GetSetupScreen() { return setup_screen_.get(); }
     D2D1_RECT_F HeaderButtonBounds(bool close) const;  // gear (Home) / back (Settings), or close
     D2D1_RECT_F BellBounds() const { return bell_btn_.bounds; }  // empty off Home
+    D2D1_RECT_F HudBounds() const { return hud_btn_.bounds; }    // empty while it doesn't show
+    std::optional<bool> HudOnForTest() const { return hud_on_; }
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
     void PasteText(const std::wstring& text);  // into the field in use, if any
     bool PopupOpen() const { return active_popup_ && active_popup_->visible; }
@@ -131,6 +133,14 @@ public:
         std::function<void(std::vector<AudioDeviceEntry>)> on_result) override;
     void RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
                       std::function<void(std::optional<ombra::JsonValue>)> on_result) override;
+    // What to send after a request on its way, once its answer can't reach this window any more.
+    struct RequestTail {
+        std::mutex                      mutex;
+        bool                            answered = false;
+        std::optional<ombra::JsonValue> then;
+    };
+    void RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
+                      std::function<void(std::optional<ombra::JsonValue>)> on_result, std::shared_ptr<RequestTail> tail);
     void RequestPreviewAsync(
         const ombra::JsonValue& config,
         std::function<void(std::optional<ombra::JsonValue> preview_resp,
@@ -390,6 +400,19 @@ private:
     // counts Now's items in the worst one's tone. Earlier is read from the notices file off the UI
     // thread when the panel opens, and again while it stays open when the file changes.
     IconButtonControl bell_btn_;
+    // All add-on panels on or off (`ui.panels`): the eye in its own box left of the header pill, on
+    // Home, while an add-on has panels. A click shows at once and is sent; statuses asked for before
+    // the engine answered it don't count.
+    IconButtonControl hud_btn_;
+    std::optional<bool> hud_on_;      // none: no add-on has panels, or no engine
+    bool     hud_sending_ = false;
+    bool     hud_sent_ = false;       // what the request on its way says
+    std::shared_ptr<RequestTail> hud_tail_;  // of the request on its way
+    uint64_t hud_settled_ms_ = 0;     // the engine's last answer to a click
+    bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }
+    void UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms);
+    void SetHudOn(std::optional<bool> on);
+    void SendHudOn();
     void DrawBellBadge();
     const std::vector<NowItem>& NowItems() const { return now_items_; }
     std::vector<NowItem> now_items_;  // the last status's conditions; none while the engine is away

@@ -1651,6 +1651,14 @@ msgstr "更早"
 msgid "Nothing earlier"
 msgstr "没有更早的记录"
 
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn your HUD off"
+msgstr "关闭 HUD"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn your HUD on"
+msgstr "开启 HUD"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
 msgid "Stop {0}'s recording?"
@@ -4690,6 +4698,3 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
-
-#~ msgid "See how your game and graphics card are doing, like fps and temperature"
-#~ msgstr "查看游戏和显卡的运行情况，例如帧率和温度"

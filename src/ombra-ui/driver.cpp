@@ -17,7 +17,7 @@
 //
 // A target is "text" (exact match, else prefix; "text"#2 = second match in draw order, default
 // the top-most; "text" in "row" = the match level with another text, as "Its settings" in "Game
-// events"), key:<setting.key>, x,y, gear, back, close or bell. Commands (one per line, # comments):
+// events"), key:<setting.key>, x,y, gear, back, close, bell or hud. Commands (one per line, # comments):
 //   home | settings | clips | setup | rail NAME|N | tab N|"label"
 //   seedclips N [SECONDS]: N short cuts of the user's newest clips into the sandbox's clips folder
 //     (the only folder the Clips screen lists in an isolated instance); the originals are only read
@@ -82,6 +82,8 @@
 //     reach no engine
 //   fixture rec MINE|- [LEFT|-] [APPS] [KEYS]: after `fixture home`, the user's recording MINE s in
 //     with LEFT s of space left, APPS (0-5) sample apps' recordings as header pills, KEYS the record hotkey
+//   fixture hud on|off|-: an add-on has panels, switched on or off (- = none has): the header's eye.
+//     Click it as `hud`; `fixture rec` keeps it
 //   fixture run GAME|"GAME"|- TARGET MODE [off]: the status Capture > Video reads (- = no game running)
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
@@ -495,6 +497,7 @@ private:
         }
         if (spec == "gear" || spec == "back" || spec == "close") return Hit{host_.HeaderButtonBounds(spec == "close"), spec};
         if (spec == "bell") return Hit{host_.BellBounds(), spec};
+        if (spec == "hud") return Hit{host_.HudBounds(), spec};
         float x = 0, y = 0, w = 0, h = 0;
         if (sscanf_s(spec.c_str(), "%f,%f,%f,%f", &x, &y, &w, &h) == 4) return Hit{D2D1::RectF(x, y, x + w, y + h), spec};
         if (sscanf_s(spec.c_str(), "%f,%f", &x, &y) == 2) return Hit{D2D1::RectF(x, y, x + 1, y + 1), spec};
@@ -545,6 +548,16 @@ private:
             if (opt_.engine) return Fail("fixtures require no engine");
             if (arg(1) == "home") return HomeFixture(std::vector<std::string>(w.begin() + 2, w.end()));
             if (arg(1) == "rec") return RecFixture(arg(2), arg(3), arg(4), Unquote(arg(5)));
+            if (arg(1) == "hud") {
+                ombra::JsonValue status = ombra::JsonValue::MakeObject(), panels{};
+                if (arg(2) != "-") {
+                    panels = ombra::JsonValue::MakeObject();
+                    panels.Set("on", ombra::JsonValue::MakeBool(arg(2) != "off"));
+                }
+                status.Set("panels", std::move(panels));
+                host_.ApplyStatusForTest(status);
+                return Settle();
+            }
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
                 ClipsScreen* cs = host_.GetClipsScreen();

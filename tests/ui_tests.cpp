@@ -8099,6 +8099,34 @@ TEST_CASE("overlay: Tab goes round each screen and the header, and Shift+Tab bac
     }
 }
 
+TEST_CASE("overlay: the header's eye shows while an add-on has panels, and turns them off and on") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.RenderForDriver();
+    const auto status = [&](const char* json) {
+        host.ApplyStatusForTest(ombra::ParseJson(json));
+        host.RenderForDriver();
+    };
+    const size_t without = host.HeaderStopsForTest().size();
+    CHECK(host.HudBounds().right == 0);
+    status(R"({"panels":{"on":true}})");
+    CHECK(host.HudOnForTest() == true);
+    CHECK(host.HeaderStopsForTest().size() == without + 1);
+    CHECK(host.HudBounds().right < host.BellBounds().left);
+    ClickAt(host, host.HudBounds());
+    CHECK(host.HudOnForTest() == false);
+    ClickAt(host, host.HudBounds());
+    CHECK(host.HudOnForTest() == true);
+    host.SwitchScreen(ActiveScreen::Settings);
+    host.RenderForDriver();
+    CHECK(host.HudBounds().right == 0);
+    host.SwitchScreen(ActiveScreen::Home);
+    status(R"({"panels":null})");
+    CHECK_FALSE(host.HudOnForTest().has_value());
+    CHECK(host.HeaderStopsForTest().size() == without);
+    CHECK(host.HudBounds().right == 0);
+}
+
 TEST_CASE("overlay: Space and Enter act on Home and the header only where Tab put the ring") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));

@@ -290,10 +290,15 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     clips_screen_ = std::make_unique<ClipsScreen>(this);
     setup_screen_ = std::make_unique<SetupScreen>(this);
 
-    for (IconButtonControl* b : {&bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
+    for (IconButtonControl* b : {&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
         b->glyph = IconButtonControl::Glyph::Icon;
         b->ring_inside = true;
     }
+    hud_btn_.on_click = [this]() {
+        if (!HudShown()) return;
+        SetHudOn(!*hud_on_);
+        if (!hud_sending_) SendHudOn();
+    };
     bell_btn_.icon = IconType::Bell;
     bell_btn_.tooltip = ombra::Tr(L"Notifications");
     bell_btn_.on_click = [this]() { OpenNotifications(); };
@@ -702,6 +707,7 @@ std::vector<Control*> OverlayHost::HeaderStops() {
     std::vector<Control*> stops;
     if (active_screen_ == ActiveScreen::Setup) return stops;
     rec_pills_.AppendStops(stops);
+    if (HudShown()) stops.push_back(&hud_btn_);
     if (active_screen_ == ActiveScreen::Home) stops.push_back(&bell_btn_);
     stops.push_back(&NavButton());
     stops.push_back(&close_btn_);
@@ -709,7 +715,7 @@ std::vector<Control*> OverlayHost::HeaderStops() {
 }
 
 void OverlayHost::ClearHeaderFocus() {
-    std::vector<Control*> all{&bell_btn_, &gear_btn_, &back_btn_, &close_btn_};
+    std::vector<Control*> all{&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_};
     rec_pills_.AppendStops(all);
     for (Control* c : all) c->focused = c->focus_visible = false;
     header_place_.reset();
@@ -772,7 +778,7 @@ bool OverlayHost::MoveKeyFocus(bool back) {
 // A press takes the keys from wherever Tab left them; the screen clears its own when it gets it.
 bool OverlayHost::HeaderMouseDown(D2D1_POINT_2F pt) {
     ClearHeaderFocus();
-    if (!close_btn_.OnMouseDown(pt) && !bell_btn_.OnMouseDown(pt) && !NavButton().OnMouseDown(pt) &&
+    if (!close_btn_.OnMouseDown(pt) && !hud_btn_.OnMouseDown(pt) && !bell_btn_.OnMouseDown(pt) && !NavButton().OnMouseDown(pt) &&
         !rec_pills_.OnMouseDown(pt))
         return false;
     ClearScreenFocus();
@@ -802,6 +808,7 @@ void OverlayHost::RefreshStatusNow() {
         } else {
             rec_pills_.SetEntries({});  // no engine, no recordings to stop
             pill_elapsed_.clear();
+            SetHudOn(std::nullopt);
             if (home_screen_) home_screen_->MarkEngineUnavailable();
             now_items_.clear();
             RefreshNoticesIfChanged();
@@ -817,6 +824,7 @@ void OverlayHost::OnEngineEvent(EngineEvent e) {
         // Gone or restarting: nothing Home or the pills show still holds. kConnected follows.
         rec_pills_.SetEntries({});
         pill_elapsed_.clear();
+        SetHudOn(std::nullopt);
         if (home_screen_) home_screen_->MarkEngineUnavailable();
         now_items_.clear();
         RefreshNoticesIfChanged();
@@ -869,8 +877,56 @@ void OverlayHost::ApplyStatus(const ombra::JsonValue& status, uint64_t sent_ms) 
     pill_elapsed_ = std::move(elapsed);
     rec_pills_.SetEntries(std::move(entries));
     RefreshPillTimes();
+    UpdateHud(status, sent_ms);
     now_items_ = NowItemsFromStatus(status);
     RefreshNoticesIfChanged();
+}
+
+void OverlayHost::UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms) {
+    const auto* panels = status.Find("panels");
+    if (!panels || hud_sending_ || (sent_ms && sent_ms < hud_settled_ms_)) return;
+    const auto* on = panels->Find("on");
+    SetHudOn(on && on->type == ombra::JsonValue::Type::Bool ? std::optional<bool>(on->b) : std::nullopt);
+}
+
+void OverlayHost::SetHudOn(std::optional<bool> on) {
+    hud_on_ = on;
+    if (!on) hud_btn_.hovered = hud_btn_.pressed = false;
+    hud_btn_.icon = on.value_or(true) ? IconType::Eye : IconType::EyeOff;
+    hud_btn_.tooltip = on.value_or(true) ? ombra::Tr(L"Turn your HUD off") : ombra::Tr(L"Turn your HUD on");
+}
+
+static ombra::JsonValue HudRequest(bool on) {
+    ombra::JsonValue req = ombra::JsonValue::MakeObject();
+    req.Set("type", ombra::JsonValue::MakeStr("set_config"));
+    ombra::JsonValue patch = ombra::JsonValue::MakeObject();
+    patch.Set("ui.panels", ombra::JsonValue::MakeBool(on));
+    req.Set("config", std::move(patch));
+    return req;
+}
+
+// One at a time: each request has a connection of its own, so two could arrive in either order. A
+// click meanwhile is sent after the answer.
+void OverlayHost::SendHudOn() {
+    if (!client_ || !hud_on_) return;
+    hud_sending_ = true;
+    hud_tail_     = std::make_shared<RequestTail>();
+    const bool on = hud_sent_ = *hud_on_;
+    RequestAsync(HudRequest(on), 3000, [this, on, gen = status_generation_](std::optional<ombra::JsonValue> set) {
+        if (gen != status_generation_ || !hwnd_) return;
+        hud_sending_ = false;
+        hud_settled_ms_ = GetTickCount64();
+        const auto* ok = set ? set->Find("ok") : nullptr;
+        if (ok && ok->type == ombra::JsonValue::Type::Bool && ok->b) {
+            if (settings_screen_) settings_screen_->AdoptSavedValue("ui.panels", ombra::JsonValue::MakeBool(on));
+            if (hud_on_ && *hud_on_ != on) return SendHudOn();
+        } else {
+            ombra::Log::Warn("hud: switching it %s was refused", on ? "on" : "off");
+            if (hud_on_) SetHudOn(!on);
+        }
+        RefreshStatusNow();  // any asked for meanwhile didn't count
+        RequestRepaint();
+    }, hud_tail_);
 }
 
 void OverlayHost::RefreshPillTimes() {
@@ -933,12 +989,14 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
         });
         ombra::JsonValue status_req = ombra::JsonValue::MakeObject();
         status_req.Set("type", ombra::JsonValue::MakeStr("get_status"));
-        RequestAsync(std::move(status_req), 3000, [this, gen](std::optional<ombra::JsonValue> resp) {
+        RequestAsync(std::move(status_req), 3000, [this, gen, sent = GetTickCount64()](std::optional<ombra::JsonValue> resp) {
             if (gen != home_refresh_generation_ || !home_screen_) return;
             if (resp) {
                 home_screen_->UpdateState(&*resp, nullptr);
+                UpdateHud(*resp, sent);  // an add-on may have come or gone in Settings
                 now_items_ = NowItemsFromStatus(*resp);
             } else {
+                SetHudOn(std::nullopt);
                 home_screen_->MarkEngineUnavailable();
                 now_items_.clear();
             }
@@ -1586,15 +1644,30 @@ void OverlayHost::HotkeySuspendLoop() {
 
 void OverlayHost::RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
                                std::function<void(std::optional<ombra::JsonValue>)> on_result) {
+    RequestAsync(std::move(req), timeout_ms, std::move(on_result), nullptr);
+}
+
+void OverlayHost::RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
+                               std::function<void(std::optional<ombra::JsonValue>)> on_result,
+                               std::shared_ptr<RequestTail> tail) {
     const HWND hwnd = hwnd_;
 
-    std::thread([hwnd, req = std::move(req), timeout_ms, on_result = std::move(on_result)]() mutable {
+    std::thread([hwnd, req = std::move(req), timeout_ms, on_result = std::move(on_result), tail = std::move(tail)]() mutable {
         ombra::Log::SetThreadName("engine-request");
         std::optional<ombra::JsonValue> resp;
 
         PipeClient worker_client;
         if (worker_client.Connect(1500) && worker_client.Hello(1500)) {
             resp = worker_client.Request(std::move(req), timeout_ms);
+        }
+        if (tail) {
+            std::optional<ombra::JsonValue> then;
+            {
+                std::lock_guard<std::mutex> lock(tail->mutex);
+                tail->answered = true;
+                then           = std::move(tail->then);
+            }
+            if (then && resp) worker_client.Request(std::move(*then), timeout_ms);
         }
         worker_client.Close();
 
@@ -1705,6 +1778,7 @@ void OverlayHost::UpdateCursor(D2D1_POINT_2F pt) {
     } else if (active_popup_ && active_popup_->visible) {
         c = active_popup_->CursorAt(pt);
     } else if (close_btn_.CursorAt(pt) != CursorKind::Arrow ||
+               hud_btn_.CursorAt(pt) != CursorKind::Arrow ||
                bell_btn_.CursorAt(pt) != CursorKind::Arrow ||
                NavButton().CursorAt(pt) != CursorKind::Arrow ||
                rec_pills_.CursorAt(pt) != CursorKind::Arrow) {
@@ -1958,6 +2032,18 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
 
     float bx = pill_rect.left + pill_pad;
     const float by = pill_rect.top + pill_pad;
+    float header_left = pill_rect.left;
+    if (HudShown()) {
+        const float right = pill_rect.left - z.space_sm() * dpi_scale_;
+        const D2D1_RECT_F box = D2D1::RectF(right - btn_sz - pill_pad * 2.0f, pill_rect.top, right, pill_rect.bottom);
+        p.Fill(box, pill_r, theme_.color.card);
+        p.Stroke(box, pill_r, theme_.color.line);
+        hud_btn_.bounds = D2D1::RectF(box.left + pill_pad, by, box.right - pill_pad, by + btn_sz);
+        hud_btn_.Draw(d2d_context_.Get(), theme_, dpi_scale_);
+        header_left = box.left;
+    } else {
+        hud_btn_.bounds = D2D1::RectF(0, 0, 0, 0);
+    }
     if (bell) {
         bell_btn_.bounds = D2D1::RectF(bx, by, bx + btn_sz, by + btn_sz);
         if (OpenNotificationsPanel())  // open: the button stays lit under its panel
@@ -1986,7 +2072,7 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
         float left = logo_cx + logo_sz * 0.5f + z.space_md() * dpi_scale_;
         if (IDWriteTextFormat* wordmark = theme_.WordmarkFont())
             left += theme_.MeasureText(wordmark, kWordmark).width;
-        rec_pills_.Place(left + gap, pill_rect.left - gap, logo_cy, theme_, dpi_scale_);
+        rec_pills_.Place(left + gap, header_left - gap, logo_cy, theme_, dpi_scale_);
         rec_pills_.Draw(d2d_context_.Get(), theme_, dpi_scale_);
     }
 }
@@ -2120,12 +2206,18 @@ void OverlayHost::RenderFrame() {
         }
     }
 
-    // The header pills' tooltip, over the screen under it.
+    // The header's tooltips, over the screen under it.
     {
         std::wstring tip;
         D2D1_POINT_2F at{};
         const bool covered = (active_modal_ && active_modal_->visible) || (active_popup_ && active_popup_->visible);
-        if (!covered && rec_pills_.QueryTooltip(&tip, &at)) DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tip, at, true);
+        if (!covered && HudShown() && hud_btn_.hovered) {
+            const D2D1_RECT_F& b = hud_btn_.bounds;
+            at = D2D1::Point2F((b.left + b.right) * 0.5f, b.bottom + theme_.size.space_xs() * dpi_scale_);  // the box's edge
+            DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, hud_btn_.tooltip, at, true);
+        } else if (!covered && rec_pills_.QueryTooltip(&tip, &at)) {
+            DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tip, at, true);
+        }
     }
 
     if (active_modal_ && active_modal_->visible) {
@@ -2323,7 +2415,7 @@ void OverlayHost::ApplyEngineState(const std::optional<ombra::JsonValue>& schema
     }
     home_screen_->UpdateState(status_resp ? &*status_resp : nullptr,
                               config_resp ? &*config_resp : nullptr);
-    if (!status_resp) home_screen_->MarkEngineUnavailable();
+    if (!status_resp) SetHudOn(std::nullopt), home_screen_->MarkEngineUnavailable();
     else ApplyStatus(*status_resp, 0);  // the header pills, before the first poll
 
     // engine.autotune's result is latched (main.cpp's AutotuneContext) until acked, so this
@@ -2480,7 +2572,19 @@ void OverlayHost::Hide() {
     external_left_ = false;
     // Replies still in flight are dropped with the window; the next open starts clean.
     events_.Stop();
+    if (hud_sending_ && hud_on_ && *hud_on_ != hud_sent_) {  // the last click still waits its turn
+        std::unique_lock<std::mutex> lock(hud_tail_->mutex);
+        if (!hud_tail_->answered) {
+            hud_tail_->then = HudRequest(*hud_on_);
+        } else {
+            lock.unlock();
+            SendHudOn();
+        }
+    }
+    SetHudOn(std::nullopt);
     ++status_generation_;
+    hud_sending_ = false;
+    hud_settled_ms_ = 0;
     status_in_flight_ = false;
     status_again_ = false;
     rec_pills_.SetEntries({});
@@ -2935,7 +3039,8 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // Signed: with the mouse captured a drag can pass the window's left or top edge.
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
-            bool rep = bell_btn_.OnMouseMove(pt);
+            bool rep = hud_btn_.OnMouseMove(pt);
+            rep |= bell_btn_.OnMouseMove(pt);
             rep |= gear_btn_.OnMouseMove(pt);
             rep |= back_btn_.OnMouseMove(pt);
             rep |= close_btn_.OnMouseMove(pt);
@@ -3048,7 +3153,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
-            for (IconButtonControl* b : {&bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->OnMouseUp(pt);
+            for (IconButtonControl* b : {&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->OnMouseUp(pt);
             // A pill's Stop opens its confirm here: that release isn't the modal's.
             const bool had_modal = active_modal_ && active_modal_->visible;
             rec_pills_.OnMouseUp(pt);

@@ -1685,6 +1685,14 @@ msgstr "Ранее"
 msgid "Nothing earlier"
 msgstr "Ранее ничего не было"
 
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn your HUD off"
+msgstr "Выключить HUD"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn your HUD on"
+msgstr "Включить HUD"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
 msgid "Stop {0}'s recording?"
@@ -4744,6 +4752,3 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "See how your game and graphics card are doing, like fps and temperature"
-#~ msgstr "Видеть, как работают игра и видеокарта: например, FPS и температуру"

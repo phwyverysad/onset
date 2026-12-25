@@ -68,8 +68,9 @@ enum class IconType {
     Puzzle,    // Clips: the tile menu's Add-ons row
     Globe,     // Add-ons: the internet permission
     AppWindow, // Add-ons: the permission to show windows
+    EyeOff,    // the header's HUD button while add-ons' panels are off
 };
-constexpr int kIconTypeCount = static_cast<int>(IconType::AppWindow) + 1;
+constexpr int kIconTypeCount = static_cast<int>(IconType::EyeOff) + 1;
 
 // Mirrors ombra::ApplyTier (config.h) without pulling the engine header into the UI layer --
 // screens.cpp maps the schema's "apply" string onto this.
