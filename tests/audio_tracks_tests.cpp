@@ -630,6 +630,25 @@ struct ClipHub {
 
 }  // namespace
 
+TEST_CASE("audio hub: a track added while one source is stamped far ahead still records the others") {
+    ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
+    h.hub.SetSources({{"A", "a"}, {"B", "b"}}, false);
+    const auto run = [&](int64_t from, int64_t to) {
+        for (int64_t f = from; f < to; f += ClipHub::kPacket) {
+            h.hub.Append(0, h.packet.data(), h.packet.size(), ClipHub::Qpc(f));
+            h.hub.Append(1, h.packet.data(), h.packet.size(), ClipHub::Qpc(f + 100 * kRate));
+            h.hub.EncodeThrough(ClipHub::Qpc(f + ClipHub::kPacket));
+        }
+    };
+    run(0, 2 * kRate);
+    h.hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+    run(2 * kRate, 4 * kRate);
+    const auto tracks = h.hub.Collect(ClipHub::Qpc(2 * kRate), ClipHub::Qpc(4 * kRate));
+    const auto full = std::find_if(tracks.begin(), tracks.end(), [](const auto& t) { return t.name == "Full Mix"; });
+    REQUIRE(full != tracks.end());
+    CHECK(full->frames.size() >= static_cast<size_t>(2 * kRate / 1024 - 4));
+}
+
 TEST_CASE("audio hub: a clip drained in pieces holds the same frames as one collected at once") {
     ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
     h.hub.SetSources({{"A", "a"}}, false);

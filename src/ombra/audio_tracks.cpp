@@ -221,12 +221,13 @@ void AudioTrackHub::RebuildTracksLocked() {
             track->ring.Init(sizing_.ring_capacity, sizing_.ring_overshoot);
             track->ring.SetMaxAge(sizing_.max_age_qpc);
             // Start from what the members still have staged, or from now (the last encode pass)
-            // for members that have delivered nothing yet: starting at the timeline's origin would
+            // for members that have delivered nothing yet or are stamped far ahead: starting at the timeline's origin would
             // count everything since as overrun once the first packet arrives.
             int64_t newest = -1;
             {
                 std::lock_guard<std::mutex> lock(sources_mutex_);
-                for (size_t m : members) newest = (std::max)(newest, sources_[m]->write_pos);
+                for (size_t m : members)
+                    if (!sources_[m]->ahead) newest = (std::max)(newest, sources_[m]->write_pos);
             }
             track->cursor = newest >= 0 ? FloorToFrame((std::max)(int64_t{0}, newest - kStageFrames / 2))
                                         : FloorToFrame((std::max)(int64_t{0}, last_target_));
