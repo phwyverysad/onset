@@ -113,6 +113,11 @@ public:
         adapter_recheck_  = recheck;
     }
 
+    // The GPUs in the system: unset is EnumerateAdapters. Tests make a hung one leave or come back
+    // under a new LUID. Call before Start().
+    using AdapterLister = std::function<std::vector<AdapterFacts>()>;
+    void SetAdapterLister(AdapterLister lister) { adapter_lister_ = std::move(lister); }
+
     // The same for encoders: unset is CreateVideoEncoder. Tests use it to make a hardware encoder
     // fail to open. Call before Start().
     using EncoderFactory = std::function<std::unique_ptr<IVideoEncoder>(EncoderBackend)>;
@@ -345,6 +350,10 @@ private:
     // mid-backoff, not that the rebuild is impossible.
     bool RebuildWithBackoff(int attempt, int& backoff_index);
     std::optional<EncodeAdapter> ResolveAdapter(const CaptureTarget& target, const LUID* exclude = nullptr);
+    std::vector<AdapterFacts>    ListAdapters() const;
+    // Listed as a new adapter. DXGI's facts can't tell two GPUs of one vendor apart: when both got new
+    // LUIDs, the other one counts too, and the CPU records sooner than it had to.
+    bool                         HungGpuIsBack() const;
     // True when the GPU encode.adapter picks now has differed from this pipeline's for two checks:
     // a driver update made one vanish for a moment and a rebuild landed on the next, or (auto) the
     // recorded window moved to a monitor another GPU drives. Watchdog thread only. An explicit
@@ -469,6 +478,7 @@ private:
     DisplayProbe             display_probe_;    // see SetDisplayProbe(); unset = DisplayShowsMonitor
     EncoderFactory           encoder_factory_;   // see SetEncoderFactory(); unset = CreateVideoEncoder
     AdapterResolver          adapter_resolver_;  // see SetAdapterResolver(); unset = ResolveEncodeAdapter
+    AdapterLister            adapter_lister_;    // see SetAdapterLister(); unset = EnumerateAdapters
     std::chrono::milliseconds adapter_recheck_{15000};
     std::chrono::steady_clock::time_point next_adapter_check_{};
     bool                     adapter_differed_ = false;  // at the last check
@@ -503,6 +513,7 @@ private:
     EncoderHealthRequest     last_open_;
     std::vector<LUID>        adapters_at_open_;  // the GPUs in the system then
     std::vector<LUID>        adapters_at_hang_;  // the same for the encoder that closed the gate
+    bool                     hung_gpu_back_ = false;  // HungGpuIsBack at the last build held at the gate
     bool                     leaked_while_gated_ = false;  // another GPU's encoder hung too: don't stay on it
     // Manual-reset; set by Stop, SetArmed(false) and RequestReconfigure so a running probe ends.
     HANDLE                   probe_interrupt_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);

@@ -2055,6 +2055,91 @@ TEST_CASE("gpu: a GPU that disappears after a leak is waited for before the CPU 
     CHECK_FALSE(rig.supervisor.HangGated());
 }
 
+// A driver reset can bring the hung GPU back as another adapter. `second` stands in for it: a real
+// one, so capture opens there.
+TEST_CASE("gpu: a hung GPU back as a new adapter is tested there, or not waited for when it can't encode" *
+          doctest::test_suite("gpu")) {
+    bool encodes = true, late = false;
+    SUBCASE("it can encode") {}
+    SUBCASE("it can encode, and came back just after the pick") { late = true; }
+    SUBCASE("its encoder probe failed: the CPU records at once") { encodes = false; }
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    const auto facts  = std::find_if(adapters.begin(), adapters.end(), [&](const AdapterFacts& a) { return SameLuid(a.luid, gpu->luid); });
+    const auto second = std::find_if(adapters.begin(), adapters.end(), [&](const AdapterFacts& a) { return !a.software && !SameLuid(a.luid, gpu->luid); });
+    if (second == adapters.end()) {
+        MESSAGE("one GPU only: skipped");
+        return;
+    }
+    AdapterFacts back = *facts;
+    back.luid         = second->luid;
+    EncodeAdapter picked_back = *gpu;
+    picked_back.luid          = second->luid;
+
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    enum { kHere, kGone, kBack };
+    std::atomic<int>      state{kHere};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0}, probes_there{0};
+    std::atomic<bool>     stale_pick{late};
+    struct HangsAndLeaves final : LeakingEncoder {
+        explicit HangsAndLeaves(std::atomic<int>& s) : LeakingEncoder(true), state(s) {}
+        AccessUnit EncodeSlot(uint32_t a, uint32_t b, uint32_t c, uint64_t d) override {
+            AccessUnit au = LeakingEncoder::EncodeSlot(a, b, c, d);
+            if (Faulted()) state = kGone;
+            return au;
+        }
+        std::atomic<int>& state;
+    };
+    PipelineRig rig(L"encoder-leak-new-luid");
+    rig.supervisor.SetAdapterLister([&] {
+        return state == kHere ? std::vector{*facts} : state == kBack ? std::vector{back} : std::vector<AdapterFacts>{};
+    });
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> {
+            if (state == kHere) return *gpu;
+            return state == kBack && encodes && !stale_pick.exchange(false) ? picked_back : *cpu;
+        },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        if (++hw_made == 1) return std::make_unique<HangsAndLeaves>(state);
+        return std::make_unique<LeakingEncoder>(false);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest& req, HANDLE) {
+        ++probes;
+        if (SameLuid(req.luid, second->luid)) ++probes_there;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return rig.supervisor.HangGated(); }, 10000ms));
+    Sleep(1500);
+    CHECK(hw_made.load() + cpu_made.load() == 1);  // waited for
+    state = kBack;
+    if (encodes) {
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        CHECK(probes.load() == 1);
+        CHECK(probes_there.load() == 1);
+        CHECK(cpu_made.load() == 0);
+        CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, second->luid));
+        CHECK_FALSE(rig.supervisor.HangGated());
+    } else {
+        CHECK(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 5000ms));
+        CHECK(probes.load() == 0);
+        CHECK(rig.supervisor.HangGated());  // the GPU still needs its test
+    }
+}
+
 // The CPU records after a hang when a game starts on the gated GPU. The move there waits for the test
 // encode, over several rechecks, and is still logged as the game's.
 TEST_CASE("gpu: a move for the game that waited on a test encode is logged as the game's" *

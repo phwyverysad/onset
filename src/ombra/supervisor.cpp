@@ -216,6 +216,10 @@ std::optional<LUID> PipelineSupervisor::EffectiveGameGpu() const {
     return std::nullopt;
 }
 
+std::vector<AdapterFacts> PipelineSupervisor::ListAdapters() const {
+    return adapter_lister_ ? adapter_lister_() : EnumerateAdapters(nullptr);
+}
+
 std::optional<EncodeAdapter> PipelineSupervisor::ResolveAdapter(const CaptureTarget& target, const LUID* exclude) {
     const std::optional<LUID> game_gpu = EffectiveGameGpu();
     const LUID* game = game_gpu ? &*game_gpu : nullptr;
@@ -362,7 +366,7 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     if (const EncodeAdapter current = CurrentEncodeAdapter();
         adapter && !restarting_ && IsHungGpu(*adapter) && !hang_gate_.Blocks(current.luid, current.backend) &&
         (current.backend == EncoderBackend::X264 || !leaked_while_gated_)) {
-        for (const AdapterFacts& a : EnumerateAdapters(nullptr))
+        for (const AdapterFacts& a : ListAdapters())
             if (SameLuid(a.luid, current.luid)) stay = true;
         if (stay) adapter = current;
     }
@@ -652,7 +656,7 @@ bool PipelineSupervisor::OpenEncodeStage(ICaptureSource& capture, bool fatal_ope
                                           kbps, keyframe_sec_, opts.preset, opts.rate_control, opts.cq,
                                           opts.max_bitrate_kbps};
         adapters_at_open_.clear();
-        for (const AdapterFacts& a : EnumerateAdapters(nullptr)) adapters_at_open_.push_back(a.luid);
+        for (const AdapterFacts& a : ListAdapters()) adapters_at_open_.push_back(a.luid);
     }
     // What actually records (after any fallback), for telemetry.py's per-run summary.
     Telemetry::Event("encoder_open", "backend=%s codec=%s size=%ux%u fps=%u",
@@ -873,6 +877,7 @@ void PipelineSupervisor::NoteLeak() {
     const uint32_t leaked = EncodersLeaked();
     const bool was_closed = hang_gate_.IsClosed();
     if (!was_closed) adapters_at_hang_ = adapters_at_open_;
+    hung_gpu_back_ = false;
     leaked_while_gated_ = was_closed;
     hang_gate_.Close(last_open_, std::chrono::steady_clock::now());
     hang_gated_.store(true, std::memory_order_release);
@@ -894,12 +899,28 @@ bool PipelineSupervisor::IsHungGpu(const EncodeAdapter& adapter) {
     const LUID hung = hang_gate_.Request().luid;
     for (const LUID& l : adapters_at_hang_)
         if (SameLuid(l, adapter.luid)) return false;
-    for (const AdapterFacts& a : EnumerateAdapters(nullptr))
+    for (const AdapterFacts& a : ListAdapters())
         if (SameLuid(a.luid, hung)) return false;
     Log::Info("pipeline  the GPU whose encoder hung is gone, a new %s one is here: testing it first",
               BackendName(adapter.backend));
     hang_gate_.Follow(adapter.luid);
     return true;
+}
+
+bool PipelineSupervisor::HungGpuIsBack() const {
+    const EncoderHealthRequest& hung = hang_gate_.Request();
+    const UINT vendor = hung.backend == EncoderBackend::Nvenc ? kVendorNvidia
+                        : hung.backend == EncoderBackend::Amf ? kVendorAmd
+                                                              : kVendorIntel;
+    bool back = false;
+    for (const AdapterFacts& a : ListAdapters()) {
+        if (SameLuid(a.luid, hung.luid)) return false;
+        if (a.vendor_id == vendor && !a.software &&
+            std::none_of(adapters_at_hang_.begin(), adapters_at_hang_.end(),
+                         [&](const LUID& l) { return SameLuid(l, a.luid); }))
+            back = true;
+    }
+    return back;
 }
 
 bool PipelineSupervisor::PassHangGate(const EncodeAdapter& adapter, bool recording) {
@@ -909,11 +930,19 @@ bool PipelineSupervisor::PassHangGate(const EncodeAdapter& adapter, bool recordi
         if (adapter.backend != EncoderBackend::X264 || encoder_opts_.adapter == "cpu") return true;
         // The hung GPU left the system (a driver reset can do that) and only the CPU is left. The gate
         // stays closed for the GPU, and a leak restart waits for its passing test.
+        // Back as a new adapter that failed its encoder probe, there is nothing to wait for. Seen twice:
+        // it may have come back since `adapter` was picked.
+        const bool seen = hung_gpu_back_;
+        hung_gpu_back_  = HungGpuIsBack();
+        const bool back = seen && hung_gpu_back_;
+        if (back) hang_gate_.AllowCpu();
         if (hang_gate_.AwaitMissing(std::chrono::steady_clock::now())) return false;
-        Log::Warn("pipeline  the GPU whose encoder hung hasn't come back: recording on the CPU");
+        Log::Warn("pipeline  the GPU whose encoder hung %s: recording on the CPU",
+                  back ? "is back but can't encode yet" : "hasn't come back");
         return true;
     }
     hang_gate_.Present();
+    hung_gpu_back_ = false;
     if (probe_task_.valid()) {
         if (recording) return false;  // ShouldReturnToPickedAdapter takes the outcome
         SetEvent(probe_interrupt_);   // the recording it ran beside is gone

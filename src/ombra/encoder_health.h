@@ -103,6 +103,7 @@ public:
     static constexpr auto kMissingGap  = std::chrono::seconds(5);
     bool AwaitMissing(Clock::time_point now);
     void Present() { missing_since_.reset(); }  // it is in the system
+    void AllowCpu() { cpu_allowed_ = true; }    // it is back but can't encode: nothing to wait for
 
     // A restarted engine continues its predecessor's schedule: `strikes` as if it had passed at `now`.
     void Inherit(int strikes, Clock::time_point now);
