@@ -646,10 +646,10 @@ private:
             if (arg(1) == "monitors") {  // fixture monitors [plain] [IMAGE...]
                 s->SeedMonitorsForSnapshot(3, true, arg(2) != "plain");
                 for (size_t i = arg(2) == "plain" ? 3 : 2, m = 0; !arg(i).empty(); ++i, ++m) {
-                    UINT w = 0, h = 0;
+                    UINT width = 0, height = 0;
                     std::vector<uint8_t> bgra;
-                    if (!LoadImage(arg(i), w, h, bgra)) return Fail(("cannot load " + arg(i)).c_str());
-                    if (!s->SetMonitorThumbForSnapshot(m, w, h, std::move(bgra))) return Fail("fixture monitors: more images than displays");
+                    if (!LoadImage(arg(i), width, height, bgra)) return Fail(("cannot load " + arg(i)).c_str());
+                    if (!s->SetMonitorThumbForSnapshot(m, width, height, std::move(bgra))) return Fail("fixture monitors: more images than displays");
                 }
                 return Settle();
             }

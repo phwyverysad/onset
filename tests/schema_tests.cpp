@@ -603,7 +603,7 @@ TEST_CASE("schema: ring sizing counts overshoot and scales with buffer.seconds")
     CHECK(s.audio_overshoot == static_cast<int64_t>(audio.ring_overshoot));
 
     const RingSizing half = ComputeRingSizing(cfg, 60.0);
-    CHECK(half.video_capacity * 2 == doctest::Approx(static_cast<double>(s.video_capacity)).epsilon(0.001));
+    CHECK(static_cast<double>(half.video_capacity) * 2 == doctest::Approx(static_cast<double>(s.video_capacity)).epsilon(0.001));
     CHECK(half.video_overshoot == s.video_overshoot);  // overshoot doesn't scale with the buffer
 
     // buffer.max_bytes overrides the capacity only.
