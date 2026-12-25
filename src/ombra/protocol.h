@@ -226,7 +226,8 @@
 //                      it down. What it can hold: panel_layout.h. At most 4 per add-on; all go when the
 //                      run is asked to stop. After the first one goes up, and at each change while one is, comes
 //                        {"type":"event","event":"panels","shown":bool}
-//                      with whether it can be seen over the game now.
+//                      with whether it can be seen over the game now (never while the user has all
+//                      panels switched off, `ui.panels`).
 //                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
 //                      (not a game's run).
 //
@@ -275,6 +276,7 @@
 //                       the disk runs low; null before the first disk check)}|null,
 //                       "app_recordings":[{"recording", "app" (its name), "exe":string|null,
 //                       "seconds"}, ...],
+//                       "panels":{"on":bool (`ui.panels`)}|null (no add-on has on-screen panels),
 //                       "conditions":[{"kind", "severity":"warning"|"danger", "seconds":number, ...},
 //                       ...] (what hurts clips now; empty: nothing)}
 //                      Conditions by kind: "recording_down" (seconds down so far) has "cause":

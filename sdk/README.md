@@ -409,7 +409,9 @@ third argument of `ShowPanel` changes the card around the layout: `background`, 
 yours is drawn as given. A mistake is refused with `bad_request` and a sentence that names its place.
 
 Panels can't be seen all the time: not in a game's own "Fullscreen" mode, nor while something else covers
-the game. After your first panel goes up a `panels` event's `shown` tells you, and again whenever it changes.
+the game, nor while the user has their HUD switched off in the overlay. An add-on that can do nothing
+but show panels (`panels`, with no scopes beyond `observe`, `performance` and `cs2_data`) isn't run for
+a game while it is off. After your first panel goes up a `panels` event's `shown` tells you, and again whenever it changes.
 Do no work for a panel nobody sees:
 
 ```cpp

@@ -836,6 +836,14 @@ bool AddonGameSwitchedOff(const AddonManifest& m, const std::string& exe, const 
     return false;
 }
 
+bool AddonOnlyShowsPanels(const AddonManifest& m) {
+    constexpr AddonScopes kFeedsPanels = static_cast<AddonScopes>(AddonScope::kPanels) |
+                                         static_cast<AddonScopes>(AddonScope::kPerformance) |
+                                         static_cast<AddonScopes>(AddonScope::kObserve) |
+                                         static_cast<AddonScopes>(AddonScope::kCs2Data);
+    return m.access == AddonAccess::kConfined && HasScope(m.scopes, AddonScope::kPanels) && !(m.scopes & ~kFeedsPanels);
+}
+
 const AddonSetting* MissingRequiredSetting(const AddonManifest& m, const JsonValue& values) {
     for (const AddonSetting& s : m.settings) {
         if (!s.required) continue;

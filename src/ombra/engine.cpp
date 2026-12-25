@@ -1983,6 +1983,8 @@ int RunEngine(int argc, wchar_t** argv) {
         }
         addon_host->SetBundledRoot(BundledAddonsRoot());
         addon_host->Scan();
+        // After Scan: it may queue a sync, which mustn't find no add-ons yet.
+        addon_host->SetPanelsOn(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_panels; }));
         g_addon_triggers.Attach(addon_host.get());
         pipe_api.addons = addon_host.get();
         addon_catalog   = std::make_unique<AddonCatalogService>(*addon_host);

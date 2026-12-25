@@ -20,7 +20,6 @@ int64_t Overlap(const WindowCandidate& a, const WindowCandidate& b) {
 const char* PanelsShownName(PanelsShown s) {
     switch (s) {
         case PanelsShown::kShown:      return "shown";
-        case PanelsShown::kOff:        return "off";
         case PanelsShown::kNoGame:     return "no_game";
         case PanelsShown::kFullscreen: return "fullscreen";
         case PanelsShown::kBehind:     return "behind";
@@ -58,8 +57,7 @@ bool GameIsShown(const std::vector<WindowCandidate>& windows, int game) {
     return true;
 }
 
-PanelsShown DecidePanels(bool on, const std::vector<WindowCandidate>& windows, int game, bool owns_display) {
-    if (!on) return PanelsShown::kOff;
+PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, bool owns_display) {
     if (game < 0) return PanelsShown::kNoGame;
     if (!GameIsShown(windows, game)) return PanelsShown::kBehind;
     return owns_display ? PanelsShown::kFullscreen : PanelsShown::kShown;

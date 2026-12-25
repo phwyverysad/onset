@@ -195,6 +195,9 @@ bool SameFileName(const std::string& a, const std::string& b);
 // Whether the user switched the add-on off for the game whose exe is named `exe` (any case), by
 // `stored` as above. A game without settings of its own has no switch.
 bool AddonGameSwitchedOff(const AddonManifest& m, const std::string& exe, const JsonValue* stored);
+// Whether a game's run of it does nothing a user would miss but its panels: with all of them off it
+// needn't run. One that could be doing more (markers, the internet, full access) isn't.
+bool AddonOnlyShowsPanels(const AddonManifest& m);
 // The first required setting `values` (AddonSettingValues') leaves empty, or null.
 const AddonSetting* MissingRequiredSetting(const AddonManifest& m, const JsonValue& values);
 

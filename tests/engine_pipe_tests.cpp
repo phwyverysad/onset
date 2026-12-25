@@ -830,7 +830,7 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
     std::filesystem::create_directories(shipped / "pipe-bundled");
     std::ofstream(shipped / "pipe-bundled" / "addon.json", std::ios::binary)
         << R"({"id":"pipe-bundled","name":"B","version":"1.0.0","author":"T","api":1,"entry":"b.exe",)"
-           R"("triggers":["game"],"games":["*"]})";
+           R"("triggers":["game"],"games":["*"],"scopes":["panels"]})";
     std::ofstream(shipped / "pipe-bundled" / "b.exe", std::ios::binary) << "x";
     // Settings per game, each with the picture its game has in the Games list, if any.
     std::filesystem::create_directories(shipped / "pipe-games");
@@ -856,8 +856,14 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
         ~LibraryScope() { g_games_for_engine.store(before); }
     } library_scope(&library);
     host.SetBundledRoot(shipped.wstring());
-    host.Scan();
     rig.api.addons = &host;
+    CHECK(rig.Request("get_status").Find("panels")->type == JsonValue::Type::Null);  // no add-on has any yet
+    host.Scan();
+    CHECK(IsBool(rig.Request("get_status").Find("panels")->Find("on"), true));
+    JsonValue hud = JsonValue::MakeObject();
+    hud.Set("ui.panels", JsonValue::MakeBool(false));
+    CHECK(IsBool(rig.SetConfig(std::move(hud)).Find("ok"), true));
+    CHECK(IsBool(rig.Request("get_status").Find("panels")->Find("on"), false));
     rig.raw_store["addons"] = ParseJson(R"({"kept":{"x":1}})");
 
     // The Add-ons page draws its settings from addon_list's declarations.

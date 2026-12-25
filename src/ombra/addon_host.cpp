@@ -530,9 +530,13 @@ void AddonHost::Scan() {
     });
     Log::Info("addons: %zu installed, %zu with Ombra, %zu linked by a developer", found.size() - with_ombra, with_ombra,
               links.size());
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        installed_ = std::move(found);
+        dev_links_ = std::move(links);
+    }
+    ReadDevPanels();
     std::lock_guard<std::mutex> lock(mutex_);
-    installed_ = std::move(found);
-    dev_links_ = std::move(links);
     // CS2's folder may be out of step with them. The game trigger waits for a game (SetGame).
     if (cs2_->HasRecords() || !dev_links_.empty() ||
         std::any_of(installed_.begin(), installed_.end(),
@@ -596,7 +600,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
     }
     // Allowed first: an approval without a link starts nothing, a link without one would.
     if (!ApproveDevAddon(*m, error)) return false;
-    links.push_back({m->id, dir});
+    links.push_back({m->id, dir, HasScope(m->scopes, AddonScope::kPanels)});
     if (!SaveAddonDevLinks(links)) {
         error = "couldn't save the link";
         return false;
@@ -1549,7 +1553,7 @@ JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
 }
 
 void AddonHost::PanelsMovedLocked() {
-    const uint32_t pid = game_ && !stopped_ && panels_.Any() ? game_->pid : 0;
+    const uint32_t pid = game_ && !stopped_ && panels_on_ && panels_.Any() ? game_->pid : 0;
     if (!panel_watch_ && pid) {
         panel_watch_ = std::make_unique<PanelWatch>(look_for_panels_, [this] { PanelsChanged(); }, panel_period_ms_);
     }
@@ -1592,6 +1596,47 @@ void AddonHost::DrawPanelsLocked() {
     if (panel_process_) panel_process_->Show(std::move(feed));
 }
 
+void AddonHost::SetPanelsOn(bool on) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (panels_on_ == on) return;
+    panels_on_ = on;
+    // One may quit on hearing its panels aren't shown: it starts again in the same game.
+    if (on)
+        for (const std::string& id : quit_while_off_) game_tries_.erase(id);
+    quit_while_off_.clear();
+    Log::Info("panels: switched %s", on ? "on" : "off");
+    PanelsMovedLocked();
+    QueueSyncLocked();
+}
+
+void AddonHost::ReadDevPanels() {
+    if (!dev_enabled_ || !dev_enabled_()) return;
+    std::vector<AddonDevLink> links;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        links = dev_links_;
+    }
+    for (const AddonDevLink& l : links) {
+        std::string                        why;
+        const std::optional<AddonManifest> m = ReadAddonManifest(l.folder, why, platform_);
+        if (m && m->id == l.id) KeepDevPanels(*m);
+    }
+}
+
+void AddonHost::KeepDevPanels(const AddonManifest& m) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (AddonDevLink& l : dev_links_)
+        if (l.id == m.id) l.panels = HasScope(m.scopes, AddonScope::kPanels);
+}
+
+bool AddonHost::HasPanels() const {
+    const bool dev_on = dev_enabled_ && dev_enabled_();  // reads the config: not under mutex_
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::any_of(installed_.begin(), installed_.end(),
+                       [](const InstalledAddon& a) { return HasScope(a.manifest.scopes, AddonScope::kPanels); }) ||
+           (dev_on && std::any_of(dev_links_.begin(), dev_links_.end(), [](const AddonDevLink& l) { return l.panels; }));
+}
+
 void AddonHost::RefreshPanels() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (panel_process_) panel_process_->Refresh();
@@ -1610,7 +1655,7 @@ void AddonHost::TellPanelsLocked() {
         if (state->game->pid && !OverGameLocked(*state)) continue;
         // One from the command line outlives its game, and hears that it went.
         bool shown = false;
-        if (OverGameLocked(*state)) {
+        if (panels_on_ && OverGameLocked(*state)) {
             const std::optional<PanelsShown> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
             if (!now) continue;  // the first look is on its way, and tells
             shown = *now == PanelsShown::kShown;
@@ -1852,6 +1897,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         std::optional<AddonManifest> manifest = ReadDevManifest(dev_folder, error, platform_);
         if (!manifest) return refuse(error);
         if (manifest->id != id) return refuse("its addon.json now says it is \"" + manifest->id + "\": link the folder again");
+        KeepDevPanels(*manifest);
         if (trigger == AddonTrigger::kClipAction && action.empty() && !manifest->clip_actions.empty())
             action = manifest->clip_actions.front().id;
         if (trigger == AddonTrigger::kClipAction) {
@@ -2059,6 +2105,7 @@ void AddonHost::Exited(Run* run) {
         // Not started again for this game, until a crash below says it may be.
         if (owned->game_session && !owned->stop_at && game_ && game_->session == owned->game_session)
             game_tries_[owned->id].done = true;
+        if (!panels_on_ && owned->game_session && !owned->stop_at) quit_while_off_.push_back(owned->id);
     }
     // Stop waits for this: past here the run is no longer in runs_, but `this` is still used.
     struct Done {
@@ -2079,7 +2126,7 @@ void AddonHost::Exited(Run* run) {
     if (owned->stop_at && !end.crashed) end.cancelled = true;
     const std::shared_ptr<DevLog> dev = owned->state->dev;
     if (end.cancelled) {
-        Log::Info("addons: %s ended (%s)", owned->id.c_str(), owned->stop_at ? "with its game" : "cancelled");
+        Log::Info("addons: %s ended (%s)", owned->id.c_str(), owned->stop_at ? "asked to stop" : "cancelled");
     } else if (end.crashed) {
         end.disabled = !dev && Strike(owned->id);  // a developer's add-on is expected to crash
         Log::Warn("addons: %s crashed (0x%08lX)%s", owned->id.c_str(), end.exit_code,
@@ -2143,6 +2190,7 @@ void AddonHost::SetGame(const std::wstring& exe, const std::string& name, DWORD 
 }
 
 void AddonHost::DevSwitched() {
+    ReadDevPanels();
     std::lock_guard<std::mutex> lock(mutex_);
     QueueSyncLocked();
 }
@@ -2252,11 +2300,13 @@ void AddonHost::SyncGames() {
     std::vector<std::pair<AddonManifest, AddonKind>> covering;  // the add-ons whose "games" name it
     std::vector<AddonDevLink>                        links;
     JsonValue                                        stored;
-    bool                                             running = false;
+    bool                                             running   = false;
+    bool                                             panels_on = true;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) return;
-        game = game_;
+        game      = game_;
+        panels_on = panels_on_;
         if (game) {
             for (const InstalledAddon& a : installed_)
                 if (CoversGame(a.manifest, game->exe)) covering.emplace_back(a.manifest, a.Kind());
@@ -2269,7 +2319,9 @@ void AddonHost::SyncGames() {
         for (const AddonDevLink& l : links) {
             std::string                  why;
             std::optional<AddonManifest> m = ReadAddonManifest(l.folder, why, platform_);
-            if (m && m->id == l.id && CoversGame(*m, game->exe)) covering.emplace_back(std::move(*m), AddonKind::kDev);
+            if (!m || m->id != l.id) continue;
+            KeepDevPanels(*m);  // its developer may have changed it since it was linked
+            if (CoversGame(*m, game->exe)) covering.emplace_back(std::move(*m), AddonKind::kDev);
         }
     }
     if (game && !covering.empty() && !GameAlive(*game)) {
@@ -2290,6 +2342,7 @@ void AddonHost::SyncGames() {
         const std::string                exe       = NarrowUtf8(ExeNameOf(game->exe));
         for (const auto& [m, kind] : covering) {
             if (AddonGameSwitchedOff(m, exe, stored.Find(m.id))) continue;
+            if (!panels_on && AddonOnlyShowsPanels(m)) continue;
             const std::optional<AddonApproval> approval = AddonApprovalOf(approvals, m, kind);
             if (!AddonOutdated(m.api, platform_) &&
                 !AddonApprovalProblem(m, approval ? &*approval : nullptr, kind == AddonKind::kDev))

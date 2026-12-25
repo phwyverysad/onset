@@ -11,12 +11,11 @@ namespace ombra {
 
 enum class PanelsShown : uint8_t {
     kShown,
-    kOff,         // the user switched all panels off
     kNoGame,      // no game, or it has no window
     kFullscreen,  // it owns its display: no window of ours can be seen over it
     kBehind,      // its display shows something else
 };
-const char* PanelsShownName(PanelsShown s);  // "shown", "off", "no_game", "fullscreen", "behind"
+const char* PanelsShownName(PanelsShown s);  // "shown", "no_game", "fullscreen", "behind"
 
 // The game's window in `windows` (in z-order, as SnapshotTargetWindows gives them), or -1: the one in
 // front, else its largest one that isn't minimized, else a minimized one.
@@ -27,8 +26,8 @@ int GameWindowOf(const std::vector<WindowCandidate>& windows, uint32_t game_pid)
 // front again.
 bool GameIsShown(const std::vector<WindowCandidate>& windows, int game);
 
-// `on`: the user's switch for all panels. `owns_display`: the game's window is in any kind of
+// `owns_display`: the game's window is in any kind of
 // fullscreen that hides other windows (GameOwnsDisplay).
-PanelsShown DecidePanels(bool on, const std::vector<WindowCandidate>& windows, int game, bool owns_display);
+PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, bool owns_display);
 
 }  // namespace ombra

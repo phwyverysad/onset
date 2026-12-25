@@ -10,7 +10,7 @@ namespace ombra {
 PanelsShown LookForPanels(uint32_t pid) {
     const std::vector<WindowCandidate> windows = SnapshotTargetWindows();
     const int                          game    = GameWindowOf(windows, pid);
-    return DecidePanels(true, windows, game, game >= 0 && GameOwnsDisplay(windows[static_cast<size_t>(game)].id));
+    return DecidePanels(windows, game, game >= 0 && GameOwnsDisplay(windows[static_cast<size_t>(game)].id));
 }
 
 void PanelWatch::Watch(uint32_t pid) {

@@ -1221,6 +1221,106 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     CHECK(looks == after);
 }
 
+TEST_CASE("addon manifest: only shows panels") {
+    AddonManifest m;
+    const auto    with = [&](std::initializer_list<AddonScope> scopes) {
+        m.scopes = 0;
+        for (AddonScope s : scopes) m.scopes |= static_cast<AddonScopes>(s);
+        return AddonOnlyShowsPanels(m);
+    };
+    CHECK(with({AddonScope::kPanels}));
+    CHECK(with({AddonScope::kPanels, AddonScope::kPerformance, AddonScope::kObserve, AddonScope::kCs2Data}));
+    CHECK_FALSE(with({AddonScope::kPerformance}));
+    for (AddonScope other : {AddonScope::kClips, AddonScope::kRecording, AddonScope::kControl, AddonScope::kInternet, AddonScope::kWindow})
+        CHECK_FALSE(with({AddonScope::kPanels, other}));
+    m.access = AddonAccess::kFull;
+    CHECK_FALSE(with({AddonScope::kPanels}));
+}
+
+TEST_CASE("addons host: with all panels off an add-on that only has them doesn't run, and others hear theirs aren't shown") {
+    const ContainerCleanup cleanup{"stub-only-panels"}, cleanup2{"stub-more-panels"};
+    const InstalledAddon   only = InstallStub("stub-only-panels", "panels\n", false,
+                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+    const InstalledAddon   more = InstallStub("stub-more-panels", "panels\n", false,
+                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels","clips"])");
+    std::atomic<int> looks{0};
+    HostRig          rig;
+    rig.host.SetPanelLook([&](uint32_t) { ++looks; return PanelsShown::kShown; }, 20);
+    CHECK_FALSE(rig.host.HasPanels());
+    std::string error;
+    rig.host.SetPanelsOn(false);
+    rig.host.Scan();
+    CHECK(rig.host.HasPanels());
+    REQUIRE(ApproveAddon(only, error));
+    REQUIRE(ApproveAddon(more, error));
+    // The panels up, as "add-on:text", waited for.
+    const auto wait_up = [&](std::vector<std::string> want) {
+        std::vector<std::string> up;
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            up.clear();
+            for (const auto& p : rig.host.Panels()) up.push_back(p.addon + ":" + p.panel.Find("layout")->Find("text")->str);
+            std::sort(up.begin(), up.end());
+            if (up == want) return true;
+        }
+        return false;
+    };
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(wait_up({"stub-more-panels:unseen"}));
+    Sleep(200);
+    CHECK(rig.host.Running() == 1);
+    CHECK(looks == 0);
+
+    rig.host.SetPanelsOn(true);
+    REQUIRE(wait_up({"stub-more-panels:seen", "stub-only-panels:seen"}));
+    CHECK(looks > 0);
+
+    rig.host.SetPanelsOn(false);
+    REQUIRE(wait_up({"stub-more-panels:unseen"}));
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);
+    CHECK(end->cancelled);  // no toast about it
+    Sleep(50);  // a look under way ends
+    const int after = looks;
+    Sleep(100);
+    CHECK(looks == after);
+
+    rig.host.SetPanelsOn(true);  // the same game: it starts again
+    REQUIRE(wait_up({"stub-more-panels:seen", "stub-only-panels:seen"}));
+    // Off and on before it has ended.
+    rig.host.SetPanelsOn(false);
+    rig.host.SetPanelsOn(true);
+    REQUIRE(wait_up({"stub-more-panels:seen", "stub-only-panels:seen"}));
+}
+
+TEST_CASE("addons host: an add-on that quit when its panels were switched off starts again in the same game") {
+    const ContainerCleanup cleanup{"stub-quit-panels"};
+    const InstalledAddon   addon = InstallStub("stub-quit-panels", "panels-quit\n", false,
+                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels","clips"])");
+    HostRig rig;
+    rig.host.SetPanelLook([](uint32_t) { return PanelsShown::kShown; }, 20);
+    rig.host.Scan();
+    std::string error;
+    REQUIRE(ApproveAddon(addon, error));
+    const auto wait_seen = [&] {
+        for (int i = 0; i < 1000; ++i, Sleep(10))
+            for (const auto& p : rig.host.Panels())
+                if (p.panel.Find("layout")->Find("text")->str == "seen") return true;
+        return false;
+    };
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(wait_seen());
+    rig.host.SetPanelsOn(false);
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK_FALSE(end->cancelled);
+    CHECK(end->exit_code == 0);
+    rig.host.SetPanelsOn(true);
+    CHECK(wait_seen());
+}
+
 TEST_CASE("addons host: only a game's run with the scope shows panels") {
     const ContainerCleanup cleanup{"stub-clip-panels"}, cleanup2{"stub-no-panels"};
     const InstalledAddon   on_clip = InstallStub(
@@ -2681,7 +2781,9 @@ TEST_CASE("addons dev: a run from the command line is told its panels show only 
     };
     std::string   error;
     AddonManifest m;
+    CHECK_FALSE(rig.host.HasPanels());
     REQUIRE_MESSAGE(rig.host.LinkDev(folder.wstring(), m, error), error);
+    CHECK(rig.host.HasPanels());
     REQUIRE_MESSAGE(rig.host.RunForGame("stub-dev-panels", "ombra-test-game.exe", error), error);
     REQUIRE(wait_text("unseen"));  // no game yet
     FakeGame game;

@@ -533,7 +533,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         return !g_ombra.ShowPanel("stats", ombra::Json::Object().Set("text", "1")) && g_ombra.ErrorCode() == "not_allowed" ? 0
                                                                                                                              : 10;
     }
-    if (mode == L"panels") {
+    if (mode == L"panels" || mode == L"panels-quit") {  // quit: ends by itself once its panels aren't shown any more
+        bool seen = false;
         if (!g_ombra.Hello()) return 4;
         const auto text = [](const char* t) { return ombra::Json::Object().Set("text", t); };
         if (g_ombra.ShowPanel("stats", ombra::Json::Object().Set("txt", "a")) || g_ombra.ErrorCode() != "bad_request") return 10;
@@ -543,7 +544,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         while (g_ombra.NextEvent(event)) {
             if (event["event"].String() == "stopping") return 0;
             if (event["event"].String() != "panels") continue;
-            if (!g_ombra.ShowPanel("stats", text(event["shown"].Bool() ? "seen" : "unseen"))) return 13;
+            if (mode == L"panels-quit" && seen && !event["shown"].Bool()) return 0;
+            seen = event["shown"].Bool();
+            if (!g_ombra.ShowPanel("stats", text(seen ? "seen" : "unseen"))) return 13;
         }
         return 6;
     }

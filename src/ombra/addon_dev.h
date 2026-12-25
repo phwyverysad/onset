@@ -30,6 +30,7 @@ inline constexpr const char* kAddonDevOffError =
 struct AddonDevLink {
     std::string  id;      // the manifest's id when it was linked
     std::wstring folder;  // absolute
+    bool         panels = false;  // its manifest asked for them when last read; not saved
 };
 
 // `<data_dir>\addon-dev`, or empty when data_dir is unresolvable. Outside the add-ons root, which

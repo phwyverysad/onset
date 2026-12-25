@@ -428,6 +428,11 @@ public:
         prepare_panels_ = std::move(prepare);
         panel_times_    = times;
     }
+    // The user's switch for all panels (`ui.panels`). Off, none are drawn, the game isn't looked at, and
+    // an add-on that only shows panels doesn't run; the others are told theirs aren't shown.
+    void SetPanelsOn(bool on);
+    // Whether an add-on that shows panels is installed, or linked with the Developer switch on.
+    bool HasPanels() const;
     // A setting that `prepare` reads changed.
     void RefreshPanels();
     // The frames Ombra's clips lost over the last kDroppedSeconds. Before the first run.
@@ -572,6 +577,11 @@ private:
     std::unique_ptr<PerfFeed>                     perf_;
     // Changed only under mutex_, then PanelsMovedLocked.
     PanelRegistry                                 panels_;
+    bool                                          panels_on_ = true;
+    std::vector<std::string>                      quit_while_off_;  // add-ons whose game run ended by itself meanwhile
+    // Reads the linked add-ons' manifests for AddonDevLink::panels, with the Developer switch on. Not under mutex_.
+    void ReadDevPanels();
+    void KeepDevPanels(const AddonManifest& m);  // of a linked add-on, just read; not under mutex_
     PanelWatch::Look                              look_for_panels_ = LookForPanels;
     DWORD                                         panel_period_ms_ = 1000;
     std::unique_ptr<PanelWatch>                   panel_watch_;  // as perf_, by the first panel

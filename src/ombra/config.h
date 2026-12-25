@@ -130,6 +130,12 @@ struct SettingMeta {
       "Screen frame", "Round off the screen's corners while the overlay is open, so it reads as one " \
       "contained surface.", \
       "Only drawn while the overlay is open. It is not a permanent window, so it never touches games.") \
+    X(ui_panels, "ui.panels", true, Tier::Common, "Add-ons", \
+      "", "", ApplyTier::Free, true, \
+      "Show your HUD", \
+      "Add-ons' panels over the game. Off, they cost nothing: an add-on that only shows panels doesn't " \
+      "run. Set by the eye at the top of the overlay.", \
+      "") \
     X(ui_memory_card, "ui.memory_card", true, Tier::Common, "Appearance", \
       "", "", ApplyTier::Free, true, \
       "Memory card", "Show a card beside Settings with what the replay buffer costs in RAM, updating " \

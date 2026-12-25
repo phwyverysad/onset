@@ -19,8 +19,8 @@ WindowCandidate Game() { return At(kGamePid, 0, 0, 1920, 1080); }
 WindowCandidate Front(WindowCandidate w) { w.foreground = true; return w; }
 WindowCandidate Minimized(WindowCandidate w) { w.minimized = true; w.area = 0; return w; }
 
-PanelsShown Decide(const std::vector<WindowCandidate>& windows, bool on = true, bool owns = false) {
-    return DecidePanels(on, windows, GameWindowOf(windows, kGamePid), owns);
+PanelsShown Decide(const std::vector<WindowCandidate>& windows, bool owns = false) {
+    return DecidePanels(windows, GameWindowOf(windows, kGamePid), owns);
 }
 
 }  // namespace
@@ -45,10 +45,9 @@ TEST_CASE("panel visibility: up while the game is what its display shows") {
 }
 
 TEST_CASE("panel visibility: why they aren't up") {
-    CHECK(Decide({Front(Game())}, false) == PanelsShown::kOff);
     CHECK(Decide({Front(At(9, 0, 0, 1920, 1080))}) == PanelsShown::kNoGame);
     CHECK(Decide({}) == PanelsShown::kNoGame);
-    CHECK(Decide({Front(Game())}, true, true) == PanelsShown::kFullscreen);
+    CHECK(Decide({Front(Game())}, true) == PanelsShown::kFullscreen);
     CHECK(Decide({Minimized(Game())}) == PanelsShown::kBehind);
 }
 

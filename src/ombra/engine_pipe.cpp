@@ -848,6 +848,9 @@ JsonValue PipeRequest::OnSetConfig() {
     if (api && api->addons && live_res.ok &&
         std::find(live_res.accepted.begin(), live_res.accepted.end(), "ui.toast_position") != live_res.accepted.end())
         api->addons->RefreshPanels();  // they keep out of the toasts' corner
+    if (api && api->addons && live_res.ok &&
+        std::find(live_res.accepted.begin(), live_res.accepted.end(), "ui.panels") != live_res.accepted.end())
+        api->addons->SetPanelsOn(cfg.ui_panels);
     if (HotkeyRegistry* hk = g_hotkeys_for_engine.load(); hk && live_res.ok &&
         std::any_of(live_res.accepted.begin(), live_res.accepted.end(),
                     [](const std::string& key) { return key.rfind("hotkeys.", 0) == 0; })) {
@@ -1447,6 +1450,13 @@ JsonValue PipeRequest::OnGetStatus() {
     }
     resp.Set("my_recording", std::move(mine));
     resp.Set("app_recordings", std::move(apps));
+    // The user's switch for add-ons' panels, null while no add-on has any.
+    JsonValue panels = JsonValue{};
+    if (api && api->addons && api->addons->HasPanels()) {
+        panels = JsonValue::MakeObject();
+        panels.Set("on", JsonValue::MakeBool(cfg.ui_panels));
+    }
+    resp.Set("panels", std::move(panels));
     // The rate the pipeline was built at: "match display" resolved at the last build/rebuild.
     resp.Set("fps", JsonValue::MakeNum(save_ctx.fps.load()));
     {
