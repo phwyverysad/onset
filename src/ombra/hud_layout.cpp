@@ -40,7 +40,7 @@ bool ValidatePanel(const JsonValue& p, std::string& err) {
         err = "\"spot\" must be one of: top_left|top_center|top_right|bottom_left|bottom_center|bottom_right";
         return false;
     }
-    for (const char* key : {"attached", "in_clips", "hidden"})
+    for (const char* key : {"attached", "in_clips", "hidden", "display_alike"})
         if (const JsonValue* b = p.Find(key); b && b->type != Type::Bool) {
             err = "\"" + std::string(key) + "\", if present, must be a bool";
             return false;
@@ -58,6 +58,11 @@ bool ValidatePanel(const JsonValue& p, std::string& err) {
         err = "\"content_opacity\", if present, must be a number from 0.1 to 1";
         return false;
     }
+    for (const char* key : {"display", "display_name"})
+        if (const JsonValue* d = p.Find(key); d && (d->type != Type::String || d->str.empty() || d->str.size() > kMaxNameBytes)) {
+            err = "\"" + std::string(key) + "\", if present, must be text of 1 to 260 bytes";
+            return false;
+        }
     return true;
 }
 
@@ -128,6 +133,9 @@ HudLayout ParseHudLayout(const JsonValue& v) {
                 panel.size = static_cast<HudSize>(std::find(std::begin(kSizes), std::end(kSizes), f->str) - std::begin(kSizes));
             if (const JsonValue* f = p.Find("opacity")) panel.opacity = f->num;
             if (const JsonValue* f = p.Find("content_opacity")) panel.content_opacity = f->num;
+            if (const JsonValue* f = p.Find("display")) panel.display = f->str;
+            if (const JsonValue* f = p.Find("display_alike")) panel.display_alike = f->b;
+            if (const JsonValue* f = p.Find("display_name")) panel.display_name = f->str;
         }
     }
     return out;
@@ -148,6 +156,9 @@ JsonValue SerializeHudLayout(const HudLayout& layout) {
             p.Set("size", JsonValue::MakeStr(kSizes[static_cast<size_t>(panel.size)]));
             if (panel.opacity) p.Set("opacity", JsonValue::MakeNum(*panel.opacity));
             if (panel.content_opacity) p.Set("content_opacity", JsonValue::MakeNum(*panel.content_opacity));
+            if (!panel.display.empty()) p.Set("display", JsonValue::MakeStr(panel.display));
+            if (!panel.display.empty() && panel.display_alike) p.Set("display_alike", JsonValue::MakeBool(true));
+            if (!panel.display.empty() && !panel.display_name.empty()) p.Set("display_name", JsonValue::MakeStr(panel.display_name));
             panels.arr.push_back(std::move(p));
         }
         JsonValue g = JsonValue::MakeObject();

@@ -119,6 +119,7 @@ add_library(ombra_core STATIC
     src/ombra/capture.cpp
     src/ombra/window_target.cpp
     src/ombra/games.cpp
+    src/ombra/display_id.cpp
     src/ombra/hud_layout.cpp
     src/ombra/game_library.cpp
     src/ombra/encoder.cpp
@@ -321,6 +322,7 @@ add_executable(ombra-tests
     tests/addon_tests.cpp
     tests/cs2_data_tests.cpp
     tests/hud_edit_tests.cpp
+    tests/display_id_tests.cpp
     tests/hud_layout_tests.cpp
     tests/panel_layout_tests.cpp
     tests/panel_process_tests.cpp
@@ -451,6 +453,7 @@ add_executable(ombra-ui WIN32
     src/ombra/hotkey_spec.cpp
     src/ombra/window_target.cpp
     src/ombra/games.cpp
+    src/ombra/display_id.cpp
     src/ombra/hud_layout.cpp
     src/ombra/clip_ops.cpp
     src/ombra/clip_file.cpp

@@ -16,7 +16,7 @@ std::vector<std::string> Order(const std::vector<HudPlace>& places) {
 
 TEST_CASE("hud layout: what is stored reads back the same") {
     const char* text =
-        R"([{"game":"","panels":[{"addon":"a.b","id":"stats","spot":"top_center","attached":false,"in_clips":false,"hidden":true,"size":"large","opacity":0.5,"content_opacity":0.8}]},{"game":"cs2.exe","panels":[{"addon":"a.b","id":"hp"}]}])";
+        R"([{"game":"","panels":[{"addon":"a.b","id":"stats","spot":"top_center","attached":false,"in_clips":false,"hidden":true,"size":"large","opacity":0.5,"content_opacity":0.8,"display":"\\\\?\\DISPLAY#AAA1111#5","display_alike":true,"display_name":"Desk"}]},{"game":"cs2.exe","panels":[{"addon":"a.b","id":"hp"}]}])";
     const HudLayout layout = ParseHudLayout(ParseJson(text));
     REQUIRE(layout.size() == 2);
     const HudPanel& p = layout[0].panels.at(0);
@@ -29,6 +29,9 @@ TEST_CASE("hud layout: what is stored reads back the same") {
     CHECK(p.size == HudSize::kLarge);
     CHECK(p.opacity == 0.5);
     CHECK(p.content_opacity == 0.8);
+    CHECK(p.display == R"(\\?\DISPLAY#AAA1111#5)");
+    CHECK(p.display_name == "Desk");
+    CHECK(p.display_alike);
     const HudPanel& plain = layout[1].panels.at(0);
     CHECK(plain.spot.empty());
     CHECK(plain.attached);
@@ -37,6 +40,7 @@ TEST_CASE("hud layout: what is stored reads back the same") {
     CHECK(plain.size == HudSize::kMedium);
     CHECK_FALSE(plain.opacity);
     CHECK_FALSE(plain.content_opacity);
+    CHECK(plain.display.empty());
 
     const JsonValue stored = SerializeHudLayout(layout);
     std::string     err;
@@ -57,7 +61,9 @@ TEST_CASE("hud layout: a value it can't use is refused whole") {
              R"([{"game":"","panels":[{"addon":"a","id":"x","hidden":1}]}])",
              R"([{"game":"","panels":[{"addon":"a","id":"x","opacity":1.5}]}])",
              R"([{"game":"","panels":[{"addon":"a","id":"x","content_opacity":0.05}]}])",
-             R"([{"game":"","panels":[{"addon":"a","id":"x","content_opacity":1.5}]}])"}) {
+             R"([{"game":"","panels":[{"addon":"a","id":"x","content_opacity":1.5}]}])",
+             R"([{"game":"","panels":[{"addon":"a","id":"x","display":""}]}])",
+             R"([{"game":"","panels":[{"addon":"a","id":"x","display":1}]}])"}) {
         err.clear();
         CHECK_FALSE_MESSAGE(ValidateHudLayout(ParseJson(bad), err), bad);
         CHECK_FALSE(err.empty());
