@@ -850,7 +850,9 @@ bool HudScreen::OnMouseDown(D2D1_POINT_2F pt) {
     focused_.reset();
     drag_.reset();
     if (PointIn(view_, pt) && bar_.Press(pt, scroll_)) return true;
-    const std::vector<Control*> live = live_;  // a click may change what is there
+    // A click may change what is there, or leave this screen.
+    const std::vector<Control*> live = live_;
+    const auto                  keep = controls_;
     bool hit = false;
     for (Control* c : live) {
         if (hit) c->focused = c->focus_visible = false;
