@@ -207,6 +207,42 @@ bool SlidePopup(const PopupGraphics& g, const PopupSurface& surface, ToastSpot s
     return SUCCEEDED(g.dcomp->Commit());
 }
 
+float CurveAt(float from, float to, double sec, bool ease_out, double t) {
+    if (t >= sec) return to;
+    const double s = t <= 0 ? 0 : t / sec, left = 1 - s;
+    return from + (to - from) * static_cast<float>(ease_out ? 1 - left * left * left : s * s * s);
+}
+
+namespace {
+double AwaySec(float to) { return to > 0 ? kPopupLeaveSec : kPopupEnterSec; }
+// From its place to where nothing of an attached popup is left in its window.
+float AwayOffset(const PopupSurface& s, ToastSpot spot) {
+    return (ToastSpotTop(spot) ? -1.0f : 1.0f) * static_cast<float>(s.bitmap->GetPixelSize().height);
+}
+}  // namespace
+
+float PopupAway::At(double now) const { return CurveAt(from_, to_, AwaySec(to_), /*ease_out=*/to_ <= 0, now - start_); }
+
+bool PopupAway::Go(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away, double now) {
+    if (!g.dcomp || !surface.visual || !surface.effect || !surface.bitmap) return false;
+    from_  = At(now);
+    to_    = away ? 1.0f : 0.0f;
+    start_ = now;
+    const float offset = AwayOffset(surface, spot);
+    const ComPtr<IDCompositionAnimation> move =
+        attached ? MakeCurve(g.dcomp.Get(), from_ * offset, to_ * offset, AwaySec(to_), /*ease_out=*/!away)
+                 : MakeCurve(g.dcomp.Get(), 1 - from_, 1 - to_, AwaySec(to_), /*ease_out=*/!away);
+    return move && SUCCEEDED(attached ? surface.visual->SetOffsetY(move.Get()) : surface.effect->SetOpacity(move.Get())) &&
+           SUCCEEDED(g.dcomp->Commit());
+}
+
+bool PopupAway::Put(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away) {
+    if (!g.dcomp || !surface.visual || !surface.effect || !surface.bitmap) return false;
+    from_ = to_ = away ? 1.0f : 0.0f;
+    return SUCCEEDED(attached ? surface.visual->SetOffsetY(to_ * AwayOffset(surface, spot)) : surface.effect->SetOpacity(1 - to_)) &&
+           SUCCEEDED(g.dcomp->Commit());
+}
+
 HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, const RECT& at, bool in_captures, void* param) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
 

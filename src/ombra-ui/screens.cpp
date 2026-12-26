@@ -182,6 +182,8 @@ const OptionLabel kOptionLabels[] = {
     { "ui.toast_position",  "bottom_center", N_(L"Bottom center") },
     { "ui.toast_attach",    "floating",     N_(L"Floating") },
     { "ui.toast_attach",    "attached",     N_(L"Attached") },
+    { "ui.toast_with_panel", "beside",      N_(L"Beside it") },
+    { "ui.toast_with_panel", "replace",     N_(L"Take its place") },
     { "ui.toast_style",     "card",         N_(L"Card") },
     { "ui.toast_style",     "compact",      N_(L"Compact") },
     { "ui.density",         "compact",      N_(L"Compact") },
@@ -299,6 +301,7 @@ const FieldFormEntry kFieldForms[] = {
     { "ui.toast_sound_on_problem",       FieldForm::Custom },
     { "ui.toast_position",         FieldForm::Custom },     // a place is spatial: a picture
     { "ui.toast_attach",           FieldForm::Custom },
+    { "ui.toast_with_panel",       FieldForm::Custom },     // in the HUD editor only
     { "ui.toast_style",            FieldForm::Custom },
     { "ui.toast_details",          FieldForm::Custom },
     { "ui.toast_time_bar",         FieldForm::Custom },

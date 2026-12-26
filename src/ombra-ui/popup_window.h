@@ -63,6 +63,25 @@ bool SlidePopup(const PopupGraphics& g, const PopupSurface& surface, ToastSpot s
 inline constexpr double kPopupEnterSec = 0.24;
 inline constexpr double kPopupLeaveSec = 0.18;
 
+// `from` to `to` over `sec`, `t` seconds in: the cubic these slides run on.
+float CurveAt(float from, float to, double sec, bool ease_out, double t);
+
+// A popup that makes way for another and comes back: an attached one out through its edge, a floating
+// one by fading. Its window stays where it is.
+class PopupAway {
+public:
+    bool Gone() const { return to_ > 0; }  // or on its way out
+    // Turned round midway, it goes on from where it is. `now`: seconds on any steady clock.
+    bool Go(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away, double now);
+    // At once, for a surface that is new or has another size.
+    bool Put(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away);
+    float At(double now) const;  // 0: in its place, 1: gone
+
+private:
+    float  from_ = 0, to_ = 0;
+    double start_ = 0;
+};
+
 // A hidden topmost popup of the class `cls` (registered on first use), in physical pixels. Clicks go
 // through it to the game. `param` reaches `proc` with WM_NCCREATE. Without `in_captures`, screen
 // capture never sees it. Null on failure, logged.

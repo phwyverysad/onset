@@ -1710,6 +1710,24 @@ msgid "Floating for now: a panel is at this edge."
 msgstr "Пока отдельно: у этого края стоит панель."
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr "Если здесь есть панель"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr "Рядом с ней"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr "Вместо неё"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel slides away until the notification is gone."
+msgstr "В игре панель уезжает, пока видно уведомление."
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Style"
 msgstr "Стиль"
@@ -4960,15 +4978,3 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "None of your add-ons has a panel for this game."
-#~ msgstr "Ни у одного из ваших дополнений нет панели для этой игры."
-
-#~ msgid "None of your add-ons has a panel."
-#~ msgstr "Ни у одного из ваших дополнений нет панели."
-
-#~ msgid "Turn your HUD off"
-#~ msgstr "Выключить HUD"
-
-#~ msgid "Turn your HUD on"
-#~ msgstr "Включить HUD"

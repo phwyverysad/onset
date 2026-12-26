@@ -1693,6 +1693,24 @@ msgid "Floating for now: a panel is at this edge."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel slides away until the notification is gone."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Style"
 msgstr ""

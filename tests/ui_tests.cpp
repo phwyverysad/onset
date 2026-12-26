@@ -18,6 +18,7 @@
 #include "ombra-ui/panel_window.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
+#include "ombra-ui/popup_window.h"
 #include "ombra-ui/toast_window.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/ui/attached_panel.h"
@@ -2682,6 +2683,28 @@ TEST_CASE("ui: a toast goes past the panels in its way") {
     CHECK_FALSE(place({{100, 145, 312, 1130}}, ToastSpot::BottomLeft));
 }
 
+TEST_CASE("ui: a panel is in a toast's way within the gap between them, at the monitor's scale") {
+    const RECT toast{1600, 0, 1920, 80};
+    CHECK(PanelInWay(toast, {1800, 0, 1920, 50}, 1.0f));
+    CHECK(PanelInWay(toast, {1800, 87, 1920, 200}, 1.0f));
+    CHECK_FALSE(PanelInWay(toast, {1800, 88, 1920, 200}, 1.0f));
+    CHECK(PanelInWay(toast, {1800, 88, 1920, 200}, 2.0f));
+    CHECK_FALSE(PanelInWay(toast, {1400, 0, 1592, 80}, 1.0f));
+    CHECK(PanelInWay(toast, {1400, 0, 1593, 80}, 1.0f));
+}
+
+TEST_CASE("ui: a panel's way out and back starts and ends in place, and can be read midway") {
+    for (const bool ease_out : {false, true}) {
+        CAPTURE(ease_out);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, -1) == 0.25f);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 0) == 0.25f);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 0.2) == 1);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 9) == 1);
+    }
+    CHECK(CurveAt(0, 1, 0.2, /*ease_out=*/false, 0.1) == doctest::Approx(0.125));
+    CHECK(CurveAt(1, 0, 0.2, /*ease_out=*/true, 0.1) == doctest::Approx(0.125));
+}
+
 TEST_CASE("ui: every notification position in the config has its own place") {
     const char* const keys[kToastSpots] = {"top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center"};
     for (int i = 0; i < kToastSpots; ++i) CHECK(ParseToastSpot(keys[i]) == static_cast<ToastSpot>(i));
@@ -4314,6 +4337,7 @@ TEST_CASE("ui: every Appearance and Notifications setting has a control on one o
     }
     for (const auto& spec : specs) {
         if (!spec.implemented || (spec.group != "Appearance" && spec.group != "Notifications")) continue;
+        if (std::string_view(spec.key) == "ui.toast_with_panel") continue;  // in the HUD editor only
         CAPTURE(spec.key);
         CHECK(found.count(spec.key));
     }
@@ -5455,6 +5479,8 @@ TEST_CASE("ui: every Custom setting has a control on some Settings page") {
         "encode.bitrate_kbps", "encode.cq", "encode.amf_av1_unaligned", "buffer.file_path",
         "capture.target_window", "ui.panel_attach", "ui.screen_frame_color", "ui.screen_frame_thickness",
         "ui.screen_frame_radius", "ui.themes",
+        // In the HUD editor only.
+        "ui.toast_with_panel",
     };
     for (const auto& spec : specs) {
         if (!spec.implemented || spec.form != FieldForm::Custom) continue;
@@ -10804,6 +10830,34 @@ TEST_CASE("hud screen: the notification floats clear of the taskbar and covers a
     b.Draw();
     REQUIRE(b.screen.PanelRect("one"));
     CHECK(b.Toast().top < b.screen.PanelRect("one")->bottom);
+}
+
+TEST_CASE("hud screen: with a panel in its spot the card asks which gives way, and both still show") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_right","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    b.Click(MiddleOf(b.Toast()));
+    b.Draw();
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    REQUIRE(b.screen.ControlForTest("ui.toast_with_panel"));
+    const auto before = b.Toast();
+    CHECK(before.top >= b.screen.PanelRect("one")->bottom);
+    const auto pick = b.screen.ControlForTest("ui.toast_with_panel")->bounds;
+    b.Click(D2D1::Point2F(pick.right - 10, (pick.top + pick.bottom) / 2));
+    b.Draw();
+    CHECK(b.screen.Toast().Find("ui.toast_with_panel")->str == "replace");
+    CHECK(b.screen.Dirty());
+    CHECK(b.Toast().top == before.top);
+    CHECK(b.screen.PanelRect("one"));
+
+    // No panel where it goes: nothing to ask.
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(10, 10));
+    b.screen.OnMouseUp(D2D1::Point2F(10, 10));
+    b.Draw();
+    b.Draw();
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    CHECK_FALSE(b.screen.ControlForTest("ui.toast_with_panel"));
 }
 
 TEST_CASE("hud screen: a panel that names no spot keeps out of the corner the notification is moved to") {

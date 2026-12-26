@@ -1693,6 +1693,24 @@ msgid "Floating for now: a panel is at this edge."
 msgstr "Flutuante por enquanto: há um painel nesta borda."
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr "Com um painel neste lugar"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr "Ao lado dele"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr "No lugar dele"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel slides away until the notification is gone."
+msgstr "No jogo, o painel sai de cena até a notificação sumir."
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Style"
 msgstr "Estilo"
@@ -4933,15 +4951,3 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "None of your add-ons has a panel for this game."
-#~ msgstr "Nenhum dos seus complementos tem um painel para este jogo."
-
-#~ msgid "None of your add-ons has a panel."
-#~ msgstr "Nenhum dos seus complementos tem um painel."
-
-#~ msgid "Turn your HUD off"
-#~ msgstr "Desligar seu HUD"
-
-#~ msgid "Turn your HUD on"
-#~ msgstr "Ligar seu HUD"

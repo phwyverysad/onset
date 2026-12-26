@@ -1676,6 +1676,24 @@ msgid "Floating for now: a panel is at this edge."
 msgstr "暂时悬浮：此边缘已有面板。"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr "此位置已有面板时"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr "显示在旁边"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr "取代面板"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel slides away until the notification is gone."
+msgstr "在游戏中，面板会滑出，通知消失后再回来。"
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Style"
 msgstr "样式"
@@ -4906,15 +4924,3 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
-
-#~ msgid "None of your add-ons has a panel for this game."
-#~ msgstr "你的插件都没有适用于此游戏的面板。"
-
-#~ msgid "None of your add-ons has a panel."
-#~ msgstr "你的插件都没有面板。"
-
-#~ msgid "Turn your HUD off"
-#~ msgstr "关闭 HUD"
-
-#~ msgid "Turn your HUD on"
-#~ msgstr "开启 HUD"

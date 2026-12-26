@@ -56,4 +56,7 @@ int RunPanels(HANDLE feed);
 // them: a toast goes past these.
 std::vector<RECT> PanelsOnScreen(const RECT& monitor);
 
+// Has every panel window look whether it stands in a toast's place (ToastInPlaceOf). Doesn't wait.
+void TellPanels();
+
 }  // namespace ombra_ui

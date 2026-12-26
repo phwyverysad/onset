@@ -1,6 +1,7 @@
 #include "ombra-ui/panel_window.h"
 
 #include "ombra-ui/popup_window.h"
+#include "ombra-ui/toast_window.h"
 #include "ombra/addon_path.h"
 #include "ombra/brand.h"
 #include "ombra/config.h"
@@ -11,6 +12,8 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <mutex>
 #include <thread>
 
@@ -23,6 +26,15 @@ constexpr size_t kRefusedMax = 64;
 constexpr DWORD kFollowMs    = 1000;  // how often the game's window is looked at
 constexpr DWORD kHungMs      = 10000; // a line not taken by then: the drawing hangs
 constexpr wchar_t kPanelWindowClass[] = L"OmbraPanelWindow";
+constexpr double kBackSec   = 0.12;  // from a toast's leaving to the panel's return: it is nearly out
+constexpr double kEndedSec  = 0.6;   // from the end of one that never said it leaves: replaced, the next comes within this
+
+double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+UINT LookMessage() {
+    static const UINT message = RegisterWindowMessageW(L"OmbraPanelsLook");
+    return message;
+}
 
 uint64_t FileTimeOf(const FILETIME& t) { return static_cast<uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime; }
 
@@ -211,6 +223,7 @@ public:
     }
     ~PanelWindows() {
         while (!live_.empty()) Drop(live_.size() - 1);
+        Follow(0);
     }
 
     void Set(const ombra::PanelFeed& feed) {
@@ -236,10 +249,39 @@ public:
         return ok;
     }
 
-    // Until the game is to be looked at again.
+    // Until the game is to be looked at again, or a panel comes back.
     DWORD Wait() const {
-        const ULONGLONG now = GetTickCount64();
-        return !any_ ? INFINITE : now >= look_at_ ? 0 : static_cast<DWORD>(look_at_ - now);
+        const ULONGLONG now  = GetTickCount64();
+        DWORD           wait = !any_ ? INFINITE : now >= look_at_ ? 0 : static_cast<DWORD>(look_at_ - now);
+        for (const Live& l : live_)
+            if (l.back_at > 0) wait = (std::min)(wait, static_cast<DWORD>(std::ceil((std::max)(0.0, l.back_at - Now()) * 1000)));
+        return wait;
+    }
+
+    // A toast came or leaves: does this window stand in its place?
+    bool Look(HWND hwnd) {
+        for (Live& l : live_) {
+            if (l.hwnd != hwnd) continue;
+            l.back_at = 0;  // as this toast says, whatever was waited for
+            return MakeWay(l);
+        }
+        return true;
+    }
+    // The toast's process, while panels are away for it.
+    HANDLE Toast() const { return toast_; }
+    DWORD  ToastPid() const { return toast_pid_; }
+    void   ToastEnded() {
+        Follow(0);
+        for (Live& l : live_)
+            if (l.away.Gone() && l.back_at <= 0) l.back_at = Now() + kEndedSec;
+    }
+    bool ComeBack() {
+        for (Live& l : live_) {
+            if (l.back_at <= 0 || Now() < l.back_at) continue;
+            l.back_at = 0;
+            if (!l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/false, Now())) return false;
+        }
+        return true;
     }
 
 private:
@@ -250,7 +292,27 @@ private:
         RECT                 bounds{};
         std::vector<int64_t> look{};
         PopupSurface         surface{};
+        PopupAway            away{};         // out of a toast's place; its window stays
+        double               back_at = 0;    // when it returns; 0: not yet known, or not away
     };
+
+    void Follow(DWORD pid) {
+        if (pid && pid == toast_pid_) return;
+        if (toast_) CloseHandle(toast_);
+        toast_     = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;
+        toast_pid_ = toast_ ? pid : 0;
+    }
+
+    bool MakeWay(Live& l) {
+        if (const DWORD pid = ToastInPlaceOf(l.bounds)) {
+            Follow(pid);
+            l.back_at = toast_ ? 0 : Now() + kEndedSec;  // it can't be waited for
+            return l.away.Gone() || l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/true, Now());
+        }
+        // One already on its way back isn't put off: a panel may change its size with every feed.
+        if (l.away.Gone() && l.back_at <= 0) l.back_at = Now() + kBackSec;
+        return true;
+    }
 
     bool Arrange(const std::optional<Where>& where) {
         if (placed_ && where == where_) return true;
@@ -352,8 +414,14 @@ private:
         if (first) {
             l.hwnd = CreatePopupWindow(kPanelWindowClass, L"" OMBRA_PRODUCT_NAME " Panel", PanelProc, w.bounds, w.in_clips, nullptr);
             if (!l.hwnd || !l.surface.Create(gfx_, l.hwnd, width, height)) return false;
-        } else if (resized && !l.surface.Resize(gfx_, width, height)) {
-            return false;
+        } else if (resized) {
+            if (!l.surface.Resize(gfx_, width, height)) return false;
+            if (l.away.Gone()) {  // as far as it is high now
+                const double now = Now();
+                if (!(l.away.At(now) < 1 ? l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/true, now)
+                                         : l.away.Put(gfx_, l.surface, l.spot, l.attached, /*away=*/true)))
+                    return false;
+            }
         }
         if (!first && moved)  // its order kept: raised, it would cover a toast. StayAbove sees to the game
             SetWindowPos(l.hwnd, nullptr, w.bounds.left, w.bounds.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
@@ -370,13 +438,14 @@ private:
                 return false;
             }
         }
-        if (first) {
-            if (FAILED(gfx_.dcomp->Commit())) return false;
-            ShowWindow(l.hwnd, SW_SHOWNOACTIVATE);
-        }
         l.bounds = w.bounds;
         l.look   = std::move(look);
-        return true;
+        if (first) {
+            const DWORD toast = ToastInPlaceOf(l.bounds);
+            if (!l.away.Put(gfx_, l.surface, l.spot, l.attached, toast != 0)) return false;  // with the first commit
+            ShowWindow(l.hwnd, SW_SHOWNOACTIVATE);
+        }
+        return !moved || MakeWay(l);
     }
 
     PopupGraphics        gfx_;
@@ -389,6 +458,8 @@ private:
     bool                 any_          = false;  // the last feed has panels
     uint64_t             config_saved_ = 0;      // the settings the theme is of
     bool                 light_        = false, themed_ = false;
+    HANDLE               toast_     = nullptr;  // the process panels are away for
+    DWORD                toast_pid_ = 0;
     std::optional<Where> where_;
     bool                 placed_ = false;  // the board's windows are of where_ and the last feed
 };
@@ -397,14 +468,24 @@ int Pump(FeedReader& reader) {
     PanelWindows windows;
     if (!windows.Init()) return 1;
     for (;;) {
-        const DWORD woke = MsgWaitForMultipleObjects(1, &reader.news, FALSE, windows.Wait(), QS_ALLINPUT);
+        if (!windows.ComeBack()) return 1;
+        const DWORD  toast   = windows.ToastPid();
+        const HANDLE waits[] = {reader.news, windows.Toast()};
+        const DWORD  count   = waits[1] ? 2 : 1;
+        const DWORD  woke    = MsgWaitForMultipleObjects(count, waits, FALSE, windows.Wait(), QS_ALLINPUT);
         if (woke == WAIT_FAILED) return 1;
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) return 0;
-            DispatchMessageW(&msg);
+            if (msg.message != LookMessage()) DispatchMessageW(&msg);
+            else if (!windows.Look(msg.hwnd)) return 1;
         }
-        if (woke == WAIT_OBJECT_0 + 1) continue;
+        if (woke == WAIT_OBJECT_0 + count) continue;
+        if (woke == WAIT_OBJECT_0 + 1) {
+            // After the messages: one of the toast that replaced it has already changed whom to follow.
+            if (windows.ToastPid() == toast) windows.ToastEnded();
+            continue;
+        }
         std::string line;
         {
             std::lock_guard<std::mutex> lock(reader.mutex);
@@ -454,6 +535,11 @@ std::vector<RECT> PanelsOnScreen(const RECT& monitor) {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&found));
     return found.rects;
+}
+
+void TellPanels() {
+    HWND panel = nullptr;
+    while ((panel = FindWindowExW(nullptr, panel, kPanelWindowClass, nullptr)) != nullptr) PostMessageW(panel, LookMessage(), 0, 0);
 }
 
 }  // namespace ombra_ui

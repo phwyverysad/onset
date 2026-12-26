@@ -116,6 +116,7 @@ private:
     ToastCard           SampleCard(ToastSpot spot, bool attached) const;
     void                PlaceSample();  // among the panels of the last Arrange
     void                DrawToastOptions(float& y);
+    bool                TakesPlace() const;  // a panel in its spot makes way for it
     float               ToastOptionsHeight() const;
     bool                Alone() const { return panels_.empty(); }
     bool                ForOneGame() const { return !Alone() && edit_.OnlyThisGame(); }
@@ -165,6 +166,7 @@ private:
     ToastCard          sample_;
     bool               sample_shown_ = false;
     bool               floats_for_now_ = false;  // set to attached, but a panel is at its edge
+    bool               panel_in_spot_  = false;  // one stands where it would without any
     std::optional<size_t> selected_, focused_, to_room_;
     std::optional<Drag>   drag_;
     bool                  saving_ = false, leaving_ = false;  // leaving_: once the save is answered

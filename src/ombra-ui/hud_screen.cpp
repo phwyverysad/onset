@@ -51,7 +51,8 @@ constexpr float kSpotW = 200, kSpotH = 64, kDragStart = 4;
 constexpr D2D1_POINT_2F kNowhere{-1.0e6f, -1.0e6f};
 
 // The notification's keys that can be changed here.
-constexpr const char* kToastKeys[] = {"ui.toast_position", "ui.toast_attach", "ui.toast_style", "ui.toast_details", "ui.toast_time_bar"};
+constexpr const char* kToastKeys[] = {"ui.toast_position", "ui.toast_attach", "ui.toast_style", "ui.toast_details", "ui.toast_time_bar",
+                                      "ui.toast_with_panel"};
 
 float Width(const D2D1_RECT_F& r) { return r.right - r.left; }
 float Height(const D2D1_RECT_F& r) { return r.bottom - r.top; }
@@ -170,7 +171,7 @@ void HudScreen::Close() {
     focused_.reset();
     shown_.clear();
     no_room_.clear();
-    sample_shown_ = floats_for_now_ = false;
+    sample_shown_ = floats_for_now_ = panel_in_spot_ = false;
     live_.clear();
     controls_.clear();
     card_ = view_ = {};
@@ -229,7 +230,7 @@ ToastCard HudScreen::SampleCard(ToastSpot spot, bool attached) const {
 void HudScreen::PlaceSample() {
     sample_shown_ = toast_on_;
     if (!toast_on_) {
-        floats_for_now_ = false;
+        floats_for_now_ = panel_in_spot_ = false;
         return;
     }
     std::vector<RECT> panels;
@@ -240,7 +241,13 @@ void HudScreen::PlaceSample() {
         return {static_cast<LONG>(std::ceil(ToastCard::Width(*theme_, s_))),
                 static_cast<LONG>(std::ceil(SampleCard(spot, at_edge).FitHeight(*theme_, s_, true)))};
     };
-    const ToastStand stand = StandToast(panels, spot, attached, Rounded(area_), Rounded(work_), size, ToastCard::EdgeRadius(*theme_, s_), s_);
+    const auto among = [&](const std::vector<RECT>& past) {
+        return StandToast(past, spot, attached, Rounded(area_), Rounded(work_), size, ToastCard::EdgeRadius(*theme_, s_), s_);
+    };
+    const ToastStand     stand = among(panels);
+    const ToastPlacement usual = among({}).at;
+    const RECT           place{usual.x, usual.y, usual.x + usual.w, usual.y + usual.h};
+    panel_in_spot_  = std::any_of(panels.begin(), panels.end(), [&](const RECT& p) { return PanelInWay(place, p, s_); });
     floats_for_now_ = attached && !stand.attached;
     sample_         = SampleCard(spot, stand.attached);
     const D2D1_RECT_F& c  = stand.at.card;
@@ -654,8 +661,12 @@ void HudScreen::DrawCard() {
     PutLeft(close, right - close_w + 6, kCardTop + 12);  // last in the Tab order
 }
 
+// Both are shown here: which one gives way is only said.
+bool HudScreen::TakesPlace() const { return panel_in_spot_ && ToastText("ui.toast_with_panel") == "replace"; }
+
 float HudScreen::ToastOptionsHeight() const {
-    return kGap + kNameRow + kRow * kToastRows + (ForOneGame() ? kNote : 0) + (floats_for_now_ ? kNote : 0) + kAfter;
+    return kGap + kNameRow + kRow * kToastRows + (ForOneGame() ? kNote : 0) + (floats_for_now_ && !TakesPlace() ? kNote : 0) +
+           (panel_in_spot_ ? kRow : 0) + (TakesPlace() ? kNote : 0) + kAfter;
 }
 
 void HudScreen::DrawToastOptions(float& y) {
@@ -689,7 +700,10 @@ void HudScreen::DrawToastOptions(float& y) {
         return sw;
     };
     row(Tr(L"Look"), choice("ui.toast_attach", "attached", "floating", Tr(L"Attached"), Tr(L"Floating")));
-    if (floats_for_now_) note(Tr(L"Floating for now: a panel is at this edge."));
+    if (floats_for_now_ && !TakesPlace()) note(Tr(L"Floating for now: a panel is at this edge."));
+    if (panel_in_spot_)
+        row(Tr(L"With a panel in this spot"), choice("ui.toast_with_panel", "beside", "replace", Tr(L"Beside it"), Tr(L"Take its place")));
+    if (TakesPlace()) note(Tr(L"In a game the panel slides away until the notification is gone."));
     row(Tr(L"Style"), choice("ui.toast_style", "card", "compact", Tr(L"Card"), Tr(L"Compact")));
     row(Tr(L"Details line"), flag("ui.toast_details"));
     Control& bar = flag("ui.toast_time_bar");

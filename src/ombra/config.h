@@ -417,7 +417,10 @@ struct SettingMeta {
       "Notification edge", "Attached: popups grow out of the screen's edge. Floating: just inside it.", "") \
     X(ui_toast_style, "ui.toast_style", "card", "card|compact", Tier::Common, "Notifications", \
       "card|compact", "", ApplyTier::Free, true, \
-      "Notification style", "Card: a full-width card. Compact: a pill as wide as its text.", "")
+      "Notification style", "Card: a full-width card. Compact: a pill as wide as its text.", "") \
+    X(ui_toast_with_panel, "ui.toast_with_panel", "beside", "beside|replace", Tier::Common, "Notifications", \
+      "beside|replace", "", ApplyTier::Free, true, \
+      "Notifications and panels", "With an add-on's panel in the notification's spot. Beside: next to it. Replace: the panel makes way.", "")
 
 // key, tier, group, apply, implemented, title, help, tradeoff
 #define OMBRA_CONFIG_RAW(X) \

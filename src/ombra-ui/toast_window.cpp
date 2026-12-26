@@ -55,6 +55,8 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 constexpr wchar_t kToastWindowClass[] = L"OmbraToastWindow";
+constexpr wchar_t kTakesPlaceProp[]   = L"OmbraTakesPlace";  // on a toast's window while panels make way for it
+constexpr ULONGLONG kPanelsLeadMs     = 150;  // the panels' head start: nearly gone as the toast comes in
 
 // Window placement (DIPs, scaled by the toast monitor's own DPI at creation time) and fade timing.
 // The card's own size is ToastCard::Width/Height.
@@ -351,6 +353,13 @@ public:
     void SetDetails(bool on) { details_ = on; }    // ui.toast_details
     void SetTimeBar(bool on) { time_bar_ = on; }   // ui.toast_time_bar
     void SetInCaptures(bool on) { in_captures_ = on; }  // ui.toast_in_captures; before InitGraphics
+    // ui.toast_with_panel "replace", with the window at its place: panels in its way make way until it
+    // leaves. `any`: there are some now, which get a head start.
+    void TakePlace(bool any) {
+        SetPropW(hwnd_, kTakesPlaceProp, reinterpret_cast<HANDLE>(1));
+        TellPanels();
+        if (any) enter_at_ = GetTickCount64() + kPanelsLeadMs;
+    }
     void SetHoldMs(ULONGLONG ms) { hold_ms_ = ms; }  // ui.toast_duration
     // The live toast's sound: `event`'s as the card shows (a pending save's comes with its result),
     // if its row's Sound is on in `cfg`. Never set by --toasttest or --drive: those stay silent.
@@ -395,6 +404,7 @@ private:
     const ombra::Config* sound_cfg_ = nullptr;
     std::wstring sound_event_;
     ULONGLONG start_tick_ = 0;
+    ULONGLONG enter_at_   = 0;  // it doesn't come in before
     int64_t start_qpc_ = 0, end_qpc_ = 0, qpc_freq_ = 1;
     ToastSpot spot_ = ToastSpot::TopRight;
     bool attached_ = false;
@@ -743,7 +753,6 @@ bool ToastWindow::PollSaveResult() {
 }
 
 void ToastWindow::RunLoop() {
-    start_tick_ = GetTickCount64();
     LARGE_INTEGER freq{};
     QueryPerformanceFrequency(&freq);
     qpc_freq_  = freq.QuadPart > 0 ? freq.QuadPart : 1;
@@ -756,6 +765,9 @@ void ToastWindow::RunLoop() {
     // frame is already the animation's t=0 (transparent, offset), so nothing flashes and no glyph
     // rasterization lands mid-motion.
     RenderCard();
+    const ULONGLONG ready = GetTickCount64();
+    if (ready < enter_at_) Sleep(static_cast<DWORD>(enter_at_ - ready));
+    start_tick_ = GetTickCount64();
     Animate(/*enter=*/true);
     if (!pending_) {
         StartBar(static_cast<double>(kEnterMs) / 1000.0);
@@ -769,9 +781,10 @@ void ToastWindow::RunLoop() {
         const auto ticks = [](const FILETIME& f) {
             return (static_cast<ULONGLONG>(f.dwHighDateTime) << 32) | f.dwLowDateTime;
         };
-        ombra::Log::Info("toast first frame %.0f ms after spawn on %ls%s",
-                         static_cast<double>(ticks(now) - ticks(created)) / 10000.0,
-                         gfx_.adapter_name.c_str(), pending_ ? " (save still running)" : "");
+        const double waited = ready < enter_at_ ? static_cast<double>(start_tick_ - ready) : 0.0;  // for the panels, not startup
+        ombra::Log::Info("toast first frame %.0f ms after spawn on %ls%s%s",
+                         static_cast<double>(ticks(now) - ticks(created)) / 10000.0 - waited, gfx_.adapter_name.c_str(),
+                         pending_ ? " (save still running)" : "", waited > 0 ? ", then waited for a panel to make way" : "");
     }
 
     // No timers: block on the save handles (while pending) and the message queue, with the next
@@ -784,6 +797,7 @@ void ToastWindow::RunLoop() {
             if (t >= close_at) { Close(); break; }
         } else if (!pending_ && t >= leave_at) {
             Animate(/*enter=*/false);
+            if (RemovePropW(hwnd_, kTakesPlaceProp)) TellPanels();
             close_at = t + kLeaveMs;
             continue;
         }
@@ -935,6 +949,24 @@ ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int c
     return p;
 }
 
+bool PanelInWay(const RECT& toast, const RECT& panel, float s) {
+    const int gap = static_cast<int>(std::lround(kPanelGapDip * s));
+    return toast.left < panel.right + gap && panel.left < toast.right + gap && toast.top < panel.bottom + gap &&
+           panel.top < toast.bottom + gap;
+}
+
+DWORD ToastInPlaceOf(const RECT& panel) {
+    HWND toast = nullptr;
+    while ((toast = FindWindowExW(nullptr, toast, kToastWindowClass, nullptr)) != nullptr) {
+        RECT  r{};
+        DWORD pid = 0;
+        if (GetPropW(toast, kTakesPlaceProp) && GetWindowRect(toast, &r) &&
+            PanelInWay(r, panel, static_cast<float>(GetDpiForWindow(toast)) / 96.0f) && GetWindowThreadProcessId(toast, &pid))
+            return pid;
+    }
+    return 0;
+}
+
 std::optional<ToastPlacement> PlaceToastPast(const std::vector<RECT>& panels, ToastSpot spot, bool attached, const RECT& area,
                                              int card_w, int card_h, float radius, float s) {
     ToastPlacement p   = PlaceToast(spot, attached, area, card_w, card_h, radius, s);
@@ -950,9 +982,7 @@ std::optional<ToastPlacement> PlaceToastPast(const std::vector<RECT>& panels, To
     // Each step clears one panel for good, since it only ever moves away from the edge.
     for (size_t i = 0; i <= panels.size(); ++i) {
         const RECT c   = seen();
-        const auto hit = std::find_if(panels.begin(), panels.end(), [&](const RECT& o) {
-            return c.left < o.right + gap && o.left < c.right + gap && c.top < o.bottom + gap && o.top < c.bottom + gap;
-        });
+        const auto hit = std::find_if(panels.begin(), panels.end(), [&](const RECT& o) { return PanelInWay(c, o, s); });
         if (hit == panels.end()) {
             const int  margin = static_cast<int>(kMarginDip * s);  // to the other edge, once moved
             const bool moved  = i > 0;
@@ -1065,9 +1095,17 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
 
     // Past the add-ons' panels, which stay put; with no room past them, over them: what it says
     // matters more for these few seconds. Placed once: a panel that grows later goes under it.
-    const ToastPlacement at = stand(toast.dpi_scale, PanelsOnScreen(mi.rcMonitor));
+    // Or in the place of those in its way, which leave it meanwhile.
+    const std::vector<RECT> panels = PanelsOnScreen(mi.rcMonitor);
+    const bool              takes  = cfg.ui_toast_with_panel == "replace";
+    const ToastPlacement    at     = stand(toast.dpi_scale, takes ? std::vector<RECT>{} : panels);
     toast.SetCardRect(at.card);
     SetWindowPos(toast.Hwnd(), nullptr, at.x, at.y, at.w, at.h, SWP_NOACTIVATE | SWP_NOZORDER);
+
+    if (takes) {
+        const RECT window{at.x, at.y, at.x + at.w, at.y + at.h};
+        toast.TakePlace(std::any_of(panels.begin(), panels.end(), [&](const RECT& p) { return PanelInWay(window, p, toast.dpi_scale); }));
+    }
 
     if (!toast.CreateSwapchainAndDComp(at.w, at.h)) return 1;
 
