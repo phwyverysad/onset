@@ -54,6 +54,21 @@ TEST_CASE("hud edit: a panel moves to a spot and within it") {
     CHECK_FALSE(e.Dirty());
 }
 
+TEST_CASE("hud edit: two panels trade places, and back is no edit") {
+    HudEdit e(Layout(R"([{"game":"","panels":[{"addon":"x","id":"a"},{"addon":"off","id":"z"},{"addon":"x","id":"b","spot":"top_left"},{"addon":"y","id":"c"}]}])"),
+              "", kThree);
+    e.Swap(0, 2);
+    CHECK(Order(e) == "cba");
+    CHECK(e.Get(0).spot.empty());
+    CHECK(e.Get(1).spot == "top_left");
+    CHECK(e.Layout()[0].panels[1].addon == "off");
+    CHECK(e.Dirty());
+    e.Swap(0, 2);
+    CHECK_FALSE(e.Dirty());
+    e.Swap(0, 3);  // not one of them
+    CHECK_FALSE(e.Dirty());
+}
+
 TEST_CASE("hud edit: panels and games not given are kept") {
     const std::string other = R"({"game":"other.exe","panels":[{"addon":"x","id":"a","hidden":true}]})";
     HudEdit e(Layout(R"([{"game":"","panels":[{"addon":"off","id":"z","spot":"top_left"},{"addon":"x","id":"b"}]},)" + other + "]"),

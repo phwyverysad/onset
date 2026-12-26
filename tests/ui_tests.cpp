@@ -10153,6 +10153,87 @@ TEST_CASE("hud screen: a dragged panel lands in the spot and place it is let go 
     CHECK(b.screen.Edit().Get(0).spot == before);
 }
 
+TEST_CASE("hud screen: the arrows take a panel past its neighbour, then to the next spot") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const auto spot  = [&](size_t i) { return b.screen.Edit().Get(i).spot; };
+    const auto focus = [&](const char* id) {  // and selects it
+        for (int n = 0; n < 40; ++n) {
+            b.screen.MoveFocus(false);
+            b.Draw();
+            if (b.screen.FocusedForTest()) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            const size_t want = std::string(id) == "one" ? 0 : std::string(id) == "two" ? 1 : 2;
+            if (b.screen.Selected() == want) return;
+        }
+        FAIL("never focused: " << id);
+    };
+
+    // "one" and "bare" name no spot, so both are in the top right.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one"},{"addon":"a.x","id":"two","hidden":true},{"addon":"b.y","id":"bare"}]}])")));
+    b.Draw();
+    REQUIRE(b.Middle("one").y < b.Middle("bare").y);
+    focus("one");
+    CHECK(b.screen.OnKeyDown(VK_UP));  // at the edge already
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(b.screen.OnKeyDown(VK_DOWN));  // the hidden one between them takes no press
+    b.Draw();
+    CHECK(b.Middle("one").y > b.Middle("bare").y);
+    CHECK(spot(0).empty());
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(b.Middle("one").y < b.Middle("bare").y);
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Held: no Draw in between.
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(spot(0) == "bottom_right");
+    CHECK(spot(2).empty());
+
+    // From the bottom the edge is below, and one arriving stands furthest from it.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"bottom_left"},{"addon":"a.x","id":"two","spot":"top_left"}]}])")));
+    b.Draw();
+    focus("two");
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(spot(1) == "bottom_left");
+    CHECK(b.Middle("two").y < b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(b.Middle("two").y > b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(b.Middle("two").y > b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(spot(1) == "top_left");
+    CHECK(b.screen.OnKeyDown(VK_RIGHT));
+    CHECK(spot(1) == "top_center");
+
+    // Taken into a full spot it isn't on screen, and pushes nothing out from there.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"},{"addon":"a.x","id":"two","spot":"top_center"},{"addon":"b.y","id":"bare","hidden":true}]}])")));
+    b.Draw();
+    const auto one = *b.screen.PanelRect("one"), two = *b.screen.PanelRect("two");
+    b.area.bottom = one.bottom - one.top + two.bottom - two.top - 1;  // a pixel short of both
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    focus("two");
+    CHECK(b.screen.OnKeyDown(VK_LEFT));
+    b.Draw();
+    REQUIRE_FALSE(b.screen.PanelRect("two"));
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(b.screen.PanelRect("one"));
+    CHECK(b.screen.Edit().Places()[0].panel == 0);
+    CHECK(b.screen.OnKeyDown(VK_RIGHT));
+    b.Draw();
+    CHECK(b.screen.PanelRect("two"));
+}
+
 TEST_CASE("hud screen: Save sends the whole layout, and leaving with changes asks first") {
     HudBench b;
     REQUIRE(b.h.ok);

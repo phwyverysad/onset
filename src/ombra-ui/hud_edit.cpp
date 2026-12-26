@@ -82,6 +82,12 @@ void HudEdit::Move(size_t panel, const std::string& spot, std::optional<size_t> 
     list.insert(to, std::move(moved));
 }
 
+void HudEdit::Swap(size_t a, size_t b) {
+    if (a >= panels_.size() || b >= panels_.size()) return;
+    std::vector<HudPanel>& list = Edited();
+    std::iter_swap(Find(list, panels_[a]), Find(list, panels_[b]));
+}
+
 void HudEdit::Reset() {
     std::vector<HudPanel>& list = Edited();
     std::erase_if(list, [&](const HudPanel& p) {

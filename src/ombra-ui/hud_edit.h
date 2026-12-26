@@ -36,6 +36,8 @@ public:
     // Puts a panel in `spot` (empty: it keeps its own), right before the panel `before` in stacking order, or
     // last. One dropped before itself stays.
     void Move(size_t panel, const std::string& spot, std::optional<size_t> before);
+    // Two panels trade places in the stacking order; each keeps its spot.
+    void Swap(size_t a, size_t b);
     // The panels there are to arrange, as if never touched, in the layout being edited.
     void Reset();
 

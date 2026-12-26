@@ -99,6 +99,8 @@ private:
     void                Save();
     void                Select(std::optional<size_t> panel);
     void                Hide(size_t panel);
+    // The one a panel stands next to in its spot, on the edge's side or the other; none: it is the last there.
+    std::optional<size_t> Neighbour(size_t panel, bool to_edge) const;
 
     template <class T> T& Get(const std::string& name);
     D2D1_RECT_F R(float x, float y, float w, float h) const;  // DIPs in the card

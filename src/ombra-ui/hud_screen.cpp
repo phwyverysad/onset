@@ -812,6 +812,27 @@ void HudScreen::Hide(size_t panel) {
     Select(std::nullopt);  // the list to put it back from
 }
 
+std::optional<size_t> HudScreen::Neighbour(size_t panel, bool to_edge) const {
+    // One without room isn't in the stack: trading places could push out the one that is.
+    if (std::find(no_room_.begin(), no_room_.end(), panel) != no_room_.end()) return std::nullopt;
+    const ToastSpot       spot = SpotOf(edit_.Get(panel));
+    std::optional<size_t> last;
+    bool                  past = false;
+    // Order and spot are the edit's; only who is on screen comes from the last Draw.
+    for (const ombra::HudPlace& p : edit_.Places()) {  // nearest the edge first
+        if (p.panel == panel) {
+            if (to_edge) return last;
+            past = true;
+            continue;
+        }
+        const bool seen = std::any_of(shown_.begin(), shown_.end(), [&](const Shown& o) { return o.panel == p.panel; });
+        if (!seen || p.how.hidden || SpotOf(p.how) != spot) continue;
+        if (past) return p.panel;
+        last = p.panel;
+    }
+    return std::nullopt;
+}
+
 bool HudScreen::OnMouseMove(D2D1_POINT_2F pt) {
     mouse_ = pt;
     if (drag_) {
@@ -1019,6 +1040,14 @@ bool HudScreen::OnKeyDown(UINT vk) {
         return true;
     }
     int at = IndexOf(SpotOf(edit_.Get(i)));
+    if (vk == VK_UP || vk == VK_DOWN) {
+        // Past the next one in the stack; at its end, on to the other spot.
+        const bool to_edge = (vk == VK_UP) == (at % 2 == 0);
+        if (const auto next = Neighbour(i, to_edge)) {
+            edit_.Swap(i, *next);
+            return true;
+        }
+    }
     if (vk == VK_LEFT && at >= 2) at -= 2;
     else if (vk == VK_RIGHT && at < 4) at += 2;
     else if (vk == VK_UP && at % 2) --at;
