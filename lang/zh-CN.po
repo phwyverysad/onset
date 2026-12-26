@@ -155,6 +155,7 @@ msgstr "Alt+F4 会关闭窗口。"
 
 #: src/ombra/marker.cpp
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Marker"
 msgstr "标记"
 
@@ -547,6 +548,7 @@ msgid "{0} installed  ·  {1} is out"
 msgstr "已安装 {0}  ·  {1} 已发布"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Off"
 msgstr "关闭"
@@ -958,10 +960,12 @@ msgid "Reset to defaults"
 msgstr "恢复默认值"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
 msgstr "片段"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Required"
 msgstr "必需权限"
 
@@ -1652,6 +1656,15 @@ msgid "The game"
 msgstr "游戏窗口"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Panel"
+msgstr "面板"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-on settings"
+msgstr "插件设置"
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "未显示：所在位置放不下。"
 
@@ -1713,6 +1726,10 @@ msgid "Leave without saving?"
 msgstr "不保存就离开？"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Your changes will be lost."
+msgstr "你的更改将丢失。"
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Your changes to the layout will be lost."
 msgstr "对布局的更改将丢失。"
 
@@ -1727,6 +1744,14 @@ msgstr "继续编辑"
 #: src/ombra-ui/hud_screen.cpp
 msgid "The layout couldn't be saved. Try again."
 msgstr "无法保存布局，请重试。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The add-on's settings couldn't be saved. Try again."
+msgstr "无法保存插件设置，请重试。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "无法保存你的更改，请重试。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -2688,10 +2713,6 @@ msgstr "点击颜色即可修改。"
 #: src/ombra-ui/screens.cpp
 msgid "Pick one to change its colours, or New to copy the theme you're using."
 msgstr "选择一个主题修改其颜色，或点击“新建”复制当前主题。"
-
-#: src/ombra-ui/screens.cpp
-msgid "Panel"
-msgstr "面板"
 
 #: src/ombra-ui/screens.cpp
 msgid "Click an edge or the middle to place the panel"

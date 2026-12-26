@@ -1,4 +1,6 @@
 #include "ombra-ui/screens.h"
+
+#include "ombra-ui/addon_settings.h"
 #include "ombra/brand.h"
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/notes_sheet.h"
@@ -2079,6 +2081,14 @@ void SettingsScreen::UpdateConfigValue(const std::string& key, const ombra::Json
 }
 
 void SettingsScreen::AdoptSavedValue(const std::string& key, const ombra::JsonValue& val) {
+    // One key for every add-on: what is staged for the others, or for other settings, stays staged.
+    if (const auto it = pending_changes_.find(key); key == "addons" && it != pending_changes_.end()) {
+        const ombra::JsonValue* was = current_config_.Find(key);
+        const ombra::JsonValue  staged = MoveEdits(it->second, was ? *was : ombra::JsonValue::MakeObject(), val);
+        current_config_.Set(key, val);
+        StageAddonValues(staged);
+        return;
+    }
     current_config_.Set(key, val);
     pending_changes_.erase(key);
     RecomputePendingWorstApply();

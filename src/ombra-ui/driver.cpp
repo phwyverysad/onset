@@ -1668,7 +1668,21 @@ private:
         flat.Set("ui.hud_layout", layout);
         flat.Set("capture.target", ombra::JsonValue::MakeStr(target));
         config.Set("config", std::move(flat));
-        if (!host_.OpenHud(reply, config)) return Fail("fixture arrange: not opened");
+        const auto addons = ombra::ParseJson(R"({"addons":[{"addon":"example.score","settings":[
+            {"id":"weapons","type":"checkbox","title":"Weapon names","default":true},
+            {"id":"units","type":"dropdown","title":"Distance","default":"m","options":[{"value":"m","title":"Metres"},{"value":"ft","title":"Feet"}]},
+            {"id":"lines","type":"number","title":"Lines in the kill feed","default":4,"min":1,"max":8,"step":1},
+            {"id":"ace","type":"event","title":"Ace","default":"clip","kind":"kill"},
+            {"id":"names","type":"dropdown","title":"Names","default":"all","options":[{"value":"all","title":"Everyone"},{"value":"team","title":"My team"},
+                {"value":"enemy","title":"The enemy team"},{"value":"none","title":"Nobody"}]},
+            {"id":"tag","type":"text","title":"Your name in game","default":"","max_length":24,"required":true},
+            {"id":"note","type":"info","title":"The score comes from the game itself, so it may lag a second behind. It stays hidden while you are dead, and in the warm-up before a match starts."},
+            {"id":"cs2","type":"checkbox","title":"On","default":true},
+            {"id":"bomb","type":"checkbox","title":"Bomb timer","default":true}],
+            "game_settings":[{"game":"cs2.exe","title":"Counter-Strike 2","switch":"cs2","settings":["bomb"]}]},
+            {"addon":"example.timer","settings":[{"id":"sound","type":"checkbox","title":"Tick in the last ten seconds","default":false}]},
+            {"addon":"example.plain","settings":[]}]})");
+        if (!host_.OpenHud(reply, config, &addons)) return Fail("fixture arrange: not opened");
         Settle();
     }
 

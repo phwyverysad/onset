@@ -327,8 +327,8 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     clips_screen_ = std::make_unique<ClipsScreen>(this);
     setup_screen_ = std::make_unique<SetupScreen>(this);
     hud_screen_ = std::make_unique<HudScreen>(this);
-    hud_screen_->on_saved = [this](const ombra::JsonValue& layout) {
-        if (settings_screen_) settings_screen_->AdoptSavedValue("ui.hud_layout", layout);
+    hud_screen_->on_saved = [this](const std::string& key, const ombra::JsonValue& value) {
+        if (settings_screen_) settings_screen_->AdoptSavedValue(key, value);
     };
 
     for (IconButtonControl* b : {&hud_btn_, &hud_edit_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
@@ -1041,10 +1041,10 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
                       false, nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
         };
         if (!client_ || !client_->Connected()) return failed();
-        FetchWithGrace({"addon_panels", "get_config"}, [this, gen, failed](EngineReplies replies) {
+        FetchWithGrace({"addon_panels", "get_config", "addon_list"}, [this, gen, failed](EngineReplies replies) {
             if (gen != switch_generation_) return;
             if (!replies[0] || !replies[1]) failed();
-            else if (!OpenHud(*replies[0], *replies[1])) failed(true);
+            else if (!OpenHud(*replies[0], *replies[1], replies[2] ? &*replies[2] : nullptr)) failed(true);
         });
         return;
     }
@@ -1087,8 +1087,8 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
     RequestRepaint();
 }
 
-bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config) {
-    if (!hud_screen_->Open(panels, config)) return false;
+bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons) {
+    if (!hud_screen_->Open(panels, config, addons)) return false;
     ActivateScreen(ActiveScreen::Hud);
     RequestRepaint();
     return true;
@@ -2947,7 +2947,9 @@ void OverlayHost::PasteText(const std::wstring& text) {
     const std::wstring trimmed = line.substr(0, line.find_last_not_of(L" \t") + 1);
     if (active_modal_ && active_modal_->visible) return;
     if (active_popup_ && active_popup_->visible) active_popup_->OnPaste(trimmed);
-    else if (active_screen_ != ActiveScreen::Settings || !settings_screen_ || !settings_screen_->OnPaste(trimmed)) return;
+    else if (active_screen_ == ActiveScreen::Hud) {
+        if (!hud_screen_->OnPaste(trimmed)) return;
+    } else if (active_screen_ != ActiveScreen::Settings || !settings_screen_ || !settings_screen_->OnPaste(trimmed)) return;
     RenderFrame();
 }
 
@@ -3157,6 +3159,11 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 RenderFrame();
                 return 0;
             }
+            if (!(active_modal_ && active_modal_->visible) && active_screen_ == ActiveScreen::Hud &&
+                hud_screen_->OnChar(static_cast<wchar_t>(wp))) {
+                RenderFrame();
+                return 0;
+            }
             break;
 
         case WM_CAPTURECHANGED:
@@ -3341,6 +3348,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (active_screen_ == ActiveScreen::Settings && settings_screen_) {
                 settings_screen_->OnMouseWheel(delta);
                 RenderFrame();
+                return 0;
+            }
+            if (active_screen_ == ActiveScreen::Hud) {
+                if (hud_screen_->OnMouseWheel(delta)) RenderFrame();
                 return 0;
             }
             if (active_screen_ == ActiveScreen::Clips && clips_screen_) {

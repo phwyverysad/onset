@@ -1,5 +1,6 @@
 #include "ombra-ui/hud_screen.h"
 
+#include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra/hud_layout.h"
 #include "ombra/i18n.h"
@@ -40,10 +41,12 @@ int IndexOf(ToastSpot spot) {
 
 // DIPs. The card's rows; FitCard adds up the same ones DrawCard draws.
 constexpr float kCardW = 440, kCardPad = 20, kCardTop = 16, kHead = 56, kGameRow = 42, kFoot = 60;
-constexpr float kNameRow = 26, kRow = 35, kNote = 20, kListHead = 22, kListRow = 40, kGap = 12, kAfter = 6;
+constexpr float kNameRow = 26, kTabRow = 36, kRow = 35, kNote = 20, kListHead = 22, kListRow = 40, kGap = 12, kAfter = 6;
 constexpr float kInner = kCardW - 2 * kCardPad;
 constexpr int   kOptionRows = 6, kListMax = 6;
 constexpr float kSpotW = 200, kSpotH = 64, kDragStart = 4;
+
+constexpr D2D1_POINT_2F kNowhere{-1.0e6f, -1.0e6f};
 
 float Width(const D2D1_RECT_F& r) { return r.right - r.left; }
 float Height(const D2D1_RECT_F& r) { return r.bottom - r.top; }
@@ -72,7 +75,7 @@ JsonValue NameBox(const std::string& id, const std::string& name) {
 
 }  // namespace
 
-bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply) {
+bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, const JsonValue* addons_reply) {
     const JsonValue* list   = reply.Find("panels");
     const JsonValue* config = config_reply.Find("config");
     if (!list || list->type != JsonValue::Type::Array || !config || config->type != JsonValue::Type::Object) {
@@ -126,6 +129,20 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply) {
     // The corner the notifications don't use, as the engine places them.
     default_spot_ = Str(*config, "ui.toast_position") == "top_left" ? ToastSpot::TopRight : ToastSpot::TopLeft;
     edit_         = HudEdit(ombra::ParseHudLayout(*layout), game_, std::move(names));
+
+    std::vector<AddonView> addons;
+    if (const JsonValue* all = addons_reply ? addons_reply->Find("addons") : nullptr; all && all->type == JsonValue::Type::Array) {
+        for (const JsonValue& o : all->arr) {
+            AddonView a;
+            a.id = Str(o, "addon");
+            ReadAddonSettings(o, a);
+            addons.push_back(std::move(a));
+        }
+    } else {
+        ombra::Log::Warn("hud: no list of add-ons, so their settings aren't offered");
+    }
+    const JsonValue* values = config->Find("addons");
+    settings_ = AddonEdits(std::move(addons), values ? *values : JsonValue::MakeObject());
     return true;
 }
 
@@ -141,7 +158,9 @@ void HudScreen::Close() {
     no_room_.clear();
     live_.clear();
     controls_.clear();
-    card_ = {};
+    card_ = view_ = {};
+    settings_tab_ = false;
+    bar_.Release();
 }
 
 ToastSpot HudScreen::SpotOf(const ombra::HudPanel& how) const {
@@ -287,6 +306,8 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
     area_  = area;
     s_     = s;
     live_.clear();
+    view_          = {};
+    in_view_first_ = in_view_end_ = 0;
     const D2D1_RECT_F last_card = std::exchange(card_, {});
 
     const bool moving = Dragging();
@@ -392,7 +413,7 @@ void HudScreen::DrawCard() {
     rows.resize(rows.size() - more);
 
     float h = fixed;
-    if (selected_) h += kGap + kNameRow + kRow * kOptionRows + note + (full ? kListRow : 0) + kAfter;
+    if (selected_) h += kGap + (Configurable(*selected_) ? kTabRow : kNameRow) + kRow * kOptionRows + note + (full ? kListRow : 0) + kAfter;
     if (!rows.empty()) h += kGap + kListHead + kListRow * static_cast<float>(rows.size()) + (more ? kNote : 0) + kAfter;
     if (panels_.empty()) h += kNote + kAfter;
 
@@ -481,12 +502,13 @@ void HudScreen::DrawCard() {
 
     Divider(y);
     const float cy    = y + 28;
-    const bool  dirty = edit_.Dirty();
+    const bool  dirty = Dirty();
     auto& reset     = Button("reset", Tr(L"Reset layout"), ButtonControl::Kind::Secondary, [this] { edit_.Reset(); });
     reset.enabled   = !panels_.empty();
     PutLeft(reset, x, cy);
     auto& discard   = Button("discard", Tr(L"Discard"), ButtonControl::Kind::Secondary, [this] {
         edit_.Discard();
+        settings_.Discard();
         problem_.clear();
     });
     auto& save      = Button("save", Tr(L"Save"), ButtonControl::Kind::Primary, [this] { Save(); });
@@ -516,9 +538,30 @@ void HudScreen::DrawOptions(float& y) {
     const float           x = kCardPad, right = kCardW - kCardPad;
     Divider(y);
     y += kGap;
-    Text(Title(i), TypeRole::Label, x, y, kInner, 20, c.text);
-    y += kNameRow;
-    if (std::find(no_room_.begin(), no_room_.end(), i) != no_room_.end()) {
+    const bool full = std::find(no_room_.begin(), no_room_.end(), i) != no_room_.end();
+    if (const AddonView* a = Configurable(i)) {
+        auto& tabs     = Get<SegmentedControl>("tabs");
+        tabs.options   = {Tr(L"Panel"), Tr(L"Add-on settings")};
+        tabs.selected  = settings_tab_ ? 1 : 0;
+        tabs.on_change = [this](int v) {
+            settings_tab_ = v == 1;
+            scroll_       = 0;
+        };
+        const float w = PutRight(tabs, right, y + 14);
+        Text(Title(i), TypeRole::Label, x, y + 4, kInner - w - theme_->size.space_md(), 20, c.text);
+        y += kTabRow;
+        if (settings_tab_) {
+            // As high as the panel's options, so the tabs stay where they were clicked.
+            const float h = kRow * kOptionRows + ClipsNoteHeight() + (full ? kListRow : 0);
+            DrawSettings(*a, y, h);
+            y += h + kAfter;
+            return;
+        }
+    } else {
+        Text(Title(i), TypeRole::Label, x, y, kInner, 20, c.text);
+        y += kNameRow;
+    }
+    if (full) {
         auto& move  = Button("move", Tr(L"Move"), ButtonControl::Kind::Secondary, [this, i] {
             problem_.clear();
             to_room_ = i;  // the next Draw can measure
@@ -583,8 +626,183 @@ void HudScreen::DrawOptions(float& y) {
     y += kAfter;
 }
 
+std::vector<const AddonView::Setting*> HudScreen::SettingsHere(const AddonView& a) const {
+    std::vector<const AddonView::Setting*> out;
+    for (const AddonView::Setting& s : a.settings) {
+        const bool elsewhere = std::any_of(a.game_settings.begin(), a.game_settings.end(), [&](const AddonView::Game& g) {
+            return _stricmp(g.exe.c_str(), game_.c_str()) != 0 &&
+                   (g.switch_id == s.id || std::find(g.settings.begin(), g.settings.end(), s.id) != g.settings.end());
+        });
+        if (!elsewhere) out.push_back(&s);
+    }
+    return out;
+}
+
+const AddonView* HudScreen::Configurable(size_t panel) const {
+    const AddonView* a = settings_.Find(panels_[panel].addon);
+    if (!a) return nullptr;
+    const auto here = SettingsHere(*a);
+    return std::any_of(here.begin(), here.end(), [](const auto* s) { return s->type != "info"; }) ? a : nullptr;
+}
+
+void HudScreen::DrawSettings(const AddonView& a, float top, float h) {
+    constexpr TextOpts   kInfoText{.wrap = true, .vcenter = false};
+    const ColorRoles&    c = theme_->color;
+    const Paint          p{dc_, *theme_, cs_};
+    const LayoutContext  ctx{cs_, theme_};
+    const float          x = kCardPad, right = kCardW - kCardPad;
+    const JsonValue      values = settings_.Values(a.id);
+    const auto           here   = SettingsHere(a);
+    const auto           info_h = [&](const AddonView::Setting& s) {
+        return std::ceil(theme_->MeasureText(theme_->Font(TypeRole::Caption, kInfoText), s.title, kInner * cs_).height / cs_) + 10;
+    };
+    float content = 0;
+    for (const auto* s : here) content += s->type == "info" ? info_h(*s) : kRow;
+
+    view_      = R(0, top, kCardW, h);
+    content_h_ = content * cs_;
+    scroll_    = std::clamp(scroll_, 0.0f, ScrollMax());
+
+    // Room for a focus ring at the ends of the list.
+    const float       ring = 4 * cs_;
+    const D2D1_RECT_F clip = D2D1::RectF(view_.left, view_.top - (scroll_ <= 0 ? ring : 0), view_.right,
+                                         view_.bottom + (scroll_ >= ScrollMax() ? ring : 0));
+    dc_->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
+    in_view_first_           = live_.size();
+
+    float y = top - scroll_ / cs_;
+    for (const auto* s : here) {
+        if (s->type == "info") {
+            const float ih = info_h(*s);
+            p.Text(s->title, TypeRole::Caption, R(x, y + 4, kInner, ih - 6), c.text3, kInfoText);
+            y += ih;
+            continue;
+        }
+        const JsonValue*  v    = ValueOf(values, *s);
+        const std::string text = v->type == JsonValue::Type::String ? v->str : std::string();
+        const std::string name = "set:" + a.id + "/" + s->id + "#" + s->type;
+        const auto        set  = [this, addon = a.id, id = s->id](JsonValue to) { settings_.Set(addon, id, std::move(to)); };
+        const auto        pick = [set](std::vector<std::string> from) {
+            return [set, from = std::move(from)](int i) {
+                if (i >= 0 && i < static_cast<int>(from.size())) set(JsonValue::MakeStr(from[i]));
+            };
+        };
+        std::wstring label = s->title;
+        bool         on    = true;
+        for (const AddonView::Game& g : a.game_settings) {
+            if (_stricmp(g.exe.c_str(), game_.c_str()) != 0) continue;
+            if (g.switch_id == s->id) {
+                if (!g.title.empty()) label = g.title;
+            } else if (std::find(g.settings.begin(), g.settings.end(), s->id) != g.settings.end()) {
+                on = GameOn(a, g, values);
+            }
+        }
+
+        Control* control = nullptr;
+        if (s->type == "checkbox") {
+            auto& sw     = Get<SwitchControl>(name);
+            sw.on        = v->type == JsonValue::Type::Bool && v->b;
+            sw.on_change = [set](bool to) { set(JsonValue::MakeBool(to)); };
+            control      = &sw;
+        } else if (s->type == "number") {
+            auto& slider     = Get<SliderControl>(name);
+            slider.min       = s->min;
+            slider.max       = NearestFit(*s, s->max);
+            slider.step      = s->step;
+            slider.live      = true;
+            slider.width_dip = 170;
+            slider.value     = v->type == JsonValue::Type::Number ? v->num : s->min;
+            slider.on_change = [set, s = *s](double to) { set(JsonValue::MakeNum(NearestFit(s, to))); };
+            control          = &slider;
+        } else if (s->type == "text") {
+            auto& field       = Get<TextFieldControl>(name);
+            field.width_dip   = 200;
+            field.placeholder = s->required ? Tr(L"Required") : std::wstring();
+            field.accept_char = [](wchar_t ch) { return ch >= 0x20 && ch != 0x7f; };
+            field.max_length = field.max_paste_bytes = s->max_length;
+            const std::wstring was = ombra::WideFromUtf8(text);
+            if (ombra::NarrowUtf8(field.text) != text) field.text = was;
+            field.on_edit = [this, set, was, max = s->max_length, &field](const std::wstring& to) {
+                std::optional<std::string> utf8 = TextWithin(to, max);
+                if (!utf8) {  // this edit doesn't land
+                    const size_t added = to.size() - (std::min)(to.size(), was.size());
+                    const size_t caret = field.Caret();
+                    field.text         = was;
+                    field.SetCaret(caret - (std::min)(caret, added));
+                    return;
+                }
+                set(JsonValue::MakeStr(std::move(*utf8)));
+            };
+            field.on_commit = [&field](const std::wstring&) { field.focused = false; };
+            control         = &field;
+        } else {
+            std::vector<std::string>  from;
+            std::vector<std::wstring> shown;
+            if (s->type == "event") {
+                from  = {"off", "marker", "clip"};
+                shown = {Tr(L"Off"), Tr(L"Marker"), Tr(L"Clip")};
+            } else {
+                for (const auto& [value, title] : s->options) {
+                    from.push_back(value);
+                    shown.push_back(title.empty() ? ombra::WideFromUtf8(value) : title);
+                }
+            }
+            const int at = static_cast<int>(std::find(from.begin(), from.end(), text) - from.begin());
+            auto&     seg = Get<SegmentedControl>(name);
+            seg.options   = shown;
+            seg.selected  = at;
+            seg.on_change = pick(from);
+            control       = &seg;
+            // Many or long ones go in a menu.
+            if (s->type != "event" && (shown.size() > 3 || seg.Measure(LayoutConstraints{}, ctx).width > kInner * 0.55f * cs_)) {
+                const std::string menu = name + ":menu";
+                auto& select     = Get<SelectControl>(menu);
+                select.options   = shown;
+                select.selected  = at;
+                select.width_dip = 170;
+                select.on_change = pick(from);
+                select.on_open   = [this, weak = std::weak_ptr<Control>(controls_[menu])](SelectControl& from_field) {
+                    host_->ShowDropdown(from_field.bounds, from_field.options, from_field.selected, from_field.on_change, [this, weak] {
+                        if (const auto field = weak.lock()) static_cast<SelectControl*>(field.get())->open = false;
+                        host_->RequestRepaint();
+                    });
+                };
+                control = &select;
+            }
+        }
+        control->enabled = on;
+        const float w = PutRight(*control, right, y + 14);
+        Text(label, TypeRole::Body, x, y, kInner - w - theme_->size.space_sm(), 28, on ? c.text2 : c.text3);
+        y += kRow;
+    }
+
+    in_view_end_ = live_.size();
+    dc_->PopAxisAlignedClip();
+    if (g_draw_probe) g_draw_probe->ClipSince(probe_first, dc_, clip);
+    const float cx = card_.right - kCardPad * 0.5f * cs_, view_h = view_.bottom - view_.top;
+    p.ScrollThumb(cx, view_.top, view_h, content_h_, scroll_);
+    bar_.Place(cx, view_.top, view_h, content_h_, theme_->size.control_xs() * cs_, kCardPad * 0.5f * cs_);
+}
+
+bool HudScreen::Reaches(const Control& c, D2D1_POINT_2F pt) const {
+    if (PointIn(view_, pt)) return true;
+    for (size_t i = in_view_first_; i < in_view_end_ && i < live_.size(); ++i)
+        if (live_[i] == &c) return c.pressed;  // a slider held goes on past the edge
+    return true;
+}
+
+TextFieldControl* HudScreen::Typing() const {
+    for (Control* c : live_)
+        if (auto* field = dynamic_cast<TextFieldControl*>(c); field && field->focused) return field;
+    return nullptr;
+}
+
 void HudScreen::Select(std::optional<size_t> panel) {
-    if (selected_ != panel) problem_.clear();
+    if (selected_ != panel) {
+        problem_.clear();
+        settings_tab_ = false;
+    }
     selected_ = panel;
 }
 
@@ -600,8 +818,9 @@ bool HudScreen::OnMouseMove(D2D1_POINT_2F pt) {
         if (!drag_->moving && std::hypot(pt.x - drag_->from.x, pt.y - drag_->from.y) > kDragStart * s_) drag_->moving = true;
         return drag_->moving;
     }
+    if (bar_.Drag(pt, scroll_)) return true;
     bool repaint = false;
-    for (Control* c : live_) repaint |= c->OnMouseMove(pt);
+    for (Control* c : live_) repaint |= c->OnMouseMove(Reaches(*c, pt) ? pt : kNowhere);
     return repaint;
 }
 
@@ -609,11 +828,12 @@ bool HudScreen::OnMouseDown(D2D1_POINT_2F pt) {
     mouse_ = pt;
     focused_.reset();
     drag_.reset();
+    if (PointIn(view_, pt) && bar_.Press(pt, scroll_)) return true;
     const std::vector<Control*> live = live_;  // a click may change what is there
     bool hit = false;
     for (Control* c : live) {
         if (hit) c->focused = c->focus_visible = false;
-        else hit = c->OnMouseDown(pt);
+        else hit = c->OnMouseDown(Reaches(*c, pt) ? pt : kNowhere);
     }
     if (hit || PointIn(card_, pt)) return true;
     for (const Shown& o : shown_) {
@@ -626,7 +846,28 @@ bool HudScreen::OnMouseDown(D2D1_POINT_2F pt) {
     return true;
 }
 
+bool HudScreen::OnMouseWheel(float delta) {
+    if (drag_ || !PointIn(view_, mouse_)) return false;
+    const float was = scroll_;
+    scroll_ = std::clamp(scroll_ - delta * kRow * cs_, 0.0f, ScrollMax());
+    // The rows move under a still mouse: hover follows, by where they are until the next Draw.
+    for (size_t i = in_view_first_; i < in_view_end_ && i < live_.size(); ++i)
+        live_[i]->OnMouseMove(D2D1::Point2F(mouse_.x, mouse_.y + scroll_ - was));
+    return true;
+}
+
+bool HudScreen::OnChar(wchar_t ch) {
+    TextFieldControl* field = Typing();
+    return field && field->OnChar(ch);
+}
+
+bool HudScreen::OnPaste(const std::wstring& line) {
+    TextFieldControl* field = Typing();
+    return field && field->Paste(line);
+}
+
 void HudScreen::OnMouseUp(D2D1_POINT_2F pt) {
+    if (bar_.Release()) return;
     const std::vector<std::shared_ptr<Control>> all = [&] {  // a slider's change may come now
         std::vector<std::shared_ptr<Control>> v;
         for (auto& [name, c] : controls_) v.push_back(c);
@@ -653,7 +894,7 @@ void HudScreen::OnMouseUp(D2D1_POINT_2F pt) {
 CursorKind HudScreen::CursorAt(D2D1_POINT_2F pt) const {
     if (Dragging()) return CursorKind::Move;
     for (const Control* c : live_)
-        if (const CursorKind k = c->CursorAt(pt); k != CursorKind::Arrow) return k;
+        if (const CursorKind k = c->CursorAt(Reaches(*c, pt) ? pt : kNowhere); k != CursorKind::Arrow) return k;
     if (PointIn(card_, pt)) return CursorKind::Arrow;
     for (const Shown& o : shown_)
         if (PointIn(o.rect, pt)) return CursorKind::Move;
@@ -665,6 +906,10 @@ void HudScreen::Escape() {
         drag_.reset();
         return;
     }
+    if (TextFieldControl* field = Typing()) {  // what was typed stays an edit
+        field->focused = field->focus_visible = false;
+        return;
+    }
     Leave();
 }
 
@@ -673,8 +918,9 @@ void HudScreen::Leave() {
         leaving_ = true;
         return;
     }
-    if (!edit_.Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
-    host_->ShowModal(Tr(L"Leave without saving?"), Tr(L"Your changes to the layout will be lost."), true,
+    if (!Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
+    host_->ShowModal(Tr(L"Leave without saving?"),
+                     settings_.Dirty() ? Tr(L"Your changes will be lost.") : Tr(L"Your changes to the layout will be lost."), true,
                      [this] { host_->SwitchScreen(ActiveScreen::Home); }, nullptr, ModalButtons{N_(L"Leave"), N_(L"Keep editing")});
 }
 
@@ -685,16 +931,31 @@ void HudScreen::Save() {
     const ombra::HudLayout sent  = edit_.Layout();
     const JsonValue        value = ombra::SerializeHudLayout(sent);
     JsonValue              patch = JsonValue::MakeObject();
-    patch.Set("ui.hud_layout", value);
-    host_->RequestSetConfigAsync(patch, [this, sent, value, opened = opened_](std::optional<JsonValue> reply) {
-        const JsonValue* ok    = reply ? reply->Find("ok") : nullptr;
-        const bool       saved = ok && ok->type == JsonValue::Type::Bool && ok->b;
-        if (saved && on_saved) on_saved(value);
+    const bool             arranged = edit_.Dirty(), set = settings_.Dirty();
+    const JsonValue        settings = settings_.Patch(), all_settings = settings_.With(settings);
+    if (arranged) patch.Set("ui.hud_layout", value);
+    if (set) patch.Set("addons", settings);
+    host_->RequestSetConfigAsync(patch, [=, this, opened = opened_](std::optional<JsonValue> reply) {
+        const JsonValue* ok = reply ? reply->Find("ok") : nullptr;
+        // The engine takes one key and refuses the other, and calls that ok.
+        const auto took = [&](const char* key) {
+            if (!ok || ok->type != JsonValue::Type::Bool || !ok->b) return false;
+            const JsonValue* refused = reply->Find("rejected");
+            return !refused || std::none_of(refused->arr.begin(), refused->arr.end(), [&](const JsonValue& r) { return Str(r, "key") == key; });
+        };
+        const bool layout_saved = arranged && took("ui.hud_layout"), settings_saved = set && took("addons");
+        const bool saved = layout_saved == arranged && settings_saved == set;
+        if (layout_saved && on_saved) on_saved("ui.hud_layout", value);
+        if (settings_saved && on_saved) on_saved("addons", all_settings);
         if (opened != opened_) return;
         saving_ = false;
         const bool leave = std::exchange(leaving_, false);
-        if (saved) edit_.Saved(sent);
-        else problem_ = Tr(L"The layout couldn't be saved. Try again.");
+        if (layout_saved) edit_.Saved(sent);
+        if (settings_saved) settings_.Saved(settings);
+        if (!saved)
+            problem_ = settings_saved == set  ? Tr(L"The layout couldn't be saved. Try again.")
+                       : layout_saved == arranged ? Tr(L"The add-on's settings couldn't be saved. Try again.")
+                                                  : Tr(L"Your changes couldn't be saved. Try again.");
         host_->RequestRepaint();
         if (saved && leave) Leave();
     });
@@ -717,7 +978,27 @@ void HudScreen::MoveFocus(bool back) {
     focused_.reset();
     for (Control* c : controls) c->focused = c->focus_visible = false;
     if (to < panels.size()) focused_ = panels[to];
-    else controls[to - panels.size()]->focused = controls[to - panels.size()]->focus_visible = true;
+    else {
+        Control* c = controls[to - panels.size()];
+        c->focused = c->focus_visible = true;
+        const auto first = live_.begin() + static_cast<ptrdiff_t>((std::min)(in_view_first_, live_.size()));
+        const auto end   = live_.begin() + static_cast<ptrdiff_t>((std::min)(in_view_end_, live_.size()));
+        const auto it    = std::find(first, end, c);
+        if (it == end) return;
+        // At the ends, the lines of text past the control too, as far as it stays in view.
+        const float gap      = 4 * cs_;
+        const auto  can_take = [](const Control* o) { return o->enabled && o->visible; };
+        if (std::none_of(first, it, can_take)) {
+            scroll_ = (std::max)(0.0f, scroll_ + c->bounds.bottom - view_.bottom + gap);
+            return;
+        }
+        if (std::none_of(it + 1, end, can_take)) {
+            scroll_ = (std::min)(ScrollMax(), scroll_ + c->bounds.top - view_.top - gap);
+            return;
+        }
+        if (c->bounds.top < view_.top) scroll_ -= view_.top - c->bounds.top + 4 * cs_;  // the next Draw clamps it
+        else if (c->bounds.bottom > view_.bottom) scroll_ += c->bounds.bottom - view_.bottom + 4 * cs_;
+    }
 }
 
 bool HudScreen::OnKeyDown(UINT vk) {
@@ -751,6 +1032,11 @@ Control* HudScreen::FocusedForTest() const {
     for (Control* c : live_)
         if (c->focused) return c;
     return nullptr;
+}
+
+Control* HudScreen::ControlForTest(const std::string& name) const {
+    const auto it = controls_.find(name);
+    return it != controls_.end() && std::find(live_.begin(), live_.end(), it->second.get()) != live_.end() ? it->second.get() : nullptr;
 }
 
 std::optional<D2D1_RECT_F> HudScreen::PanelRect(const std::string& id) const {

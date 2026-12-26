@@ -114,4 +114,90 @@ bool GameOn(const AddonView& a, const AddonView::Game& g, const JsonValue& value
     return !v || v->type != JsonValue::Type::Bool || v->b;
 }
 
+void DropUnfit(const AddonView& a, JsonValue& values) {
+    std::erase_if(values.obj, [&](const auto& kv) {
+        const AddonView::Setting* s = FindSetting(a, kv.first);
+        return !s || !Fits(*s, kv.second);
+    });
+}
+
+std::optional<std::string> TextWithin(const std::wstring& text, size_t max) {
+    size_t halves = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (IS_LOW_SURROGATE(text[i])) return std::nullopt;
+        if (!IS_HIGH_SURROGATE(text[i])) continue;
+        if (i + 1 < text.size() && IS_LOW_SURROGATE(text[i + 1])) ++i;
+        else ++halves;  // three bytes on its own, four with the other
+    }
+    std::string utf8 = ombra::NarrowUtf8(text);
+    if (max && utf8.size() + halves > max) return std::nullopt;
+    return utf8;
+}
+
+AddonEdits::AddonEdits(std::vector<AddonView> addons, JsonValue saved) : addons_(std::move(addons)) {
+    if (saved.type == JsonValue::Type::Object) saved_ = std::move(saved);
+}
+
+const AddonView* AddonEdits::Find(const std::string& addon) const {
+    const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == addon; });
+    return it == addons_.end() ? nullptr : &*it;
+}
+
+JsonValue AddonEdits::Values(const std::string& addon) const {
+    const JsonValue* v = edits_.Find(addon);
+    if (!v) v = saved_.Find(addon);
+    return v && v->type == JsonValue::Type::Object ? *v : JsonValue::MakeObject();
+}
+
+void AddonEdits::Set(const std::string& addon, const std::string& setting, JsonValue value) {
+    JsonValue values = Values(addon);
+    values.Set(setting, std::move(value));
+    Put(addon, std::move(values));
+}
+
+void AddonEdits::Put(const std::string& addon, JsonValue values) {
+    std::erase_if(edits_.obj, [&](const auto& kv) { return kv.first == addon; });
+    const AddonView* a = Find(addon);
+    if (!a) return;
+    const JsonValue was = Values(addon);
+    if (std::all_of(a->settings.begin(), a->settings.end(), [&](const AddonView::Setting& s) {
+            return s.type == "info" || ombra::JsonEquals(*ValueOf(was, s), *ValueOf(values, s));
+        }))
+        return;
+    DropUnfit(*a, values);
+    edits_.Set(addon, std::move(values));
+}
+
+JsonValue AddonEdits::With(const JsonValue& patch) const {
+    JsonValue all = saved_;
+    for (const auto& [id, values] : patch.obj) all.Set(id, values);
+    return all;
+}
+
+void AddonEdits::Saved(const JsonValue& patch) {
+    std::vector<std::pair<std::string, JsonValue>> now;
+    for (const auto& [id, values] : patch.obj) now.emplace_back(id, Values(id));
+    saved_ = With(patch);
+    for (auto& [id, values] : now) Put(id, std::move(values));
+}
+
+namespace {
+// One level of keys, or two: an add-on's settings are moved one by one.
+JsonValue MoveKeys(const JsonValue& edited, const JsonValue& was, const JsonValue& now, bool nested) {
+    const auto object = [](const JsonValue* v) { return v && v->type == JsonValue::Type::Object ? *v : JsonValue::MakeObject(); };
+    JsonValue out = object(&now);
+    for (const auto& [key, value] : object(&was).obj)
+        if (!edited.Find(key)) std::erase_if(out.obj, [&](const auto& kv) { return kv.first == key; });
+    for (const auto& [key, value] : object(&edited).obj) {
+        const JsonValue* before = was.Find(key);
+        if (before && ombra::JsonEquals(*before, value)) continue;
+        if (nested) out.Set(key, MoveKeys(object(&value), object(before), object(out.Find(key)), false));
+        else out.Set(key, value);
+    }
+    return out;
+}
+}  // namespace
+
+JsonValue MoveEdits(const JsonValue& edited, const JsonValue& was, const JsonValue& now) { return MoveKeys(edited, was, now, true); }
+
 }  // namespace ombra_ui

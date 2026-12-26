@@ -6,15 +6,18 @@
 //
 // Immediate style, as SetupScreen: Draw lays out, paints and records what can be hit. Controls persist by name.
 
+#include "ombra-ui/addon_settings.h"
 #include "ombra-ui/hud_edit.h"
 #include "ombra-ui/panel_window.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/ui/controls.h"
+#include "ombra-ui/ui/scroll_bar.h"
 #include "ombra-ui/ui/theme.h"
 #include "ombra/json.h"
 
 #include <d2d1_1.h>
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <memory>
@@ -30,7 +33,8 @@ public:
     explicit HudScreen(ScreenHost* host) : host_(host) {}
 
     // From the engine's answers to addon_panels and get_config. False, and nothing changes: not usable answers.
-    bool Open(const ombra::JsonValue& panels, const ombra::JsonValue& config);
+    // `addons`: its answer to addon_list; without it the add-ons' settings aren't offered.
+    bool Open(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr);
     // The screen is left: a drag or an answer on its way changes nothing any more.
     void Close();
     bool InGame() const { return !game_.empty(); }
@@ -43,18 +47,25 @@ public:
     bool       OnMouseDown(D2D1_POINT_2F pt);
     void       OnMouseUp(D2D1_POINT_2F pt);  // (-1,-1): the mouse was taken away, so a drag is off
     CursorKind CursorAt(D2D1_POINT_2F pt) const;
-    void       Escape();  // ends a drag, else leaves; asks first with changes unsaved
+    bool       OnMouseWheel(float delta);
+    bool       OnChar(wchar_t ch);
+    bool       OnPaste(const std::wstring& line);
+    void       Escape();  // ends a drag or typing, else leaves; asks first with changes unsaved
     bool       OnKeyDown(UINT vk);
     void       MoveFocus(bool back);  // panels, then the card's controls, round
 
-    // Saved: the value `ui.hud_layout` now has.
-    std::function<void(const ombra::JsonValue&)> on_saved;
+    // Saved: a config key (`ui.hud_layout`, `addons`) and the value it now has.
+    std::function<void(const std::string& key, const ombra::JsonValue& value)> on_saved;
 
     const HudEdit&             Edit() const { return edit_; }
+    const AddonEdits&          Settings() const { return settings_; }
+    bool                       Dirty() const { return edit_.Dirty() || settings_.Dirty(); }
     std::optional<size_t>      Selected() const { return selected_; }
     bool                       Dragging() const { return drag_ && drag_->moving; }
     std::optional<D2D1_RECT_F> PanelRect(const std::string& id) const;  // as last drawn; none: not on screen
     Control*                   FocusedForTest() const;
+    Control*                   ControlForTest(const std::string& name) const;  // as last drawn; null: not there
+    D2D1_RECT_F                SettingsViewForTest() const { return view_; }
 
 private:
     struct Panel {
@@ -99,12 +110,20 @@ private:
     void DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool target);
     void DrawCard();
     void DrawOptions(float& y);
+    void DrawSettings(const AddonView& a, float top, float h);
+    // What the "Add-on settings" tab lists: the settings of no game in particular, and the running game's own.
+    std::vector<const AddonView::Setting*> SettingsHere(const AddonView& a) const;
+    const AddonView*  Configurable(size_t panel) const;  // its add-on, when that has such settings
+    bool              Reaches(const Control& c, D2D1_POINT_2F pt) const;  // not one scrolled out of view
+    float             ScrollMax() const { return (std::max)(0.0f, content_h_ - (view_.bottom - view_.top)); }
+    TextFieldControl* Typing() const;
     std::wstring ClipsNote() const;  // why "Show in clips" does nothing now
     float        ClipsNoteHeight() const;
     D2D1_COLOR_F Mark() const;
 
     ScreenHost*        host_ = nullptr;
     HudEdit            edit_;
+    AddonEdits         settings_;
     std::vector<Panel> panels_;
     std::string        game_;
     std::wstring       game_name_;
@@ -131,6 +150,13 @@ private:
     D2D1_POINT_2F mouse_{-1.0f, -1.0f};
     std::unordered_map<std::string, std::shared_ptr<Control>> controls_;
     std::vector<Control*> live_;  // drawn last, in order
+
+    // The "Add-on settings" tab, in place of the panel's options and as high; pixels.
+    bool        settings_tab_ = false;
+    D2D1_RECT_F view_{};  // empty: not showing
+    float       scroll_ = 0, content_h_ = 0;
+    size_t      in_view_first_ = 0, in_view_end_ = 0;  // its controls in live_
+    ScrollBar   bar_;
 };
 
 }  // namespace ombra_ui

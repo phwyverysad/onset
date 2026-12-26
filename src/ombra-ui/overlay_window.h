@@ -97,7 +97,7 @@ public:
     D2D1_RECT_F HudEditBounds() const { return hud_edit_btn_.bounds; }
     HudScreen*  GetHudScreen() { return hud_screen_.get(); }
     // Shows the screen that arranges the panels, from the engine's answers. False: they weren't usable.
-    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config);
+    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr);
     std::optional<bool> HudOnForTest() const { return hud_on_; }
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
     void PasteText(const std::wstring& text);  // into the field in use, if any

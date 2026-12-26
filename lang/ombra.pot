@@ -160,6 +160,7 @@ msgstr ""
 
 #: src/ombra/marker.cpp
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Marker"
 msgstr ""
 
@@ -558,6 +559,7 @@ msgid "{0} installed  ·  {1} is out"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Off"
 msgstr ""
@@ -972,10 +974,12 @@ msgid "Reset to defaults"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Required"
 msgstr ""
 
@@ -1669,6 +1673,15 @@ msgid "The game"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Panel"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-on settings"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr ""
 
@@ -1730,6 +1743,10 @@ msgid "Leave without saving?"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Your changes will be lost."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Your changes to the layout will be lost."
 msgstr ""
 
@@ -1743,6 +1760,14 @@ msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "The layout couldn't be saved. Try again."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The add-on's settings couldn't be saved. Try again."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -2700,10 +2725,6 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Pick one to change its colours, or New to copy the theme you're using."
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Panel"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

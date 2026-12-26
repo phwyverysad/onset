@@ -5,6 +5,7 @@
 
 #include "ombra-ui/screens.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,45 @@ const ombra::JsonValue* ValueOf(const ombra::JsonValue& values, const AddonView:
 
 const AddonView::Setting* FindSetting(const AddonView& a, const std::string& id);
 
+// Leaves out of `values` what `a` doesn't declare or take: the engine would refuse the rest with it.
+void DropUnfit(const AddonView& a, ombra::JsonValue& values);
+
+// `text` in UTF-8, or nothing when it is over `max` bytes (0: no limit), as the engine counts them. An
+// emoji is typed in two halves: the first counts as all of it, the second alone is refused.
+std::optional<std::string> TextWithin(const std::wstring& text, size_t max);
+
 // Whether a game's own switch is on, as the staged values stand.
 bool GameOn(const AddonView& a, const AddonView::Game& g, const ombra::JsonValue& values);
+
+// Edits to the add-ons' settings over what is saved ("addons" in the config), until they are saved.
+// Values are compared as the add-on would get them, so one put back by hand is no edit.
+class AddonEdits {
+public:
+    AddonEdits() = default;
+    AddonEdits(std::vector<AddonView> addons, ombra::JsonValue saved);
+
+    const AddonView* Find(const std::string& addon) const;
+    ombra::JsonValue Values(const std::string& addon) const;  // as edited
+    void Set(const std::string& addon, const std::string& setting, ombra::JsonValue value);
+    bool Dirty() const { return !edits_.obj.empty(); }
+    void Discard() { edits_ = ombra::JsonValue::MakeObject(); }
+
+    // What set_config takes: each changed add-on's whole object.
+    const ombra::JsonValue& Patch() const { return edits_; }
+    // All add-ons' values once `patch` is saved.
+    ombra::JsonValue With(const ombra::JsonValue& patch) const;
+    // `patch` was saved; what changed since it was sent stays an edit.
+    void Saved(const ombra::JsonValue& patch);
+
+private:
+    void Put(const std::string& addon, ombra::JsonValue values);
+
+    std::vector<AddonView> addons_;
+    ombra::JsonValue saved_ = ombra::JsonValue::MakeObject(), edits_ = ombra::JsonValue::MakeObject();
+};
+
+// `edited`, made over `was`, moved onto `now`: only what was edited replaces what `now` holds. All three
+// are the whole "addons" object.
+ombra::JsonValue MoveEdits(const ombra::JsonValue& edited, const ombra::JsonValue& was, const ombra::JsonValue& now);
 
 }  // namespace ombra_ui

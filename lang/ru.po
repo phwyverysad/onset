@@ -165,6 +165,7 @@ msgstr "Alt+F4 закрывает окна."
 
 #: src/ombra/marker.cpp
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Marker"
 msgstr "Метка"
 
@@ -569,6 +570,7 @@ msgid "{0} installed  ·  {1} is out"
 msgstr "Установлена {0}  ·  вышла {1}"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Off"
 msgstr "Выкл"
@@ -986,10 +988,12 @@ msgid "Reset to defaults"
 msgstr "Сбросить настройки"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
 msgstr "Клип"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Required"
 msgstr "Обязательно"
 
@@ -1686,6 +1690,15 @@ msgid "The game"
 msgstr "Игра"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Panel"
+msgstr "Панель"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-on settings"
+msgstr "Настройки дополнения"
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "Не показана: на её месте не хватает места."
 
@@ -1747,6 +1760,10 @@ msgid "Leave without saving?"
 msgstr "Выйти без сохранения?"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Your changes will be lost."
+msgstr "Изменения будут потеряны."
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "Your changes to the layout will be lost."
 msgstr "Изменения расположения будут потеряны."
 
@@ -1761,6 +1778,14 @@ msgstr "Продолжить"
 #: src/ombra-ui/hud_screen.cpp
 msgid "The layout couldn't be saved. Try again."
 msgstr "Не удалось сохранить расположение. Попробуйте ещё раз."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The add-on's settings couldn't be saved. Try again."
+msgstr "Не удалось сохранить настройки дополнения. Попробуйте ещё раз."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "Не удалось сохранить изменения. Попробуйте ещё раз."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -2730,10 +2755,6 @@ msgstr "Цвет меняется щелчком по нему."
 #: src/ombra-ui/screens.cpp
 msgid "Pick one to change its colours, or New to copy the theme you're using."
 msgstr "Выберите тему, чтобы изменить её цвета, или «Новая», чтобы скопировать текущую."
-
-#: src/ombra-ui/screens.cpp
-msgid "Panel"
-msgstr "Панель"
 
 #: src/ombra-ui/screens.cpp
 msgid "Click an edge or the middle to place the panel"

@@ -250,11 +250,7 @@ void SettingsScreen::StageAddonValues(const JsonValue& all) {
 // take: the engine refuses the whole edit over one.
 void SettingsScreen::DropUnfit(const std::string& addon, JsonValue& values) const {
     const auto a = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& v) { return v.id == addon; });
-    if (a == addons_.end()) return;
-    std::erase_if(values.obj, [&](const auto& kv) {
-        const AddonView::Setting* s = FindSetting(*a, kv.first);
-        return !s || !Fits(*s, kv.second);
-    });
+    if (a != addons_.end()) ombra_ui::DropUnfit(*a, values);
 }
 
 void SettingsScreen::StageAddonValue(const std::string& addon, const std::string& setting, JsonValue value) {
@@ -1366,9 +1362,9 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
         const size_t built_caret = field->focused ? field->Caret() : built.size();
         std::weak_ptr<TextFieldControl> weak = field;
         field->on_edit = [this, addon, setting, max_bytes, built, built_caret, weak](const std::wstring& text) {
-            std::string utf8 = ombra::NarrowUtf8(text);
-            if (max_bytes && utf8.size() > max_bytes) {
-                // Past the engine's limit in UTF-8 bytes: the edit doesn't land. Every landed edit
+            std::optional<std::string> utf8 = TextWithin(text, max_bytes);
+            if (!utf8) {
+                // Past the engine's limit: the edit doesn't land. Every landed edit
                 // rebuilds the page, so `built` is the text just before this one.
                 if (auto f = weak.lock()) {
                     f->text = built;
@@ -1376,7 +1372,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
                 }
                 return;
             }
-            StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(utf8)));
+            StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(*utf8)));
         };
         if (s.required && field->text.empty()) {
             row->note = Tr(L"Needed before it can run");

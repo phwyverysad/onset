@@ -8809,6 +8809,19 @@ TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon
     CHECK(screen.StagedAddonSwitchesForTest().empty());
     CHECK_FALSE(screen.HasPendingChangesForTest());
 
+    // Saved from elsewhere (the panel layout's card): what is staged for the others stays staged.
+    screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("day"));
+    screen.AdoptSavedValue("addons", ombra::ParseJson(R"({"blur":{"amount":1.5},"sorter":{"by":"game"}})"));
+    CHECK(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("blur", "amount", JsonValue::MakeNum(1.5));  // what is saved now
+    CHECK(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("game"));
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("blur", "amount", JsonValue::MakeNum(2.0));
+    screen.AdoptSavedValue("addons", ombra::ParseJson(R"({"blur":{"amount":2.0},"sorter":{"by":"game"}})"));
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+    screen.AdoptSavedValue("addons", saved);
+
     // Save: the switch goes as addon_set_enabled, the value as set_config's diff of "addons".
     screen.StageAddonSwitchForTest("blur", false);
     screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("day"));
@@ -10117,7 +10130,7 @@ TEST_CASE("hud screen: Save sends the whole layout, and leaving with changes ask
     CHECK(b.host.modal_count == 0);
 
     std::optional<JsonValue> now;
-    b.screen.on_saved = [&](const JsonValue& v) { now = v; };
+    b.screen.on_saved = [&](const std::string&, const JsonValue& v) { now = v; };
     b.screen.MoveFocus(false);
     b.Draw();
     REQUIRE(b.screen.OnKeyDown(VK_DELETE));  // the first panel, hidden by key
@@ -10250,6 +10263,213 @@ TEST_CASE("hud screen: a change undone while it is being saved is asked about, n
     std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
     CHECK(b.screen.Edit().Dirty());
     CHECK(b.host.modal_count == 1);  // the fake host confirms it
+}
+
+namespace {
+// a.x: general settings of every type, more than fit, and two games' own. b.y: none.
+JsonValue HudAddons() {
+    return ombra::ParseJson(R"({"addons":[{"addon":"a.x","settings":[
+        {"id":"bars","type":"checkbox","title":"Bars","default":true},
+        {"id":"units","type":"dropdown","title":"Units","default":"c","options":[{"value":"c","title":"C"},{"value":"f","title":"F"}]},
+        {"id":"many","type":"dropdown","title":"Many","default":"1","options":[{"value":"1","title":"One"},{"value":"2","title":"Two"},
+            {"value":"3","title":"Three"},{"value":"4","title":"Four"}]},
+        {"id":"lines","type":"number","title":"Lines","default":4,"min":1,"max":8,"step":1},
+        {"id":"tag","type":"text","title":"Tag","default":"","max_length":5},
+        {"id":"note","type":"info","title":"A line of text."},
+        {"id":"ace","type":"event","title":"Ace","default":"clip","kind":"kill"},
+        {"id":"cs","type":"checkbox","title":"On","default":true},{"id":"bomb","type":"checkbox","title":"Bomb","default":true},
+        {"id":"val","type":"checkbox","title":"On","default":true},{"id":"spike","type":"checkbox","title":"Spike","default":true}],
+        "game_settings":[{"game":"cs2.exe","title":"CS","switch":"cs","settings":["bomb"]},
+                         {"game":"val.exe","title":"VAL","switch":"val","settings":["spike"]}]},
+        {"addon":"b.y","settings":[{"id":"note","type":"info","title":"Nothing to set."}]}]})");
+}
+JsonValue HudAddonConfig() {
+    return ombra::ParseJson(R"({"config":{"ui.toast_position":"top_left","capture.target":"monitor","ui.hud_layout":[],
+        "addons":{"a.x":{"spike":false,"units":"f","gone":3,"lines":99},"other":{"k":1}}}})");
+}
+struct HudSetsBench : HudBench {
+    HudSetsBench(const char* game = "") {
+        REQUIRE(h.ok);
+        const JsonValue addons = HudAddons();
+        REQUIRE(screen.Open(Panels(game), HudAddonConfig(), &addons));
+        Draw();
+    }
+    static D2D1_POINT_2F Centre(const Control& c) {
+        return D2D1::Point2F((c.bounds.left + c.bounds.right) / 2, (c.bounds.top + c.bounds.bottom) / 2);
+    }
+    Control& At(const std::string& name) {
+        Control* c = screen.ControlForTest(name);
+        REQUIRE(c);
+        return *c;
+    }
+    void Tab() {
+        Click(Middle("one"));
+        const auto r = At("tabs").bounds;
+        Click(D2D1::Point2F(r.right - 10, (r.top + r.bottom) / 2));
+        REQUIRE(static_cast<SegmentedControl&>(At("tabs")).selected == 1);
+    }
+    void Answer(const char* json) { std::exchange(host.answer, nullptr)(ombra::ParseJson(json)); }
+};
+}  // namespace
+
+TEST_CASE("hud screen: the add-on settings tab shows for an add-on with settings, only those that count here") {
+    HudSetsBench b;
+    b.Click(b.Middle("bare"));
+    CHECK_FALSE(b.screen.ControlForTest("tabs"));
+    b.Tab();
+    CHECK(b.screen.ControlForTest("set:a.x/bars#checkbox"));
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/bomb#checkbox"));
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/spike#checkbox"));
+    CHECK(static_cast<SegmentedControl&>(b.At("set:a.x/units#dropdown")).selected == 1);
+    CHECK(static_cast<SliderControl&>(b.At("set:a.x/lines#number")).value == 4);  // 99 doesn't fit
+    CHECK(b.screen.ControlForTest("set:a.x/many#dropdown:menu"));
+    CHECK_FALSE(b.screen.Dirty());
+    const auto tabs = b.At("tabs").bounds;
+    b.Click(D2D1::Point2F(tabs.left + 10, (tabs.top + tabs.bottom) / 2));
+    CHECK(b.At("tabs").bounds.top == tabs.top);  // the card keeps its height
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/bars#checkbox"));
+
+    HudSetsBench in_game(R"(,"game":{"exe":"CS2.exe","name":"CS"})");
+    in_game.Tab();
+    CHECK(in_game.At("set:a.x/bomb#checkbox").enabled);
+    CHECK_FALSE(in_game.screen.ControlForTest("set:a.x/spike#checkbox"));
+
+    // No list from the engine: the layout can still be changed.
+    HudBench plain;
+    REQUIRE(plain.screen.Open(HudBench::Panels(), HudAddonConfig()));
+    plain.Draw();
+    plain.Click(plain.Middle("one"));
+    CHECK_FALSE(plain.screen.ControlForTest("tabs"));
+}
+
+TEST_CASE("hud screen: add-on settings are saved whole, on their own key, and undone by hand they are no edit") {
+    HudSetsBench b;
+    b.Tab();
+    const auto bars = [&] { b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox"))); };
+    bars();
+    CHECK(b.screen.Dirty());
+    bars();
+    CHECK_FALSE(b.screen.Dirty());
+    bars();
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+    b.host.went = ActiveScreen::Hud;
+
+    std::vector<std::pair<std::string, JsonValue>> now;
+    b.screen.on_saved = [&](const std::string& key, const JsonValue& v) { now.emplace_back(key, v); };
+    const auto save = [&] { b.Click(HudSetsBench::Centre(b.At("save"))); REQUIRE(b.host.answer); };
+    save();
+    CHECK_FALSE(b.host.patch.Find("ui.hud_layout"));
+    const JsonValue* sent = b.host.patch.Find("addons");
+    REQUIRE(sent);
+    CHECK(ombra::JsonEquals(*sent, ombra::ParseJson(R"({"a.x":{"spike":false,"units":"f","bars":false}})")));
+
+    // Undone while it was being saved: still to be saved the other way.
+    bars();
+    CHECK_FALSE(b.screen.Dirty());
+    b.Answer(R"({"ok":true,"rejected":[]})");
+    REQUIRE(now.size() == 1);
+    CHECK(now[0].first == "addons");
+    CHECK(now[0].second.Find("other"));  // the other add-ons' are there
+    CHECK(now[0].second.Find("a.x")->Find("bars")->b == false);
+    CHECK(b.screen.Dirty());
+    b.Draw();
+    b.Click(HudSetsBench::Centre(b.At("discard")));
+    CHECK_FALSE(b.screen.Dirty());
+    CHECK_FALSE(static_cast<SwitchControl&>(b.At("set:a.x/bars#checkbox")).on);
+
+    // One key taken, the other refused, which the engine calls ok.
+    bars();
+    b.Click(b.Middle("two"));
+    b.Click(HudSetsBench::Centre(b.At("hide")));
+    REQUIRE(b.screen.Edit().Dirty());
+    now.clear();
+    save();
+    CHECK(b.host.patch.Find("ui.hud_layout"));
+    b.Answer(R"({"ok":true,"rejected":[{"key":"addons","reason":"no"}]})");
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(b.screen.Settings().Dirty());
+    REQUIRE(now.size() == 1);
+    CHECK(now[0].first == "ui.hud_layout");
+}
+
+TEST_CASE("hud screen: the settings tab scrolls, and what is scrolled out takes no click") {
+    HudSetsBench b(R"(,"game":{"exe":"cs2.exe","name":"CS"})");
+    b.Tab();
+    const D2D1_RECT_F view = b.screen.SettingsViewForTest();
+    const Control&    bomb = b.At("set:a.x/bomb#checkbox");
+    const Control&    below = b.At("set:a.x/cs#checkbox");
+    REQUIRE(below.bounds.top > view.bottom);
+    b.Click(HudSetsBench::Centre(below));  // on the footer
+    CHECK_FALSE(b.screen.Dirty());
+
+    b.screen.OnMouseMove(D2D1::Point2F(view.left + 40, view.top + 40));
+    REQUIRE(b.screen.OnMouseWheel(-20));
+    b.Draw();
+    CHECK(bomb.bounds.bottom <= view.bottom);
+    b.Click(HudSetsBench::Centre(bomb));
+    CHECK(b.screen.Dirty());
+    b.Click(HudSetsBench::Centre(b.At("discard")));
+
+    // Tab brings a row back into view.
+    const Control& bars = b.At("set:a.x/bars#checkbox");
+    REQUIRE(bars.bounds.bottom < view.top);
+    for (int i = 0; i < 40 && !bars.focused; ++i) b.screen.MoveFocus(false);
+    REQUIRE(bars.focused);
+    b.Draw();
+    CHECK(bars.bounds.top >= view.top);
+
+    // Hover follows the rows under a still mouse.
+    const D2D1_POINT_2F over = HudSetsBench::Centre(bars);
+    b.screen.OnMouseMove(over);
+    CHECK(bars.hovered);
+    b.screen.OnMouseWheel(-20);
+    CHECK_FALSE(bars.hovered);
+}
+
+TEST_CASE("hud screen: a text setting is typed into, up to its bytes, and Esc ends only that") {
+    HudSetsBench b;
+    b.Tab();
+    CHECK_FALSE(b.screen.OnChar(L'x'));
+    auto& tag = static_cast<TextFieldControl&>(b.At("set:a.x/tag#text"));
+    b.Click(HudSetsBench::Centre(tag));
+    REQUIRE(tag.focused);
+    const auto type = [&](wchar_t ch) {
+        CHECK(b.screen.OnChar(ch));
+        b.Draw();
+    };
+    type(L'a');
+    type(L'\u00e9');
+    type(L'\u00e9');
+    CHECK(tag.text == L"a\u00e9\u00e9");
+    type(L'z');  // the sixth byte
+    CHECK(tag.text == L"a\u00e9\u00e9");
+    CHECK(tag.Caret() == 3);
+    REQUIRE(b.screen.OnKeyDown(VK_BACK));
+    b.Draw();
+    CHECK(b.screen.OnPaste(L"bcd"));
+    b.Draw();
+    CHECK(tag.text == L"a\u00e9" L"bc");
+    // An emoji comes in two halves. The first of one that doesn't fit is refused at once, and so is the rest.
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    REQUIRE(tag.text == L"a\u00e9");
+    type(L'\xD83D');
+    type(L'\xDE00');
+    CHECK(tag.text == L"a\u00e9");
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    type(L'\xD83D');
+    type(L'\xDE00');
+    CHECK(tag.text == L"a\xD83D\xDE00");
+    b.screen.Escape();
+    CHECK_FALSE(tag.focused);
+    CHECK(b.host.modal_count == 0);
+    CHECK(b.screen.Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
 }
 
 TEST_CASE("hud screen: it opens only on answers it can use") {
