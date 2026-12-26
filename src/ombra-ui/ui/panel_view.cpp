@@ -129,7 +129,7 @@ IconType PanelIcon(std::string_view name) {
         {"music", IconType::Music},
         {"next", IconType::SkipForward},  {"objective", IconType::Objective}, {"pause", IconType::Pause},
         {"play", IconType::Play},         {"power", IconType::Power},       {"previous", IconType::SkipBack}, {"record", IconType::Record},     {"replay", IconType::Replay},
-        {"stop", IconType::Stop},         {"swap", IconType::Swap},           {"volume", IconType::Volume},     {"volume_off", IconType::VolumeOff},
+        {"stop", IconType::Stop},         {"switch", IconType::Switch},       {"volume", IconType::Volume},     {"volume_off", IconType::VolumeOff},
         {"win", IconType::Win},           {"zap", IconType::Zap}};
     for (const auto& [n, icon] : kIcons)
         if (n == name) return icon;

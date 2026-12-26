@@ -93,7 +93,7 @@ struct PanelLayout {
 inline constexpr std::string_view kPanelIcons[] = {
     "alert", "assist", "bell",  "bookmark", "bug",    "camera", "check",  "death",  "eye",  "film",
     "gamepad", "gauge", "globe", "highlight", "kill", "loss",   "mic",    "monitor", "music", "next", "objective", "pause",
-    "play",  "power", "previous", "record", "replay",   "stop",   "swap", "volume", "volume_off", "win", "zap",
+    "play",  "power", "previous", "record", "replay",   "stop",   "switch", "volume", "volume_off", "win", "zap",
 };
 
 // 1-32 of a-z, 0-9, '-' and '_'.

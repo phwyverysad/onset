@@ -73,9 +73,9 @@ enum class IconType {
     AppWindow, // Add-ons: the permission to show windows
     EyeOff,    // the header's HUD button while add-ons' panels are off
     Layout,    // the header's button to arrange them
-    Swap,      // a panel's: to the other one
+    Switch,    // a panel's: to another of what it shows
 };
-constexpr int kIconTypeCount = static_cast<int>(IconType::Swap) + 1;
+constexpr int kIconTypeCount = static_cast<int>(IconType::Switch) + 1;
 
 // Mirrors ombra::ApplyTier (config.h) without pulling the engine header into the UI layer --
 // screens.cpp maps the schema's "apply" string onto this.

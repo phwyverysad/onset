@@ -153,9 +153,10 @@ inline constexpr const char* kIconSvgSkipForward =
 inline constexpr const char* kIconSvgMusic =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19" /><circle cx="18" cy="16" r="3" /><circle cx="6" cy="19" r="3" /></svg>)svg";
 
-// IconType::Swap -- a panel's, to another of what it shows (lucide-static "arrow-left-right").
-inline constexpr const char* kIconSvgSwap =
-    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4" /><path d="M4 7h16" /><path d="m16 21 4-4-4-4" /><path d="M20 17H4" /></svg>)svg";
+// IconType::Switch -- a panel's, to another of what it shows (lucide-static "chevrons-up-down"; arrows
+// left and right look like shuffle).
+inline constexpr const char* kIconSvgSwitch =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5" /><path d="m7 9 5-5 5 5" /></svg>)svg";
 
 // IconType::Trash -- Clips: delete to the Recycle Bin (lucide-static "trash-2").
 inline constexpr const char* kIconSvgTrash =
@@ -286,7 +287,7 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::SkipBack: return kIconSvgSkipBack;
         case IconType::SkipForward: return kIconSvgSkipForward;
         case IconType::Music:    return kIconSvgMusic;
-        case IconType::Swap:     return kIconSvgSwap;
+        case IconType::Switch:   return kIconSvgSwitch;
         case IconType::Trash:    return kIconSvgTrash;
         case IconType::Copy:     return kIconSvgCopy;
         case IconType::Film:     return kIconSvgFilm;
