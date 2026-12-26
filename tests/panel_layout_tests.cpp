@@ -133,6 +133,25 @@ TEST_CASE("panel layout: buttons") {
     CHECK_FALSE(many(kPanelMaxButtons + 1).empty());
 }
 
+TEST_CASE("panel layout: a picture the add-on handed over, its corners the user's, and a text no wider than asked") {
+    std::string error;
+    const auto  parsed = Parse(R"({"panel":"p","layout":{"row":[{"picture":"@12-0123456789abcdef","radius":"theme"},{"picture":"a.png"},
+        {"picture":"@12-0123456789abcdef"},{"text":"a","min_width":90,"max_width":90}]}})", error);
+    REQUIRE_MESSAGE(parsed, error);
+    CHECK(GivenPictures(*parsed) == std::vector<std::string>{"@12-0123456789abcdef"});
+    CHECK(parsed->root.children[0].theme_radius);
+    CHECK_FALSE(parsed->root.children[1].theme_radius);
+    CHECK(parsed->root.children[3].max_width == 90);
+    for (const char* name : {"@", "@../a", "@a/b", "@A", "@a.png"})
+        CHECK(LayoutError(std::string(R"({"picture":")") + name + R"("})") != "");
+    CHECK(LayoutError(R"({"picture":"@ABC"})").find("AddPicture") != std::string::npos);
+    const auto box = Parse(R"({"panel":"p","layout":{"column":[{"icon":"music"}],"background":"accent","radius":"theme"}})", error);
+    REQUIRE_MESSAGE(box, error);
+    CHECK(box->root.theme_radius);
+    CHECK(LayoutError(R"({"picture":"a.png","radius":"round"})") == "layout.radius must be one of theme");
+    CHECK(LayoutError(R"({"text":"a","min_width":90,"max_width":80})") == "layout.max_width must be at least min_width");
+}
+
 TEST_CASE("panel layout: a picture stays inside the add-on's folder") {
     for (const char* path : {R"("../a.png")", R"("C:/a.png")", R"("/a.png")", R"("a.jpg")", R"("a/../../b.png")", "5"}) {
         INFO(path);

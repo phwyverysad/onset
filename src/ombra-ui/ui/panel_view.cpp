@@ -177,6 +177,7 @@ void PanelView::MeasureBox(Box& b, const Theme& t, float s) const {
             DWRITE_TEXT_METRICS m{};
             if (b.text) b.text->GetMetrics(&m);
             b.w = (std::max)(std::ceil(m.widthIncludingTrailingWhitespace), static_cast<float>(n.min_width) * s);
+            if (n.max_width > 0) b.w = (std::min)(b.w, static_cast<float>(n.max_width) * s);
             b.h = std::ceil(m.height);
             b.min_w = static_cast<float>(n.min_width) * s;  // the rest ends in "..."
             break;
@@ -325,6 +326,11 @@ void PanelView::Arrange(Box& b, float s, const D2D1_RECT_F& r) const {
     }
 }
 
+// In dips.
+static float CornerOf(const PanelNode& n, const Theme& t) {
+    return n.theme_radius ? t.size.radius_control() : static_cast<float>(n.radius);
+}
+
 void PanelView::DrawButton(ID2D1DeviceContext* dc, const Theme& t, float s, const Box& b) const {
     const PanelNode&   n = *b.node;
     const paint::Paint p{dc, t, s};
@@ -370,7 +376,7 @@ void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b)
     switch (n.type) {
         case Type::kRow:
         case Type::kColumn:
-            if (n.background) p.Fill(r, static_cast<float>(n.radius) * s, ColorOf(*n.background, t, false));
+            if (n.background) p.Fill(r, CornerOf(n, t) * s, ColorOf(*n.background, t, false));
             for (Box& child : b.children) DrawBox(dc, t, s, child);
             break;
         case Type::kButton:
@@ -378,11 +384,14 @@ void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b)
             break;
         case Type::kText: {
             if (!b.text) break;
-            b.text->SetMaxWidth(w);
+            // Its place can be wider than it may be: a stretched one's, or with `grow`.
+            const float most = n.max_width > 0 ? (std::min)(w, static_cast<float>(n.max_width) * s) : w;
+            const float left = r.left + (n.text_align == Align::kCenter ? (w - most) / 2 : n.text_align == Align::kEnd ? w - most : 0.0f);
+            b.text->SetMaxWidth(most);
             b.text->SetMaxHeight((std::max)(h, b.h));
             if (g_draw_probe) g_draw_probe->Note(dc, ombra::WideFromUtf8(n.text), r);
             // Whole pixels, or small text blurs.
-            dc->DrawTextLayout(D2D1::Point2F(std::round(r.left), std::round(r.top + (h - b.h) / 2)), b.text.Get(),
+            dc->DrawTextLayout(D2D1::Point2F(std::round(left), std::round(r.top + (h - b.h) / 2)), b.text.Get(),
                                p.B(ColorOf(n.color, t, true)).Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
             break;
         }
@@ -416,7 +425,7 @@ void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b)
             const float     cx   = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
             brush->SetTransform(D2D1::Matrix3x2F::Scale(fit, fit) * D2D1::Matrix3x2F::Translation(cx - pw, cy - ph));
             const auto  at     = D2D1::RectF(cx - pw, cy - ph, cx + pw, cy + ph);
-            const float radius = paint::Paint::Cap(at, static_cast<float>(n.radius) * s);
+            const float radius = paint::Paint::Cap(at, CornerOf(n, t) * s);
             dc->FillRoundedRectangle(D2D1::RoundedRect(at, radius, radius), brush.Get());
             break;
         }

@@ -52,6 +52,7 @@ struct PanelNode {
     Align                  align = Align::kCenter;  // across: a row's children up and down. A column's default is kStart
     std::optional<PanelColor> background;
     double                 radius = 0;  // the background's corners; a picture's too
+    bool                   theme_radius = false;  // the user's own, as their thumbnails have, not `radius`
 
     // Text
     std::string text;
@@ -59,11 +60,12 @@ struct PanelNode {
     double      size   = 14;   // also an icon's, and that of what is on a button
     int         weight = 400;
     double      min_width = 0; // so a changing number doesn't move what is beside it
+    double      max_width = 0; // a longer text ends in "..."; 0: as wide as it is
     Align       text_align = Align::kStart;
     PanelColor  color;         // text, icon, a bar's fill, a graph's line, what is on a button
 
     std::string icon;          // one of kPanelIcons; a button has this, `text` or both
-    std::string picture;       // a .png in the add-on's folder, '\' separated
+    std::string picture;       // a .png in the add-on's folder, '\' separated, or "@" and one it handed over (addon_pictures.h)
 
     // Pictures, bars and graphs. 0: as wide as its place, for a bar or graph
     double width = 0, height = 0;
@@ -96,6 +98,9 @@ inline constexpr std::string_view kPanelIcons[] = {
 
 // 1-32 of a-z, 0-9, '-' and '_'.
 bool ValidPanelId(std::string_view id);
+
+// The pictures in it that the add-on handed over ("@..."), each once.
+std::vector<std::string> GivenPictures(const PanelLayout& layout);
 
 // Null with `error`, a sentence that names the place ("layout.row[1].size must be ..."): a mistake is
 // told, never guessed around, unknown fields included.

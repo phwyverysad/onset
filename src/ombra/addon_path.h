@@ -22,4 +22,11 @@ inline constexpr size_t   kAddonIconHeadBytes = 24;
 bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error);  // square, too
 bool CheckAddonPicture(const std::string& head, uint64_t size, std::string& error);  // a panel's: about "picture"
 
+// The pictures running add-ons handed over (addon_pictures.h): <data_dir>\addon-pictures, and the file
+// of one there by its name, "@" included.
+std::wstring AddonPicturesDir();
+std::wstring GivenPicturePath(const std::wstring& dir, const std::string& name);
+// The file behind a layout's "picture": in `folder`, the add-on's, or one it handed over.
+std::wstring PanelPicturePath(const std::wstring& folder, const std::string& picture);
+
 }  // namespace ombra

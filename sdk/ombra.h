@@ -447,6 +447,21 @@ inline HANDLE HandleOf(const Json& value) {
     return value.IsNumber() ? reinterpret_cast<HANDLE>(static_cast<uintptr_t>(value.Number())) : nullptr;
 }
 
+inline std::string Base64(const void* data, size_t bytes) {
+    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto*           in = static_cast<const unsigned char*>(data);
+    std::string           out;
+    for (size_t i = 0; i < bytes; i += 3) {
+        const size_t   left = bytes - i;
+        const unsigned bits = in[i] << 16 | (left > 1 ? in[i + 1] << 8 : 0) | (left > 2 ? in[i + 2] : 0);
+        out += kDigits[bits >> 18];
+        out += kDigits[bits >> 12 & 63];
+        out += left > 1 ? kDigits[bits >> 6 & 63] : '=';
+        out += left > 2 ? kDigits[bits & 63] : '=';
+    }
+    return out;
+}
+
 }  // namespace detail
 
 // ---------------------------------------------------------------------------------------------
@@ -707,6 +722,19 @@ public:
     bool ShowPanel(std::string_view panel, Json layout, Json look = Json::Object()) {
         look.Set("panel", Json(panel)).Set("layout", std::move(layout));
         return Ok(Request("panel", std::move(look)));
+    }
+    // Scope panels: hands Ombra a picture you made while running, a PNG file's bytes, at most 45 KB (120 x
+    // 120 pixels at 24 bits always fit). What comes back is its name for "picture" in a layout; empty:
+    // it was refused. Ombra keeps those your panels show and your last few others, until your run ends.
+    std::string AddPicture(const void* png, size_t bytes) {
+        if (bytes > 45 * 1024) {  // sent, it could be more than a message may hold, which ends the connection
+            Failed("bad_request", "\"png\" is over 45 KB");
+            return {};
+        }
+        Json fields = Json::Object();
+        fields.Set("png", Json(detail::Base64(png, bytes)));
+        const Json reply = Request("picture", std::move(fields));
+        return Ok(reply) ? reply["picture"].String() : std::string();
     }
     bool HidePanel(std::string_view panel) {
         Json fields = Json::Object();

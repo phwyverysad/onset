@@ -522,6 +522,10 @@ void AddonHost::Scan() {
     }
     RemoveFolder(AddonStagingRoot());
     RemoveFolder(AddonRunRoot());
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (states_.empty()) pictures_.Clear();  // no run's: an earlier engine's
+    }
     std::vector<InstalledAddon> found   = ScanAddons(AddonsRoot(), platform_);
     std::vector<InstalledAddon> bundled = ScanBundledAddons(bundled_root_, platform_);
     size_t                      with_ombra = bundled.size();
@@ -1630,11 +1634,40 @@ JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
     std::string                 error;
     std::optional<PanelRequest> asked = ReadPanelRequest(req, error);
     if (!asked) return Refused("bad_request", error);
+    std::vector<std::string> given;
+    if (asked->panel)
+        if (const std::optional<PanelLayout> layout = ParsePanelLayout(*asked->panel, error)) given = GivenPictures(*layout);
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_ || state->stopping || !states_.count(run_id)) return Refused("not_allowed", "this run is ending");
+    for (const std::string& name : given)
+        if (!pictures_.Has(run_id, name)) return Refused("bad_request", "Ombra has no picture \"" + name + "\" from this run: hand it over again");
     if (!panels_.Set(run_id, state->id, std::move(*asked), error)) return Refused("bad_request", error);
     PanelsMovedLocked();
     return JsonValue::MakeObject();
+}
+
+JsonValue AddonHost::Picture(uint64_t run_id, const JsonValue& req) {
+    const std::shared_ptr<RunState> state = StateOf(run_id);
+    if (!state) return Refused("not_allowed", "this connection has no run");
+    if (!state->game && !state->desktop) return Refused("not_allowed", "only a run started by a game or for the desktop shows panels");
+    const JsonValue* png = req.Find("png");
+    if (!png || png->type != JsonValue::Type::String) return Refused("bad_request", "\"png\" must be a PNG file in base64");
+    std::string                       error;
+    const std::optional<GivenPicture> picture = ReadGivenPicture(png->str, error);
+    if (!picture) return Refused("bad_request", error);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopped_ || state->stopping || !states_.count(run_id)) return Refused("not_allowed", "this run is ending");
+    std::vector<std::string> in_use;
+    for (const PanelRegistry::Panel& p : panels_.All()) {
+        const auto layout = p.run_id == run_id ? ParsePanelLayout(p.panel, error) : std::nullopt;
+        if (!layout) continue;
+        for (std::string& name : GivenPictures(*layout)) in_use.push_back(std::move(name));
+    }
+    const std::optional<std::string> name = pictures_.Add(run_id, *picture, in_use, error);
+    if (!name) return Refused("bad_request", error);
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("picture", JsonValue::MakeStr(*name));
+    return resp;
 }
 
 bool AddonHost::PressPanelButton(const std::string& addon, const std::string& panel, const std::string& button) {
@@ -1949,6 +1982,7 @@ void AddonHost::TellPanelsLocked(const std::vector<PlacedPanel>& placed) {
 void AddonHost::DropAsksLocked(uint64_t run_id) {
     if (perf_) perf_->Drop(run_id);
     panels_.Drop(run_id);
+    pictures_.Drop(run_id);
     PanelsMovedLocked();
 }
 
@@ -2948,7 +2982,10 @@ void AddonHost::Stop() {
         ended_.wait(lock, [&] { return ending_ == 0 && starting_.empty(); });
         runs = std::move(runs_);
         runs_.clear();
-        for (const auto& [run_id, state] : states_) panels_.Drop(run_id);
+        for (const auto& [run_id, state] : states_) {
+            panels_.Drop(run_id);
+            pictures_.Drop(run_id);
+        }
         states_.clear();
         game_.reset();
         if (const size_t left = saved_new_.size() + saved_waiting_.size())

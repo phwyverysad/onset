@@ -157,6 +157,25 @@ TEST_CASE("the user's size and opacity for a panel redraw it, and its size chang
     CHECK(width() > w);
 }
 
+TEST_CASE("a text of one width keeps its card's, whatever it says") {
+    Fonts      fonts;
+    const auto width = [&](const char* text, const char* limits) {
+        PanelFeed::Item item = Item("song", "");
+        item.panel = ParseJson(std::string(R"({"panel":"song","layout":{"row":[{"text":")") + text + '"' + limits + "}]}}");
+        PanelBoard board;
+        board.Set(Feed({item}));
+        board.Place(fonts.theme, kArea, 1.0f);
+        REQUIRE(board.Windows().size() == 1);
+        return board.Windows()[0].bounds.right - board.Windows()[0].bounds.left;
+    };
+    constexpr char kShort[] = "Hi", kLong[] = "A title that goes on for much longer than the card has room for";
+    CHECK(width(kShort, "") < width(kLong, ""));
+    constexpr char kOne[] = R"(,"min_width":120,"max_width":120)";
+    CHECK(width(kShort, kOne) == width(kLong, kOne));
+    CHECK(width(kLong, R"(,"max_width":120)") == width(kLong, kOne));
+    CHECK(width(kShort, R"(,"max_width":120)") == width(kShort, ""));
+}
+
 TEST_CASE("panels in one spot share a window unless clips treat them differently") {
     Fonts      fonts;
     PanelBoard board;

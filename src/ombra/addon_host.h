@@ -37,6 +37,7 @@
 #include "ombra/panel_process.h"
 #include "ombra/hud_layout.h"
 #include "ombra/panel_registry.h"
+#include "ombra/addon_pictures.h"
 #include "ombra/panel_watch.h"
 #include "ombra/perf_feed.h"
 #include "ombra/events.h"
@@ -439,6 +440,8 @@ public:
     JsonValue Numbers(uint64_t run_id, const JsonValue& req);
     // panel {"panel", "layout", ...}: puts up, replaces or takes down one of a game run's panels.
     JsonValue Panel(uint64_t run_id, const JsonValue& req);
+    // picture {"png"}: keeps a picture for the run's panels and gives its name (addon_pictures.h).
+    JsonValue Picture(uint64_t run_id, const JsonValue& req);
     // The user pressed a button on one of `addon`'s panels: its run hears "panel_button". False, and nothing
     // is sent, unless that panel is up and has that button to press as it is now.
     bool PressPanelButton(const std::string& addon, const std::string& panel, const std::string& button);
@@ -620,6 +623,7 @@ private:
     std::unique_ptr<PerfFeed>                     perf_;
     // Changed only under mutex_, then PanelsMovedLocked.
     PanelRegistry                                 panels_;
+    AddonPictures                                 pictures_{AddonPicturesDir()};
     bool                                          panels_on_ = true;
     HudLayout                                     hud_;
     std::set<uint64_t>                            panel_holds_;  // the connections in HoldPanels

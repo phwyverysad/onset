@@ -11,6 +11,7 @@
 #include "ombra/addon_host.h"
 #include "ombra/addon_launch.h"
 #include "ombra/addon_manifest.h"
+#include "ombra/addon_path.h"
 #include "ombra/clip_file.h"
 #include "ombra/clip_ops.h"
 #include "ombra/derived_clip.h"
@@ -799,6 +800,7 @@ struct HostRig {
                           if (t == "fail") return host.FailText(caller.addon_run_id, req);
                           if (t == "numbers") return host.Numbers(caller.addon_run_id, req);
                           if (t == "panel") return host.Panel(caller.addon_run_id, req);
+                          if (t == "picture") return host.Picture(caller.addon_run_id, req);
                           if (t == "cs2_data") return cs2_reply ? *cs2_reply : host.Cs2Socket(caller.addon_run_id);
                           return JsonValue::MakeObject();
                       },
@@ -1832,6 +1834,28 @@ TEST_CASE("addons host: a pressed button is told to its add-on, one it has and c
     game.Quit();
     REQUIRE(rig.End(0));
     CHECK_FALSE(rig.host.PressPanelButton("stub-buttons", "player", "next"));
+}
+
+TEST_CASE("addons host: a panel shows a picture its run handed over, which goes with the run") {
+    const ContainerCleanup cleanup{"stub-picture"};
+    const InstalledAddon   addon = InstallStub("stub-picture", "panel-picture\n", false,
+                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+    HostRig     rig;
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    std::string name;
+    for (int i = 0; i < 1000 && name.empty(); ++i, Sleep(10))
+        if (const auto up = rig.host.Panels(); up.size() == 1) name = up[0].panel.Find("layout")->Find("picture")->str;
+    REQUIRE(!name.empty());
+    const std::wstring file = PanelPicturePath(addon.dir, name);
+    CHECK(file.starts_with(AddonPicturesDir()));
+    CHECK(GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES);
+    game.Quit();
+    REQUIRE(rig.End(0));
+    CHECK(GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES);
 }
 
 TEST_CASE("addons host: only a game's run with the scope shows panels") {

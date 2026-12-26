@@ -3055,6 +3055,32 @@ TEST_CASE("panel view: sizes add up, at any scale") {
     CHECK(number("111") == number("888"));
 }
 
+TEST_CASE("panel view: a text stays within its max_width in a wider place") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const std::string text = R"({"text":")" + std::string(60, 'W') + R"(","color":"#ffffff","max_width":90)";
+    const std::string bar  = R"({"bar":1,"width":200,"height":4,"color":"#0000ff"})";
+    const std::string card = R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":)";
+    // Whether anything but the background is drawn between two columns of pixels, below the bar.
+    const auto drawn = [&](UINT from, UINT to) {
+        for (UINT x = from; x < to; ++x)
+            if (h.Pixel(x, 14).r > 0.1f) return true;
+        return false;
+    };
+    for (const std::string& layout : {R"({"column":[)" + bar + "," + text + R"(}],"gap":0,"align":"stretch"})",
+                                      R"({"column":[)" + bar + R"(,{"row":[)" + text + R"(,"grow":1},{"bar":1,"width":4,"height":1,"color":"#0000ff"}]}],"gap":0,"align":"stretch"})"}) {
+        INFO(layout);
+        const auto view = MakePanel(card + layout + "}");
+        DrawPanel(h, *view);
+        CHECK(drawn(0, 90));
+        CHECK_FALSE(drawn(91, 194));
+    }
+    const auto end = MakePanel(card + R"({"column":[)" + bar + "," + text + R"(,"align":"end"}],"gap":0,"align":"stretch"}})");
+    DrawPanel(h, *end);
+    CHECK_FALSE(drawn(0, 109));
+    CHECK(drawn(110, 200));
+}
+
 TEST_CASE("panel view: grow, bars and own colours land where they should") {
     HeadlessDraw h(300, 100);
     REQUIRE(h.ok);

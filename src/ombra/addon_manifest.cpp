@@ -351,7 +351,8 @@ bool ParsePanels(const JsonValue& list, AddonManifest& m, std::string& error) {
                 panel.sample = *sample;
                 std::erase_if(panel.sample.obj, [](const auto& f) { return f.first == "type" || f.first == "id"; });  // a pasted request's
                 panel.sample.Set("panel", JsonValue::MakeStr(panel.id));
-                if (ParsePanelLayout(panel.sample, why)) why.clear();
+                if (const auto layout = ParsePanelLayout(panel.sample, why))
+                    why = GivenPictures(*layout).empty() ? "" : "its pictures must be files in the add-on's folder";
             }
             if (!why.empty()) {
                 panel.sample = {};

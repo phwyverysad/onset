@@ -81,7 +81,11 @@ bool PictureAllowed(const std::wstring& path) {
 
 std::shared_ptr<const FileIcon> PanelBoard::Load(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA file{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file)) file = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file)) {
+        // One an add-on handed over goes with its run, while the HUD editor can still show the panel.
+        if (const auto had = pictures_.find(path); had != pictures_.end()) return had->second.icon;
+        file = {};
+    }
     const uint64_t size    = static_cast<uint64_t>(file.nFileSizeHigh) << 32 | file.nFileSizeLow;
     const uint64_t written = FileTimeOf(file.ftLastWriteTime);
     const auto [it, added] = pictures_.try_emplace(path);
@@ -114,7 +118,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
             // The same view: a button stays under the pointer.
             panel.view = old != panels_.end() ? std::move(old->view) : std::make_unique<PanelView>();
             panel.view->Set(std::move(*layout), [&](const std::string& path) {
-                return Load(item.dir + L"\\" + ombra::WideFromUtf8(path));
+                return Load(ombra::PanelPicturePath(item.dir, path));
             });
             panel.revision = ++revisions_;
         }

@@ -559,6 +559,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         }
         return 6;
     }
+    if (mode == L"panel-picture") {  // hands over a 1 x 1 PNG and shows it
+        static constexpr unsigned char kPng[] = {
+            0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
+            0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 'I', 'D', 'A', 'T', 0x78, 0xda, 0x63, 0x64, 0xf8, 0xcf, 0x50, 0x0f, 0, 0x03, 0x86,
+            0x01, 0x80, 0x5a, 0x34, 0x7d, 0x6b, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82};
+        if (!g_ombra.Hello()) return 4;
+        if (!g_ombra.AddPicture("not a picture", 13).empty() || g_ombra.ErrorCode() != "bad_request") return 10;
+        const auto show = [&](const std::string& name) { return g_ombra.ShowPanel("cover", ombra::Json::Object().Set("picture", name)); };
+        // Far over a message's size: refused here, and the connection lives on.
+        if (!g_ombra.AddPicture(std::string(200000, 'x').data(), 200000).empty() || g_ombra.ErrorCode() != "bad_request") return 13;
+        if (show("@1-0123456789abcdef") || g_ombra.ErrorCode() != "bad_request") return 11;
+        const std::string name = g_ombra.AddPicture(kPng, sizeof(kPng));
+        if (name.empty() || g_ombra.AddPicture(kPng, sizeof(kPng)) != name || !show(name)) return 12;
+        ombra::Json event;
+        while (g_ombra.NextEvent(event))
+            if (event["event"].String() == "stopping") return 0;
+        return 6;
+    }
     if (mode == L"panel-buttons") {  // writes each press into its panel; the button "last" can't be pressed
         if (!g_ombra.Hello()) return 4;
         std::string pressed;

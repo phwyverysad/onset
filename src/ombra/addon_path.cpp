@@ -1,5 +1,8 @@
 #include "ombra/addon_path.h"
 
+#include "ombra/paths.h"
+#include "ombra/util.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -72,6 +75,19 @@ bool CheckAddonIcon(const std::string& head, uint64_t size, std::string& error) 
 
 bool CheckAddonPicture(const std::string& head, uint64_t size, std::string& error) {
     return CheckPng("\"picture\"", false, head, size, error);
+}
+
+std::wstring AddonPicturesDir() {
+    const std::wstring& data = Instance().data_dir;
+    return data.empty() ? std::wstring() : data + L"\\addon-pictures";
+}
+
+std::wstring GivenPicturePath(const std::wstring& dir, const std::string& name) {
+    return dir + L"\\" + WideFromUtf8(name.substr(1)) + L".png";
+}
+
+std::wstring PanelPicturePath(const std::wstring& folder, const std::string& picture) {
+    return !picture.empty() && picture[0] == '@' ? GivenPicturePath(AddonPicturesDir(), picture) : folder + L"\\" + WideFromUtf8(picture);
 }
 
 }  // namespace ombra

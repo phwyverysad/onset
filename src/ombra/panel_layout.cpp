@@ -152,6 +152,13 @@ private:
     std::vector<std::string_view> known_;
 };
 
+// "@" and what AddonPictures makes: digits, '-', then a hash in hex.
+bool GivenName(std::string_view s) {
+    return s.size() >= 2 && s.size() <= 40 && s[0] == '@' && std::all_of(s.begin() + 1, s.end(), [](char c) {
+        return (c >= 'a' && c <= 'f') || (c >= '0' && c <= '9') || c == '-';
+    });
+}
+
 struct Counts {
     size_t                   nodes = 0, pictures = 0;
     std::vector<std::string> buttons;
@@ -193,6 +200,12 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
     Fields f(v, where, error);
     f.Number("grow", 0, 100, out.grow);
     f.Number("opacity", 0, 1, out.opacity);
+    const auto corners = [&] {
+        if (const JsonValue* radius = v.Find("radius"); radius && radius->type == JsonValue::Type::String)
+            f.Choice<bool>("radius", {{"theme", true}}, out.theme_radius);
+        else
+            f.Number("radius", 0, 64, out.radius);
+    };
     const auto size = [&](double min_width) {
         f.Number("width", min_width, kPanelMaxWidth, out.width);
         f.Number("height", 1, kPanelMaxHeight, out.height);
@@ -212,7 +225,7 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
             if (out.type == Type::kColumn) out.align = Align::kStart;
             f.Number("gap", 0, 64, out.gap);
             f.Number("pad", 0, 64, out.pad);
-            f.Number("radius", 0, 64, out.radius);
+            corners();
             f.Color("background", out.background);
             f.Choice<Align>("align", {{"start", Align::kStart}, {"center", Align::kCenter}, {"end", Align::kEnd}, {"stretch", Align::kStretch}},
                             out.align);
@@ -226,6 +239,8 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
             f.Number("size", kMinFont, kMaxFont, out.size);
             f.Choice<int>("weight", {{"normal", 400}, {"medium", 500}, {"semibold", 600}, {"bold", 700}}, out.weight);
             f.Number("min_width", 0, kPanelMaxWidth, out.min_width);
+            f.Number("max_width", 1, kPanelMaxWidth, out.max_width);
+            if (out.max_width > 0 && out.max_width < out.min_width) f.Fail("max_width", "must be at least min_width");
             f.Choice<Align>("align", {{"start", Align::kStart}, {"center", Align::kCenter}, {"end", Align::kEnd}}, out.text_align);
             f.Color("color", out.color);
             break;
@@ -237,14 +252,20 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
             break;
         case Type::kPicture: {
             const JsonValue* path = f.Take("picture");
-            const std::optional<std::string> file =
-                path->type == JsonValue::Type::String ? AddonFilePath(path->str, ".png") : std::nullopt;
-            if (!file) f.Fail("picture", "must be a relative path to a .png inside the add-on's folder");
+            std::optional<std::string> file;
+            if (path->type == JsonValue::Type::String && path->str.starts_with('@')) {
+                if (GivenName(path->str)) file = path->str;
+            } else if (path->type == JsonValue::Type::String) {
+                file = AddonFilePath(path->str, ".png");
+            }
+            if (!file && path->type == JsonValue::Type::String && path->str.starts_with('@'))
+                f.Fail("picture", "isn't a name Ombra gave: use the one \"picture\" (AddPicture) answered with");
+            else if (!file) f.Fail("picture", "must be a relative path to a .png inside the add-on's folder");
             else out.picture = *file;
             if (++counts.pictures > kPanelMaxPictures) f.Fail("picture", "is one more than the " + std::to_string(kPanelMaxPictures) + " a panel may have");
             out.width = out.height = 24;
             size(1);
-            f.Number("radius", 0, 64, out.radius);
+            corners();
             break;
         }
         case Type::kBar:
@@ -327,6 +348,16 @@ std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string&
     Counts counts;
     if (f.Ok()) ParseNode(*layout, "layout", 0, counts, out.root, error);
     if (!f.Ok()) return std::nullopt;
+    return out;
+}
+
+std::vector<std::string> GivenPictures(const PanelLayout& layout) {
+    std::vector<std::string> out;
+    const auto               add = [&](const auto& self, const PanelNode& n) -> void {
+        if (!n.picture.empty() && n.picture[0] == '@' && std::find(out.begin(), out.end(), n.picture) == out.end()) out.push_back(n.picture);
+        for (const PanelNode& child : n.children) self(self, child);
+    };
+    add(add, layout.root);
     return out;
 }
 

@@ -417,10 +417,10 @@ A layout is one of these, and rows and columns hold more of them (64 in all, 6 d
 
 | Key | Holds | Also takes |
 |---|---|---|
-| `row`, `column` | a list | `gap`, `pad`, `align` (`start`, `center`, `end`, `stretch`), `background`, `radius` |
-| `text` | at most 256 bytes | `size`, `weight` (`normal`, `medium`, `semibold`, `bold`), `font`, `color`, `align`, `min_width` |
+| `row`, `column` | a list | `gap`, `pad`, `align` (`start`, `center`, `end`, `stretch`), `background`, `radius` (a number, or `theme`: follows the user's choice of corners) |
+| `text` | at most 256 bytes | `size`, `weight` (`normal`, `medium`, `semibold`, `bold`), `font`, `color`, `align`, `min_width`, `max_width` |
 | `icon` | an icon's name, like `gauge`, `kill`, `mic` | `size`, `color` |
-| `picture` | a `.png` in your add-on's folder, at most 1024 x 1024 pixels and 512 KB | `width`, `height`, `radius` |
+| `picture` | a `.png` in your add-on's folder, at most 1024 x 1024 pixels and 512 KB, or [one you made](#pictures-you-make) | `width`, `height`, `radius` (as above) |
 | `bar` | 0 to 1 | `width`, `height`, `color`, `track` |
 | `graph` | a list of up to 120 numbers, oldest first | `width`, `height`, `color`, `min`, `max` |
 | `button` | its name (1-32 of `a-z`, `0-9`, `-`, `_`), with an `icon`, a `text` or both | `size`, `color`, `primary`, `enabled` |
@@ -447,6 +447,22 @@ if (event["event"].String() == "panel_button" && event["button"].String() == "ne
 Buttons can be pressed on the desktop, and on another display than the game's while one runs. Pressing one leaves
 the focus where it was. Over the game they can only be pressed while the overlay is open: otherwise every
 click there is the game's.
+
+A text longer than its `max_width` ends in "...". With the same `min_width` it always has that width, so nothing beside
+it moves when the text changes.
+
+#### Pictures you make
+
+A picture that isn't in your folder, like the cover of a song, goes to Ombra first. `AddPicture` takes a PNG file's bytes, at
+most 45 KB (120 x 120 pixels at 24 bits always fit), and gives the name to use in the layout:
+
+```cpp
+const std::string cover = ombra.AddPicture(png.data(), png.size());   // empty: refused, see ErrorMessage()
+row.Push(Json::Object().Set("picture", cover).Set("width", 48).Set("height", 48).Set("radius", "theme"));
+```
+
+Hand over a picture when it changes, not with every panel. Ombra keeps the last 40 and any your panels show, only until your
+run ends: the next run hands them over again. Your sample in the manifest can only use pictures from your folder.
 
 You can list your panels in the manifest, at most 32, each with a sample. The user arranges their
 panels in the overlay, where the sample stands in while your add-on isn't running, or its name in a plain box without one.
@@ -475,6 +491,13 @@ if (event["event"].String() == "panels")
 Send a panel when what it says changes, at most ten times a second. Your panels go when your run
 is asked to stop.
 
+### What is playing
+
+Windows knows what music and video its apps play: the title, the artist, the cover, and whether it can be paused or
+skipped. With the `media` scope a confined add-on may ask it, through `GlobalSystemMediaTransportControlsSessionManager`
+in `Windows.Media.Control` (C++/WinRT); without it Windows answers `E_ACCESSDENIED`. Ombra has no request of its own for this.
+Since such an add-on can do something without a panel, it also runs while the user has their HUD switched off.
+
 ### Live match data
 
 Some games share the state of the match with other programs. Ombra can pass it to your add-on.
@@ -491,13 +514,6 @@ ombra::Cs2Data cs2;
 if (!cs2.Open(ombra)) return 1;                    // once per run, after the hello
 ombra::Json state;
 if (cs2.Next(state, 500)) {                        // waits at most 500 ms
-### What is playing
-
-Windows knows what music and video its apps play: the title, the artist, the cover, and whether it can be paused or
-skipped. With the `media` scope a confined add-on may ask it, through `GlobalSystemMediaTransportControlsSessionManager`
-in `Windows.Media.Control` (C++/WinRT); without it Windows answers `E_ACCESSDENIED`. Ombra has no request of its own for this.
-Since such an add-on can do something without a panel, it also runs while the user has their HUD switched off.
-
     const double kills = state["player"]["state"]["round_kills"].Number();
     // ...
 }
