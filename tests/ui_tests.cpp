@@ -3089,6 +3089,66 @@ TEST_CASE("panel view: an item's opacity fades all it holds as one, and keeps it
     Near(h.Pixel(180, 20), 1, 1, 1);  // and what follows isn't faded
 }
 
+TEST_CASE("panel view: buttons are where they are drawn, and show the pointer") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto json = [](const char* icon) {
+        return std::string(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+            {"button":"play","icon":")") + icon + R"("},{"button":"off","icon":"stop","enabled":false},
+            {"row":[{"button":"gone","icon":"stop"}],"opacity":0},{"button":"next","text":"Next"}],"gap":10}})";
+    };
+    const auto        view = MakePanel(json("play"));
+    const D2D1_SIZE_F size = view->Measure(h.theme, 1.0f);
+    CHECK(size.height == 28);
+    const auto buttons = view->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, size.width, size.height));
+    REQUIRE(buttons.size() == 2);
+    CHECK(buttons[0].id == "play");
+    CHECK(buttons[0].rect.left == 0);
+    CHECK(buttons[0].rect.right == 28);
+    CHECK(buttons[1].id == "next");
+    CHECK(buttons[1].rect.left == 114);  // the two between keep their places
+    CHECK(buttons[1].rect.right == size.width);
+    // Cut at a card with less room, and out of it.
+    const auto cut = view->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, 20, 28));
+    REQUIRE(cut.size() == 1);
+    CHECK(cut[0].rect.right == 20);
+    // At the smallest scale, for a card elsewhere.
+    const D2D1_SIZE_F little = view->Measure(h.theme, 0.85f);
+    const auto        at    = view->Buttons(h.theme, 0.85f, D2D1::RectF(100, 50, 100 + little.width, 50 + little.height));
+    REQUIRE(at.size() == 2);
+    CHECK(at[0].rect.left == 100);
+    CHECK(at[1].rect.right <= 100 + little.width);
+
+    // A long text gives way: the button after it stays on the card.
+    const auto        longer = MakePanel(R"({"panel":"p","pad":0,"layout":{"row":[{"button":"a","text":")" + std::string(200, 'W') +
+                                  R"("},{"button":"b","icon":"next"}],"gap":10}})");
+    const D2D1_SIZE_F full   = longer->Measure(h.theme, 1.0f);
+    const auto        both   = longer->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, full.width, full.height));
+    REQUIRE(both.size() == 2);
+    CHECK(both[1].rect.right == full.width);
+    CHECK(both[1].rect.right - both[1].rect.left == 28);
+
+    // Beside the icon: nothing at rest, lighter under the pointer, lighter still held down.
+    const auto shade = [&] {
+        DrawPanel(h, *view);
+        return h.Pixel(14, 3).r;
+    };
+    CHECK(shade() < 0.01f);
+    CHECK(view->Point("play", false));
+    CHECK_FALSE(view->Point("play", false));
+    const float over = shade();
+    CHECK(over > 0.05f);
+    CHECK(view->Point("play", true));
+    const float held = shade();
+    CHECK(held > over + 0.03f);
+    // The panel sent again keeps it, by the button's name.
+    std::string error;
+    view->Set(*ombra::ParsePanelLayout(ombra::ParseJson(json("pause")), error));
+    CHECK(shade() == held);
+    CHECK(view->Point("", false));
+    CHECK(shade() < 0.01f);
+}
+
 TEST_CASE("panels: the user's opacity for what a panel holds replaces the layout's own") {
     HeadlessDraw h(300, 200);
     REQUIRE(h.ok);

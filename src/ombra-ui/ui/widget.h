@@ -43,6 +43,8 @@ enum class IconType {
     // Clips screen
     Play,
     Pause,
+    SkipBack,
+    SkipForward,
     Trash,
     Copy,
     Film,

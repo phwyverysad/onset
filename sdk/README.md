@@ -422,6 +422,7 @@ A layout is one of these, and rows and columns hold more of them (64 in all, 6 d
 | `picture` | a `.png` in your add-on's folder, at most 1024 x 1024 pixels and 512 KB | `width`, `height`, `radius` |
 | `bar` | 0 to 1 | `width`, `height`, `color`, `track` |
 | `graph` | a list of up to 120 numbers, oldest first | `width`, `height`, `color`, `min`, `max` |
+| `button` | its name (1-32 of `a-z`, `0-9`, `-`, `_`), with an `icon`, a `text` or both | `size`, `color`, `primary`, `enabled` |
 
 All take `grow`, their share of the space left over, and `opacity`, 0 to 1; a row or column fades with
 all it holds. Colors are `text`, `muted`, `accent`, `success`, `warning` and `danger`, which follow the user's theme, or your own as `#RRGGBB` or `#RRGGBBAA`. The
@@ -429,6 +430,18 @@ third argument of `ShowPanel` changes the card around the layout: `background`, 
 `opacity`, `font`. Ombra's own card lets some of the game through (`opacity` 0.72); a `background` of
 yours is drawn as given. A user's own choice of opacity replaces the card's, and that of the layout's outermost
 item: to fade something as your data changes, set it on an item inside. A mistake is refused with `bad_request` and a sentence that names its place.
+
+A panel can have up to 8 buttons, each with a name of its own. `primary` fills one with the user's accent, for the
+one that matters most, and `enabled: false` shows it faint and not to be pressed. Ombra draws them, also under
+the pointer and held down; you hear which one was pressed. Keep a button's name when you send the panel
+again, so that it stays under the pointer when only its icon changes:
+
+```cpp
+row.Push(Json::Object().Set("button", "play").Set("icon", playing ? "pause" : "play").Set("primary", true));
+row.Push(Json::Object().Set("button", "next").Set("icon", "next"));
+// ...
+if (event["event"].String() == "panel_button" && event["button"].String() == "next") Skip();
+```
 
 You can list your panels in the manifest, at most 32, each with a sample. The user arranges their
 panels in the overlay, where the sample stands in while your add-on isn't running, or its name in a plain box without one.

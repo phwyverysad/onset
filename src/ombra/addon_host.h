@@ -439,6 +439,9 @@ public:
     JsonValue Numbers(uint64_t run_id, const JsonValue& req);
     // panel {"panel", "layout", ...}: puts up, replaces or takes down one of a game run's panels.
     JsonValue Panel(uint64_t run_id, const JsonValue& req);
+    // The user pressed a button on one of `addon`'s panels: its run hears "panel_button". False, and nothing
+    // is sent, unless that panel is up and has that button to press as it is now.
+    bool PressPanelButton(const std::string& addon, const std::string& panel, const std::string& button);
     // What every add-on has up now.
     std::vector<PanelRegistry::Panel> Panels() const { return panels_.All(); }
     // The panels of the add-ons that can run (while a game runs: in that game), and any that are up. Those

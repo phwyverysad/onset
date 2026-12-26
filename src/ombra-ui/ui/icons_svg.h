@@ -141,6 +141,14 @@ inline constexpr const char* kIconSvgPlay =
 inline constexpr const char* kIconSvgPause =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /> </svg>)svg";
 
+// IconType::SkipBack -- a panel's button: previous (lucide-static "skip-back").
+inline constexpr const char* kIconSvgSkipBack =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /><path d="M3 20V4" /></svg>)svg";
+
+// IconType::SkipForward -- a panel's button: next (lucide-static "skip-forward").
+inline constexpr const char* kIconSvgSkipForward =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></svg>)svg";
+
 // IconType::Trash -- Clips: delete to the Recycle Bin (lucide-static "trash-2").
 inline constexpr const char* kIconSvgTrash =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg>)svg";
@@ -267,6 +275,8 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Mic:      return kIconSvgMic;
         case IconType::Play:     return kIconSvgPlay;
         case IconType::Pause:    return kIconSvgPause;
+        case IconType::SkipBack: return kIconSvgSkipBack;
+        case IconType::SkipForward: return kIconSvgSkipForward;
         case IconType::Trash:    return kIconSvgTrash;
         case IconType::Copy:     return kIconSvgCopy;
         case IconType::Film:     return kIconSvgFilm;

@@ -552,6 +552,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
         }
         return 6;
     }
+    if (mode == L"panel-buttons") {  // writes each press into its panel; the button "last" can't be pressed
+        if (!g_ombra.Hello()) return 4;
+        std::string pressed;
+        const auto  show = [&] {
+            ombra::Json row = ombra::Json::Array();
+            row.Push(ombra::Json::Object().Set("text", pressed));
+            for (const char* id : {"previous", "next"})
+                row.Push(ombra::Json::Object().Set("button", id).Set("icon", id));
+            row.Push(ombra::Json::Object().Set("button", "last").Set("text", "Last").Set("enabled", false));
+            return g_ombra.ShowPanel("player", ombra::Json::Object().Set("row", row));
+        };
+        if (!show()) return 12;
+        ombra::Json event;
+        while (g_ombra.NextEvent(event)) {
+            if (event["event"].String() == "stopping") return 0;
+            if (event["event"].String() != "panel_button") continue;
+            pressed += event["panel"].String() + ":" + event["button"].String() + " ";
+            if (!show()) return 13;
+        }
+        return 6;
+    }
     if (mode.rfind(L"game", 0) == 0) {
         ombra::Run run;
         if (!g_ombra.Hello(&run)) return 4;

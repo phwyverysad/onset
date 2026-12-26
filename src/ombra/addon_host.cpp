@@ -7,6 +7,7 @@
 #include "ombra/derived_clip.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
+#include "ombra/panel_layout.h"
 #include "ombra/paths.h"
 #include "ombra/save.h"
 #include "ombra/update.h"
@@ -1634,6 +1635,27 @@ JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
     if (!panels_.Set(run_id, state->id, std::move(*asked), error)) return Refused("bad_request", error);
     PanelsMovedLocked();
     return JsonValue::MakeObject();
+}
+
+bool AddonHost::PressPanelButton(const std::string& addon, const std::string& panel, const std::string& button) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopped_ || !events_) return false;
+    for (const PanelRegistry::Panel& up : panels_.All()) {
+        if (up.addon != addon || up.id != panel) continue;
+        const auto it = states_.find(up.run_id);
+        if (it == states_.end() || it->second->stopping) return false;
+        std::string                error;
+        std::optional<PanelLayout> layout = ParsePanelLayout(up.panel, error);
+        if (!layout) return false;
+        layout->root.opacity = 1;  // the user's own choice may stand in for it
+        if (!FindPanelButton(*layout, button)) return false;
+        JsonValue fields = JsonValue::MakeObject();
+        fields.Set("panel", JsonValue::MakeStr(panel));
+        fields.Set("button", JsonValue::MakeStr(button));
+        events_->PublishEachToAddon(addon, "panel_button", fields);
+        return true;
+    }
+    return false;
 }
 
 void AddonHost::PanelsMovedLocked() {

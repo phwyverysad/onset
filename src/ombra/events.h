@@ -26,6 +26,8 @@ inline constexpr const char* kEventNames[] = {"replay", "buffering", "game_start
                                               "recording_recovered", "encoder", "exiting"};
 // A connection this far behind is dropped (it catches up with `status` when it comes back).
 inline constexpr size_t kMaxQueuedEvents = 64;
+// More of one PublishEachToAddon event than this waiting: the add-on is stuck, and the newest are dropped.
+inline constexpr size_t kMaxWaitingEach = 8;
 
 class EventHub;
 
@@ -55,7 +57,8 @@ public:
 private:
     friend class EventHub;
     // Under the hub's mutex.
-    void Queue(const std::string& name, const std::string& line, bool own = false);
+    enum class Own { kNo, kLatest, kEach };  // an add-on's own event, and whether a newer one replaces it
+    void Queue(const std::string& name, const std::string& line, Own own = Own::kNo);
 
     EventHub&             hub_;
     const bool            privileged_;
@@ -77,8 +80,11 @@ public:
     // subscriptions. No-op after Close(). Prefer PublishIfActive, which builds nothing unheard.
     void Publish(const char* name, const JsonValue& fields, const JsonValue& private_fields = {});
     // Raises `name` with `fields` on add-on `addon`'s connections alone, subscribed or not: what
-    // is only that add-on's business (its settings). Not in kEventNames.
+    // is only that add-on's business (its settings). Not in kEventNames. It says what is true now: a newer
+    // one replaces one still waiting.
     void PublishToAddon(const std::string& addon, const char* name, const JsonValue& fields);
+    // The same for something that happened (a button was pressed): each one counts.
+    void PublishEachToAddon(const std::string& addon, const char* name, const JsonValue& fields);
     // `build(JsonValue& fields, JsonValue& private_fields)` runs only when someone listens.
     template <typename Build>
     void PublishIfActive(const char* name, Build&& build) {
@@ -94,6 +100,7 @@ public:
     bool WaitDrained(DWORD timeout_ms);
 
 private:
+    void PublishOwn(const std::string& addon, const char* name, const JsonValue& fields, Subscription::Own own);
     friend class Subscription;
     void Add(Subscription* s);
     void Remove(Subscription* s);

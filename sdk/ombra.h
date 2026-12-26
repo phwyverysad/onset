@@ -702,7 +702,8 @@ public:
     // Scope panels, in a game run: puts a panel up over the game, or replaces the one with that name
     // whole (README "On-screen panels"). `look` is what goes around the layout: "background",
     // "opacity"... At most 4 at once. After the first, and whenever it changes, a "panels" event's
-    // "shown" says whether they can be seen over the game.
+    // "shown" says whether they can be seen. A press of a button in one is a "panel_button" event with
+    // the "panel" and the "button".
     bool ShowPanel(std::string_view panel, Json layout, Json look = Json::Object()) {
         look.Set("panel", Json(panel)).Set("layout", std::move(layout));
         return Ok(Request("panel", std::move(look)));

@@ -1,5 +1,5 @@
-// What an add-on puts in an on-screen panel, as JSON: rows and columns of text, icons, pictures, bars
-// and graphs. Parsed and checked here, by the engine before anything is shown and again by what draws
+// What an add-on puts in an on-screen panel, as JSON: rows and columns of text, icons, pictures, bars,
+// graphs and buttons. Parsed and checked here, by the engine before anything is shown and again by what draws
 // it, so both know the same limits. Sizes are in DIPs. Nothing here draws.
 //
 //   {"panel":"stats","layout":{"row":[{"icon":"gauge"},{"text":"143","weight":"bold"},{"text":"fps","color":"muted"}]}}
@@ -22,6 +22,7 @@ inline constexpr size_t kPanelMaxNodes       = 64;
 inline constexpr int    kPanelMaxDepth       = 6;     // rows and columns inside each other
 inline constexpr size_t kPanelMaxTextBytes   = 256;   // one text
 inline constexpr size_t kPanelMaxPictures    = 8;
+inline constexpr size_t kPanelMaxButtons     = 8;
 inline constexpr size_t kPanelMaxGraphPoints = 120;
 inline constexpr double kPanelMaxWidth       = 480;
 inline constexpr double kPanelMaxHeight      = 480;
@@ -36,7 +37,7 @@ struct PanelColor {
 };
 
 struct PanelNode {
-    enum class Type : uint8_t { kRow, kColumn, kText, kIcon, kPicture, kBar, kGraph };
+    enum class Type : uint8_t { kRow, kColumn, kText, kIcon, kPicture, kBar, kGraph, kButton };
     enum class Align : uint8_t { kStart, kCenter, kEnd, kStretch };
     Type  type = Type::kRow;
 
@@ -55,13 +56,13 @@ struct PanelNode {
     // Text
     std::string text;
     std::string font;          // empty: the panel's
-    double      size   = 14;   // also an icon's
+    double      size   = 14;   // also an icon's, and that of what is on a button
     int         weight = 400;
     double      min_width = 0; // so a changing number doesn't move what is beside it
     Align       text_align = Align::kStart;
-    PanelColor  color;         // text, icon, a bar's fill, a graph's line
+    PanelColor  color;         // text, icon, a bar's fill, a graph's line, what is on a button
 
-    std::string icon;          // one of kPanelIcons
+    std::string icon;          // one of kPanelIcons; a button has this, `text` or both
     std::string picture;       // a .png in the add-on's folder, '\' separated
 
     // Pictures, bars and graphs. 0: as wide as its place, for a bar or graph
@@ -70,6 +71,11 @@ struct PanelNode {
     std::optional<PanelColor> track;    // behind a bar's fill
     std::vector<double> points;         // a graph's, oldest first
     std::optional<double> low, high;    // the graph's bottom and top; absent: its points' own
+
+    // Buttons
+    std::string button;          // the add-on's name for it (ValidPanelId), once per panel: a panel sent again keeps it pressed by this
+    bool        enabled = true;  // false: drawn faint, can't be pressed
+    bool        primary = false; // filled with the accent
 };
 
 struct PanelLayout {
@@ -84,8 +90,8 @@ struct PanelLayout {
 // The icons a panel can name.
 inline constexpr std::string_view kPanelIcons[] = {
     "alert", "assist", "bell",  "bookmark", "bug",    "camera", "check",  "death",  "eye",  "film",
-    "gamepad", "gauge", "globe", "highlight", "kill", "loss",   "mic",    "monitor", "objective", "pause",
-    "play",  "power", "record", "replay",   "stop",   "volume", "volume_off", "win", "zap",
+    "gamepad", "gauge", "globe", "highlight", "kill", "loss",   "mic",    "monitor", "next", "objective", "pause",
+    "play",  "power", "previous", "record", "replay",   "stop",   "volume", "volume_off", "win", "zap",
 };
 
 // 1-32 of a-z, 0-9, '-' and '_'.
@@ -96,5 +102,7 @@ bool ValidPanelId(std::string_view id);
 std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string& error);
 // Gives the card this opacity in place of all the add-on chose, its background colour's own too.
 void SetCardOpacity(PanelLayout& layout, double opacity);
+// The button of that name, if it can be pressed: enabled, and neither it nor what holds it is invisible.
+const PanelNode* FindPanelButton(const PanelLayout& layout, std::string_view id);
 
 }  // namespace ombra

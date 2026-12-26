@@ -18,6 +18,8 @@ using ombra::PanelNode;
 using Type  = PanelNode::Type;
 using Align = PanelNode::Align;
 
+// A button: never smaller than kButtonDip, which leaves 24 on a panel the user made small.
+constexpr float kButtonDip = 28.0f, kButtonPadDip = 6.0f, kButtonTextPadDip = 10.0f, kButtonTextPadYDip = 5.0f, kButtonTextMinDip = 24.0f, kButtonGapDip = 6.0f;
 constexpr float kStretchMinDip = 48.0f;  // a bar or graph without a width of its own, where nothing else gives it one
 
 D2D1_COLOR_F Own(uint32_t rgba) {
@@ -124,8 +126,8 @@ IconType PanelIcon(std::string_view name) {
         {"film", IconType::Film},         {"gamepad", IconType::Gamepad2},  {"gauge", IconType::Gauge},
         {"globe", IconType::Globe},       {"highlight", IconType::Highlight}, {"kill", IconType::Kill},
         {"loss", IconType::Loss},         {"mic", IconType::Mic},           {"monitor", IconType::Monitor},
-        {"objective", IconType::Objective}, {"pause", IconType::Pause},     {"play", IconType::Play},
-        {"power", IconType::Power},       {"record", IconType::Record},     {"replay", IconType::Replay},
+        {"next", IconType::SkipForward},  {"objective", IconType::Objective}, {"pause", IconType::Pause},
+        {"play", IconType::Play},         {"power", IconType::Power},       {"previous", IconType::SkipBack}, {"record", IconType::Record},     {"replay", IconType::Replay},
         {"stop", IconType::Stop},         {"volume", IconType::Volume},     {"volume_off", IconType::VolumeOff},
         {"win", IconType::Win},           {"zap", IconType::Zap}};
     for (const auto& [n, icon] : kIcons)
@@ -181,6 +183,20 @@ void PanelView::MeasureBox(Box& b, const Theme& t, float s) const {
         case Type::kIcon:
             b.w = b.h = b.min_w = static_cast<float>(n.size) * s;
             break;
+        case Type::kButton: {
+            const float icon = n.icon.empty() ? 0.0f : static_cast<float>(n.size) * s;
+            DWRITE_TEXT_METRICS m{};
+            if (!n.text.empty()) b.text = MakeText(t, n, n.font.empty() ? layout_.font : n.font, s);
+            if (b.text) b.text->GetMetrics(&m);
+            const float text = std::ceil(m.widthIncludingTrailingWhitespace);
+            const float gap  = icon > 0 && text > 0 ? kButtonGapDip * s : 0.0f;
+            // With text of the default size as tall as with an icon of its default size.
+            b.h     = (std::max)({icon + 2 * kButtonPadDip * s, std::ceil(m.height) + 2 * kButtonTextPadYDip * s, kButtonDip * s});
+            b.w     = (std::max)(icon + gap + text + 2 * (text > 0 ? kButtonTextPadDip : kButtonPadDip) * s, b.h);
+            // A long text gives way as one beside it would, not the buttons after it.
+            b.min_w = b.w - text + (std::min)(text, kButtonTextMinDip * s);
+            break;
+        }
         case Type::kPicture:
         case Type::kBar:
         case Type::kGraph:
@@ -203,6 +219,36 @@ D2D1_COLOR_F PanelView::Surface(const Theme& t, bool attached) const {
     D2D1_COLOR_F c = layout_.background ? ColorOf(*layout_.background, t, false) : attached ? t.color.panel : t.color.raised;
     c.a *= static_cast<float>(layout_.opacity);
     return c;
+}
+
+D2D1_RECT_F PanelView::Inside(const Theme& t, float s, const D2D1_RECT_F& card) const {
+    const float pad = static_cast<float>(layout_.pad.value_or(t.size.space_md())) * s;
+    return D2D1::RectF(card.left + pad, card.top + pad, card.right - pad, card.bottom - pad);
+}
+
+std::vector<PanelView::Button> PanelView::Buttons(const Theme& t, float s, const D2D1_RECT_F& card) {
+    std::vector<Button> out;
+    if (!root_.node) return out;
+    Arrange(root_, s, Inside(t, s, card));
+    const auto add = [&](const auto& self, const Box& b) -> void {
+        const PanelNode& n = *b.node;
+        if (n.opacity <= 0) return;
+        for (const Box& child : b.children) self(self, child);
+        if (n.type != Type::kButton || !n.enabled) return;
+        const auto r = D2D1::RectF((std::max)(b.at.left, card.left), (std::max)(b.at.top, card.top),
+                                   (std::min)(b.at.right, card.right), (std::min)(b.at.bottom, card.bottom));
+        if (r.left < r.right && r.top < r.bottom) out.push_back({n.button, r});
+    };
+    add(add, root_);
+    return out;
+}
+
+bool PanelView::Point(std::string_view button, bool down) {
+    down = down && !button.empty();
+    if (pointed_ == button && down_ == down) return false;
+    pointed_ = button;
+    down_    = down;
+    return true;
 }
 
 void PanelView::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const D2D1_RECT_F& card, ID2D1Geometry* shape) {
@@ -233,13 +279,82 @@ void PanelView::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const D2D1
     const bool layer = round && cut;
     dc->PushAxisAlignedClip(card, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     if (layer) dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), cut.Get()), nullptr);
-    DrawBox(dc, t, s, root_, D2D1::RectF(card.left + pad, card.top + pad, card.right - pad, card.bottom - pad));
+    Arrange(root_, s, Inside(t, s, card));
+    DrawBox(dc, t, s, root_);
     if (layer) dc->PopLayer();
     dc->PopAxisAlignedClip();
 }
 
-void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b, const D2D1_RECT_F& r) const {
-    const PanelNode& n = *b.node;
+void PanelView::Arrange(Box& b, float s, const D2D1_RECT_F& r) const {
+    b.at = r;
+    if (b.children.empty()) return;
+    const PanelNode& n   = *b.node;
+    const bool       row = n.type == Type::kRow;
+    const float      w = (std::max)(0.0f, r.right - r.left), h = (std::max)(0.0f, r.bottom - r.top);
+    const float pad = static_cast<float>(n.pad) * s, gap = static_cast<float>(n.gap) * s;
+    const float across = (std::max)(0.0f, (row ? h : w) - 2 * pad);
+    float       left   = (row ? w : h) - 2 * pad - gap * static_cast<float>(b.children.size() - 1);
+    double      grow   = 0;
+    float       shrink = 0;  // what the children can give up
+    int         stretching = 0;
+    for (const Box& child : b.children) {
+        left -= row ? child.w : child.h;
+        grow += child.node->grow;
+        shrink += child.w - (std::min)(child.w, child.min_w);
+        if (Stretches(*child.node)) ++stretching;
+    }
+    float at = (row ? r.left : r.top) + pad;
+    for (Box& child : b.children) {
+        const PanelNode& c    = *child.node;
+        float            size = row ? child.w : child.h;
+        if (left > 0 && grow > 0) size += left * static_cast<float>(c.grow / grow);
+        else if (left > 0 && row && Stretches(c)) size += left / static_cast<float>(stretching);
+        else if (left < 0 && row && shrink > 0) size -= (std::min)(-left, shrink) * (child.w - (std::min)(child.w, child.min_w)) / shrink;
+        float side = row ? child.h : child.w;
+        if (n.align == Align::kStretch || (!row && FillsWidth(c))) side = across;
+        side = (std::min)(side, across);
+        const float off = (row ? r.top : r.left) + pad +
+                          (n.align == Align::kCenter ? (across - side) / 2 : n.align == Align::kEnd ? across - side : 0.0f);
+        Arrange(child, s, row ? D2D1::RectF(at, off, at + size, off + side) : D2D1::RectF(off, at, off + side, at + size));
+        at += size + gap;
+    }
+}
+
+void PanelView::DrawButton(ID2D1DeviceContext* dc, const Theme& t, float s, const Box& b) const {
+    const PanelNode&   n = *b.node;
+    const paint::Paint p{dc, t, s};
+    const bool         over = n.enabled && pointed_ == n.button, down = over && down_;
+    const float        h = b.at.bottom - b.at.top;
+    const float        radius = t.size.control_radius(h, s);
+    D2D1_COLOR_F ink = ColorOf(n.color, t, true);
+    if (n.primary) {
+        p.Fill(b.at, radius, !n.enabled ? t.color.PressedLayer() : down ? t.color.accent_pressed : over ? t.color.accent_hover : t.color.accent);
+        ink = t.color.on_accent;
+    } else if (over) {  // stronger than the overlay's layers: a panel's card is see-through
+        p.Fill(b.at, radius, D2D1::ColorF(t.color.text.r, t.color.text.g, t.color.text.b, down ? 0.18f : 0.10f));
+    }
+    if (!n.enabled) ink = t.color.text_off;
+    const float icon = n.icon.empty() ? 0.0f : static_cast<float>(n.size) * s;
+    DWRITE_TEXT_METRICS m{};
+    if (b.text) {
+        b.text->SetMaxWidth(1.0e6f);  // as MeasureBox had it
+        b.text->GetMetrics(&m);
+    }
+    const float gap  = icon > 0 && m.width > 0 ? kButtonGapDip * s : 0.0f;
+    const float room = (std::max)(0.0f, b.at.right - b.at.left - icon - gap - 2 * kButtonTextPadDip * s);
+    const float text = (std::min)(std::ceil(m.widthIncludingTrailingWhitespace), room);
+    if (b.text) b.text->SetMaxWidth(text);  // the rest ends in "..."
+    const float left = (b.at.left + b.at.right - icon - gap - text) / 2, middle = (b.at.top + b.at.bottom) / 2;
+    if (icon > 0) DrawIcon(dc, t, PanelIcon(n.icon), left + icon / 2, middle, icon, p.B(ink).Get());
+    if (!b.text) return;
+    if (g_draw_probe) g_draw_probe->Note(dc, ombra::WideFromUtf8(n.text), b.at);
+    dc->DrawTextLayout(D2D1::Point2F(std::round(left + icon + gap), std::round(middle - std::ceil(m.height) / 2)), b.text.Get(), p.B(ink).Get(),
+                       D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+}
+
+void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b) const {
+    const PanelNode&  n = *b.node;
+    const D2D1_RECT_F r = b.at;
     if (n.opacity <= 0) return;  // it keeps its place
     // Together: parts that overlap must not show through each other.
     const bool faded = n.opacity < 1;
@@ -249,39 +364,13 @@ void PanelView::DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b,
     const float        w = (std::max)(0.0f, r.right - r.left), h = (std::max)(0.0f, r.bottom - r.top);
     switch (n.type) {
         case Type::kRow:
-        case Type::kColumn: {
-            const bool row = n.type == Type::kRow;
+        case Type::kColumn:
             if (n.background) p.Fill(r, static_cast<float>(n.radius) * s, ColorOf(*n.background, t, false));
-            if (b.children.empty()) break;
-            const float pad = static_cast<float>(n.pad) * s, gap = static_cast<float>(n.gap) * s;
-            const float across = (std::max)(0.0f, (row ? h : w) - 2 * pad);
-            float       left   = (row ? w : h) - 2 * pad - gap * static_cast<float>(b.children.size() - 1);
-            double      grow   = 0;
-            float       shrink = 0;  // what the children can give up
-            int         stretching = 0;
-            for (const Box& child : b.children) {
-                left -= row ? child.w : child.h;
-                grow += child.node->grow;
-                shrink += child.w - (std::min)(child.w, child.min_w);
-                if (Stretches(*child.node)) ++stretching;
-            }
-            float at = (row ? r.left : r.top) + pad;
-            for (Box& child : b.children) {
-                const PanelNode& c    = *child.node;
-                float            size = row ? child.w : child.h;
-                if (left > 0 && grow > 0) size += left * static_cast<float>(c.grow / grow);
-                else if (left > 0 && row && Stretches(c)) size += left / static_cast<float>(stretching);
-                else if (left < 0 && row && shrink > 0) size -= (std::min)(-left, shrink) * (child.w - (std::min)(child.w, child.min_w)) / shrink;
-                float side = row ? child.h : child.w;
-                if (n.align == Align::kStretch || (!row && FillsWidth(c))) side = across;
-                side = (std::min)(side, across);
-                const float off = (row ? r.top : r.left) + pad +
-                                  (n.align == Align::kCenter ? (across - side) / 2 : n.align == Align::kEnd ? across - side : 0.0f);
-                DrawBox(dc, t, s, child, row ? D2D1::RectF(at, off, at + size, off + side) : D2D1::RectF(off, at, off + side, at + size));
-                at += size + gap;
-            }
+            for (Box& child : b.children) DrawBox(dc, t, s, child);
             break;
-        }
+        case Type::kButton:
+            DrawButton(dc, t, s, b);
+            break;
         case Type::kText: {
             if (!b.text) break;
             b.text->SetMaxWidth(w);

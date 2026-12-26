@@ -78,7 +78,7 @@ TEST_CASE("panel layout: a mistake is told with its place") {
     CHECK(LayoutError(R"({"text":"hi"})").empty());
     CHECK(LayoutError(R"({"row":[]})").empty());
     CHECK(LayoutError("[]") == "layout must be an object");
-    CHECK(LayoutError("{}") == "layout must have one of row, column, text, icon, picture, bar, graph");
+    CHECK(LayoutError("{}") == "layout must have one of row, column, text, icon, picture, bar, graph, button");
     CHECK(LayoutError(R"({"text":"a","icon":"bell"})") == R"(layout is both "text" and "icon")");
     CHECK(LayoutError(R"({"row":{}})") == "layout.row must be a list");
     CHECK(LayoutError(R"({"row":[{"text":"a"},{"text":"b","size":2}]})") == "layout.row[1].size must be a number from 8 to 96");
@@ -97,6 +97,40 @@ TEST_CASE("panel layout: a mistake is told with its place") {
     CHECK(LayoutError(R"({"bar":1.5})") == "layout.bar must be a number from 0 to 1");
     CHECK(LayoutError(R"({"graph":[1,"2"]})") == "layout.graph must be a list of at most 120 numbers");
     CHECK(LayoutError(R"({"graph":[],"min":5,"max":5})") == "layout.max must be more than min");
+}
+
+TEST_CASE("panel layout: buttons") {
+    std::string error;
+    const auto  at = Parse(R"({"panel":"p","layout":{"row":[{"button":"next","icon":"next"},{"button":"go","text":"Go","primary":true},
+        {"button":"off","text":"Off","icon":"bell","size":20,"color":"danger","enabled":false},
+        {"row":[{"button":"gone","text":"Gone"}],"opacity":0}]}})", error);
+    REQUIRE_MESSAGE(at, error);
+    const PanelLayout& l    = *at;
+    const PanelNode*   next = FindPanelButton(l, "next");
+    REQUIRE(next);
+    CHECK(next->size == 16);
+    CHECK_FALSE(next->primary);
+    const PanelNode* go = FindPanelButton(l, "go");
+    REQUIRE(go);
+    CHECK(go->primary);
+    CHECK(go->size == 14);
+    CHECK(FindPanelButton(l, "off") == nullptr);   // disabled
+    CHECK(FindPanelButton(l, "gone") == nullptr);  // can't be seen
+    CHECK(FindPanelButton(l, "") == nullptr);
+
+    CHECK(LayoutError(R"({"button":"next"})") == "layout.button needs an icon or a text");
+    CHECK(LayoutError(R"({"button":"Next","text":"a"})") == "layout.button must be its name: 1-32 of a-z, 0-9, - and _");
+    CHECK(LayoutError(R"({"button":"a","text":"a","enabled":1})") == "layout.enabled must be true or false");
+    CHECK_FALSE(LayoutError(R"({"button":"a","text":"a","primary":true,"color":"text"})").empty());
+    CHECK_FALSE(LayoutError(R"({"button":"a","icon":"nope"})").empty());
+    CHECK_FALSE(LayoutError(R"({"row":[{"button":"a","text":"a"},{"button":"a","text":"b"}]})").empty());
+    const auto many = [](size_t n) {
+        std::string row;
+        for (size_t i = 0; i < n; ++i) row += (i ? "," : "") + (R"({"text":"a","button":"b)" + std::to_string(i) + "\"}");
+        return LayoutError(R"({"row":[)" + row + "]}");
+    };
+    CHECK(many(kPanelMaxButtons).empty());
+    CHECK_FALSE(many(kPanelMaxButtons + 1).empty());
 }
 
 TEST_CASE("panel layout: a picture stays inside the add-on's folder") {

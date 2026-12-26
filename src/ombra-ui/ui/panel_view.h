@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ombra_ui {
@@ -37,6 +38,16 @@ public:
     // part of (DrawAttachedShape's). Measure first.
     void Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const D2D1_RECT_F& card, ID2D1Geometry* shape = nullptr);
 
+    // Where its buttons that can be pressed are, for a card as Draw is given; cut at the card.
+    struct Button {
+        std::string id;
+        D2D1_RECT_F rect{};
+    };
+    std::vector<Button> Buttons(const Theme& t, float s, const D2D1_RECT_F& card);
+    // The button the pointer is over, "" for none, and whether it is held down on it. By name, so a
+    // panel sent again keeps it. True: it looks different now.
+    bool Point(std::string_view button, bool down);
+
     // The colour behind it all, its opacity included.
     D2D1_COLOR_F Surface(const Theme& t, bool attached) const;
 
@@ -49,15 +60,21 @@ private:
         std::shared_ptr<const FileIcon>          picture;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1>     bitmap;  // `picture`, built on the first Draw on `device`
         Microsoft::WRL::ComPtr<ID2D1Device>      device;
+        D2D1_RECT_F                              at{};     // its place, from Arrange
         std::vector<Box>                         children;
     };
     Box  Build(const ombra::PanelNode& n) const;
     void MeasureBox(Box& b, const Theme& t, float s) const;
-    void DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b, const D2D1_RECT_F& r) const;
+    D2D1_RECT_F Inside(const Theme& t, float s, const D2D1_RECT_F& card) const;
+    void Arrange(Box& b, float s, const D2D1_RECT_F& r) const;
+    void DrawBox(ID2D1DeviceContext* dc, const Theme& t, float s, Box& b) const;
+    void DrawButton(ID2D1DeviceContext* dc, const Theme& t, float s, const Box& b) const;
 
     ombra::PanelLayout layout_;
     Pictures           pictures_;
     Box                root_;
+    std::string        pointed_;  // the button the pointer is over
+    bool               down_ = false;
 };
 
 // One panel's part of an attached shape, from `top` to `bottom` across all of it.

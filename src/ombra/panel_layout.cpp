@@ -60,6 +60,17 @@ public:
         if (v->type != JsonValue::Type::String || v->str.size() > max_bytes || !OneLine(v->str)) Fail(key, "must be one line of text, at most " + std::to_string(max_bytes) + " bytes");
         else out = v->str;
     }
+    void Bool(std::string_view key, bool& out) {
+        const JsonValue* v = Take(key);
+        if (!v) return;
+        if (v->type != JsonValue::Type::Bool) Fail(key, "must be true or false");
+        else out = v->b;
+    }
+    void Icon(std::string& out) {
+        Text("icon", 32, out);
+        if (Ok() && std::find(std::begin(kPanelIcons), std::end(kPanelIcons), out) == std::end(kPanelIcons))
+            Fail("icon", "isn't one of Ombra's icons");
+    }
     template <typename T>
     void Choice(std::string_view key, std::initializer_list<std::pair<std::string_view, T>> choices, T& out) {
         const JsonValue* v = Take(key);
@@ -142,7 +153,8 @@ private:
 };
 
 struct Counts {
-    size_t nodes = 0, pictures = 0;
+    size_t                   nodes = 0, pictures = 0;
+    std::vector<std::string> buttons;
 };
 
 constexpr std::pair<std::string_view, Type> kTypes[] = {
@@ -159,8 +171,14 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
         return;
     }
     std::string_view type;
+    // An icon and a text beside "button" are what is on it.
+    const bool button = v.Find("button") != nullptr;
+    if (button) {
+        type     = "button";
+        out.type = Type::kButton;
+    }
     for (const auto& [name, t] : kTypes) {
-        if (!v.Find(std::string(name))) continue;
+        if (!v.Find(std::string(name)) || (button && (t == Type::kIcon || t == Type::kText))) continue;
         if (!type.empty()) {
             error = where + " is both \"" + std::string(type) + "\" and \"" + std::string(name) + "\"";
             return;
@@ -169,7 +187,7 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
         out.type = t;
     }
     if (type.empty()) {
-        error = where + " must have one of row, column, text, icon, picture, bar, graph";
+        error = where + " must have one of row, column, text, icon, picture, bar, graph, button";
         return;
     }
     Fields f(v, where, error);
@@ -212,9 +230,7 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
             f.Color("color", out.color);
             break;
         case Type::kIcon:
-            f.Text("icon", 32, out.icon);
-            if (f.Ok() && std::find(std::begin(kPanelIcons), std::end(kPanelIcons), out.icon) == std::end(kPanelIcons))
-                f.Fail("icon", "isn't one of Ombra's icons");
+            f.Icon(out.icon);
             out.size = 16;
             f.Number("size", kMinFont, kMaxFont, out.size);
             f.Color("color", out.color);
@@ -257,6 +273,26 @@ void ParseNode(const JsonValue& v, const std::string& where, int depth, Counts& 
             if (f.Ok() && out.low && out.high && *out.low >= *out.high) f.Fail("max", "must be more than min");
             break;
         }
+        case Type::kButton: {
+            f.Text("button", 32, out.button);
+            if (f.Ok() && !ValidPanelId(out.button)) f.Fail("button", "must be its name: 1-32 of a-z, 0-9, - and _");
+            if (std::find(counts.buttons.begin(), counts.buttons.end(), out.button) != counts.buttons.end())
+                f.Fail("button", "has the name of another button in this panel");
+            counts.buttons.push_back(out.button);
+            if (counts.buttons.size() > kPanelMaxButtons)
+                f.Fail("button", "is one more than the " + std::to_string(kPanelMaxButtons) + " a panel may have");
+            if (v.Find("icon")) f.Icon(out.icon);
+            f.Text("text", kPanelMaxTextBytes, out.text);
+            if (out.icon.empty() && out.text.empty()) f.Fail("button", "needs an icon or a text");
+            out.size   = out.text.empty() ? 16 : 14;
+            out.weight = 500;
+            f.Number("size", kMinFont, kMaxFont, out.size);
+            f.Bool("enabled", out.enabled);
+            f.Bool("primary", out.primary);
+            f.Color("color", out.color);
+            if (out.primary && v.Find("color")) f.Fail("color", "doesn't go with primary, which brings its own");
+            break;
+        }
     }
     f.NothingElse();
 }
@@ -292,6 +328,17 @@ std::optional<PanelLayout> ParsePanelLayout(const JsonValue& panel, std::string&
     if (f.Ok()) ParseNode(*layout, "layout", 0, counts, out.root, error);
     if (!f.Ok()) return std::nullopt;
     return out;
+}
+
+const PanelNode* FindPanelButton(const PanelLayout& layout, std::string_view id) {
+    const auto find = [&](const auto& self, const PanelNode& n) -> const PanelNode* {
+        if (n.opacity <= 0) return nullptr;
+        if (n.type == Type::kButton) return n.enabled && n.button == id ? &n : nullptr;
+        for (const PanelNode& child : n.children)
+            if (const PanelNode* found = self(self, child)) return found;
+        return nullptr;
+    };
+    return find(find, layout.root);
 }
 
 void SetCardOpacity(PanelLayout& layout, double opacity) {

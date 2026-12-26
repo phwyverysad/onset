@@ -1799,6 +1799,37 @@ TEST_CASE("addons host: an add-on that quit when its panels were switched off st
     CHECK(wait_seen());
 }
 
+TEST_CASE("addons host: a pressed button is told to its add-on, one it has and can be pressed") {
+    const ContainerCleanup cleanup{"stub-buttons"};
+    const InstalledAddon   addon = InstallStub("stub-buttons", "panel-buttons\n", false,
+                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+    HostRig     rig;
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    const auto shows = [&](const std::string& text) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            const auto up = rig.host.Panels();
+            if (up.size() == 1 && up[0].panel.Find("layout")->Find("row")->arr[0].Find("text")->str == text) return true;
+        }
+        return false;
+    };
+    REQUIRE(shows(""));
+    CHECK_FALSE(rig.host.PressPanelButton("stub-buttons", "player", "last"));
+    CHECK_FALSE(rig.host.PressPanelButton("stub-buttons", "player", "stop"));
+    CHECK_FALSE(rig.host.PressPanelButton("stub-buttons", "stats", "next"));
+    CHECK_FALSE(rig.host.PressPanelButton("other", "player", "next"));
+    CHECK(rig.host.PressPanelButton("stub-buttons", "player", "next"));
+    CHECK(rig.host.PressPanelButton("stub-buttons", "player", "next"));
+    CHECK(rig.host.PressPanelButton("stub-buttons", "player", "previous"));
+    CHECK(shows("player:next player:next player:previous "));
+    game.Quit();
+    REQUIRE(rig.End(0));
+    CHECK_FALSE(rig.host.PressPanelButton("stub-buttons", "player", "next"));
+}
+
 TEST_CASE("addons host: only a game's run with the scope shows panels") {
     const ContainerCleanup cleanup{"stub-clip-panels"}, cleanup2{"stub-no-panels"};
     const InstalledAddon   on_clip = InstallStub(

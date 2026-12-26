@@ -230,6 +230,9 @@
 //                      with whether one can be seen now: over the game, on another display the user put
 //                      it on, also with the game behind, or on the desktop if it is always up (never while the user has all panels switched
 //                      off, `ui.panels`, or hid every one this run has up).
+//                      A press of one of its buttons comes as
+//                        {"type":"event","event":"panel_button","panel":string,"button":string}
+//                      each time, whether subscribed or not. While eight of them wait to be read, more are dropped.
 //                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
 //                      (not a game's or a desktop run).
 //
