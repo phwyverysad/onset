@@ -2351,6 +2351,7 @@ JsonValue PipeRequest::OnAddonUninstall() {
     if (!addon || addon->type != JsonValue::Type::String) return InternalResult(false, "expected {\"addon\"}");
     std::string error;
     if (!api->addons->Uninstall(addon->str, error)) return InternalResult(false, error.c_str());
+    config_lock.lock();
     const auto stored = raw_store ? raw_store->find("addons") : RawConfigMap::iterator{};
     if (raw_store && stored != raw_store->end() && stored->second.type == JsonValue::Type::Object &&
         std::erase_if(stored->second.obj, [&](const auto& kv) { return kv.first == addon->str; }) > 0) {
@@ -2984,7 +2985,7 @@ constexpr PipeCommand kPipeCommands[] = {
     {"addon_fetch_cancel",        false, &PipeRequest::OnAddonFetchCancel},
     {"addon_link",                false, &PipeRequest::OnAddonLink},  // runs a child
     {"addon_list_remove",         false, &PipeRequest::OnAddonListRemove},
-    {"addon_uninstall",          true,  &PipeRequest::OnAddonUninstall},  // drops its stored settings
+    {"addon_uninstall",          false, &PipeRequest::OnAddonUninstall},  // may wait for a run to end; locks to drop its settings
     {"addon_cancel",              false, &PipeRequest::OnAddonCancel},
 };
 

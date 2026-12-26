@@ -57,21 +57,44 @@ bool GameIsShown(const std::vector<WindowCandidate>& windows, int game) {
     return true;
 }
 
+std::vector<std::string> CoveredDisplays(const std::vector<WindowCandidate>& windows, const std::vector<ActiveDisplay>& displays,
+                                         uint32_t game_pid) {
+    std::vector<std::string> out;
+    for (const ActiveDisplay& d : displays) {
+        for (size_t i = 0; i < windows.size(); ++i) {
+            const WindowCandidate& w = windows[i];
+            if (w.minimized || w.click_through || w.maximized || (game_pid && w.pid == game_pid)) continue;
+            if (w.left > d.bounds.left || w.top > d.bounds.top || w.right < d.bounds.right || w.bottom < d.bounds.bottom) continue;
+            if (!GameIsShown(windows, static_cast<int>(i))) continue;
+            out.push_back(d.device);
+            break;
+        }
+    }
+    return out;
+}
+
 PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, bool owns_display) {
     if (game < 0) return PanelsShown::kNoGame;
     if (!GameIsShown(windows, game)) return PanelsShown::kBehind;
     return owns_display ? PanelsShown::kFullscreen : PanelsShown::kShown;
 }
 
-PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike) {
+PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike, PanelWhen when) {
     if (!display.empty() && screen.displays.empty()) return {};
-    const int  at   = FindDisplay(screen.displays, display, alike);
-    const bool over = screen.game == PanelsShown::kShown;
-    if (at < 0) return {over, {}, !display.empty()};
-    const std::string& device = screen.displays[static_cast<size_t>(at)].device;
-    if (device == screen.game_device) return {over, {}, false};
-    if (screen.game_device.empty()) return {};
-    return {true, device, false};
+    const int   at      = FindDisplay(screen.displays, display, alike);
+    const bool  missing = at < 0 && !display.empty();
+    std::string device  = at >= 0 ? screen.displays[static_cast<size_t>(at)].device : screen.game_device;
+    const bool  with_game = at < 0 || device == screen.game_device;
+    if (with_game && when.game && screen.game == PanelsShown::kShown) return {true, {}, missing};
+    if (!when.always && (with_game || !when.game || screen.game_device.empty())) return {false, {}, missing};
+    if (device.empty())
+        for (const ActiveDisplay& d : screen.displays)
+            if (!d.bounds.left && !d.bounds.top) device = d.device;  // the main one: the desktop's origin is its corner
+    // A game it isn't for hides it as any program in fullscreen does.
+    const bool game_there = device == screen.game_device && (screen.game == PanelsShown::kShown || screen.game == PanelsShown::kFullscreen);
+    if (device.empty() || game_there || std::find(screen.covered.begin(), screen.covered.end(), device) != screen.covered.end())
+        return {false, {}, missing};
+    return {true, device, missing};
 }
 
 }  // namespace ombra

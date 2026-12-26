@@ -346,6 +346,7 @@ struct AddonHost::RunState {
     DWORD                       pid = 0;            // that process; `process` keeps the id its own
     bool                        cs2_open = false;   // it has CS2's listening socket (Cs2Socket)
     std::optional<Game>         game;               // a game run's; set before the run is served
+    bool                        desktop = false;    // a run for a panel that is always up; likewise
     bool                        stopping = false;   // asked to end (under the host's mutex)
     std::optional<bool>         panels_told;        // the last "panels" event's word; none with no panel up (same mutex)
     std::vector<std::string>    unwanted;           // the panels it had up when it last heard the user wants none of them (same mutex)
@@ -399,6 +400,8 @@ constexpr ULONGLONG kPanelsBackMs = 5000;
 
 constexpr uint64_t kNoGameSession = UINT64_MAX;  // RunForGame's: no game's end ends it
 
+constexpr uint64_t kDesktopSession = UINT64_MAX - 1;  // a desktop run's: likewise
+
 constexpr char kNoClipError[] = "this run wasn't started for a clip";
 constexpr char kNotOnSaveError[] = "that add-on doesn't run for saved clips";
 
@@ -418,6 +421,12 @@ bool CoversGame(const AddonManifest& m, const std::wstring& exe) {
     return std::any_of(m.games.begin(), m.games.end(), [&](const std::string& g) {
         return g == kAddonAnyGame || SameText(WideFromUtf8(g), ExeNameOf(exe));
     });
+}
+
+// Whether the user wants a panel of `m` up all the time, so it runs for the desktop.
+bool WantsDesktop(const AddonManifest& m, const HudLayout& hud) {
+    return HasTrigger(m.triggers, AddonTrigger::kDesktop) &&
+           std::any_of(m.panels.begin(), m.panels.end(), [&](const AddonPanel& p) { return HudAlways(hud, m.id, p.id); });
 }
 
 // Whether process `pid` still runs `exe`. Asks for no more than a look, which a protected game allows too.
@@ -560,6 +569,42 @@ void AddonHost::Scan() {
         QueueSyncLocked();
 }
 
+class AddonHost::PauseDesktop {
+public:
+    PauseDesktop(AddonHost& host, const std::string& id) : host_(host), id_(id) {
+        std::unique_lock<std::mutex> lock(host_.mutex_);
+        host_.desktop_paused_.insert(id_);
+        const auto ours = [&](const std::unique_ptr<Run>& r) { return r->id == id_ && r->trigger == AddonTrigger::kDesktop; };
+        const auto starting = [&](const auto& s) { return s.first == id_ && s.second == AddonTrigger::kDesktop; };
+        // One still being launched is in runs_ only after it: asked to end then.
+        const auto gone = [&] {
+            for (const std::unique_ptr<Run>& run : host_.runs_)
+                if (ours(run)) host_.EndGameRunLocked(*run);
+            return host_.stopped_ || (std::none_of(host_.starting_.begin(), host_.starting_.end(), starting) &&
+                                      std::none_of(host_.runs_.begin(), host_.runs_.end(), ours));
+        };
+        if (gone()) return;
+        // Its grace, and the end of its process. Past that the caller finds it busy.
+        host_.ended_.wait_for(lock, std::chrono::milliseconds(kAddonStopGraceMs + 3000), [&] { return gone() && host_.ending_ == 0; });
+    }
+    ~PauseDesktop() {
+        std::lock_guard<std::mutex> lock(host_.mutex_);
+        host_.desktop_paused_.erase(host_.desktop_paused_.find(id_));
+        host_.QueueSyncLocked();
+    }
+    PauseDesktop(const PauseDesktop&) = delete;
+    PauseDesktop& operator=(const PauseDesktop&) = delete;
+
+private:
+    AddonHost&        host_;
+    const std::string id_;
+};
+
+void AddonHost::ForgetTriesLocked(const std::string& id) {
+    game_tries_.erase(id);
+    desktop_tries_.erase(id);
+}
+
 // For the developer, who can update it: which API version to move to.
 static std::string DevOutdatedError(const AddonManifest& m, const AddonPlatform& platform) {
     return "addon.json: \"api\" is " + std::to_string(m.api) + ", and the oldest this Ombra runs is " +
@@ -599,6 +644,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
         error = "its entry, " + m->entry + ", isn't in the folder (build it first)";
         return false;
     }
+    const PauseDesktop          pause(*this, m->id);  // starts again as it is now
     std::lock_guard<std::mutex> lock(mutex_);
     if (const InstalledAddon* taken = InstalledLocked(m->id)) {
         error = taken->bundled ? "an add-on that comes with Ombra has the id \"" + m->id + "\""
@@ -622,7 +668,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
         return false;
     }
     dev_links_ = std::move(links);
-    game_tries_.erase(m->id);
+    ForgetTriesLocked(m->id);
     QueueSyncLocked();
     Log::Info("addons: dev: linked %s from %ls", m->id.c_str(), dir.c_str());
     manifest = std::move(*m);
@@ -630,6 +676,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
 }
 
 bool AddonHost::UnlinkDev(const std::string& id, std::string& error) {
+    const PauseDesktop pause(*this, id);
     // All under the lock, as LinkDev: a link of the same id meanwhile would lose its approval and copy.
     std::lock_guard<std::mutex> lock(mutex_);
     {
@@ -721,7 +768,8 @@ void AddonHost::SettingsSaved(const std::string& id, const JsonValue& values) {
             if (state->id == id && !state->ended) running.push_back(state);
         // A game add-on that gave up (a required setting was empty, say) gets another go, and one
         // whose game's switch changed starts or ends.
-        game_tries_.erase(id);
+        ForgetTriesLocked(id);
+        PanelsMovedLocked();  // a desktop run stays, but its panels aren't for a game it was switched off for
         QueueSyncLocked();
     }
     if (!events_) return;
@@ -908,7 +956,7 @@ bool AddonHost::SetEnabled(const std::string& id, bool enabled, std::string& err
         std::lock_guard<std::mutex> lock(mutex_);
         if (enabled) {
             strikes_.erase(id);  // a fresh count of crashes
-            game_tries_.erase(id);
+            ForgetTriesLocked(id);
         }
         QueueSyncLocked();
     }
@@ -947,7 +995,9 @@ bool AddonHost::SetUpdates(const std::string& id, bool on, std::string& error) {
 
 bool AddonHost::Busy(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return BusyLocked(id);
+    return BusyLocked(id) && std::none_of(runs_.begin(), runs_.end(), [&](const std::unique_ptr<Run>& r) {
+        return r->id == id && r->trigger == AddonTrigger::kDesktop;
+    });
 }
 
 bool AddonHost::BusyLocked(const std::string& id) const {
@@ -960,8 +1010,12 @@ const char* AddonHost::BusyErrorLocked(const std::string& id) const {
         std::any_of(starting_.begin(), starting_.end(),
                     [&](const auto& s) { return s.first == id && s.second == AddonTrigger::kGame; }) ||
         std::any_of(runs_.begin(), runs_.end(), [&](const std::unique_ptr<Run>& r) {
-            return r->id == id && r->game_session && r->game_session != kNoGameSession;
+            return r->id == id && r->trigger == AddonTrigger::kGame && r->game_session != kNoGameSession;
         });
+    const bool desktop = std::any_of(runs_.begin(), runs_.end(), [&](const std::unique_ptr<Run>& r) {
+        return r->id == id && r->trigger == AddonTrigger::kDesktop;
+    });
+    if (desktop) return "it's running: turn it off first";
     return game ? "it's running with your game: turn it off first, or close the game"
                 : "it's running: wait for it to end, or cancel it";
 }
@@ -1086,6 +1140,14 @@ void AddonHost::DropOffer(const std::string& token) {
 bool AddonHost::Install(const std::string& token, std::string& id, std::string& error) {
     std::vector<std::wstring> remove;  // after the lock: old versions, a refused copy
     bool                      ok = false;
+    std::optional<PauseDesktop> pause;
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        const auto it = std::find_if(offers_.begin(), offers_.end(), [&](const Offer& o) { return o.token == token; });
+        const std::string offered = it != offers_.end() ? it->manifest.id : std::string();
+        lock.unlock();
+        if (!offered.empty()) pause.emplace(*this, offered);
+    }
     {
         // All under the lock, as LinkDev: a start, another install or a link of the same id waits.
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1165,7 +1227,7 @@ bool AddonHost::Install(const std::string& token, std::string& id, std::string& 
                                       std::move(addon));
                 }
                 strikes_.erase(m.id);
-                game_tries_.erase(m.id);
+                ForgetTriesLocked(m.id);
                 QueueSyncLocked();
                 id = m.id;
                 ok = true;
@@ -1178,6 +1240,7 @@ bool AddonHost::Install(const std::string& token, std::string& id, std::string& 
 }
 
 bool AddonHost::Uninstall(const std::string& id, std::string& error) {
+    const PauseDesktop pause(*this, id);
     std::wstring moved;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1559,7 +1622,7 @@ JsonValue AddonHost::Numbers(uint64_t run_id, const JsonValue& req) {
 JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
     const std::shared_ptr<RunState> state = StateOf(run_id);
     if (!state) return Refused("not_allowed", "this connection has no run");
-    if (!state->game) return Refused("not_allowed", "only a run started by a game shows panels");
+    if (!state->game && !state->desktop) return Refused("not_allowed", "only a run started by a game or for the desktop shows panels");
     std::string                 error;
     std::optional<PanelRequest> asked = ReadPanelRequest(req, error);
     if (!asked) return Refused("bad_request", error);
@@ -1572,7 +1635,15 @@ JsonValue AddonHost::Panel(uint64_t run_id, const JsonValue& req) {
 
 void AddonHost::PanelsMovedLocked() {
     std::vector<PlacedPanel> placed = PlacedLocked();
-    const uint32_t           pid    = game_ && !stopped_ && panels_on_ && !placed.empty() ? game_->pid : 0;
+    std::optional<uint32_t>  pid;
+    if (!stopped_ && panels_on_ && !placed.empty()) {
+        const bool desktop = std::any_of(placed.begin(), placed.end(), [&](const PlacedPanel& p) {
+            const auto it = states_.find(p.panel.run_id);
+            return it != states_.end() && it->second->desktop;
+        });
+        if (game_) pid = game_->pid;
+        else if (desktop) pid = 0;
+    }
     if (!panel_watch_ && pid) {
         panel_watch_ = std::make_unique<PanelWatch>(look_for_panels_, [this] { PanelsChanged(); }, panel_period_ms_);
     }
@@ -1605,25 +1676,41 @@ void AddonHost::PanelsChanged() {
 }
 
 bool AddonHost::OverGameLocked(const RunState& state) const {
+    if (game_ && state.desktop)
+        return CoversGame(state.manifest, game_->exe) &&
+               !AddonGameSwitchedOff(state.manifest, HudGameLocked(), stored_settings_.Find(state.id));
     if (!game_ || !state.game) return false;
     // One from the command line has no game of its own: any that its add-on is for will do.
     return state.game->pid ? game_->session == state.game->session
                            : SameText(ExeNameOf(game_->exe), ExeNameOf(state.game->exe));
 }
 
+PanelPlace AddonHost::PlaceLocked(const RunState& state, const HudPanel& how, const PanelScreen& now) const {
+    const PanelWhen when{OverGameLocked(state), state.desktop && HudAlways(hud_, how.addon, how.id)};
+    if (!when.game && !when.always) return {};
+    return PlacePanel(now, how.display, how.display_alike, when);
+}
+
 void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
     if (!launch_panels_) return;
     std::optional<PanelFeed> feed;
     const std::optional<PanelScreen> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
-    if (!stopped_ && panel_holds_.empty() && game_ && now) {
+    // A game came or went with a panel up all the time: it stays as it is until the first look, on its way, tells.
+    if (!stopped_ && panel_holds_.empty() && panels_on_ && !now &&
+        std::any_of(placed.begin(), placed.end(), [&](const PlacedPanel& p) {
+            const auto it = states_.find(p.panel.run_id);
+            return it != states_.end() && it->second->desktop && !it->second->stopping;
+        }))
+        return;
+    if (!stopped_ && panel_holds_.empty() && panels_on_ && now) {
         // One whose display is off is a guest over the game: after those that belong there.
         std::stable_partition(placed.begin(), placed.end(), [&](const PlacedPanel& p) { return !PlacePanel(*now, p.how.display, p.how.display_alike).missing; });
         for (auto& [panel, how] : placed) {
-            PanelPlace place = PlacePanel(*now, how.display, how.display_alike);
-            if (!place.shown) continue;
             const auto it = states_.find(panel.run_id);
-            if (it == states_.end() || it->second->stopping || !OverGameLocked(*it->second)) continue;
-            if (!feed) feed = PanelFeed{game_->pid, {}};
+            if (it == states_.end() || it->second->stopping) continue;
+            PanelPlace place = PlaceLocked(*it->second, how, *now);
+            if (!place.shown) continue;
+            if (!feed) feed = PanelFeed{game_ ? game_->pid : 0, {}};
             PanelFeed::Item& item = feed->panels.emplace_back();
             item.addon = std::move(panel.addon);
             item.id    = std::move(panel.id);
@@ -1674,6 +1761,14 @@ void AddonHost::HudChangedLocked() {
         if (!WantedLocked(quit.first, quit.second)) return false;
         game_tries_.erase(quit.first);
         return true;
+    });
+    // One that ended by itself starts again once the user took its panels off the desktop and put one back.
+    std::erase_if(desktop_tries_, [&](const auto& tried) {
+        return !panels_on_ || std::none_of(hud_.begin(), hud_.end(), [&](const HudGame& g) {
+            return g.game.empty() && std::any_of(g.panels.begin(), g.panels.end(), [&](const HudPanel& p) {
+                       return p.addon == tried.first && p.always && !p.hidden;
+                   });
+        });
     });
     // Also for a run that took its panels down on hearing it, which is told no more.
     for (const auto& [run_id, state] : states_) {
@@ -1761,9 +1856,9 @@ AddonPanelList AddonHost::ListPanels() const {
     }
     for (PanelRegistry::Panel& p : panels_.All()) {
         const auto run = states_.find(p.run_id);
-        if (run == states_.end() || run->second->stopping || !run->second->game) continue;
+        if (run == states_.end() || run->second->stopping || (!run->second->game && !run->second->desktop)) continue;
         const RunState& state = *run->second;
-        if (state.game->pid && (!in_game || !OverGameLocked(state))) continue;
+        if (state.desktop ? in_game && !OverGameLocked(state) : state.game->pid && (!in_game || !OverGameLocked(state))) continue;
         AddonPanelList::Item& item = found[{p.addon, p.id}];
         if (item.addon.empty()) {
             const AddonManifest m = LocalizedAddonManifest(state.manifest, language);
@@ -1790,13 +1885,13 @@ void AddonHost::RefreshPanels() {
 void AddonHost::TellPanelsLocked(const std::vector<PlacedPanel>& placed) {
     if (stopped_ || !events_) return;
     for (const auto& [run_id, state] : states_) {
-        if (!state->game || state->stopping) continue;
+        if ((!state->game && !state->desktop) || state->stopping) continue;
         if (!panels_.Has(run_id)) {
             state->panels_told.reset();
             continue;
         }
         // Its game went: it is asked to stop next, which says enough.
-        if (state->game->pid && !OverGameLocked(*state)) continue;
+        if (state->game && state->game->pid && !OverGameLocked(*state)) continue;
         // One from the command line outlives its game, and hears that it went.
         bool       shown  = false;
         const bool wanted = panels_on_ && std::any_of(placed.begin(), placed.end(),
@@ -1809,11 +1904,11 @@ void AddonHost::TellPanelsLocked(const std::vector<PlacedPanel>& placed) {
         } else if (!state->unwanted.empty() && !state->wanted_again_at) {
             state->wanted_again_at = GetTickCount64();
         }
-        if (wanted && OverGameLocked(*state)) {
+        if (wanted && (state->desktop || OverGameLocked(*state))) {
             const std::optional<PanelScreen> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
             if (!now) continue;  // the first look is on its way, and tells
             shown = std::any_of(placed.begin(), placed.end(), [&, id = run_id](const PlacedPanel& p) {
-                return p.panel.run_id == id && PlacePanel(*now, p.how.display, p.how.display_alike).shown;
+                return p.panel.run_id == id && PlaceLocked(*state, p.how, *now).shown;
             });
         }
         if (state->panels_told == shown) continue;
@@ -1951,6 +2046,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     why_not               = StartProblem::kFinal;
     AddonTrigger        trigger  = what.trigger;  // a developer's add-on with no clip action: kClipSaved
     const bool          for_game = trigger == AddonTrigger::kGame;
+    const bool          desktop  = trigger == AddonTrigger::kDesktop;
     const std::wstring& clip     = what.clip;
     std::string         action   = what.action;  // a developer's add-on: empty picks its first
     // The id is reserved in starting_ under the lock; the launch (a hash, a CreateProcess, a clip
@@ -2000,7 +2096,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
             error = kNotOnSaveError;
             return false;
         }
-        if (BusyLocked(id)) {
+        if (BusyLocked(id) || (desktop && desktop_paused_.contains(id))) {
             why_not = StartProblem::kNoPlace;
             error   = "this add-on is already running";
             return false;
@@ -2060,6 +2156,8 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
             if (!ClipActionOf(*manifest, action)) return refuse("that add-on has no such clip action");
         } else if (trigger == AddonTrigger::kClipSaved) {
             if (!HasTrigger(manifest->triggers, trigger)) return refuse(kNotOnSaveError);
+        } else if (desktop) {
+            if (!HasTrigger(manifest->triggers, trigger)) return refuse("that add-on doesn't run for the desktop");
         } else if (!CoversGame(*manifest, what.game->exe)) {
             return refuse("that add-on isn't for that game");
         }
@@ -2091,7 +2189,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         return failed();
     }
     auto state = std::make_shared<RunState>();
-    if (!for_game) {
+    if (!for_game && !desktop) {
         const DWORD attrs = GetFileAttributesW(clip.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
             error = "that clip can't be found";
@@ -2129,6 +2227,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     state->dev      = dev;
     state->manifest = m;
     if (for_game) state->game = what.game;
+    state->desktop = desktop;
 
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -2178,7 +2277,7 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
     run->id      = id;
     run->state   = state;
     run->trigger = trigger;
-    run->game_session = for_game ? what.game->session : 0;
+    run->game_session = for_game ? what.game->session : desktop ? kDesktopSession : 0;
     run->process = std::move(*process);
     run->wait    = CreateThreadpoolWait(&AddonHost::OnProcessExit, run.get(), nullptr);
     if (!run->wait ||
@@ -2205,6 +2304,8 @@ bool AddonHost::Start(const std::string& id, const StartFor& what, std::string& 
         caller.addon_run.Set("trigger", JsonValue::MakeStr("game"));
         caller.addon_run.Set("game", JsonValue::MakeStr(NarrowUtf8(ExeNameOf(what.game->exe))));
         caller.addon_run.Set("name", JsonValue::MakeStr(what.game->name));
+    } else if (desktop) {
+        caller.addon_run.Set("trigger", JsonValue::MakeStr("desktop"));
     } else {
         const bool saved = trigger == AddonTrigger::kClipSaved;
         caller.addon_run.Set("trigger", JsonValue::MakeStr(saved ? "clip_saved" : "clip_action"));
@@ -2270,6 +2371,7 @@ void AddonHost::Exited(Run* run) {
             game_tries_[owned->id].done = true;
             if (over_panels) quit_unshown_.emplace_back(owned->id, state.unwanted);
         }
+        if (owned->trigger == AddonTrigger::kDesktop && !owned->stop_at) desktop_tries_[owned->id].done = true;
     }
     // Stop waits for this: past here the run is no longer in runs_, but `this` is still used.
     struct Done {
@@ -2327,7 +2429,7 @@ void AddonHost::Exited(Run* run) {
     const bool again = end.game && end.crashed && !end.disabled && !dev;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (again) game_tries_.erase(owned->id);
+        if (again) ForgetTriesLocked(owned->id);
         QueueSyncLocked();  // also a clip action's end: its add-on may be one the game waits for
         for (SavedClip& s : saved_waiting_)
             if (s.clip_busy) s.retry_at = 0;  // this run may be what had the clip
@@ -2463,7 +2565,9 @@ void AddonHost::SyncGames() {
     SyncCs2();
     std::optional<Game>                              game;
     std::vector<std::pair<AddonManifest, AddonKind>> covering;  // the add-ons whose "games" name it
+    std::vector<std::pair<AddonManifest, AddonKind>> always;    // those with a panel up all the time
     std::vector<AddonDevLink>                        links;
+    HudLayout                                        hud;
     JsonValue                                        stored;
     bool                                             running   = false;
     bool                                             panels_on = true;
@@ -2472,11 +2576,12 @@ void AddonHost::SyncGames() {
         if (stopped_) return;
         game      = game_;
         panels_on = panels_on_;
-        if (game) {
-            for (const InstalledAddon& a : installed_)
-                if (CoversGame(a.manifest, game->exe)) covering.emplace_back(a.manifest, a.Kind());
-            links  = dev_links_;
-            stored = stored_settings_;
+        hud       = hud_;
+        links     = dev_links_;
+        stored    = stored_settings_;
+        for (const InstalledAddon& a : installed_) {
+            if (game && CoversGame(a.manifest, game->exe)) covering.emplace_back(a.manifest, a.Kind());
+            if (panels_on && WantsDesktop(a.manifest, hud)) always.emplace_back(a.manifest, a.Kind());
         }
         running = std::any_of(runs_.begin(), runs_.end(), [](const std::unique_ptr<Run>& r) { return r->game_session != 0; });
     }
@@ -2486,10 +2591,11 @@ void AddonHost::SyncGames() {
             std::optional<AddonManifest> m = ReadAddonManifest(l.folder, why, platform_);
             if (!m || m->id != l.id) continue;
             KeepDevPanels(*m);  // its developer may have changed it since it was linked
-            if (CoversGame(*m, game->exe)) covering.emplace_back(std::move(*m), AddonKind::kDev);
+            if (panels_on && WantsDesktop(*m, hud)) always.emplace_back(*m, AddonKind::kDev);
+            if (game && CoversGame(*m, game->exe)) covering.emplace_back(std::move(*m), AddonKind::kDev);
         }
     }
-    if (game && !covering.empty() && !GameAlive(*game)) {
+    if (game && !(covering.empty() && always.empty()) && !GameAlive(*game)) {
         covering.clear();
         std::lock_guard<std::mutex> lock(mutex_);
         if (game_ && game_->session == game->session) {
@@ -2499,14 +2605,33 @@ void AddonHost::SyncGames() {
             quit_unshown_.clear();
         }
     }
-    if (covering.empty()) CloseGame();
-    if (covering.empty() && !running) return;
+    if (covering.empty() && always.empty()) CloseGame();
+    if (covering.empty() && always.empty() && !running) return;
 
-    std::vector<std::string> wanted;
-    if (!covering.empty()) {
+    std::vector<std::string> wanted, desktop;  // for the game, and for the desktop with every game
+    if (!covering.empty() || !always.empty()) {
         const std::vector<AddonApproval> approvals = LoadAddonApprovals();
-        const std::string                exe       = NarrowUtf8(ExeNameOf(game->exe));
+        for (const auto& [m, kind] : always) {
+            const std::optional<AddonApproval> approval = AddonApprovalOf(approvals, m, kind);
+            if (!AddonOutdated(m.api, platform_) &&
+                !AddonApprovalProblem(m, approval ? &*approval : nullptr, kind == AddonKind::kDev))
+                desktop.push_back(m.id);
+        }
+        if (desktop.size() > kMaxRunningAddons) {
+            // Those without a place still run with their games. One that runs keeps its place.
+            std::lock_guard<std::mutex> lock(mutex_);
+            std::stable_partition(desktop.begin(), desktop.end(), [&](const std::string& id) {
+                return std::any_of(runs_.begin(), runs_.end(), [&](const std::unique_ptr<Run>& r) {
+                    return r->id == id && r->trigger == AddonTrigger::kDesktop && !r->stop_at;
+                });
+            });
+            for (size_t i = kMaxRunningAddons; i < desktop.size(); ++i)
+                Log::Warn("addons: %s only runs with its games: %zu others are always up", desktop[i].c_str(), kMaxRunningAddons);
+            desktop.resize(kMaxRunningAddons);
+        }
+        const std::string exe = covering.empty() ? std::string() : NarrowUtf8(ExeNameOf(game->exe));
         for (const auto& [m, kind] : covering) {
+            if (std::find(desktop.begin(), desktop.end(), m.id) != desktop.end()) continue;
             if (AddonGameSwitchedOff(m, exe, stored.Find(m.id))) continue;
             if (!panels_on && AddonOnlyShowsPanels(m)) continue;
             const std::optional<AddonApproval> approval = AddonApprovalOf(approvals, m, kind);
@@ -2515,20 +2640,49 @@ void AddonHost::SyncGames() {
                 wanted.push_back(m.id);
         }
     }
-    std::vector<std::string> start;
+    std::vector<std::string> start, start_desktop;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (const std::unique_ptr<Run>& run : runs_) {
+            if (run->trigger == AddonTrigger::kDesktop) {
+                if (std::find(desktop.begin(), desktop.end(), run->id) == desktop.end()) EndGameRunLocked(*run);
+                continue;
+            }
             if (!run->game_session || run->game_session == kNoGameSession) continue;
             const bool keep = game && run->game_session == game->session &&
                               std::find(wanted.begin(), wanted.end(), run->id) != wanted.end();
             if (!keep) EndGameRunLocked(*run);
         }
-        for (const std::string& id : wanted) {  // one that is still ending starts from its Exited
-            const auto it = game_tries_.find(id);
-            if (!BusyLocked(id) && (it == game_tries_.end() || (!it->second.done && !it->second.retry_at)))
-                start.push_back(id);
+        // One that is still ending starts from its Exited.
+        const auto may = [&](const std::string& id, const std::map<std::string, GameTry>& tries) {
+            const auto it = tries.find(id);
+            return !BusyLocked(id) && (it == tries.end() || (!it->second.done && !it->second.retry_at));
+        };
+        for (const std::string& id : wanted)
+            if (may(id, game_tries_)) start.push_back(id);
+        for (const std::string& id : desktop)
+            if (may(id, desktop_tries_) && !desktop_paused_.contains(id)) start_desktop.push_back(id);
+    }
+    const auto failed = [&](GameTry& tried, StartProblem problem) {
+        if (problem != StartProblem::kMayPass || ++tried.attempts >= kGameStartAttempts) {
+            tried.done = true;
+            return;
         }
+        ULONGLONG wait = game_start_retry_ms_;
+        for (int i = 1; i < tried.attempts; ++i) wait *= kGameStartBackoff;
+        tried.retry_at = GetTickCount64() + wait;
+        ArmTimerLocked();
+    };
+    for (const std::string& id : start_desktop) {
+        std::string  error;
+        StartProblem problem{};
+        if (Start(id, {AddonTrigger::kDesktop, {}, {}, std::nullopt}, error, &problem)) {
+            Log::Info("addons: %s started for the desktop", id.c_str());
+            continue;
+        }
+        Log::Warn("addons: %s not started for the desktop: %s", id.c_str(), error.c_str());
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (problem != StartProblem::kNoPlace && !BusyLocked(id)) failed(desktop_tries_[id], problem);
     }
     for (const std::string& id : start) {
         std::string  error;
@@ -2541,15 +2695,7 @@ void AddonHost::SyncGames() {
         if (problem == StartProblem::kNoPlace) continue;  // the next one to end makes room
         std::lock_guard<std::mutex> lock(mutex_);
         if (BusyLocked(id) || !game_ || game_->session != game->session) continue;
-        GameTry& tried = game_tries_[id];
-        if (problem != StartProblem::kMayPass || ++tried.attempts >= kGameStartAttempts) {
-            tried.done = true;
-            continue;
-        }
-        ULONGLONG wait = game_start_retry_ms_;
-        for (int i = 1; i < tried.attempts; ++i) wait *= kGameStartBackoff;
-        tried.retry_at = GetTickCount64() + wait;
-        ArmTimerLocked();
+        failed(game_tries_[id], problem);
     }
 }
 
@@ -2691,8 +2837,9 @@ void AddonHost::ArmTimerLocked() {
     ULONGLONG first = kStopDone;
     for (const std::unique_ptr<Run>& run : runs_)
         if (run->stop_at) first = (std::min)(first, run->stop_at);
-    for (const auto& [id, tried] : game_tries_)
-        if (tried.retry_at) first = (std::min)(first, tried.retry_at);
+    for (const auto* tries : {&game_tries_, &desktop_tries_})
+        for (const auto& [id, tried] : *tries)
+            if (tried.retry_at) first = (std::min)(first, tried.retry_at);
     for (const SavedClip& s : saved_waiting_)
         if (s.retry_at) first = (std::min)(first, s.retry_at);
     if (first == kStopDone) return;
@@ -2715,10 +2862,12 @@ void CALLBACK AddonHost::OnTimer(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER
         run->stop_at = kStopDone;
     }
     bool retry = false;
-    for (auto& [id, tried] : host->game_tries_) {
-        if (!tried.retry_at || now + 16 < tried.retry_at) continue;
-        tried.retry_at = 0;  // SyncGames may start it now
-        retry          = true;
+    for (auto* tries : {&host->game_tries_, &host->desktop_tries_}) {
+        for (auto& [id, tried] : *tries) {
+            if (!tried.retry_at || now + 16 < tried.retry_at) continue;
+            tried.retry_at = 0;  // SyncGames may start it now
+            retry          = true;
+        }
     }
     if (retry) host->QueueSyncLocked();
     bool saved = false;

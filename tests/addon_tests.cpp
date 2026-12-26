@@ -1341,6 +1341,195 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     CHECK(looks == after);
 }
 
+TEST_CASE("addon manifest: the desktop trigger is for a game add-on's panels") {
+    const auto parse = [](const std::string& triggers, const std::string& scopes, bool panels, std::string& error) {
+        return ParseAddonManifest(R"({"id":"a","name":"A","version":"1.0.0","author":"A","api":1,"entry":"a.exe",)"
+                                  R"("games":["*"],"triggers":[)" + triggers + R"(],"scopes":[)" + scopes + "]" +
+                                  (panels ? R"(,"panels":[{"id":"p","title":"P"}])" : "") + "}", error);
+    };
+    std::string error;
+    const auto  m = parse(R"("game","desktop")", R"("panels")", true, error);
+    INFO(error);
+    REQUIRE(m);
+    CHECK(HasTrigger(m->triggers, AddonTrigger::kDesktop));
+    for (const auto& no : {parse(R"("desktop")", R"("panels")", true, error), parse(R"("game","desktop")", R"("panels")", false, error),
+                           parse(R"("game","desktop")", R"("panels","performance")", true, error)}) {
+        CHECK_FALSE(no);
+        CHECK_FALSE(error.empty());
+    }
+}
+
+TEST_CASE("addons host: a panel that is always up has one run, on the desktop and with every game") {
+    const ContainerCleanup cleanup{"stub-desktop"};
+    const char* const      manifest =
+        R"("triggers":["game","desktop"],"games":["ombra-test-game.exe"],"scopes":["panels"],"panels":[{"id":"stats","title":"Stats"}])";
+    const InstalledAddon  addon = InstallStub("stub-desktop", "panels\n", false, manifest);
+    std::mutex            screen_mutex;
+    PanelScreen           screen = PanelsShown::kNoGame;
+    std::atomic<int>      looks{0};
+    HostRig               rig;
+    const auto            show = [&](PanelsShown game, const char* game_device, std::vector<std::string> covered) {
+        std::lock_guard<std::mutex> lock(screen_mutex);
+        screen.game        = game;
+        screen.game_device = game_device;
+        screen.covered     = std::move(covered);
+        screen.displays    = {ActiveDisplay{"#A#1", "", "one", false, {0, 0, 1920, 1080}}};
+    };
+    show(PanelsShown::kNoGame, "", {});
+    rig.host.SetPanelLook([&](uint32_t) {
+        ++looks;
+        std::lock_guard<std::mutex> lock(screen_mutex);
+        return screen;
+    }, 20);
+    const auto says = [&](const std::string& text) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            const auto up = rig.host.Panels();
+            if (up.size() == 1 && up[0].panel.Find("layout")->Find("text")->str == text) return true;
+        }
+        return false;
+    };
+    const auto arrange = [&](const std::string& how) {
+        rig.host.SetHudLayout(ParseHudLayout(
+            ParseJson(R"([{"game":"","panels":[{"addon":"stub-desktop","id":"stats")" + how + "}]}]")));
+    };
+    std::string error;
+    rig.host.Scan();
+    REQUIRE(ApproveAddon(addon, error));
+    arrange("");
+    Sleep(100);
+    CHECK(rig.host.Running() == 0);
+    CHECK(looks == 0);
+    arrange(R"(,"always":true)");
+    REQUIRE(says("desktop seen"));
+    const uint64_t run = rig.host.Panels()[0].run_id;
+    CHECK_FALSE(rig.host.Busy("stub-desktop"));  // it makes way for an update
+    show(PanelsShown::kNoGame, "", {"one"});
+    REQUIRE(says("desktop unseen"));
+    show(PanelsShown::kNoGame, "", {});
+    REQUIRE(says("desktop seen"));
+    {
+        // Its game: the same run goes on, and on after it.
+        FakeGame game;
+        show(PanelsShown::kShown, "one", {});
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        Sleep(200);
+        REQUIRE(says("desktop seen"));
+        CHECK(rig.host.Running() == 1);
+        // Hidden in this game alone.
+        rig.host.SetHudLayout(ParseHudLayout(ParseJson(
+            R"([{"game":"","panels":[{"addon":"stub-desktop","id":"stats","always":true}]},)"
+            R"({"game":"ombra-test-game.exe","panels":[{"addon":"stub-desktop","id":"stats","hidden":true}]}])")));
+        REQUIRE(says("desktop unseen"));
+        game.Quit();
+        show(PanelsShown::kNoGame, "", {});
+        REQUIRE(says("desktop seen"));
+    }
+    {
+        // A game it isn't for hides it, and one that ends lets it back though no add-on is for it.
+        FakeGame other(L"Ombra-Next-Game.exe");
+        show(PanelsShown::kShown, "one", {});
+        rig.host.SetGame(other.exe, "Next", other.pi.dwProcessId);
+        REQUIRE(says("desktop unseen"));
+        other.Quit();
+        show(PanelsShown::kNoGame, "", {});
+        REQUIRE(says("desktop seen"));
+    }
+    CHECK(rig.host.Panels()[0].run_id == run);
+    CHECK(rig.ends.empty());
+    // Only in games again: it ends, and a game starts a run of its own.
+    arrange("");
+    REQUIRE(rig.End(0));
+    CHECK(rig.ends[0].cancelled);
+    REQUIRE(RunningSoon(rig.host, 0));
+    {
+        FakeGame game;
+        show(PanelsShown::kShown, "one", {});
+        rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+        REQUIRE(says("seen"));
+        // Set to always be up meanwhile: the game's run ends and the other takes over.
+        arrange(R"(,"always":true)");
+        REQUIRE(says("desktop seen"));
+        CHECK(rig.host.Running() == 1);
+        rig.host.SetPanelsOn(false);
+        REQUIRE(RunningSoon(rig.host, 0));
+        rig.host.SetPanelsOn(true);
+        REQUIRE(says("desktop seen"));
+    }
+    show(PanelsShown::kNoGame, "", {});
+    REQUIRE(says("desktop seen"));
+    // Removed while it runs.
+    CHECK_MESSAGE(rig.host.Uninstall("stub-desktop", error), error);
+    CHECK(rig.host.Running() == 0);
+    CHECK(rig.host.Panels().empty());
+    Sleep(50);  // a look under way ends
+    const int after = looks;
+    Sleep(100);
+    CHECK(looks == after);
+}
+
+TEST_CASE("addons host: past the places for desktop runs, an add-on still runs with its game") {
+    std::vector<std::unique_ptr<ContainerCleanup>> cleanups;
+    std::vector<InstalledAddon>                    addons;
+    std::string                                    panels, error;
+    for (size_t i = 0; i <= kMaxRunningAddons; ++i) {
+        const std::string id = "stub-desktop-" + std::to_string(i);
+        cleanups.push_back(std::make_unique<ContainerCleanup>(id.c_str()));
+        addons.push_back(InstallStub(
+            id, "panels\n", false,
+            R"("triggers":["game","desktop"],"games":["*"],"scopes":["panels"],"panels":[{"id":"stats","title":"Stats"}])"));
+        panels += (i ? "," : "") + std::string(R"({"addon":")") + id + R"(","id":"stats","always":true})";
+    }
+    HostRig rig;
+    rig.host.SetPanelLook([](uint32_t) { return PanelScreen(PanelsShown::kNoGame); }, 20);
+    rig.host.Scan();
+    for (const InstalledAddon& a : addons) REQUIRE_MESSAGE(ApproveAddon(a, error), error);
+    rig.host.SetHudLayout(ParseHudLayout(ParseJson(R"([{"game":"","panels":[)" + panels + "]}]")));
+    REQUIRE(RunningSoon(rig.host, kMaxRunningAddons));
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(RunningSoon(rig.host, kMaxRunningAddons + 1));
+    game.Quit();
+    CHECK(RunningSoon(rig.host, kMaxRunningAddons));
+}
+
+TEST_CASE("addons host: a desktop run that ends by itself stays ended until its panel is put back, and crashes turn it off") {
+    const ContainerCleanup cleanup{"stub-desktop-end"};
+    const char* const      manifest =
+        R"("triggers":["game","desktop"],"games":["*"],"scopes":["panels"],"panels":[{"id":"stats","title":"Stats"}])";
+    const auto layout = [](bool always) {
+        return ParseHudLayout(ParseJson(std::string(R"([{"game":"","panels":[{"addon":"stub-desktop-end","id":"stats","always":)") +
+                                        (always ? "true" : "false") + "}]}]"));
+    };
+    std::string error;
+    SUBCASE("ends") {
+        const InstalledAddon addon = InstallStub("stub-desktop-end", "ok\n", false, manifest);
+        HostRig              rig;
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.SetHudLayout(layout(true));
+        REQUIRE(rig.End(0));
+        CHECK(rig.ends[0].game);
+        Sleep(200);
+        CHECK(rig.ends.size() == 1);
+        rig.host.SetHudLayout(layout(false));
+        rig.host.SetHudLayout(layout(true));
+        CHECK(rig.End(1));
+    }
+    SUBCASE("crashes") {
+        const InstalledAddon addon = InstallStub("stub-desktop-end", "game-crash\n", false, manifest);
+        HostRig              rig;
+        rig.host.Scan();
+        REQUIRE(ApproveAddon(addon, error));
+        rig.host.SetHudLayout(layout(true));
+        const std::optional<AddonRunEnd> end = rig.End(0);
+        REQUIRE(end);
+        CHECK(end->crashed);
+        CHECK(end->disabled);
+        Sleep(200);
+        CHECK(rig.host.Running() == 0);
+    }
+}
+
 TEST_CASE("addon manifest: the panels it lists, with a sample of each") {
     const auto parse = [](const std::string& scope, const std::string& more, std::string& error) {
         return ParseAddonManifest(R"({"id":"a","name":"A","version":"1.0.0","author":"A","api":1,"entry":"a.exe",)"

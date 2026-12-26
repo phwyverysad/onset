@@ -22,6 +22,9 @@
 // one starts again until its strikes turn it off; one that exits by itself stays ended until the
 // game's next start.
 //
+// A desktop run (trigger "desktop") is for a panel the user set to always be up: one run, while a game
+// runs or not, in place of the add-on's game runs. Installing, removing or unlinking ends it first.
+//
 // A saved clip (trigger "clip_saved") starts one run per file for each add-on that asks for it:
 // ClipSaved queues them, SyncSaved starts what can start. One that must wait (the add-on is running,
 // the clip is being trimmed, no place is free) stays queued; one that can't start is dropped with a
@@ -390,7 +393,8 @@ public:
     // Whether installed add-on `id` updates by itself from the catalog while `updates.addons` is
     // on. False with `error` (one sentence) when it isn't installed, has no approval or comes with Ombra.
     bool SetUpdates(const std::string& id, bool on, std::string& error);
-    // Whether add-on `id` is starting or running (Install refuses it then).
+    // Whether add-on `id` is starting or running so that Install refuses it. A run for a panel that is always
+    // up doesn't count: Install ends it, and it starts again after.
     bool Busy(const std::string& id) const;
 
     size_t Running() const;
@@ -529,8 +533,9 @@ private:
     void SyncSaved();
     void QueueSavedLocked();  // under mutex_; nothing when no clip waits
     static void CALLBACK OnSaved(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK);
-    // Starts and ends game runs so the add-ons running are the ones the game calls for. One at a
-    // time, on a thread-pool thread (QueueSyncLocked).
+    // Starts and ends game runs so the add-ons running are the ones the game calls for, and those with a
+    // panel that is always up, which run once for the desktop and every game. One at a time, on a
+    // thread-pool thread (QueueSyncLocked).
     void SyncGames();
     void QueueSyncLocked();  // under mutex_
     // Keeps a config file in CS2's folder for each add-on with scope cs2_data that may run and
@@ -543,6 +548,10 @@ private:
     // Asks a game run to end ("stopping"), and ends it kAddonStopGraceMs later (under mutex_).
     void EndGameRunLocked(Run& run);
     void ArmTimerLocked();  // for the first run to end or start to try again
+    // Ends the run of `id` that lasts as long as Ombra does, and keeps it from starting, while its files change:
+    // the user has no way to wait for its end. Not under mutex_ or sync_mutex_.
+    class PauseDesktop;
+    void ForgetTriesLocked(const std::string& id);  // it may start again
     static constexpr ULONGLONG kStopDone = UINT64_MAX;  // Run::stop_at once its process was ended
     static void CALLBACK OnSync(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK);
     static void CALLBACK OnGameExit(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT);
@@ -642,6 +651,8 @@ private:
     bool WantedLocked(const std::string& addon, const std::vector<std::string>& panels) const;
     std::string HudGameLocked() const;  // the game now as the layout names it; empty: none
     bool OverGameLocked(const RunState& state) const;  // the game now is the one it runs for
+    // Where one of the run's panels is, by `now`.
+    PanelPlace PlaceLocked(const RunState& state, const HudPanel& how, const PanelScreen& now) const;
     // Everything a run asked for that lasts until its end.
     void DropAsksLocked(uint64_t run_id);
 
@@ -655,6 +666,8 @@ private:
         ULONGLONG retry_at = 0;      // GetTickCount64 of the next one; 0: none waits
     };
     std::map<std::string, GameTry> game_tries_;
+    std::map<std::string, GameTry> desktop_tries_;   // the same for the runs that no game ends
+    std::multiset<std::string>     desktop_paused_;  // PauseDesktop
     ULONGLONG                game_start_retry_ms_ = kGameStartRetryMs;
     std::mutex               sync_mutex_;      // held across SyncGames; guards the three below
     HANDLE                   game_process_ = nullptr;  // held only while an add-on covers the game

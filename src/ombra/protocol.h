@@ -147,7 +147,8 @@
 //
 // Add-ons (addon_host.h) speak this API over the connection Ombra hands them; their hello reply
 // adds "run":{"trigger":"clip_action", "action":string, "path"?:string (with clip_read)} or
-// {"trigger":"game", "game":string (the exe's name), "name":string (as the Games list shows it)},
+// {"trigger":"game", "game":string (the exe's name), "name":string (as the Games list shows it)} or
+// {"trigger":"desktop"},
 // "settings":{"<setting id>":value} (each setting addon.json declares, the user's value or its
 // default; none for an info) and "language":string (the code Ombra shows, "en", "pt-BR", ...).
 // When the user saves the add-on's settings mid-run it hears, subscribed or not,
@@ -220,17 +221,17 @@
 //                      "gpu_memory_clock" (MHz), "dropped" (frames Ombra's clips lost in the last
 //                      10 s). Errors: bad_request (an unknown name), no_game (started from the command
 //                      line, before its game), not_allowed (not a game's run).
-//   panel           -> {"panel":string, "layout":{...}, ...}  (scope panels; a game's run)
+//   panel           -> {"panel":string, "layout":{...}, ...}  (scope panels; a game's or a desktop run)
 //                   <- {}
 //                      Puts up a panel over the game, or replaces that one whole; "panel" alone takes
 //                      it down. What it can hold: panel_layout.h. At most 4 per add-on; all go when the
 //                      run is asked to stop. After the first one goes up, and at each change while one is, comes
 //                        {"type":"event","event":"panels","shown":bool}
-//                      with whether one can be seen now: over the game, or on another display the user put
-//                      it on, also with the game behind (never while the user has all panels switched
+//                      with whether one can be seen now: over the game, on another display the user put
+//                      it on, also with the game behind, or on the desktop if it is always up (never while the user has all panels switched
 //                      off, `ui.panels`, or hid every one this run has up).
 //                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
-//                      (not a game's run).
+//                      (not a game's or a desktop run).
 //
 // Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
 // ombra-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,

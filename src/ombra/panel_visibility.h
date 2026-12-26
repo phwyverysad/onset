@@ -1,4 +1,4 @@
-// Whether on-screen panels may be up over a game now. One pure decision, so what keeps the drawing
+// Whether on-screen panels may be up over a game, or on the desktop, now. One pure decision, so what keeps the drawing
 // process alive, what add-ons are told and the tests all agree.
 #pragma once
 
@@ -28,6 +28,10 @@ int GameWindowOf(const std::vector<WindowCandidate>& windows, uint32_t game_pid)
 // front again.
 bool GameIsShown(const std::vector<WindowCandidate>& windows, int game);
 
+// The displays (ActiveDisplay::device) that show a program in fullscreen, other than the game with this process id.
+std::vector<std::string> CoveredDisplays(const std::vector<WindowCandidate>& windows, const std::vector<ActiveDisplay>& displays,
+                                         uint32_t game_pid);
+
 // `owns_display`: the game's window is in any kind of
 // fullscreen that hides other windows (GameOwnsDisplay).
 PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, bool owns_display);
@@ -37,6 +41,7 @@ struct PanelScreen {
     PanelsShown                game = PanelsShown::kNoGame;  // whether they may be over the game
     std::string                game_device;                  // its display, as ActiveDisplay::device; empty: it has had no window
     std::vector<ActiveDisplay> displays;                     // empty: not known
+    std::vector<std::string>   covered;                      // CoveredDisplays
 
     PanelScreen() = default;
     PanelScreen(PanelsShown shown) : game(shown) {}  // where only the game counts
@@ -48,8 +53,13 @@ struct PanelPlace {
     std::string device;           // the display it is on instead of the game's; empty: the game's
     bool        missing = false;  // it is over the game because its own display is off
 };
-// Where a panel put on `display` (HudPanel::display and display_alike) is. On another display than the game's nothing covers
-// the game, so there it stays up as long as the game runs, once the game has shown which display is its own.
-PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike = false);
+struct PanelWhen {
+    bool game   = true;   // while the game runs
+    bool always = false;  // whether one runs or not
+};
+// Where a panel put on `display` (HudPanel::display and display_alike) is. On another display than the game's it stays
+// up as long as the game runs, once the game has shown which display is its own. One that is
+// always up is on its own display, else the game's, else the main one. No panel is over another program in fullscreen.
+PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike = false, PanelWhen when = {});
 
 }  // namespace ombra

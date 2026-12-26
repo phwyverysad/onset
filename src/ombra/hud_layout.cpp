@@ -40,7 +40,7 @@ bool ValidatePanel(const JsonValue& p, std::string& err) {
         err = "\"spot\" must be one of: top_left|top_center|top_right|bottom_left|bottom_center|bottom_right";
         return false;
     }
-    for (const char* key : {"attached", "in_clips", "hidden", "display_alike"})
+    for (const char* key : {"attached", "in_clips", "hidden", "always", "display_alike"})
         if (const JsonValue* b = p.Find(key); b && b->type != Type::Bool) {
             err = "\"" + std::string(key) + "\", if present, must be a bool";
             return false;
@@ -129,6 +129,7 @@ HudLayout ParseHudLayout(const JsonValue& v) {
             if (const JsonValue* f = p.Find("attached")) panel.attached = f->b;
             if (const JsonValue* f = p.Find("in_clips")) panel.in_clips = f->b;
             if (const JsonValue* f = p.Find("hidden")) panel.hidden = f->b;
+            if (const JsonValue* f = p.Find("always")) panel.always = f->b;
             if (const JsonValue* f = p.Find("size"))
                 panel.size = static_cast<HudSize>(std::find(std::begin(kSizes), std::end(kSizes), f->str) - std::begin(kSizes));
             if (const JsonValue* f = p.Find("opacity")) panel.opacity = f->num;
@@ -153,6 +154,7 @@ JsonValue SerializeHudLayout(const HudLayout& layout) {
             p.Set("attached", JsonValue::MakeBool(panel.attached));
             p.Set("in_clips", JsonValue::MakeBool(panel.in_clips));
             p.Set("hidden", JsonValue::MakeBool(panel.hidden));
+            if (panel.always) p.Set("always", JsonValue::MakeBool(true));
             p.Set("size", JsonValue::MakeStr(kSizes[static_cast<size_t>(panel.size)]));
             if (panel.opacity) p.Set("opacity", JsonValue::MakeNum(*panel.opacity));
             if (panel.content_opacity) p.Set("content_opacity", JsonValue::MakeNum(*panel.content_opacity));
@@ -193,7 +195,22 @@ std::vector<HudPlace> ArrangeHud(const HudLayout& layout, std::string_view game,
         last.how.id    = up[i].second;
         out.push_back(std::move(last));
     }
+    for (HudPlace& p : out) {
+        p.how.always = false;
+        for (const HudGame& g : layout)
+            if (g.game.empty())
+                for (const HudPanel& all : g.panels)
+                    if (all.addon == p.how.addon && all.id == p.how.id) p.how.always = all.always;
+    }
     return out;
+}
+
+bool HudAlways(const HudLayout& layout, std::string_view addon, std::string_view id) {
+    for (const HudGame& g : layout)
+        if (g.game.empty())
+            for (const HudPanel& p : g.panels)
+                if (p.addon == addon && p.id == id) return p.always && !p.hidden;
+    return false;
 }
 
 }  // namespace ombra

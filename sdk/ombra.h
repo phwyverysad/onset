@@ -485,7 +485,7 @@ inline std::vector<TemplatePart> TemplateParts(std::string_view value, const std
 
 // Why Ombra started the add-on, from the hello's reply.
 struct Run {
-    std::string trigger;  // "clip_action", "clip_saved" or "game"
+    std::string trigger;  // "clip_action", "clip_saved", "game" or "desktop"
     std::string action;   // clip_action: its id from addon.json
     std::string path;     // clip_action, clip_saved: the clip (with scope clip_read), for showing; open it with ReadClip
     std::string game;     // game: its exe's name, "cs2.exe"

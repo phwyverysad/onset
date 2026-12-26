@@ -125,6 +125,7 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
             if (IsOmbraImage(Lower(w.image_path))) return TRUE;
 
             w.minimized  = IsIconic(hwnd) != FALSE;
+            w.maximized  = IsZoomed(hwnd) && (GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
             w.foreground = hwnd == c->foreground;
             RECT rc{};
             if (!w.minimized && GetWindowRect(hwnd, &rc)) {

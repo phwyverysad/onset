@@ -71,6 +71,24 @@ TEST_CASE("hud layout: a value it can't use is refused whole") {
     }
 }
 
+TEST_CASE("hud layout: whether a panel is always up is the layout for all games' to say") {
+    const HudLayout layout = ParseHudLayout(ParseJson(
+        R"([{"game":"","panels":[{"addon":"a","id":"one","always":true},{"addon":"a","id":"two","always":true,"hidden":true},{"addon":"a","id":"three"}]},
+            {"game":"cs2.exe","panels":[{"addon":"a","id":"one"},{"addon":"a","id":"three","always":true}]}])"));
+    REQUIRE(layout.size() == 2);
+    CHECK(HudAlways(layout, "a", "one"));
+    CHECK_FALSE(HudAlways(layout, "a", "two"));  // hidden
+    CHECK_FALSE(HudAlways(layout, "a", "three"));
+    CHECK_FALSE(HudAlways(layout, "b", "one"));
+    const std::vector<HudPlace> places = ArrangeHud(layout, "cs2.exe", {{"a", "one"}, {"a", "three"}});
+    REQUIRE(places.size() == 2);
+    CHECK(places[0].how.always);
+    CHECK_FALSE(places[1].how.always);
+    std::string err;
+    CHECK_FALSE(ValidateHudLayout(ParseJson(R"([{"game":"","panels":[{"addon":"a","id":"x","always":1}]}])"), err));
+    CHECK(JsonEquals(SerializeHudLayout(ParseHudLayout(SerializeHudLayout(layout))), SerializeHudLayout(layout)));
+}
+
 TEST_CASE("hud layout: a game's own layout goes first, then the one for all games, then the rest") {
     const HudLayout layout = ParseHudLayout(ParseJson(
         R"([{"game":"","panels":[{"addon":"a","id":"two","spot":"top_left"},{"addon":"a","id":"one","spot":"top_left"}]},

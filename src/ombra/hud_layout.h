@@ -29,6 +29,7 @@ struct HudPanel {
     bool                  attached = true;
     bool                  in_clips = true;  // screen capture sees it
     bool                  hidden   = false;
+    bool                  always   = false;  // also outside games. Only the layout for all games decides it
     HudSize               size     = HudSize::kMedium;
     std::optional<double> opacity;          // of its card, 0..1; absent: the add-on's choice, or Ombra's
     std::optional<double> content_opacity;  // of what it holds, kHudContentOpacityMin..1; absent: the add-on's choice
@@ -57,8 +58,11 @@ struct HudPlace {
 };
 // The panels `up` (add-on and panel name) as the user wants them in `game` ("cs2.exe"), in stacking
 // order, hidden ones included. One the game's own layout doesn't name is as in the one for all games,
-// after those it does; one no layout names comes last, with HudPanel's defaults.
+// after those it does; one no layout names comes last, with HudPanel's defaults. `always` is as in the one for all games.
 std::vector<HudPlace> ArrangeHud(const HudLayout& layout, std::string_view game,
                                  const std::vector<std::pair<std::string, std::string>>& up);
+
+// Whether the user wants panel `id` of `addon` up outside games too: set to it, and not hidden there.
+bool HudAlways(const HudLayout& layout, std::string_view addon, std::string_view id);
 
 }  // namespace ombra

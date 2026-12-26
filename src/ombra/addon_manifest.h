@@ -77,7 +77,7 @@ enum class AddonScope : uint32_t {
     kInternet   = 1u << 8,  // confined: reach the internet, on some networks local devices too, never this PC's own servers
     kWindow     = 1u << 9,  // confined: show windows on the user's desktop, where it can see the screen
     kPerformance = 1u << 10,  // the running game's performance numbers (perf_feed.h)
-    kPanels     = 1u << 11,  // on-screen panels over the running game (panel_registry.h)
+    kPanels     = 1u << 11,  // on-screen panels over the running game, or always (panel_registry.h)
 };
 using AddonScopes = uint32_t;  // AddonScope bits
 const char* AddonScopeName(AddonScope scope);
@@ -93,6 +93,7 @@ enum class AddonTrigger : uint32_t {
     kClipAction = 1u << 0,  // the user picked one of its clip actions
     kClipSaved  = 1u << 1,  // a clip was saved: one run per file; never with kGame
     kGame       = 1u << 2,  // one of its games is running
+    kDesktop    = 1u << 3,  // the user set one of its panels to always be up: it runs as long as that holds; only with kGame
 };
 using AddonTriggers = uint32_t;
 inline bool HasTrigger(AddonTriggers set, AddonTrigger t) { return (set & static_cast<uint32_t>(t)) != 0; }

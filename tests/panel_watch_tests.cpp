@@ -53,7 +53,7 @@ TEST_CASE("panel watch: rests without a game, and tells anew about another") {
     rig.watch.Watch(7);
     rig.WaitLooks(2);
     CHECK(rig.watch.Now() == PanelsShown::kShown);
-    rig.watch.Watch(0);
+    rig.watch.Watch(std::nullopt);
     CHECK_FALSE(rig.watch.Now());
     Sleep(20);  // a look under way ends
     const int after = rig.looked;
@@ -96,6 +96,19 @@ TEST_CASE("panel watch: a display is off once two looks miss it, and a look with
     rig.watch.Stop();
     REQUIRE(now);
     CHECK(now->displays.size() == 1);
+}
+
+TEST_CASE("panel watch: a display is covered at once, and free once two looks find it so") {
+    PanelScreen free = PanelsShown::kNoGame, film = PanelsShown::kNoGame;
+    film.covered = {"two"};
+    Rig rig({free, film, free, film, free});
+    rig.watch.Watch(0);  // the desktop, without a game
+    rig.WaitLooks(8);
+    const std::optional<PanelScreen> now = rig.watch.Now();
+    rig.watch.Stop();
+    REQUIRE(now);
+    CHECK(now->covered.empty());
+    CHECK(rig.told.size() == 3);
 }
 
 TEST_CASE("panel watch: a game without a window keeps the display of its last one") {

@@ -14,6 +14,7 @@ PanelScreen LookForPanels(uint32_t pid) {
     const int                          game    = GameWindowOf(windows, pid);
     PanelScreen                        out = DecidePanels(windows, game, game >= 0 && GameOwnsDisplay(windows[static_cast<size_t>(game)].id));
     out.displays = ActiveDisplays();
+    out.covered  = CoveredDisplays(windows, out.displays, pid);
     if (game >= 0) {
         MONITORINFOEXW info{};
         info.cbSize = sizeof(info);
@@ -23,12 +24,12 @@ PanelScreen LookForPanels(uint32_t pid) {
     return out;
 }
 
-void PanelWatch::Watch(uint32_t pid) {
+void PanelWatch::Watch(std::optional<uint32_t> pid) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_ || pid == pid_) return;
     pid_  = pid;
     told_ = std::nullopt;
-    back_ = lost_ = false;
+    back_ = lost_ = bare_ = false;
     if (!pid) {
         if (timer_) SetThreadpoolTimer(timer_, nullptr, 0, 0);
         return;
@@ -51,7 +52,7 @@ void PanelWatch::Stop() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopped_ = true;
-        pid_     = 0;
+        pid_     = std::nullopt;
         told_    = std::nullopt;
         timer    = std::exchange(timer_, nullptr);
     }
@@ -78,7 +79,7 @@ void PanelWatch::Tick() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_ || !pid_ || looking_) return;
         looking_ = true;
-        pid      = pid_;
+        pid      = *pid_;
     }
     PanelScreen now  = look_(pid);
     bool        tell = false;
@@ -98,6 +99,15 @@ void PanelWatch::Tick() {
         });
         if (lost && (!lost_ || now.displays.empty())) now.displays = told_->displays;
         lost_ = lost;
+        // The same for what hides them: a program changing its window, or a switch from one to another.
+        const bool bare = told_ && std::any_of(told_->covered.begin(), told_->covered.end(), [&](const std::string& was) {
+            return std::find(now.covered.begin(), now.covered.end(), was) == now.covered.end();
+        });
+        if (bare && !bare_)
+            for (const std::string& was : told_->covered)
+                if (std::find(now.covered.begin(), now.covered.end(), was) == now.covered.end()) now.covered.push_back(was);
+        std::sort(now.covered.begin(), now.covered.end());
+        bare_ = bare && !bare_;
         // Gone at once, back only when it lasts: each return may cost the game a few seconds of its
         // direct path to the screen.
         const bool again = now.game == PanelsShown::kShown && told_ && told_->game != now.game;

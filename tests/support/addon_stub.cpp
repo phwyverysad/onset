@@ -534,9 +534,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
                                                                                                                              : 10;
     }
     if (mode == L"panels" || mode == L"panels-quit") {  // quit: ends by itself once its panels aren't shown any more
-        bool seen = false;
-        if (!g_ombra.Hello()) return 4;
-        const auto text = [](const char* t) { return ombra::Json::Object().Set("text", t); };
+        bool       seen = false;
+        ombra::Run run;
+        if (!g_ombra.Hello(&run)) return 4;
+        const std::string where = run.trigger == "desktop" ? "desktop " : "";
+        const auto        text  = [&](const char* t) { return ombra::Json::Object().Set("text", where + t); };
         if (g_ombra.ShowPanel("stats", ombra::Json::Object().Set("txt", "a")) || g_ombra.ErrorCode() != "bad_request") return 10;
         if (!g_ombra.ShowPanel("extra", text("extra")) || !g_ombra.HidePanel("extra")) return 11;
         if (!g_ombra.ShowPanel("stats", text("first"), ombra::Json::Object().Set("opacity", 0.5))) return 12;

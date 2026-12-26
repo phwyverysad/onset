@@ -44,6 +44,68 @@ TEST_CASE("panel visibility: up while the game is what its display shows") {
     CHECK(Decide({Minimized(At(9, 0, 0, 1920, 1080)), Game()}) == PanelsShown::kShown);
 }
 
+TEST_CASE("panel visibility: a display is covered by another program in fullscreen, not by a maximized window") {
+    const std::vector<ActiveDisplay> displays = {{"#A#1", "", "one", false, {0, 0, 1920, 1080}},
+                                                 {"#B#1", "", "two", false, {1920, 0, 3840, 1080}}};
+    using Devices = std::vector<std::string>;
+    const auto covered = [&](const std::vector<WindowCandidate>& windows, uint32_t game = kGamePid) {
+        return CoveredDisplays(windows, displays, game);
+    };
+    CHECK(covered({}).empty());
+    CHECK(covered({Front(Game())}).empty());
+    CHECK(covered({Front(Game())}, 0) == Devices{"one"});  // a game Ombra doesn't know
+    CHECK(covered({Front(Game()), At(9, 1920, 0, 3840, 1080)}) == Devices{"two"});  // a film beside the game
+    CHECK(covered({Front(At(9, 0, 0, 3840, 1080))}) == Devices{"one", "two"});
+    CHECK(covered({Front(At(9, 0, 0, 1920, 1040))}).empty());  // the taskbar shows
+    WindowCandidate w = Front(At(9, 0, 0, 1920, 1080));
+    w.maximized = true;
+    CHECK(covered({w}).empty());
+    w.maximized     = false;
+    w.click_through = true;
+    CHECK(covered({w}).empty());
+    CHECK(covered({Minimized(At(9, 0, 0, 1920, 1080))}).empty());
+    // Behind another window: not what the display shows.
+    CHECK(covered({Front(At(8, 100, 50, 1700, 1000)), At(9, 0, 0, 1920, 1080)}).empty());
+}
+
+TEST_CASE("panel visibility: one that is always up is on its display, the game's or the main one") {
+    PanelScreen screen = PanelsShown::kNoGame;
+    screen.displays    = {{"#B#1", "", "two", false, {-1920, 0, 0, 1080}}, {"#A#1", "", "one", false, {0, 0, 1920, 1080}}};
+    const auto place = [&](const std::string& on, bool game = false) { return PlacePanel(screen, on, false, {game, true}); };
+    const auto at    = [](const PanelPlace& p, const char* device) { return p.shown && p.device == device; };
+    // No game.
+    CHECK(at(place(""), "one"));
+    CHECK(at(place("#B#1"), "two"));
+    CHECK(at(place("#C#1"), "one"));
+    CHECK(place("#C#1").missing);
+    CHECK_FALSE(PlacePanel(screen, "#B#1", false, {false, false}).shown);
+    screen.covered = {"one"};
+    CHECK_FALSE(place("").shown);
+    CHECK(at(place("#B#1"), "two"));
+    screen.covered.clear();
+    // Its game: over it, and on that display while something else is over the game.
+    screen.game        = PanelsShown::kShown;
+    screen.game_device = "two";
+    CHECK(at(place("", true), ""));
+    CHECK(at(place("#A#1", true), "one"));
+    screen.game = PanelsShown::kBehind;
+    CHECK(at(place("", true), "two"));
+    screen.game = PanelsShown::kFullscreen;
+    CHECK_FALSE(place("", true).shown);
+    CHECK(at(place("#A#1", true), "one"));
+    // A game it isn't for.
+    screen.game = PanelsShown::kShown;
+    CHECK_FALSE(place("").shown);
+    CHECK_FALSE(place("#B#1").shown);
+    CHECK(at(place("#A#1"), "one"));
+    // A film beside the game hides both kinds there.
+    screen.covered = {"one"};
+    CHECK_FALSE(place("#A#1", true).shown);
+    CHECK_FALSE(PlacePanel(screen, "#A#1").shown);
+    // The displays aren't known.
+    CHECK_FALSE(PlacePanel(PanelsShown::kNoGame, "", false, {false, true}).shown);
+}
+
 TEST_CASE("panel visibility: why they aren't up") {
     CHECK(Decide({Front(At(9, 0, 0, 1920, 1080))}) == PanelsShown::kNoGame);
     CHECK(Decide({}) == PanelsShown::kNoGame);

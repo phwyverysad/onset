@@ -51,6 +51,7 @@ constexpr TriggerName kTriggerNames[] = {
     {AddonTrigger::kClipAction, "clip_action"},
     {AddonTrigger::kClipSaved, "clip_saved"},
     {AddonTrigger::kGame, "game"},
+    {AddonTrigger::kDesktop, "desktop"},
 };
 
 bool IsLowerAlnum(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
@@ -844,6 +845,21 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
     if (const JsonValue* games = root.Find("game_settings"); games && !ParseGameSettings(*games, m, error))
         return std::nullopt;
     if (const JsonValue* panels = root.Find("panels"); panels && !ParsePanels(*panels, m, error)) return std::nullopt;
+    if (HasTrigger(m.triggers, AddonTrigger::kDesktop)) {
+        if (!HasTrigger(m.triggers, AddonTrigger::kGame) || m.panels.empty()) {
+            error = "the \"desktop\" trigger needs the \"game\" trigger and \"panels\"";
+            return std::nullopt;
+        }
+        // A run that never ends would keep every clip waiting.
+        if (HasTrigger(m.triggers, AddonTrigger::kClipAction)) {
+            error = "the \"desktop\" and \"clip_action\" triggers can't be used together yet";
+            return std::nullopt;
+        }
+        if (HasScope(m.scopes, AddonScope::kPerformance)) {
+            error = "the \"desktop\" trigger can't be used with the \"performance\" scope: its numbers are a game's";
+            return std::nullopt;
+        }
+    }
     // Only changes what is shown, so a mistake in it costs that text, not the add-on.
     if (const JsonValue* l10n = root.Find("l10n")) ParseL10n(*l10n, m);
     return m;

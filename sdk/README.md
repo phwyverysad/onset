@@ -86,7 +86,8 @@ Add-ons. After a rebuild, just run it again.
 ## How add-ons work
 
 An add-on is a program Ombra starts to do one job, for example "Motion blur..." on a clip. It
-runs only when the user asks, when Ombra saves a clip, or while a game it is for runs.
+runs only when the user asks, when Ombra saves a clip, while a game it is for runs, or while the user
+keeps one of its panels on the desktop.
 Installed but idle, it costs nothing: no process, no thread. It talks to Ombra through a connection Ombra hands it, and it can do only what its manifest asked
 for and the user approved at install.
 
@@ -145,7 +146,7 @@ itself.
 | `icon` | Optional: the add-on's picture, as a path inside the folder to a square PNG of at most 1024 x 1024 pixels and 512 KB (256 x 256 is plenty). Fill the square, or leave it see-through around a logo: Ombra rounds the corners, and puts a tile behind a see-through logo that would be hard to see. One that doesn't fit is left out with a warning in Ombra's log. |
 | `scopes` | What it may ask Ombra for (below). |
 | `access` | `"confined"` (default) or `"full"` (below). |
-| `triggers` | What starts it: `"clip_action"` (the user picks its item on a clip), `"clip_saved"` (Ombra saved a clip, [below](#a-saved-clips-run)) or `"game"` (a game starts, [below](#a-game-run)). `"clip_saved"` and `"game"` can't be used together yet. |
+| `triggers` | What starts it: `"clip_action"` (the user picks its item on a clip), `"clip_saved"` (Ombra saved a clip, [below](#a-saved-clips-run)), `"game"` (a game starts, [below](#a-game-run)) or, beside `"game"`, `"desktop"` (the user set one of its panels to always be up, [below](#a-desktop-run)). `"clip_saved"` and `"game"` can't be used together yet. |
 | `clip_actions` | With the `clip_action` trigger: the clip menu items, each an `id` and a `title`. |
 | `games` | With the `game` trigger: 1-32 games by their exe's name, like `"cs2.exe"`, or `"*"` for every game in the user's Games list. |
 | `settings` | Optional: what the user can set for it (below). |
@@ -244,7 +245,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `progress` | Showing progress on the clip while it works (`Progress`). |
 | `cs2_data` | Reading [a game's live match data](#counter-strike-2). |
 | `performance` | Reading [the game's performance numbers](#performance-numbers). |
-| `panels` | Showing [on-screen panels](#on-screen-panels) over the game (`ShowPanel`). |
+| `panels` | Showing [on-screen panels](#on-screen-panels) over the game or on the desktop (`ShowPanel`). |
 | `internet` | Connecting to the internet, for a confined add-on. |
 | `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
@@ -352,6 +353,21 @@ clips are never joined to yours.
 One add-on has one run at a time. `Mark`, `SaveClip` and `HoldClip` fail with `replay_off` while Instant Replay
 is off or nothing is being recorded; that is no reason to exit.
 
+### A desktop run
+
+A panel that is useful outside games too, a clock or a music player, can stay up on the desktop. List
+`"desktop"` beside `"game"` in `triggers`, and the panels in `panels`. Nothing changes until the user
+sets one of those panels to always be up; from then on your add-on has one run that lasts as long as that
+holds, in place of its game runs. It goes on while games come and go, and `game` and `name` are empty.
+
+Ombra hides the panel while its display shows another program in fullscreen, or a game that your `games`
+doesn't name. The `panels` event tells, so do no work while `shown` is false: this run is there all day.
+
+`stopping` arrives when the user takes the panel off the desktop, turns your add-on off or updates it.
+Exit 0 before that and you start again only when the user puts the panel back, or when Ombra next starts.
+`"desktop"` can't be used with `"clip_action"` or `"clip_saved"`, nor with the `performance` scope, whose
+numbers are a game's.
+
 ### Performance numbers
 
 With the `performance` scope, a game run can ask for numbers about the game and the graphics card.
@@ -383,8 +399,8 @@ theirs; the reply's `unreadable` names those right away.
 
 ### On-screen panels
 
-With the `panels` scope, a game run can show up to 4 small panels over the game. You say what is in
-one; Ombra draws it, places it and lets clicks through, so you need no window and no `window` scope.
+With the `panels` scope, a game run or a [desktop run](#a-desktop-run) can show up to 4 small panels, over the game or on the
+desktop. You say what is in one; Ombra draws it, places it and lets clicks through, so you need no window and no `window` scope.
 
 ```cpp
 using ombra::Json;
@@ -573,7 +589,8 @@ lines with `"type":"event"` while you wait for a reply.
 ```
 
 For a saved clip's run, `run` is `{"trigger":"clip_saved","path":"C:\\...\\clip.mp4"}`. For a game
-run it is `{"trigger":"game","game":"shooter.exe","name":"Shooter"}`, and
+run it is `{"trigger":"game","game":"shooter.exe","name":"Shooter"}`, for a desktop run
+`{"trigger":"desktop"}`, and for both
 `{"type":"event","event":"stopping"}` arrives when it should end.
 
 `settings` has every setting your manifest declares except `info`: the user's value or the
@@ -598,7 +615,7 @@ you're done with them.
 | `frame_pass` (clip_read, clip_write) | `label`?, `fps`? | `handle`: a pipe to Ombra's exporter |
 | `cs2_data` (cs2_data) | none | `socket`: a `WSAPROTOCOL_INFOW` as hex, for `WSASocketW` in your process: a listening TCP socket on 127.0.0.1 where Counter-Strike 2 posts JSON over HTTP. `token`: what `auth.token` holds in CS2's posts; refuse any other. Once per run. Errors: `failed`, `bad_request` |
 | `numbers` (performance) | `want`: a list of [names](#performance-numbers). It replaces the last one; `[]` ends it | `unreadable`: the names this game doesn't let Ombra read. Error: `no_game` (a run you started from the command line before its game). Then, once a second, `{"type":"event","event":"numbers","numbers":{"fps":143.2}}`. Game runs only |
-| `panel` (panels) | `panel`: its name (1-32 of `a-z`, `0-9`, `-`, `_`), `layout`: [what it holds](#on-screen-panels), `background`?, `radius`?, `pad`?, `opacity`?, `font`?. It replaces that panel whole; `panel` alone takes it down | `{}`. After the first one goes up and whenever it changes, `{"type":"event","event":"panels","shown":true}`: whether they can be seen over the game. Game runs only |
+| `panel` (panels) | `panel`: its name (1-32 of `a-z`, `0-9`, `-`, `_`), `layout`: [what it holds](#on-screen-panels), `background`?, `radius`?, `pad`?, `opacity`?, `font`?. It replaces that panel whole; `panel` alone takes it down | `{}`. After the first one goes up and whenever it changes, `{"type":"event","event":"panels","shown":true}`: whether they can be seen. Game and desktop runs only |
 | `fail` (none) | `text` (1-120 bytes, one line: the sentence the user sees if you then exit non-zero) | `{}` |
 | `log` (none) | `text` (each line cut at 1000 bytes; Ombra keeps a run's first 500 lines) | `{}` |
 
