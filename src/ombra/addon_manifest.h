@@ -186,6 +186,7 @@ struct AddonManifest {
     std::vector<AddonClipAction> clip_actions;  // non-empty exactly when kClipAction
     std::vector<std::string>     games;         // exe names or kAddonAnyGame; non-empty exactly when kGame
     std::vector<AddonSetting>    settings;
+    bool                         preview_settings = false;  // hears unsaved ones while its panels are arranged
     std::vector<AddonGameSettings> game_settings;  // a setting is in at most one of them
     std::vector<AddonPanel>      panels;       // only with the panels scope
     std::map<std::string, AddonText> l10n;     // language code ("pt-BR", "de") -> its text

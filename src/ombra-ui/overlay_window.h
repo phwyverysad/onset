@@ -446,6 +446,7 @@ private:
     std::optional<std::pair<std::string, std::wstring>> hud_pick_;  // id, name
     // While it lives the engine keeps the live panels hidden: this process draws them itself.
     class PanelsHold;
+    void HoldPanels();
     std::unique_ptr<PanelsHold> panels_hold_;
     // While the panels are arranged each other display has a window of its own, drawn by this one, which also
     // gets its mouse input in its own pixels: a drag goes straight across.

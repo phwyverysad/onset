@@ -421,11 +421,15 @@
 //                      any panel that is up; also with ui.panels off. Text in ui.language. Where
 //                      they go is config's ui.hud_layout, which may name panels not given here
 //                      (an add-on that is off, or for another game): keep those when saving it.
-//   panels_hold     -> {"on":bool}   (while the overlay shows the panels itself, to arrange them)
+//   panels_hold     -> {"on":bool, "settings"?:{"<add-on id>":{"<setting id>":value}}}
+//                      (while the overlay shows the panels itself, to arrange them)
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      On, none are drawn over the game until off or this connection's end, so clips of
 //                      that time lack them too. They go just after the reply. Add-ons aren't told:
 //                      their "panels" event still says shown. Keep the connection open.
+//                      `settings`: unsaved changes, all of them each time (none: none). A running add-on
+//                      whose addon.json has "preview_settings" hears them as its `settings` event, and the
+//                      saved ones again once they are left out or the hold ends.
 //   panel_press     -> {"addon":string, "panel":string, "button":string}   (the user pressed it)
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      The add-on hears "panel_button". Refused if that panel has no such button to

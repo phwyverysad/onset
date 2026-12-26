@@ -847,6 +847,13 @@ static std::optional<AddonManifest> ParseManifest(const std::string& text, std::
     if (const JsonValue* games = root.Find("game_settings"); games && !ParseGameSettings(*games, m, error))
         return std::nullopt;
     if (const JsonValue* panels = root.Find("panels"); panels && !ParsePanels(*panels, m, error)) return std::nullopt;
+    if (const JsonValue* preview = root.Find("preview_settings")) {
+        if (preview->type != JsonValue::Type::Bool || (preview->b && (m.panels.empty() || m.settings.empty()))) {
+            error = "\"preview_settings\" must be true or false, and needs \"panels\" and \"settings\"";
+            return std::nullopt;
+        }
+        m.preview_settings = preview->b;
+    }
     if (HasTrigger(m.triggers, AddonTrigger::kDesktop)) {
         if (!HasTrigger(m.triggers, AddonTrigger::kGame) || m.panels.empty()) {
             error = "the \"desktop\" trigger needs the \"game\" trigger and \"panels\"";

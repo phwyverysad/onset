@@ -762,15 +762,31 @@ void AddonHost::SetStoredSettings(const JsonValue& all) {
     stored_settings_ = all.type == JsonValue::Type::Object ? all : JsonValue::MakeObject();
 }
 
+JsonValue AddonHost::SettingsLocked(const RunState& run) const {
+    const AddonManifest& manifest = run.manifest;
+    // Never a run for a clip: it would write one the way the user only tried.
+    if (manifest.preview_settings && (run.game || run.desktop)) {
+        std::string ignored;
+        for (auto hold = panel_holds_.rbegin(); hold != panel_holds_.rend(); ++hold) {
+            const JsonValue* values = hold->second.Find(manifest.id);
+            if (!values || !CheckAddonSettingValues(manifest, *values, ignored)) continue;
+            JsonValue all = AddonSettingValues(manifest, values);
+            if (!MissingRequiredSetting(manifest, all)) return all;
+        }
+    }
+    return AddonSettingValues(manifest, stored_settings_.Find(manifest.id));
+}
+
 void AddonHost::SettingsSaved(const std::string& id, const JsonValue& values) {
-    std::vector<std::shared_ptr<RunState>> running;
+    std::lock_guard<std::mutex> order(settings_mutex_);
+    std::vector<JsonValue>      running;  // what each run hears
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto& obj = stored_settings_.obj;
         obj.erase(std::remove_if(obj.begin(), obj.end(), [&](const auto& kv) { return kv.first == id; }), obj.end());
         if (values.type == JsonValue::Type::Object) obj.emplace_back(id, values);
         for (const auto& [run_id, state] : states_)
-            if (state->id == id && !state->ended) running.push_back(state);
+            if (state->id == id && !state->ended) running.push_back(SettingsLocked(*state));
         // A game add-on that gave up (a required setting was empty, say) gets another go, and one
         // whose game's switch changed starts or ends.
         ForgetTriesLocked(id);
@@ -778,9 +794,9 @@ void AddonHost::SettingsSaved(const std::string& id, const JsonValue& values) {
         QueueSyncLocked();
     }
     if (!events_) return;
-    for (const std::shared_ptr<RunState>& state : running) {
+    for (JsonValue& settings : running) {
         JsonValue fields = JsonValue::MakeObject();
-        fields.Set("settings", AddonSettingValues(state->manifest, &values));
+        fields.Set("settings", std::move(settings));
         events_->PublishToAddon(id, "settings", fields);
     }
 }
@@ -805,7 +821,7 @@ void AddonHost::AddHelloFields(const PipeCaller& caller, JsonValue& resp) const 
     const std::shared_ptr<RunState> state = StateOf(caller.addon_run_id);
     if (state) {
         std::lock_guard<std::mutex> lock(mutex_);
-        resp.Set("settings", AddonSettingValues(state->manifest, stored_settings_.Find(state->id)));
+        resp.Set("settings", SettingsLocked(*state));
     }
     resp.Set("language", JsonValue::MakeStr(language_ ? language_() : std::string("en")));
 }
@@ -1806,12 +1822,33 @@ HudLayout AddonHost::Hud() const {
     return hud_;
 }
 
-void AddonHost::HoldPanels(uint64_t connection, bool on) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const bool held = !panel_holds_.empty();
-    if (on) panel_holds_.insert(connection);
-    else panel_holds_.erase(connection);
-    if (held != !panel_holds_.empty() && !stopped_) DrawPanelsLocked(PlacedLocked());
+void AddonHost::HoldPanels(uint64_t connection, bool on, const JsonValue& preview) {
+    std::lock_guard<std::mutex>                    order(settings_mutex_);
+    std::vector<std::pair<std::string, JsonValue>> changed;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<std::pair<const RunState*, JsonValue>> were;
+        for (const auto& [run_id, state] : states_)
+            if (state->manifest.preview_settings && !state->ended) were.emplace_back(state.get(), SettingsLocked(*state));
+        const bool held = !panel_holds_.empty();
+        const auto it   = std::find_if(panel_holds_.begin(), panel_holds_.end(), [&](const auto& h) { return h.first == connection; });
+        if (!on) {
+            if (it != panel_holds_.end()) panel_holds_.erase(it);
+        } else if (it != panel_holds_.end()) {
+            it->second = preview;
+        } else {
+            panel_holds_.emplace_back(connection, preview);
+        }
+        if (held != !panel_holds_.empty() && !stopped_) DrawPanelsLocked(PlacedLocked());
+        for (const auto& [run, was] : were)
+            if (JsonValue now = SettingsLocked(*run); !JsonEquals(now, was)) changed.emplace_back(run->id, std::move(now));
+    }
+    if (!events_) return;
+    for (auto& [id, settings] : changed) {
+        JsonValue fields = JsonValue::MakeObject();
+        fields.Set("settings", std::move(settings));
+        events_->PublishToAddon(id, "settings", fields);
+    }
 }
 
 void AddonHost::HudChangedLocked() {

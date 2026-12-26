@@ -285,39 +285,84 @@ bool DecodeThumbnailPng(const std::wstring& path, UINT& out_w, UINT& out_h, std:
 }
 
 // A connection of its own, open for as long as this lives: the engine shows the panels again when it
-// ends, also if this process dies.
+// ends, also if this process dies. It carries the settings not saved yet, which end with it.
 class OverlayHost::PanelsHold {
 public:
-    PanelsHold() {
-        std::thread([state = state_] {
+    // `look` is called on this one's thread, a few times after the engine took other settings:
+    // an add-on takes a moment to draw them.
+    explicit PanelsHold(std::function<void()> look) {
+        std::thread([state = state_, look = std::move(look)] {
             ombra::Log::SetThreadName("panels-hold");
             PipeClient client;
-            if (!client.Connect(1500) || !client.Hello(1500)) return;
-            ombra::JsonValue req = ombra::JsonValue::MakeObject();
-            req.Set("type", ombra::JsonValue::MakeStr("panels_hold"));
-            req.Set("on", ombra::JsonValue::MakeBool(true));
-            client.Request(std::move(req), 3000);
+            const auto over  = [&] { return state->over; };
+            const auto newer = [&] { return state->over || state->newer; };
+            bool       first = true;
             std::unique_lock<std::mutex> lock(state->mutex);
-            state->ended.wait(lock, [&] { return state->over; });
+            while (!state->over) {
+                ombra::JsonValue settings = state->settings;
+                state->newer = false;
+                lock.unlock();
+                const bool changed = !std::exchange(first, false) || !settings.obj.empty();
+                ombra::JsonValue req = ombra::JsonValue::MakeObject();
+                req.Set("type", ombra::JsonValue::MakeStr("panels_hold"));
+                req.Set("on", ombra::JsonValue::MakeBool(true));
+                req.Set("settings", std::move(settings));
+                // Without an answer the connection is closed, and the hold gone with it: again, until there is one.
+                const bool there = client.Request(std::move(req), 3000).has_value();  // connects first
+                lock.lock();
+                if (!there) {
+                    state->changed.wait_for(lock, std::chrono::seconds(1), over);
+                    continue;
+                }
+                if (changed) {
+                    // Not more often than this while a slider moves.
+                    if (state->changed.wait_for(lock, std::chrono::milliseconds(50), over)) break;
+                    look();
+                    for (const int ms : {200, 350}) {
+                        if (state->changed.wait_for(lock, std::chrono::milliseconds(ms), newer)) break;
+                        look();
+                    }
+                }
+                state->changed.wait(lock, newer);
+            }
+            lock.unlock();
             client.Close();
         }).detach();
     }
     ~PanelsHold() {
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->over = true;
-        state_->ended.notify_one();
+        state_->changed.notify_one();
     }
     PanelsHold(const PanelsHold&) = delete;
     PanelsHold& operator=(const PanelsHold&) = delete;
 
+    // As AddonEdits::Patch has them: all that isn't saved.
+    void Preview(const ombra::JsonValue& settings) {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        if (ombra::JsonEquals(settings, state_->settings)) return;
+        state_->settings = settings;
+        state_->newer    = true;
+        state_->changed.notify_one();
+    }
+
 private:
     struct State {
         std::mutex              mutex;
-        std::condition_variable ended;
-        bool                    over = false;
+        std::condition_variable changed;
+        ombra::JsonValue        settings = ombra::JsonValue::MakeObject();
+        bool                    newer = false, over = false;
     };
     std::shared_ptr<State> state_ = std::make_shared<State>();
 };
+
+void OverlayHost::HoldPanels() {
+    panels_hold_ = std::make_unique<PanelsHold>([this, post = UiPoster()] {
+        post([this] {
+            if (active_screen_ == ActiveScreen::Hud) hud_screen_->LookAgain();
+        });
+    });
+}
 
 OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -766,7 +811,7 @@ void OverlayHost::ActivateScreen(ActiveScreen screen) {
     SyncSideWindows();
     if (screen != ActiveScreen::Settings) hud_left_.reset();
     panels_hold_.reset();
-    if (screen == ActiveScreen::Hud && client_) panels_hold_ = std::make_unique<PanelsHold>();
+    if (screen == ActiveScreen::Hud && client_) HoldPanels();
     ClearHeaderFocus();
     ClearScreenFocus();
     if (in_key_down_) FocusAfterSwitch(from);
@@ -995,8 +1040,11 @@ void OverlayHost::OnEngineEvent(EngineEvent e) {
         RequestRepaint();
         return;
     }
-    // A new engine doesn't know the panels are to stay hidden.
-    if (e == EngineEvent::kConnected && panels_hold_) panels_hold_ = std::make_unique<PanelsHold>();
+    // A new engine doesn't know the panels are to stay hidden, nor what isn't saved.
+    if (e == EngineEvent::kConnected && panels_hold_) {
+        HoldPanels();
+        panels_hold_->Preview(hud_screen_->Settings().Patch());
+    }
     RefreshStatusNow();
 }
 
@@ -2644,6 +2692,8 @@ HRESULT OverlayHost::DrawFrame() {
             DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tooltip_text, tooltip_pos);
         }
     } else if (arranging) {
+        // Every edit draws, and so do Discard and a save.
+        if (panels_hold_) panels_hold_->Preview(hud_screen_->Settings().Patch());
         hud_screen_->Draw(d2d_context_.Get(), theme_, ArrangedDisplays());
     }
 

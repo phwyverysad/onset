@@ -53,7 +53,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -471,7 +470,9 @@ public:
     HudLayout Hud() const;
     // While any connection (PipeCaller::connection) holds them, no panels are drawn: the overlay shows them
     // itself for the user to arrange. Add-ons aren't told; to them the panels are where they were.
-    void HoldPanels(uint64_t connection, bool on);
+    // `preview`: add-on id -> its values as the user has them there, unsaved, all of them each time. A running add-on
+    // with AddonManifest::preview_settings gets them as if saved, until this ends; the others hear nothing.
+    void HoldPanels(uint64_t connection, bool on, const JsonValue& preview = {});
     // Whether an add-on that shows panels is installed, or linked with the Developer switch on.
     bool HasPanels() const;
     // A setting that `prepare` reads changed.
@@ -514,6 +515,8 @@ public:
 private:
     struct Run;
     struct RunState;
+    // The values a run gets: for a game or the desktop the user's unsaved ones while they arrange its panels, else the stored.
+    JsonValue SettingsLocked(const RunState& run) const;
     // A game's process while it has, or last had, the focus.
     struct Game {
         std::wstring exe;
@@ -626,7 +629,8 @@ private:
     AddonPictures                                 pictures_{AddonPicturesDir()};
     bool                                          panels_on_ = true;
     HudLayout                                     hud_;
-    std::set<uint64_t>                            panel_holds_;  // the connections in HoldPanels
+    std::vector<std::pair<uint64_t, JsonValue>>   panel_holds_;  // HoldPanels' connections and previews, oldest first
+    std::mutex                                    settings_mutex_;  // before mutex_: settings events go out in the order of the changes
     // Add-ons whose game run ended by itself on hearing the user doesn't want its panels shown, and those panels.
     std::vector<std::pair<std::string, std::vector<std::string>>> quit_unshown_;
     // Reads the linked add-ons' manifests for AddonDevLink::panels, with the Developer switch on. Not under mutex_.

@@ -151,6 +151,7 @@ itself.
 | `games` | With the `game` trigger: 1-32 games by their exe's name, like `"cs2.exe"`, or `"*"` for every game in the user's Games list. |
 | `settings` | Optional: what the user can set for it (below). |
 | `panels` | Optional, with the `panels` scope: the [panels](#on-screen-panels) it shows. |
+| `preview_settings` | Optional, with `panels` and `settings`: `true` if a running add-on may hear settings the user hasn't saved. While they arrange its panels, each change then arrives as the `settings` event so they see it on the panel at once, and the saved values again if they discard it. Leave it out if a setting does more than change what a panel shows. |
 | `l10n` | Optional: its text in other languages (below). |
 
 Ombra refuses a manifest with an unknown scope, trigger or access value instead of guessing.
@@ -635,7 +636,8 @@ run it is `{"trigger":"game","game":"shooter.exe","name":"Shooter"}`, for a desk
 `{"type":"event","event":"stopping"}` arrives when it should end.
 
 `settings` has every setting your manifest declares except `info`: the user's value or the
-default. When the user saves new values during a run, this arrives, whether you subscribed or not:
+default. When the user saves new values during a run (or tries them, with `preview_settings`), this
+arrives, whether you subscribed or not:
 
 ```
 <- {"type":"event","event":"settings","settings":{"amount":0.5,"weighting":"equal"}}

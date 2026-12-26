@@ -2105,8 +2105,10 @@ JsonValue PipeRequest::OnPanelsHold() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* on = req.Find("on");
     if (!on || on->type != JsonValue::Type::Bool) return InternalResult(false, "expected {\"on\":bool}");
+    const JsonValue* settings = req.Find("settings");
+    if (settings && settings->type != JsonValue::Type::Object) return InternalResult(false, "\"settings\" must be an object");
     if (!caller || !caller->connection) return InternalResult(false, "no connection to hold them for");
-    api->addons->HoldPanels(caller->connection, on->b);
+    api->addons->HoldPanels(caller->connection, on->b, settings ? *settings : JsonValue{});
     return InternalResult(true, nullptr);
 }
 

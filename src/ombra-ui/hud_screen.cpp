@@ -139,6 +139,11 @@ void HudScreen::OnStatusTick() {
     });
 }
 
+void HudScreen::LookAgain() {
+    looks_left_ = kLooks;
+    OnStatusTick();
+}
+
 bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, const JsonValue* addons_reply) {
     const JsonValue* list   = reply.Find("panels");
     const JsonValue* config = config_reply.Find("config");

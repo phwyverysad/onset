@@ -1049,6 +1049,98 @@ TEST_CASE("addons host: a game switched off in an add-on's settings doesn't star
     REQUIRE_MESSAGE(rig.host.Uninstall("stub-own", error), error);
 }
 
+TEST_CASE("addons manifest: preview_settings needs panels and settings") {
+    std::string error;
+    const std::string panels = R"(,"scopes":["panels"],"panels":[{"id":"p","title":"P"}])", settings = R"(,"settings":[{"id":"on","type":"checkbox","title":"On","default":true}])";
+    const auto with = [&](const std::string& extra) {
+        return Parse(std::string(R"({"id":"a","name":"A","version":"1.0.0","author":"T","api":1,"entry":"a.exe","triggers":["game"],"games":["x.exe"])") + extra + "}", &error);
+    };
+    const auto on = with(panels + settings + R"(,"preview_settings":true)");
+    REQUIRE_MESSAGE(on, error);
+    CHECK(on->preview_settings);
+    CHECK_FALSE(with(panels + settings)->preview_settings);
+    CHECK_FALSE(with(panels + R"(,"preview_settings":true)"));
+    CHECK_FALSE(with(panels + settings + R"(,"preview_settings":1)"));
+}
+
+TEST_CASE("addons host: unsaved settings reach an add-on that previews them while its panels are arranged") {
+    const ContainerCleanup cleanup{"stub-preview"};
+    bool                   declared = true;
+    SUBCASE("declared") {}
+    SUBCASE("not declared") { declared = false; }
+    const InstalledAddon addon = InstallStub("stub-preview", "game\nOmbra-Test-Game.exe\n", false,
+        std::string(R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["clips","panels"],"panels":[{"id":"p","title":"P"}],)") +
+        (declared ? R"("preview_settings":true,)" : "") +
+        R"("settings":[{"id":"on","type":"checkbox","title":"On","default":true},{"id":"big","type":"checkbox","title":"Big","default":false}],)"
+        R"("game_settings":[{"game":"ombra-test-game.exe","title":"Test","switch":"on"}])");
+    HostRig     rig;
+    std::string error;
+    REQUIRE(ApproveAddon(addon, error));
+    rig.host.Scan();
+    FakeGame game;
+    rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
+    REQUIRE(RunningSoon(rig.host, 1));
+    Sleep(500);
+    Subscription heard(rig.events, false, "stub-preview");
+    // What it heard last: "on big", or nothing.
+    const auto last = [&] {
+        std::vector<std::string> lines;
+        heard.Take(lines);
+        heard.Sent(lines.size());
+        std::string out;
+        for (const std::string& line : lines) {
+            const JsonValue event = ParseJson(line);
+            if (event.Find("event")->str != "settings") continue;
+            const JsonValue* v = event.Find("settings");
+            out = std::string(v->Find("on")->b ? "1" : "0") + (v->Find("big")->b ? "1" : "0");
+        }
+        return out;
+    };
+    const auto preview = [](const char* values) { return ParseJson(std::string(R"({"stub-preview":)") + values + "}"); };
+    if (!declared) {
+        rig.host.HoldPanels(7, true, preview(R"({"big":true})"));
+        CHECK(last().empty());
+        rig.host.SettingsSaved("stub-preview", ParseJson(R"({"big":true})"));
+        CHECK(last() == "11");
+        rig.host.HoldPanels(7, false);
+        CHECK(last().empty());
+    } else {
+        rig.host.HoldPanels(7, true);
+        CHECK(last().empty());
+        rig.host.HoldPanels(7, true, preview(R"({"big":true})"));
+        CHECK(last() == "11");
+        rig.host.HoldPanels(7, true, preview(R"({"big":true})"));
+        CHECK(last().empty());  // nothing new
+        rig.host.HoldPanels(7, true, preview(R"({"big":"yes"})"));
+        CHECK(last() == "10");  // not a value it takes
+        rig.host.HoldPanels(7, true, preview(R"({"big":true})"));
+        CHECK(last() == "11");
+        // Opened again before the first one's end is noticed.
+        rig.host.HoldPanels(8, true, preview(R"({"big":true})"));
+        rig.host.HoldPanels(7, false);
+        CHECK(last().empty());
+        rig.host.HoldPanels(8, false);
+        CHECK(last() == "10");
+        // Saved: the end of the preview changes nothing more.
+        rig.host.HoldPanels(9, true, preview(R"({"big":true})"));
+        rig.host.SettingsSaved("stub-preview", ParseJson(R"({"big":true})"));
+        CHECK(last() == "11");
+        rig.host.HoldPanels(9, true);
+        rig.host.HoldPanels(9, false);
+        CHECK(last().empty());
+        // Its switch for this game, tried off, doesn't end it.
+        rig.host.HoldPanels(9, true, preview(R"({"on":false})"));
+        CHECK(last() == "00");
+        Sleep(200);
+        CHECK(rig.host.Running() == 1);
+        rig.host.HoldPanels(9, false);
+        CHECK(last() == "11");
+    }
+    game.Quit();
+    CHECK(rig.End(0));
+    REQUIRE_MESSAGE(rig.host.Uninstall("stub-preview", error), error);
+}
+
 TEST_CASE("addons host: Counter-Strike 2 switched off in an add-on's settings has no file in its folder") {
     const ContainerCleanup cleanup{"stub-cs2-switch"};
     const FakeSteam        steam(L"host-switch");
@@ -2500,6 +2592,40 @@ TEST_CASE("addons host: settings reach the hello, and a save reaches a running a
     REQUIRE(m);
     CHECK(m->settings.size() == 6);
     CHECK_FALSE(rig.host.ManifestOf("not-installed"));
+}
+
+TEST_CASE("addons host: a clip action never hears unsaved settings") {
+    const ContainerCleanup cleanup{"stub-tried"};
+    const std::wstring     clip  = AClip(L"addons-tried.mp4");
+    std::string            tools = kClipTools;
+    tools.replace(tools.find(R"("scopes":[)"), 10, R"("scopes":["panels",)");
+    tools.replace(tools.find(R"("clip_action")"), 13, R"("clip_action","game")");
+    const InstalledAddon addon = InstallStub(
+        "stub-tried",
+        "settings\n"
+        R"({"amount":0.5,"weighting":"equal","gamma":1,"tag":"","flash":false})"
+        "\npt-BR\n"
+        R"({"amount":1,"weighting":"pyramid","gamma":2,"tag":"","flash":false})"
+        "\n",
+        false, tools + R"(,"games":["ombra-test-game.exe"],"panels":[{"id":"p","title":"P"}],"preview_settings":true)" + kBlurSettings);
+    HostRig     rig;
+    std::string error;
+    REQUIRE(ApproveAddon(addon, error));
+    rig.host.Scan();
+    rig.host.SetStoredSettings(ParseJson(R"({"stub-tried":{"amount":0.5}})"));
+    // Tried already as it starts, and changed while it runs.
+    rig.host.HoldPanels(7, true, ParseJson(R"({"stub-tried":{"amount":0.25}})"));
+    REQUIRE_MESSAGE(rig.host.RunClipAction("stub-tried", "blur", clip, error), error);
+    for (int i = 0; i < 1000; ++i) {  // its progress: it checked the hello
+        const std::vector<AddonRunInfo> runs = rig.host.Runs();
+        if (runs.size() == 1 && runs[0].fraction >= 0) break;
+        Sleep(10);
+    }
+    rig.host.HoldPanels(7, true, ParseJson(R"({"stub-tried":{"amount":0.75}})"));
+    rig.host.SettingsSaved("stub-tried", ParseJson(R"({"weighting":"pyramid","gamma":2})"));
+    const std::optional<AddonRunEnd> end = rig.End(0);
+    REQUIRE(end);
+    CHECK(end->exit_code == 0);  // 5: hello settings, 8: the event's settings
 }
 
 TEST_CASE("addons host: a required setting left empty refuses the run") {

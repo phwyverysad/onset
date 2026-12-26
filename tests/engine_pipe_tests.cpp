@@ -763,6 +763,8 @@ TEST_CASE("engine pipe: addon_run goes to the add-on host, internal only") {
     hold.Set("on", JsonValue::MakeBool(true));
     CHECK(IsBool(rig.Request("panels_hold", hold).Find("ok"), false));  // no connection to end it
     CHECK(IsBool(rig.ApiRequest("panels_hold", hold).Find("ok"), false));
+    hold.Set("settings", JsonValue::MakeBool(true));
+    CHECK(rig.Request("panels_hold", hold).Find("error")->str == "\"settings\" must be an object");
     JsonValue press = JsonValue::MakeObject();
     press.Set("addon", JsonValue::MakeStr("a"));
     press.Set("panel", JsonValue::MakeStr("p"));

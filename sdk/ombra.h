@@ -564,7 +564,8 @@ public:
     const std::string& EngineVersion() const { return engine_; }
     // The add-on's settings, after Hello: {"<setting id>": value} for each setting addon.json
     // declares (an info setting has none), the user's value or its default. A "settings" event
-    // (NextEvent) means the user saved new values mid-run; this already holds them then.
+    // (NextEvent) means the user saved new values mid-run, or is only trying them if addon.json has
+    // "preview_settings"; this already holds them then.
     const Json& Settings() const { return settings_; }
     // The language Ombra shows ("en", "pt-BR", ...), after Hello: what the user reads in it.
     const std::string& Language() const { return language_; }

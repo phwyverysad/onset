@@ -57,6 +57,8 @@ public:
     // Once a second while the screen shows: for a while after opening and after a save,
     // whether add-ons have redrawn their panels as their settings want.
     void OnStatusTick();
+    // Add-ons were just told of other settings: now, and for a while each second.
+    void LookAgain();
     bool InGame() const { return !game_.empty(); }
 
     // The window's own display, the card on it. Gives the theme its font scale back.
