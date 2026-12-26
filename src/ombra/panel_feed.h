@@ -22,8 +22,9 @@ struct PanelFeed {
         double       scale    = 1;      // the user's size for it
         std::optional<double> opacity;  // of its card: the user's, over the panel's own
         std::optional<double> content_opacity;  // of all it holds: the user's, over the layout's own
+        std::string  device;            // the display it is on ("\\.\DISPLAY1"); empty: over the game
     };
-    uint32_t          game_pid = 0;  // they go over this process's window
+    uint32_t          game_pid = 0;  // those without a `device` go over this process's window
     std::vector<Item> panels;        // sharing a spot, the first is nearest the edge
 };
 

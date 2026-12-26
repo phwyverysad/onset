@@ -61,3 +61,34 @@ TEST_CASE("panel visibility: a game with several windows goes by the one in fron
     // Its own small window over it hides nothing.
     CHECK(Decide({At(kGamePid, 0, 0, 1900, 1000), Game(), Front(At(9, 1920, 0, 3840, 1080))}) == PanelsShown::kShown);
 }
+
+TEST_CASE("panel visibility: on another display a panel stays up while the game runs") {
+    const auto display = [](const char* id, const char* device) { return ActiveDisplay{id, "", device, false, {}}; };
+    PanelScreen screen = PanelsShown::kShown;
+    screen.game_device = "one";
+    screen.displays    = {display("#A#1", "one"), display("#B#1", "two")};
+    const auto place = [&](PanelsShown game, const std::string& on) {
+        screen.game = game;
+        return PlacePanel(screen, on);
+    };
+    for (const PanelsShown game : {PanelsShown::kShown, PanelsShown::kBehind, PanelsShown::kFullscreen, PanelsShown::kNoGame}) {
+        const PanelPlace other = place(game, "#B#1");
+        CHECK(other.shown);
+        CHECK(other.device == "two");
+        CHECK_FALSE(other.missing);
+        // Over the game: the game's rule, named or not.
+        for (const char* on : {"", "#A#1", "#C#1"}) {
+            const PanelPlace over = place(game, on);
+            CHECK(over.shown == (game == PanelsShown::kShown));
+            CHECK(over.device.empty());
+            CHECK(over.missing == (std::string(on) == "#C#1"));
+        }
+    }
+    // The displays aren't known: not over the game by mistake.
+    PanelScreen blind = PanelsShown::kShown;
+    CHECK_FALSE(PlacePanel(blind, "#B#1").shown);
+    CHECK(PlacePanel(blind, "").shown);
+    // Not known to be another one yet: the game has had no window.
+    screen.game_device.clear();
+    CHECK_FALSE(place(PanelsShown::kNoGame, "#A#1").shown);
+}

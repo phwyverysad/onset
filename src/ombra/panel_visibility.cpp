@@ -63,4 +63,15 @@ PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, 
     return owns_display ? PanelsShown::kFullscreen : PanelsShown::kShown;
 }
 
+PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike) {
+    if (!display.empty() && screen.displays.empty()) return {};
+    const int  at   = FindDisplay(screen.displays, display, alike);
+    const bool over = screen.game == PanelsShown::kShown;
+    if (at < 0) return {over, {}, !display.empty()};
+    const std::string& device = screen.displays[static_cast<size_t>(at)].device;
+    if (device == screen.game_device) return {over, {}, false};
+    if (screen.game_device.empty()) return {};
+    return {true, device, false};
+}
+
 }  // namespace ombra

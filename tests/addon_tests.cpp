@@ -1134,7 +1134,16 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     HANDLE                 drawing = nullptr;  // the last one
     std::atomic<int>       launches{0};
     HostRig                rig;
-    rig.host.SetPanelLook([&](uint32_t pid) { looked_for = pid; ++looks; return screen.load(); }, 20);
+    std::atomic<bool>        second_display{true};
+    rig.host.SetPanelLook([&](uint32_t pid) {
+        looked_for = pid;
+        ++looks;
+        PanelScreen now = screen.load();
+        now.game_device = "one";
+        now.displays    = {ActiveDisplay{"#A#1", "", "one", false, {}}};
+        if (second_display) now.displays.push_back(ActiveDisplay{"#B#1", "", "two", false, {}});
+        return now;
+    }, 20);
     PanelProcess::Times times;
     times.linger_ms = 50;
     rig.host.SetPanelProcess(
@@ -1232,6 +1241,28 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
         CHECK(item.opacity == 0.5);
         CHECK(item.content_opacity == 0.8);
     }
+    // On another display it stays while the game is behind something, and stands in over the game once that one is off.
+    const auto fed_on = [&](const std::string& device) {
+        for (int i = 0; i < 1000; ++i, Sleep(10)) {
+            std::lock_guard<std::mutex> lock(fed_mutex);
+            if (!fed.empty() && fed.back().panels.size() == 1 && fed.back().panels[0].device == device) return true;
+        }
+        return false;
+    };
+    arrange(R"([{"game":"","panels":[{"addon":"stub-panels","id":"stats","display":"#B#1"}]}])");
+    REQUIRE(fed_on("two"));
+    screen = PanelsShown::kBehind;
+    Sleep(200);
+    CHECK(WaitForSingleObject(drawing, 0) == WAIT_TIMEOUT);
+    CHECK(wait_text("seen"));
+    second_display = false;
+    REQUIRE(wait_text("unseen"));
+    CHECK(ended_by_itself());
+    screen = PanelsShown::kShown;
+    REQUIRE(wait_text("seen"));
+    REQUIRE(fed_on(""));
+    for (int i = 0; i < 1000 && launches < 3; ++i) Sleep(10);
+    REQUIRE(launches == 3);
     // Hidden in this game alone: nothing is drawn, nor the screen looked at.
     arrange("[" + everywhere + R"(,{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-panels","id":"stats","hidden":true}]}])");
     REQUIRE(wait_text("unseen"));
@@ -1243,8 +1274,8 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     arrange("[]");
     REQUIRE(wait_text("seen"));
     REQUIRE(fed_at(""));
-    for (int i = 0; i < 1000 && launches < 3; ++i) Sleep(10);
-    REQUIRE(launches == 3);
+    for (int i = 0; i < 1000 && launches < 4; ++i) Sleep(10);
+    REQUIRE(launches == 4);
     // Held by the overlay: nothing is drawn until the last one lets go, and the add-on hears nothing of it.
     rig.host.HoldPanels(7, true);
     rig.host.HoldPanels(8, true);
@@ -1252,11 +1283,11 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     rig.host.HoldPanels(7, false);
     rig.host.HoldPanels(7, false);
     Sleep(100);
-    CHECK(launches == 3);
+    CHECK(launches == 4);
     CHECK(wait_text("seen"));
     rig.host.HoldPanels(8, false);
-    for (int i = 0; i < 1000 && launches < 4; ++i) Sleep(10);
-    REQUIRE(launches == 4);
+    for (int i = 0; i < 1000 && launches < 5; ++i) Sleep(10);
+    REQUIRE(launches == 5);
     game.Quit();
     CHECK(ended_by_itself());
     const std::optional<AddonRunEnd> end = rig.End(0);

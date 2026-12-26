@@ -971,6 +971,7 @@ DWORD ToastInPlaceOf(const RECT& panel) {
         RECT  r{};
         DWORD pid = 0;
         if (GetPropW(toast, kTakesPlaceProp) && GetWindowRect(toast, &r) &&
+            MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(&panel, MONITOR_DEFAULTTONEAREST) &&
             PanelInWay(r, panel, static_cast<float>(GetDpiForWindow(toast)) / 96.0f) && GetWindowThreadProcessId(toast, &pid))
             return pid;
     }

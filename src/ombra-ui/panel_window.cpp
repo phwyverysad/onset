@@ -230,7 +230,14 @@ public:
         if (pid_ != feed.game_pid || !any_) look_at_ = 0;
         pid_ = feed.game_pid;
         any_ = !feed.panels.empty();
-        board_.Set(feed);
+        std::map<std::string, ombra::PanelFeed> by_device;
+        for (const ombra::PanelFeed::Item& item : feed.panels) by_device[item.device].panels.push_back(item);
+        std::erase_if(sides_, [&](const auto& s) { return !by_device.contains(s.first); });
+        for (const auto& [device, part] : by_device) {
+            const auto [side, added] = sides_.try_emplace(device);
+            if (added) side->second.theme = theme_;
+            side->second.board.Set(part);
+        }
         placed_ = false;
     }
 
@@ -243,8 +250,7 @@ public:
             PickGame();
             FollowSettings();
         }
-        const std::optional<Where> where = GamePlace();
-        const bool                 ok    = Arrange(where);
+        const bool ok = Arrange();
         if (look) StayAbove();
         return ok;
     }
@@ -286,8 +292,15 @@ public:
     }
 
 private:
+    // The panels of one display.
+    struct Side {
+        Theme                theme;   // its own: another font scale would build every font anew
+        PanelBoard           board;
+        std::optional<Where> where;   // as it was last placed; none: nothing shows there
+    };
     struct Live {
         HWND                 hwnd     = nullptr;
+        std::string          device;  // whose Side it is of
         ToastSpot            spot     = ToastSpot::TopLeft;
         bool                 attached = false, in_clips = false;
         RECT                 bounds{};
@@ -319,32 +332,39 @@ private:
         return true;
     }
 
-    bool Arrange(const std::optional<Where>& where) {
-        if (placed_ && where == where_) return true;
-        if (where) {
-            if (!where_ || where->scale != where_->scale) {
-                theme_.SetFontScale(where->scale);
-                for (Live& l : live_) l.look.clear();
-            }
-            board_.Place(theme_, where->area, where->scale);
+    bool Arrange() {
+        bool same = placed_;
+        for (auto& [device, side] : sides_) {
+            const std::optional<Where> where = device.empty() ? GamePlace() : DevicePlace(device);
+            if (where == side.where) continue;
+            if (where && (!side.where || where->scale != side.where->scale))
+                for (Live& l : live_)
+                    if (l.device == device) l.look.clear();
+            side.where = where;
+            same       = false;
         }
-        where_  = where;
+        if (same) return true;
         placed_ = true;
 
         // Each window goes on as the one of its kind and spot, so a change never blinks.
         std::vector<Live> before = std::move(live_);
         live_.clear();
         bool ok = true;
-        if (where)
-            for (const StackWindow& w : board_.Windows()) {
+        for (auto& [device, side] : sides_) {
+            if (!side.where) continue;
+            side.theme.SetFontScale(side.where->scale);
+            side.board.Place(side.theme, side.where->area, side.where->scale);
+            for (const StackWindow& w : side.board.Windows()) {
                 const auto old = std::find_if(before.begin(), before.end(), [&](const Live& l) {
-                    return l.hwnd && l.spot == w.spot && l.attached == w.attached && l.in_clips == w.in_clips;
+                    return l.hwnd && l.device == device && l.spot == w.spot && l.attached == w.attached && l.in_clips == w.in_clips;
                 });
-                Live live{nullptr, w.spot, w.attached, w.in_clips};
+                Live live{nullptr, device, w.spot, w.attached, w.in_clips};
                 if (old != before.end()) std::swap(live, *old);
                 live_.push_back(std::move(live));
-                if (!(ok = Show(live_.back(), w))) break;
+                if (!(ok = Show(live_.back(), side, w))) break;
             }
+            if (!ok) break;
+        }
         for (Live& l : before) live_.push_back(std::move(l));
         const size_t keep = live_.size() - before.size();
         while (live_.size() > keep) Drop(live_.size() - 1);
@@ -369,6 +389,7 @@ private:
         light_        = light;
         animate_      = loaded.config.ui_toast_animate;
         ApplyPopupTheme(theme_, loaded);
+        for (auto& [device, side] : sides_) side.theme = theme_;
         for (Live& l : live_) l.look.clear();
         placed_ = false;
     }
@@ -410,8 +431,27 @@ private:
         return Where{CoversMonitor(game_, mi.rcMonitor) ? mi.rcMonitor : mi.rcWork, static_cast<float>(dpi) / 96.0f};
     }
 
-    bool Show(Live& l, const StackWindow& w) {
-        std::vector<int64_t> look  = board_.Look(w);
+    // What the taskbar leaves of another display. None: it went, and the engine says next where its panels go.
+    static std::optional<Where> DevicePlace(const std::string& device) {
+        struct Find {
+            std::wstring         device;
+            std::optional<Where> where;
+        } find{ombra::WideFromUtf8(device), {}};
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR mon, HDC, LPRECT, LPARAM at) -> BOOL {
+            Find&          f = *reinterpret_cast<Find*>(at);
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (!GetMonitorInfoW(mon, &mi) || f.device != mi.szDevice) return TRUE;
+            UINT dpi = 96, dpi_y = 96;
+            GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dpi_y);
+            f.where = Where{mi.rcWork, static_cast<float>(dpi) / 96.0f};
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&find));
+        return find.where;
+    }
+
+    bool Show(Live& l, Side& side, const StackWindow& w) {
+        std::vector<int64_t> look  = side.board.Look(w);
         const bool           moved = !EqualRect(&l.bounds, &w.bounds);
         if (l.hwnd && !moved && look == l.look) return true;
         const int  width = w.bounds.right - w.bounds.left, height = w.bounds.bottom - w.bounds.top;
@@ -433,10 +473,10 @@ private:
             SetWindowPos(l.hwnd, nullptr, w.bounds.left, w.bounds.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
         if (first || resized || look != l.look) {
             gfx_.dc->SetTarget(l.surface.bitmap.Get());
-            gfx_.dc->SetTextRenderingParams(theme_.TextRendering());
+            gfx_.dc->SetTextRenderingParams(side.theme.TextRendering());
             gfx_.dc->BeginDraw();
             gfx_.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-            board_.Draw(gfx_.dc.Get(), theme_, where_->scale, w);
+            side.board.Draw(gfx_.dc.Get(), side.theme, side.where->scale, w);
             HRESULT hr = gfx_.dc->EndDraw();
             if (SUCCEEDED(hr)) hr = l.surface.swapchain->Present(0, 0);
             if (FAILED(hr)) {
@@ -456,7 +496,7 @@ private:
 
     PopupGraphics        gfx_;
     Theme                theme_;
-    PanelBoard           board_;
+    std::map<std::string, Side> sides_;  // by PanelFeed::Item::device
     std::vector<Live>    live_;
     uint32_t             pid_  = 0;
     HWND                 game_ = nullptr;
@@ -467,8 +507,7 @@ private:
     bool                 animate_   = true;     // ui.toast_animate, for making way
     HANDLE               toast_     = nullptr;  // the process panels are away for
     DWORD                toast_pid_ = 0;
-    std::optional<Where> where_;
-    bool                 placed_ = false;  // the board's windows are of where_ and the last feed
+    bool                 placed_ = false;  // the boards' windows are of the last feed and theme
 };
 
 int Pump(FeedReader& reader) {

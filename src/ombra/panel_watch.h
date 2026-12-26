@@ -1,4 +1,4 @@
-// Looks once a second whether on-screen panels may be up over a game (panel_visibility.h), and tells
+// Looks once a second where on-screen panels may be up during a game (panel_visibility.h), and tells
 // when that changes. Costs nothing while no add-on has a panel up: no timer, no look.
 #pragma once
 
@@ -14,11 +14,11 @@
 namespace ombra {
 
 // One look at the screen, for the game with process `pid`.
-PanelsShown LookForPanels(uint32_t pid);
+PanelScreen LookForPanels(uint32_t pid);
 
 class PanelWatch {
 public:
-    using Look = std::function<PanelsShown(uint32_t pid)>;
+    using Look = std::function<PanelScreen(uint32_t pid)>;
     // Now() differs. On a thread-pool thread, under none of the watch's locks: by the time it runs
     // Now() may have moved on, so ask it.
     using Changed = std::function<void()>;
@@ -33,7 +33,7 @@ public:
     // Never waits for a look.
     void Watch(uint32_t pid);
     // The last look at the game watched now; nullopt before the first.
-    std::optional<PanelsShown> Now() const;
+    std::optional<PanelScreen> Now() const;
     // Ends the timer, waiting for a look under way: not under a lock `changed` takes.
     void Stop();
 
@@ -48,8 +48,9 @@ private:
 
     mutable std::mutex         mutex_;  // never held across a look
     uint32_t                   pid_ = 0;
-    std::optional<PanelsShown> told_;          // about pid_
+    std::optional<PanelScreen> told_;          // about pid_
     bool                       back_ = false;  // one look saw it shown again; a second in a row counts
+    bool                       lost_ = false;  // one look missed a display; a second in a row counts
     PTP_TIMER                  timer_   = nullptr;  // made by the first Watch
     bool                       looking_ = false;    // a look is under way, and arms the next
     bool                       stopped_ = false;

@@ -46,6 +46,7 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     feed.panels[1].scale   = 1.25;
     feed.panels[1].opacity = 0.4;
     feed.panels[1].content_opacity = 0.7;
+    feed.panels[1].device = R"(\\.\DISPLAY2)";
     const std::string line = WritePanelFeed(feed);
     CHECK(line.find('\n') == line.size() - 1);
     const auto back = ReadPanelFeed(line);
@@ -62,6 +63,8 @@ TEST_CASE("the panels' feed reads back as it was written, one line each") {
     CHECK_FALSE(back->panels[0].opacity);
     CHECK(back->panels[1].scale == 1.25);
     CHECK(back->panels[1].opacity == 0.4);
+    CHECK(back->panels[0].device.empty());
+    CHECK(back->panels[1].device == R"(\\.\DISPLAY2)");
     CHECK_FALSE(back->panels[0].content_opacity);
     CHECK(back->panels[1].content_opacity == 0.7);
     CHECK_FALSE(ReadPanelFeed(R"({"game_pid":1)"));

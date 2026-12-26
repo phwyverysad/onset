@@ -1597,7 +1597,9 @@ void AddonHost::TellAndDrawLocked(std::vector<PlacedPanel> placed) {
 void AddonHost::PanelsChanged() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_) return;
-    if (const std::optional<PanelsShown> now = panel_watch_->Now()) Log::Info("panels: %s", PanelsShownName(*now));
+    if (const std::optional<PanelScreen> now = panel_watch_->Now()) 
+        Log::Info("panels: %s, game on %s of %zu displays", PanelsShownName(now->game),
+                  now->game_device.empty() ? "none" : now->game_device.c_str(), now->displays.size());
     TellAndDrawLocked(PlacedLocked());
 }
 
@@ -1611,8 +1613,13 @@ bool AddonHost::OverGameLocked(const RunState& state) const {
 void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
     if (!launch_panels_) return;
     std::optional<PanelFeed> feed;
-    if (!stopped_ && panel_holds_.empty() && game_ && panel_watch_ && panel_watch_->Now() == PanelsShown::kShown) {
+    const std::optional<PanelScreen> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
+    if (!stopped_ && panel_holds_.empty() && game_ && now) {
+        // One whose display is off is a guest over the game: after those that belong there.
+        std::stable_partition(placed.begin(), placed.end(), [&](const PlacedPanel& p) { return !PlacePanel(*now, p.how.display, p.how.display_alike).missing; });
         for (auto& [panel, how] : placed) {
+            PanelPlace place = PlacePanel(*now, how.display, how.display_alike);
+            if (!place.shown) continue;
             const auto it = states_.find(panel.run_id);
             if (it == states_.end() || it->second->stopping || !OverGameLocked(*it->second)) continue;
             if (!feed) feed = PanelFeed{game_->pid, {}};
@@ -1627,6 +1634,7 @@ void AddonHost::DrawPanelsLocked(std::vector<PlacedPanel> placed) {
             item.scale    = HudScale(how.size);
             item.opacity  = how.opacity;
             item.content_opacity = how.content_opacity;
+            item.device          = std::move(place.device);
         }
     }
     if (!panel_process_ && feed) panel_process_ = std::make_unique<PanelProcess>(launch_panels_, prepare_panels_, panel_times_);
@@ -1791,9 +1799,11 @@ void AddonHost::TellPanelsLocked(const std::vector<PlacedPanel>& placed) {
             state->wanted_again_at = GetTickCount64();
         }
         if (wanted && OverGameLocked(*state)) {
-            const std::optional<PanelsShown> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
+            const std::optional<PanelScreen> now = panel_watch_ ? panel_watch_->Now() : std::nullopt;
             if (!now) continue;  // the first look is on its way, and tells
-            shown = *now == PanelsShown::kShown;
+            shown = std::any_of(placed.begin(), placed.end(), [&, id = run_id](const PlacedPanel& p) {
+                return p.panel.run_id == id && PlacePanel(*now, p.how.display, p.how.display_alike).shown;
+            });
         }
         if (state->panels_told == shown) continue;
         state->panels_told = shown;

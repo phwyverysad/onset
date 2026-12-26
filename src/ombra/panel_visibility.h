@@ -2,9 +2,11 @@
 // process alive, what add-ons are told and the tests all agree.
 #pragma once
 
+#include "ombra/display_id.h"
 #include "ombra/window_target.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ombra {
@@ -29,5 +31,25 @@ bool GameIsShown(const std::vector<WindowCandidate>& windows, int game);
 // `owns_display`: the game's window is in any kind of
 // fullscreen that hides other windows (GameOwnsDisplay).
 PanelsShown DecidePanels(const std::vector<WindowCandidate>& windows, int game, bool owns_display);
+
+// One look at everything that decides where a game's panels show.
+struct PanelScreen {
+    PanelsShown                game = PanelsShown::kNoGame;  // whether they may be over the game
+    std::string                game_device;                  // its display, as ActiveDisplay::device; empty: it has had no window
+    std::vector<ActiveDisplay> displays;                     // empty: not known
+
+    PanelScreen() = default;
+    PanelScreen(PanelsShown shown) : game(shown) {}  // where only the game counts
+    bool operator==(const PanelScreen&) const = default;
+};
+
+struct PanelPlace {
+    bool        shown = false;
+    std::string device;           // the display it is on instead of the game's; empty: the game's
+    bool        missing = false;  // it is over the game because its own display is off
+};
+// Where a panel put on `display` (HudPanel::display and display_alike) is. On another display than the game's nothing covers
+// the game, so there it stays up as long as the game runs, once the game has shown which display is its own.
+PanelPlace PlacePanel(const PanelScreen& screen, const std::string& display, bool alike = false);
 
 }  // namespace ombra

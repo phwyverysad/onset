@@ -66,7 +66,7 @@ ToastStand StandToast(const std::vector<RECT>& panels, ToastSpot spot, bool atta
                       const std::function<SIZE(bool attached)>& card, float radius, float s);
 
 // The process of the live toast a panel at `panel` (on the desktop) makes way for
-// (ui.toast_with_panel); 0: none.
+// (ui.toast_with_panel), one on the same display; 0: none.
 DWORD ToastInPlaceOf(const RECT& panel);
 
 // Headless verification: renders one frame of the toast card (fully opaque, mid-hold) to an
