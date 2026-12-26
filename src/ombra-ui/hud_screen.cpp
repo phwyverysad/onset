@@ -200,6 +200,16 @@ void HudScreen::Resume(const Edits& edits) {
     if (edits.notifications && toast_on_) Select(kToast);
 }
 
+bool HudScreen::Has(const std::string& addon) const {
+    return std::any_of(panels_.begin(), panels_.end(), [&](const Panel& p) { return p.addon == addon; });
+}
+
+void HudScreen::SelectAddon(const std::string& addon) {
+    for (const ombra::HudPlace& p : edit_.Places())
+        if (!p.how.hidden && panels_[p.panel].addon == addon) return Select(p.panel);
+    Select(std::nullopt);  // all hidden: the card lists them
+}
+
 std::string HudScreen::ToastText(const char* key) const { return Str(toast_, key); }
 
 bool HudScreen::ToastFlag(const char* key) const {
@@ -1148,10 +1158,10 @@ void HudScreen::Leave() {
         leaving_ = true;
         return;
     }
-    if (!Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
+    if (!Dirty()) return host_->LeaveHud();
     host_->ShowModal(Tr(L"Leave without saving?"),
                      settings_.Dirty() || ToastDirty() ? Tr(L"Your changes will be lost.") : Tr(L"Your changes to the layout will be lost."), true,
-                     [this] { host_->SwitchScreen(ActiveScreen::Home); }, nullptr, ModalButtons{N_(L"Leave"), N_(L"Keep editing")});
+                     [this] { host_->LeaveHud(); }, nullptr, ModalButtons{N_(L"Leave"), N_(L"Keep editing")});
 }
 
 void HudScreen::Save() {

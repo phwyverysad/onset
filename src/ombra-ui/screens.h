@@ -245,6 +245,9 @@ public:
     virtual void SwitchScreen(ActiveScreen screen) = 0;
     // From the HUD editor to Settings' notifications; Back there returns to the editor as it was left.
     virtual void OpenNotificationSettings() {}
+    // Arranges the panels of one add-on, from its page; leaving the editor comes back there.
+    virtual void ArrangeAddon(const std::string& addon, const std::wstring& name) { (void)addon; (void)name; }
+    virtual void LeaveHud() { SwitchScreen(ActiveScreen::Home); }
     // Asks get_status now: after the user starts or stops a recording (shown at once, before the
     // engine's event), and on each engine event.
     virtual void RefreshStatusNow() {}
@@ -581,6 +584,12 @@ struct AddonView {
     bool FitsOmbra() const { return state != "outdated" && state != "too_new"; }  // this Ombra's version can run it
     bool Switchable() const { return state != "not_allowed" && state != "broken" && FitsOmbra(); }
     bool Enabled() const { return state != "off" && state != "crashed"; }
+    bool ShowsPanels() const {  // over the games it runs in
+        return !games.empty() && std::find(scopes.begin(), scopes.end(), "panels") != scopes.end();
+    }
+    bool HasPage() const {  // something of its own to set there
+        return ShowsPanels() || std::any_of(settings.begin(), settings.end(), [](const Setting& s) { return s.type != "info"; });
+    }
 };
 
 // After Check now: the row about add-ons that need a newer Ombra, to run or for their latest version.
@@ -678,6 +687,8 @@ public:
     const std::vector<AddonView>& AddonsForTest() const { return addons_; }
     // The add-on whose own settings page is open ("" for the list); opening rebuilds.
     void OpenAddonPage(const std::string& id);
+    bool FocusById(const std::string& id);     // the control the keys can reach; false: none
+    void ReturnToAddon(const std::string& id);  // back from arranging its panels, the keys on what opened that
     const std::string& OpenAddonPageForTest() const { return addon_page_; }
     ombra::JsonValue StagedAddonValuesForTest() const { return StagedAddonValues(); }
     const std::map<std::string, bool>& StagedAddonSwitchesForTest() const { return addon_switches_; }

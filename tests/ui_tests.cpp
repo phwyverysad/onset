@@ -9097,6 +9097,69 @@ TEST_CASE("ui: an add-on that comes with Ombra is tagged Official and offers no 
     CHECK(has_more(*row(L"Fake")));
 }
 
+TEST_CASE("ui: an add-on with panels is arranged from its own page, once it runs") {
+    struct Host : FakeScreenHost {
+        std::vector<std::string> arranged;
+        void ArrangeAddon(const std::string& addon, const std::wstring&) override { arranged.push_back(addon); }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"stats","state":"ready","name":"Stats","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"off","state":"off","name":"Off","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"new","state":"too_new","name":"New","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"no-game","state":"ready","name":"No game","scopes":["panels"],"settings":[]},
+        {"addon":"plain","state":"ready","name":"Plain","scopes":["clips"],"games":["*"],"settings":[]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    const auto arrange = [&](const char* addon) {
+        screen.OpenAddonPage(addon);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        std::shared_ptr<ButtonControl> found;
+        for (const auto& w : screen.PageChildrenForTest())
+            if (auto card = std::dynamic_pointer_cast<CardContainer>(w))
+                for (const auto& r : card->rows)
+                    if (auto row = std::dynamic_pointer_cast<SettingRow>(r))
+                        for (const auto& c : row->controls)
+                            if (c->id == "addon-arrange") found = std::dynamic_pointer_cast<ButtonControl>(c);
+        return found;
+    };
+    CHECK_FALSE(arrange("plain"));
+    CHECK_FALSE(arrange("new"));
+    CHECK_FALSE(arrange("no-game"));
+    REQUIRE(arrange("off"));
+    CHECK_FALSE(arrange("off")->enabled);
+    const auto button = arrange("stats");
+    REQUIRE(button);
+    CHECK(button->enabled);
+    button->on_click();
+    CHECK(host.arranged == std::vector<std::string>{"stats"});
+
+    // Its panels alone are reason enough for a way to the page.
+    const auto linked = [&](const std::string& addon) {
+        screen.OpenAddonPage("");
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows)
+            if (auto row = std::dynamic_pointer_cast<AddonRow>(r))
+                for (const auto& c : row->controls)
+                    if (c->id == "addon-settings:" + addon) return true;
+        return false;
+    };
+    CHECK(linked("stats"));
+    CHECK_FALSE(linked("plain"));
+
+    // Back from the editor: that page again, whatever was opened meanwhile.
+    screen.SetActiveRail(0);
+    screen.ReturnToAddon("stats");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    CHECK(screen.OpenAddonPageForTest() == "stats");
+    CHECK(screen.FocusById("addon-arrange"));
+    CHECK_FALSE(screen.FocusById("no-such-control"));
+}
+
 TEST_CASE("ui: an add-on's name line fits its row: a linked folder shortens before the name") {
     HeadlessDraw h(1200, 200);
     REQUIRE(h.ok);
@@ -10169,6 +10232,11 @@ namespace {
 struct HudHost : FakeScreenHost {
     ActiveScreen went = ActiveScreen::Hud;
     void SwitchScreen(ActiveScreen s) override { went = s; }
+    int  left = 0;
+    void LeaveHud() override {
+        ++left;
+        ScreenHost::LeaveHud();
+    }
     int  opened_settings = 0;
     void OpenNotificationSettings() override { ++opened_settings; }
     JsonValue patch;
@@ -10537,6 +10605,25 @@ struct HudSetsBench : HudBench {
     void Answer(const char* json) { std::exchange(host.answer, nullptr)(ombra::ParseJson(json)); }
 };
 }  // namespace
+
+TEST_CASE("hud screen: opened for an add-on, its first panel that shows is selected, and leaving goes back") {
+    HudBench b;
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left","hidden":true}]}])")));
+    CHECK(b.screen.Has("a.x"));
+    CHECK_FALSE(b.screen.Has("c.z"));
+    b.screen.SelectAddon("a.x");
+    b.Draw();
+    CHECK(b.screen.SelectedForTest() == "two");
+    b.screen.Escape();
+    CHECK(b.host.left == 1);
+
+    // All of its panels hidden: the card lists them instead.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"b.y","id":"bare","spot":"top_left","hidden":true}]}])")));
+    b.screen.SelectAddon("b.y");
+    b.Draw();
+    CHECK(b.screen.SelectedForTest().empty());
+    CHECK(b.screen.ControlForTest("show:b.y/bare"));
+}
 
 TEST_CASE("hud screen: the add-on settings tab shows for an add-on with settings, only those that count here") {
     HudSetsBench b;

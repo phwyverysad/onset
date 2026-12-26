@@ -1953,6 +1953,12 @@ void SettingsScreen::SetActiveRail(int index) {
 
 void SettingsScreen::OpenNotifications() { ShowPage(kRailAppearance, 2); }
 
+void SettingsScreen::ReturnToAddon(const std::string& id) {
+    if (rail_.selected == kRailAddons && addon_page_ == id) return;  // as it was left, scrolled and folded
+    ShowPage(kRailAddons, 0);
+    OpenAddonPage(id);
+}
+
 void SettingsScreen::SetActiveSubTab(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.tabs.size()) || index == ActiveSubTab()) return;
     ShowPage(rail_.selected, index);
@@ -2218,6 +2224,15 @@ void SettingsScreen::FocusStop(Control* to) {
     if (auto* field = dynamic_cast<TextFieldControl*>(to)) field->SetCaret(field->text.size());
     else if (auto* pattern = dynamic_cast<TemplateFieldControl*>(to)) pattern->SetCaret(pattern->text.size());
     follow_focus_ = true;
+}
+
+bool SettingsScreen::FocusById(const std::string& id) {
+    for (Control* c : KeyStops())
+        if (c->id == id) {
+            FocusStop(c);
+            return true;
+        }
+    return false;
 }
 
 bool SettingsScreen::MoveFocus(bool back, TabEnds ends) {

@@ -54,6 +54,10 @@ public:
     Edits Unsaved() const;
     void  Resume(const Edits& edits);
 
+    bool Has(const std::string& addon) const;  // one of its panels can be arranged
+    void SelectAddon(const std::string& addon);  // its first panel that shows
+    const std::wstring& GameName() const { return game_name_; }  // empty: no game runs
+
     bool       OnMouseMove(D2D1_POINT_2F pt);
     bool       OnMouseDown(D2D1_POINT_2F pt);
     void       OnMouseUp(D2D1_POINT_2F pt);  // (-1,-1): the mouse was taken away, so a drag is off
@@ -78,6 +82,7 @@ public:
     std::optional<size_t>      Selected() const { return selected_; }
     bool                       Dragging() const { return drag_ && drag_->moving; }
     std::optional<D2D1_RECT_F> PanelRect(const std::string& id) const;  // as last drawn; none: not on screen
+    std::string                SelectedForTest() const { return selected_ && *selected_ < panels_.size() ? panels_[*selected_].id : std::string(); }
     Control*                   FocusedForTest() const;
     Control*                   ControlForTest(const std::string& name) const;  // as last drawn; null: not there
     D2D1_RECT_F                SettingsViewForTest() const { return view_; }

@@ -944,6 +944,22 @@ msgid "Linked add-ons show here once this is saved."
 msgstr "保存后，已链接的插件会显示在此处。"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "In your HUD"
+msgstr "在你的 HUD 中"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Where it shows over your game, its size and its look."
+msgstr "它在游戏上显示的位置、大小和外观。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Turn it on and save to arrange it."
+msgstr "开启并保存后即可调整。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Arrange"
+msgstr "调整布局"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "What it says it does"
 msgstr "声称的功能"
 
@@ -1978,6 +1994,20 @@ msgstr "无法读取已保存的布局。原因见 Ombra 的日志。"
 #: src/ombra-ui/overlay_window.cpp
 msgid "Ombra didn't answer. Try again in a moment."
 msgstr "Ombra 没有响应，请稍后再试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "{0} has nothing to arrange right now"
+msgstr "{0} 目前没有可调整的内容"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Try again while it shows something over a game."
+msgstr "请在它于游戏上显示内容时再试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "It isn't showing anything in {0}. Try again once it does."
+msgstr "它目前没有在 {0} 中显示任何内容。请在它显示后再试。"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
@@ -4932,3 +4962,10 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
+
+#~ msgid "It can be arranged once it has shown something over a game."
+#~ msgstr "它在游戏上显示过内容后，就可以调整。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "It shows nothing in {0}: it isn't made for it, or it's turned off for it."
+#~ msgstr "它在 {0} 中不显示任何内容：它不是为该游戏制作的，或已对该游戏关闭。"

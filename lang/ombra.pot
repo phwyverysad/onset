@@ -958,6 +958,22 @@ msgid "Linked add-ons show here once this is saved."
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+msgid "In your HUD"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Where it shows over your game, its size and its look."
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Turn it on and save to arrange it."
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Arrange"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
 msgid "What it says it does"
 msgstr ""
 
@@ -1994,6 +2010,20 @@ msgstr ""
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Ombra didn't answer. Try again in a moment."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "{0} has nothing to arrange right now"
+msgstr ""
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Try again while it shows something over a game."
+msgstr ""
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "It isn't showing anything in {0}. Try again once it does."
 msgstr ""
 
 #: src/ombra-ui/overlay_window.cpp

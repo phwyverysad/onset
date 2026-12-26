@@ -343,7 +343,9 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     hud_edit_btn_.icon = IconType::Layout;
     hud_edit_btn_.tooltip = ombra::Tr(L"Arrange your HUD");
     hud_edit_btn_.on_click = [this]() {
-        if (HudEditShown()) SwitchScreen(ActiveScreen::Hud);
+        if (!HudEditShown()) return;
+        hud_from_.clear();
+        SwitchScreen(ActiveScreen::Hud);
     };
     bell_btn_.icon = IconType::Bell;
     bell_btn_.tooltip = ombra::Tr(L"Notifications");
@@ -793,7 +795,7 @@ void OverlayHost::FocusHeader(Control* to) {
 
 void OverlayHost::FocusAfterSwitch(ActiveScreen from) {
     if (active_screen_ == ActiveScreen::Settings && settings_screen_) {
-        settings_screen_->MoveFocus(false, TabEnds::Enter);
+        if (from != ActiveScreen::Hud || !settings_screen_->FocusById("addon-arrange")) settings_screen_->MoveFocus(false, TabEnds::Enter);
     } else if (active_screen_ == ActiveScreen::Clips) {
         FocusHeader(&back_btn_);  // the grid has no stops
     } else if (active_screen_ == ActiveScreen::Home) {  // back on what opened the other screen
@@ -966,6 +968,17 @@ void OverlayHost::OpenNotificationSettings() {
     SwitchScreen(ActiveScreen::Settings);
 }
 
+void OverlayHost::ArrangeAddon(const std::string& addon, const std::wstring& name) {
+    hud_pick_.emplace(addon, name);
+    SwitchScreen(ActiveScreen::Hud);
+}
+
+void OverlayHost::LeaveHud() {
+    if (hud_from_.empty()) return SwitchScreen(ActiveScreen::Home);
+    settings_screen_->ReturnToAddon(std::exchange(hud_from_, {}));
+    SwitchScreen(ActiveScreen::Settings);
+}
+
 void OverlayHost::BackFromSettings() {
     // With the engine gone the HUD editor can't open: only edits are worth staying for.
     const bool hud = active_screen_ == ActiveScreen::Settings && hud_left_ && (hud_left_->dirty || (client_ && client_->Connected()));
@@ -1048,6 +1061,7 @@ void OverlayHost::ConfirmStopAppRecording(const RecordingPillsControl::Entry& e)
 
 void OverlayHost::SwitchScreen(ActiveScreen screen) {
     const uint64_t gen = ++switch_generation_;
+    const auto     pick = std::exchange(hud_pick_, std::nullopt);
     // The setup's first frame needs its recommendation, so it opens when the answers are in. With the
     // engine stalled the screen stays where it is meanwhile, responsive, Esc included.
     if (screen == ActiveScreen::Setup && setup_screen_ && client_ && client_->Connected()) {
@@ -1060,20 +1074,20 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
         return;
     }
     if (screen == ActiveScreen::Hud) {
-        const auto failed = [this](bool answered = false) {
+        const auto failed = [this, pick](bool answered = false) {
             // Back from Settings with nothing to lose: don't hold them there until it answers.
-            if (hud_left_ && !hud_left_->dirty) SwitchScreen(ActiveScreen::Home);
+            if (!pick && hud_left_ && !hud_left_->dirty) SwitchScreen(ActiveScreen::Home);
             ShowModal(ombra::Tr(L"Your HUD can't be arranged right now"),
                       answered ? ombra::Tr(L"The saved layout couldn't be read. Ombra's log says why.")
                                : ombra::Tr(L"Ombra didn't answer. Try again in a moment."),
                       false, nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
         };
         if (!client_ || !client_->Connected()) return failed();
-        FetchWithGrace({"addon_panels", "get_config", "addon_list"}, [this, gen, failed](EngineReplies replies) {
+        FetchWithGrace({"addon_panels", "get_config", "addon_list"}, [this, gen, failed, pick](EngineReplies replies) {
             if (gen != switch_generation_) return;
             // Without the add-ons their unsaved settings have nowhere to go back to.
             if (!replies[0] || !replies[1] || (!replies[2] && hud_left_ && hud_left_->settings.Dirty())) failed();
-            else if (!OpenHud(*replies[0], *replies[1], replies[2] ? &*replies[2] : nullptr)) failed(true);
+            else if (!OpenHud(*replies[0], *replies[1], replies[2] ? &*replies[2] : nullptr, pick)) failed(true);
         });
         return;
     }
@@ -1116,9 +1130,23 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
     RequestRepaint();
 }
 
-bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons) {
+bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons,
+                          const std::optional<std::pair<std::string, std::wstring>>& pick) {
     if (!hud_screen_->Open(panels, config, addons)) return false;
+    if (pick && !hud_screen_->Has(pick->first)) {
+        const std::wstring game = hud_screen_->GameName();
+        hud_screen_->Close();
+        ShowModal(ombra::TrF(L"{0} has nothing to arrange right now", {pick->second}),
+                  game.empty() ? ombra::Tr(L"Try again while it shows something over a game.")
+                               : ombra::TrF(L"It isn't showing anything in {0}. Try again once it does.", {game}),
+                  false, nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
+        return true;
+    }
     if (hud_left_) hud_screen_->Resume(*hud_left_);
+    if (pick) {
+        hud_screen_->SelectAddon(pick->first);
+        hud_from_ = pick->first;
+    }
     ActivateScreen(ActiveScreen::Hud);
     RequestRepaint();
     return true;
@@ -2723,6 +2751,7 @@ void OverlayHost::Hide() {
     if (clips_screen_) clips_screen_->Leave();
     if (hud_screen_) hud_screen_->Close();
     hud_left_.reset();
+    hud_from_.clear();
     panels_hold_.reset();
     ClearHeaderFocus();  // the controls outlive the window: the next open starts without a ring
     ClearScreenFocus();

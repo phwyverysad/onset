@@ -874,7 +874,7 @@ void SettingsScreen::BuildAddonsPage() {
             ++n;
             const JsonValue* mine = values.Find(a.id);
             auto row = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
-            if (std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
+            if (a.HasPage()) {
                 auto link = std::make_shared<LinkControl>();
                 link->id = "addon-settings:" + a.id;
                 link->icon = IconType::Sliders;
@@ -1122,7 +1122,7 @@ void SettingsScreen::BuildAddonsPage() {
                 auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
                 r->by = a.folder;
                 r->by_is_folder = true;
-                if (a.state != "broken" && std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
+                if (a.state != "broken" && a.HasPage()) {
                     auto link = std::make_shared<LinkControl>();
                     link->id = "addon-settings:" + a.id;
                     link->icon = IconType::Sliders;
@@ -1186,6 +1186,20 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
             row->controls.push_back(sw);
         }
         card->rows.push_back(row);
+        if (a.ShowsPanels() && (a.state == "ready" || !a.Enabled())) {
+            auto hud = std::make_shared<SettingRow>();
+            hud->title = Tr(L"In your HUD");
+            hud->help  = a.Enabled() ? Tr(L"Where it shows over your game, its size and its look.") : Tr(L"Turn it on and save to arrange it.");
+            auto arrange = std::make_shared<ButtonControl>();
+            arrange->id = "addon-arrange";
+            arrange->label = Tr(L"Arrange");
+            arrange->icon = IconType::Layout;
+            arrange->in_row = true;
+            arrange->enabled = a.state == "ready";
+            arrange->on_click = [this, id = a.id, name = a.name] { host_->ArrangeAddon(id, name); };
+            hud->controls.push_back(arrange);
+            card->rows.push_back(hud);
+        }
         if (auto access = MakeAccessLines(a); !access->lines.empty()) {
             auto fold = std::make_shared<FoldRow>();
             fold->id = "addon-access";

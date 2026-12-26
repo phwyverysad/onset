@@ -96,7 +96,8 @@ public:
     D2D1_RECT_F HudEditBounds() const { return hud_edit_btn_.bounds; }
     HudScreen*  GetHudScreen() { return hud_screen_.get(); }
     // Shows the screen that arranges the panels, from the engine's answers. False: they weren't usable.
-    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr);
+    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr,
+                 const std::optional<std::pair<std::string, std::wstring>>& pick = std::nullopt);
     std::optional<bool> HudOnForTest() const { return hud_on_; }
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
     void PasteText(const std::wstring& text);  // into the field in use, if any
@@ -109,6 +110,8 @@ public:
     void OpenExternalWindow(const std::function<bool()>& open, std::function<void()> on_return) override;
     void SwitchScreen(ActiveScreen screen) override;
     void OpenNotificationSettings() override;
+    void ArrangeAddon(const std::string& addon, const std::wstring& name) override;
+    void LeaveHud() override;
     void RefreshStatusNow() override;
     void ShowModal(const std::wstring& title, const std::wstring& msg,
                    bool is_danger, std::function<void()> on_confirm,
@@ -424,6 +427,9 @@ private:
     bool              hud_editable_ = false;  // the engine answers
     // Left for the notification settings: what Back opens the HUD editor with.
     std::optional<HudScreen::Edits> hud_left_;
+    // The add-on whose page the HUD editor was opened from, to go back to; and one it is being opened for.
+    std::string hud_from_;
+    std::optional<std::pair<std::string, std::wstring>> hud_pick_;  // id, name
     // While it lives the engine keeps the live panels hidden: this process draws them itself.
     class PanelsHold;
     std::unique_ptr<PanelsHold> panels_hold_;

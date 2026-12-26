@@ -958,6 +958,22 @@ msgid "Linked add-ons show here once this is saved."
 msgstr "Os complementos vinculados aparecem aqui depois de salvar."
 
 #: src/ombra-ui/addons_page.cpp
+msgid "In your HUD"
+msgstr "No seu HUD"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Where it shows over your game, its size and its look."
+msgstr "Onde aparece sobre o jogo, o tamanho e a aparência."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Turn it on and save to arrange it."
+msgstr "Ative e salve para organizar."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Arrange"
+msgstr "Organizar"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "What it says it does"
 msgstr "O que ele diz fazer"
 
@@ -1995,6 +2011,20 @@ msgstr "Não foi possível ler o layout salvo. O log do Ombra diz o motivo."
 #: src/ombra-ui/overlay_window.cpp
 msgid "Ombra didn't answer. Try again in a moment."
 msgstr "O Ombra não respondeu. Tente de novo em instantes."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "{0} has nothing to arrange right now"
+msgstr "{0} não tem nada para organizar agora"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Try again while it shows something over a game."
+msgstr "Tente de novo enquanto ele mostrar algo sobre um jogo."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "It isn't showing anything in {0}. Try again once it does."
+msgstr "Ele não está mostrando nada em {0}. Tente de novo quando mostrar."
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
@@ -4959,3 +4989,10 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "It can be arranged once it has shown something over a game."
+#~ msgstr "Você poderá organizá-lo depois que ele mostrar algo sobre um jogo."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#~ msgid "It shows nothing in {0}: it isn't made for it, or it's turned off for it."
+#~ msgstr "Ele não mostra nada em {0}: não foi feito para esse jogo ou está desativado nele."
