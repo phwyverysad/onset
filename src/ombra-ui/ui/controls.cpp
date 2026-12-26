@@ -1494,20 +1494,25 @@ void TextFieldControl::Press(D2D1_POINT_2F pt) {
 bool TextFieldControl::OnKeyDown(UINT vk) {
     if (!focused) return false;
     size_t c = Caret();
+    // A surrogate pair (an emoji) is one character: never step into it or delete half.
+    const auto   pair   = [this](size_t i) { return i + 1 < text.size() && IS_SURROGATE_PAIR(text[i], text[i + 1]); };
+    const size_t before = c >= 2 && pair(c - 2) ? 2 : c > 0 ? 1 : 0;
+    const size_t after  = pair(c) ? 2 : c < text.size() ? 1 : 0;
     switch (vk) {
-        case VK_LEFT:  if (c > 0) --c; break;
-        case VK_RIGHT: if (c < text.size()) ++c; break;
+        case VK_LEFT:  c -= before; break;
+        case VK_RIGHT: c += after; break;
         case VK_HOME:  c = 0; break;
         case VK_END:   c = text.size(); break;
         case VK_BACK:
             if (c == 0) return true;
-            text.erase(--c, 1);
+            c -= before;
+            text.erase(c, before);
             caret_ = c;
             if (on_edit) on_edit(text);
             return true;
         case VK_DELETE:
             if (c >= text.size()) return true;
-            text.erase(c, 1);
+            text.erase(c, after);
             if (on_edit) on_edit(text);
             return true;
         case VK_RETURN:

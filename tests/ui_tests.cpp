@@ -7963,6 +7963,27 @@ TEST_CASE("overlay: a paste types the clipboard's first line into the field in u
     CHECK(ombra::WriteJsonCompact(*staged).find("\"Mineand yours\"") != std::string::npos);
 }
 
+TEST_CASE("ui: a text field steps over and deletes an emoji whole") {
+    TextFieldControl f;
+    f.focused = true;
+    f.text = L"a\xD83D\xDE00" L"b";
+    f.SetCaret(3);
+    f.OnKeyDown(VK_LEFT);
+    CHECK(f.Caret() == 1);
+    f.OnKeyDown(VK_RIGHT);
+    CHECK(f.Caret() == 3);
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text == L"ab");
+    CHECK(f.Caret() == 1);
+    f.text = L"a\xD83D\xDE00" L"b";
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"ab");
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"a");
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text.empty());
+}
+
 TEST_CASE("ui: a paste is one edit, cut where the field is full and never through a character") {
     TextFieldControl f;
     int edits = 0;
