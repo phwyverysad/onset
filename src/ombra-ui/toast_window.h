@@ -14,6 +14,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,6 +51,14 @@ ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int c
 // its edge; an attached one has no place but the edge. Null: no room.
 std::optional<ToastPlacement> PlaceToastPast(const std::vector<RECT>& panels, ToastSpot spot, bool attached, const RECT& area,
                                              int card_w, int card_h, float radius, float s);
+struct ToastStand {
+    ToastPlacement at;
+    bool           attached = false;  // as it ends up, not as set
+};
+// Where one stands among `panels`: past them; an attached one whose edge has a panel floats; with no
+// room, over them, as set. Attached docks to `edge_area`, floating to `work_area`. `card`: its size.
+ToastStand StandToast(const std::vector<RECT>& panels, ToastSpot spot, bool attached, const RECT& edge_area, const RECT& work_area,
+                      const std::function<SIZE(bool attached)>& card, float radius, float s);
 
 // Headless verification: renders one frame of the toast card (fully opaque, mid-hold) to an
 // offscreen D3D11 texture and saves it as a PNG, exactly like overlay_window.h's RunOverlayTest —

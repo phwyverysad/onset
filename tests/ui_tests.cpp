@@ -2600,6 +2600,34 @@ TEST_CASE("ui: a toast's window holds its card, its gap or its fillets, on the c
     }
 }
 
+TEST_CASE("ui: an attached toast floats past a panel at its edge, and covers it with no room") {
+    const RECT screen{0, 0, 1920, 1080}, work{0, 0, 1920, 1032};
+    // As a pill and a card differ: the size may depend on the look.
+    const auto size  = [](bool attached) { return attached ? SIZE{300, 64} : SIZE{280, 60}; };
+    const auto stand = [&](const std::vector<RECT>& panels, bool attached) {
+        return StandToast(panels, ToastSpot::BottomRight, attached, screen, work, size, 12.0f, 1.0f);
+    };
+    const auto bottom = [](const ToastStand& s) { return s.at.y + s.at.card.bottom; };
+
+    const ToastStand usual = stand({}, true);
+    CHECK(usual.attached);
+    CHECK(bottom(usual) == 1080);  // the screen's edge
+    CHECK(bottom(stand({}, false)) == 1008);  // the work area's
+
+    const ToastStand past = stand({{1700, 900, 1920, 1080}}, true);
+    CHECK_FALSE(past.attached);
+    CHECK(bottom(past) == 892);
+    CHECK(past.at.card.right - past.at.card.left == 280);
+
+    const RECT full{1500, 0, 1920, 1080};
+    for (const bool attached : {true, false}) {
+        CAPTURE(attached);
+        const ToastStand over = stand({full}, attached);
+        CHECK(over.attached == attached);
+        CHECK(bottom(over) == bottom(stand({}, attached)));
+    }
+}
+
 TEST_CASE("ui: a toast goes past the panels in its way") {
     const RECT area{100, 50, 2020, 1130};
     const auto place = [&](const std::vector<RECT>& panels, ToastSpot spot, bool attached = false, float s = 1.0f) {

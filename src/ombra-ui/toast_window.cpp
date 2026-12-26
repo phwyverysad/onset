@@ -992,6 +992,18 @@ std::optional<ToastPlacement> PlaceToastPast(const std::vector<RECT>& panels, To
     return std::nullopt;
 }
 
+ToastStand StandToast(const std::vector<RECT>& panels, ToastSpot spot, bool attached, const RECT& edge_area, const RECT& work_area,
+                      const std::function<SIZE(bool attached)>& card, float radius, float s) {
+    const auto place = [&](bool at_edge, const std::vector<RECT>& past) {
+        const SIZE size = card(at_edge);
+        return PlaceToastPast(past, spot, at_edge, at_edge ? edge_area : work_area, size.cx, size.cy, radius, s);
+    };
+    if (const auto clear = place(attached, panels)) return {*clear, attached};
+    if (attached)
+        if (const auto clear = place(false, panels)) return {*clear, false};
+    return {place(attached, {}).value_or(ToastPlacement{}), attached};
+}
+
 int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE save_info, bool sound_only) {
     ToastInfo info{};
     if (!LookupToastInfo(event, &info)) {
@@ -1056,23 +1068,21 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     // from. Second pass corrects size/position and creates the swapchain at the real scale.
     // The card's size comes from the theme's density (ToastCard::Height), set above.
     const bool save = toast.IsPending() || event == L"save_ok";
-    const auto place_at = [&](float scale, bool at_edge, const std::vector<RECT>& panels) {
-        toast.SetSpot(spot, at_edge);  // the card measures and draws itself by it
-        return PlaceToastPast(panels, spot, at_edge, at_edge ? edge_area : mi.rcWork,
-                              static_cast<int>(std::ceil(ToastCard::Width(toast.GetTheme(), scale))),
-                              static_cast<int>(std::ceil(toast.CardHeight(save))),
-                              ToastCard::EdgeRadius(toast.GetTheme(), scale), scale);
+    const auto stand = [&](float scale, const std::vector<RECT>& panels) {
+        const auto card = [&](bool at_edge) -> SIZE {
+            toast.SetSpot(spot, at_edge);  // the card measures and draws itself by it
+            return {static_cast<LONG>(std::ceil(ToastCard::Width(toast.GetTheme(), scale))), static_cast<LONG>(std::ceil(toast.CardHeight(save)))};
+        };
+        const ToastStand s = StandToast(panels, spot, attached, edge_area, mi.rcWork, card, ToastCard::EdgeRadius(toast.GetTheme(), scale), scale);
+        toast.SetSpot(spot, s.attached);
+        return s.at;
     };
-    const ToastPlacement guess = place_at(1.0f, attached, {}).value_or(ToastPlacement{});
+    const ToastPlacement guess = stand(1.0f, {});
     if (!toast.CreateHostWindow(guess.x, guess.y, guess.w, guess.h)) return 1;
 
     // Past the add-ons' panels, which stay put; with no room past them, over them: what it says
     // matters more for these few seconds. Placed once: a panel that grows later goes under it.
-    const std::vector<RECT> panels = PanelsOnScreen(mi.rcMonitor);
-    std::optional<ToastPlacement> clear = place_at(toast.dpi_scale, attached, panels);
-    if (!clear && attached) clear = place_at(toast.dpi_scale, false, panels);
-    if (!clear) clear = place_at(toast.dpi_scale, attached, {});
-    const ToastPlacement at = *clear;
+    const ToastPlacement at = stand(toast.dpi_scale, PanelsOnScreen(mi.rcMonitor));
     toast.SetCardRect(at.card);
     SetWindowPos(toast.Hwnd(), nullptr, at.x, at.y, at.w, at.h, SWP_NOACTIVATE | SWP_NOZORDER);
 
