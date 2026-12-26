@@ -52,4 +52,8 @@ private:
 // not 0 when drawing failed, a lost graphics device included: the engine starts a new one.
 int RunPanels(HANDLE feed);
 
+// The panel windows on screen now that reach into `monitor`, on the desktop, whichever process drew
+// them: a toast goes past these.
+std::vector<RECT> PanelsOnScreen(const RECT& monitor);
+
 }  // namespace ombra_ui

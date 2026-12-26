@@ -355,8 +355,8 @@ private:
         } else if (resized && !l.surface.Resize(gfx_, width, height)) {
             return false;
         }
-        if (!first && moved)
-            SetWindowPos(l.hwnd, HWND_TOPMOST, w.bounds.left, w.bounds.top, width, height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if (!first && moved)  // its order kept: raised, it would cover a toast. StayAbove sees to the game
+            SetWindowPos(l.hwnd, nullptr, w.bounds.left, w.bounds.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
         if (first || resized || look != l.look) {
             gfx_.dc->SetTarget(l.surface.bitmap.Get());
             gfx_.dc->SetTextRenderingParams(theme_.TextRendering());
@@ -437,6 +437,23 @@ int RunPanels(HANDLE feed) {
     const int     rc  = Pump(*reader);
     if (SUCCEEDED(com)) CoUninitialize();
     return rc;
+}
+
+std::vector<RECT> PanelsOnScreen(const RECT& monitor) {
+    struct Found {
+        const RECT&       monitor;
+        std::vector<RECT> rects;
+    } found{monitor, {}};
+    EnumWindows([](HWND hwnd, LPARAM at) -> BOOL {
+        Found&  f = *reinterpret_cast<Found*>(at);
+        wchar_t cls[ARRAYSIZE(kPanelWindowClass) + 1]{};  // one more, so a longer name differs
+        RECT    r{}, on{};
+        if (IsWindowVisible(hwnd) && GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) && wcscmp(cls, kPanelWindowClass) == 0 &&
+            GetWindowRect(hwnd, &r) && IntersectRect(&on, &r, &f.monitor))
+            f.rects.push_back(r);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&found));
+    return found.rects;
 }
 
 }  // namespace ombra_ui

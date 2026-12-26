@@ -2600,6 +2600,60 @@ TEST_CASE("ui: a toast's window holds its card, its gap or its fillets, on the c
     }
 }
 
+TEST_CASE("ui: a toast goes past the panels in its way") {
+    const RECT area{100, 50, 2020, 1130};
+    const auto place = [&](const std::vector<RECT>& panels, ToastSpot spot, bool attached = false, float s = 1.0f) {
+        return PlaceToastPast(panels, spot, attached, area, 300, 64, 12.0f, s);
+    };
+    const auto top    = [](const ToastPlacement& p) { return p.y + p.card.top; };
+    const auto bottom = [](const ToastPlacement& p) { return p.y + p.card.bottom; };
+
+    // Nothing in its way: its usual place, whatever stands elsewhere.
+    const std::vector<RECT> elsewhere = {{1000, 500, 1100, 600}, {-500, 50, 90, 1130}};
+    for (int i = 0; i < kToastSpots; ++i)
+        for (const bool attached : {false, true}) {
+            CAPTURE(i);
+            CAPTURE(attached);
+            const auto usual = PlaceToast(static_cast<ToastSpot>(i), attached, area, 300, 64, 12.0f, 1.0f);
+            const auto p     = place(elsewhere, static_cast<ToastSpot>(i), attached);
+            REQUIRE(p);
+            CHECK(p->x == usual.x);
+            CHECK(p->y == usual.y);
+        }
+
+    // 8 past the panel, away from the edge, and not moved sideways.
+    const auto down = place({{116, 66, 300, 200}}, ToastSpot::TopLeft);
+    REQUIRE(down);
+    CHECK(top(*down) == 208);
+    CHECK(down->x == PlaceToast(ToastSpot::TopLeft, false, area, 300, 64, 12.0f, 1.0f).x);
+    const auto up = place({{1800, 1000, 2004, 1114}}, ToastSpot::BottomRight);
+    REQUIRE(up);
+    CHECK(bottom(*up) == 992);
+    const auto centre = place({{900, 50, 1200, 90}}, ToastSpot::TopCenter, false, 2.0f);
+    REQUIRE(centre);
+    CHECK(top(*centre) == 106);  // the gap at 200%
+    CHECK(centre->y == 90);      // its window starts at the panel, so its slide doesn't cross it
+    CHECK(centre->h == 80);
+    const auto low = place({{900, 1090, 1200, 1130}}, ToastSpot::BottomCenter);
+    REQUIRE(low);
+    CHECK(bottom(*low) == 1082);
+    CHECK(low->y + low->h == 1090);
+
+    // Past every one, in whatever order they are found; another spot's wide one counts too.
+    const RECT a{116, 66, 300, 130}, b{116, 138, 300, 300}, wide{300, 320, 1800, 400};
+    for (const auto& panels : {std::vector<RECT>{a, b, wide}, {wide, b, a}, {b, a, wide}}) {
+        const auto p = place(panels, ToastSpot::TopLeft);
+        REQUIRE(p);
+        CHECK(top(*p) == 408);
+    }
+
+    // Attached needs the edge; and no room is no place, not one past the other edge.
+    CHECK_FALSE(place({{100, 50, 312, 132}}, ToastSpot::TopLeft, true));
+    CHECK(place({{100, 50, 312, 1034}}, ToastSpot::TopLeft));  // 1034 + 8 + 64 + 24 = 1130
+    CHECK_FALSE(place({{100, 50, 312, 1035}}, ToastSpot::TopLeft));
+    CHECK_FALSE(place({{100, 145, 312, 1130}}, ToastSpot::BottomLeft));
+}
+
 TEST_CASE("ui: every notification position in the config has its own place") {
     const char* const keys[kToastSpots] = {"top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center"};
     for (int i = 0; i < kToastSpots; ++i) CHECK(ParseToastSpot(keys[i]) == static_cast<ToastSpot>(i));

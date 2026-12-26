@@ -1,5 +1,6 @@
 // See toast_window.h for the "why a new class, why no pipe" summary.
 #include "ombra-ui/toast_window.h"
+#include "ombra-ui/panel_window.h"
 #include "ombra-ui/popup_window.h"
 #include "ombra/brand.h"
 #include "ombra-ui/toast_sounds.h"
@@ -26,7 +27,9 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace ombra_ui {
@@ -949,6 +952,46 @@ ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int c
     return p;
 }
 
+std::optional<ToastPlacement> PlaceToastPast(const std::vector<RECT>& panels, ToastSpot spot, bool attached, const RECT& area,
+                                             int card_w, int card_h, float radius, float s) {
+    ToastPlacement p   = PlaceToast(spot, attached, area, card_w, card_h, radius, s);
+    const bool     top = ToastSpotTop(spot);
+    const int      gap = static_cast<int>(std::lround(kPanelGapDip * s));
+    // What is seen: an attached one's window, for its fillets; a floating one's card, without the
+    // empty gap its window has.
+    const auto seen = [&]() -> RECT {
+        if (attached) return {p.x, p.y, p.x + p.w, p.y + p.h};
+        return {p.x + std::lround(p.card.left), p.y + std::lround(p.card.top), p.x + std::lround(p.card.right),
+                p.y + std::lround(p.card.bottom)};
+    };
+    // Each step clears one panel for good, since it only ever moves away from the edge.
+    for (size_t i = 0; i <= panels.size(); ++i) {
+        const RECT c   = seen();
+        const auto hit = std::find_if(panels.begin(), panels.end(), [&](const RECT& o) {
+            return c.left < o.right + gap && o.left < c.right + gap && c.top < o.bottom + gap && o.top < c.bottom + gap;
+        });
+        if (hit == panels.end()) {
+            const int  margin = static_cast<int>(kMarginDip * s);  // to the other edge, once moved
+            const bool moved  = i > 0;
+            if (moved && (c.top < area.top + margin || c.bottom > area.bottom - margin)) return std::nullopt;
+            // A centre one slides up or down: its window ends at the panel, so it never crosses it.
+            const int spare = ToastSpotCenter(spot) ? p.h - card_h - gap : 0;
+            if (moved && spare > 0) {
+                p.h -= spare;
+                if (top) {
+                    p.y += spare;
+                    p.card.top -= static_cast<float>(spare);
+                    p.card.bottom -= static_cast<float>(spare);
+                }
+            }
+            return p;
+        }
+        if (attached) return std::nullopt;
+        p.y += top ? hit->bottom + gap - c.top : hit->top - gap - c.bottom;
+    }
+    return std::nullopt;
+}
+
 int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE save_info, bool sound_only) {
     ToastInfo info{};
     if (!LookupToastInfo(event, &info)) {
@@ -990,7 +1033,6 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     params.partly        = toast.partly;
     ApplyEventParams(event, params, &toast.info, &toast.note);
     toast.LoadPicture(toast.info_icon);
-    toast.SetSpot(spot, attached);
     toast.SetCompact(cfg.ui_toast_style == "compact");
     toast.SetDetails(cfg.ui_toast_details);
     toast.SetTimeBar(cfg.ui_toast_time_bar);
@@ -1008,20 +1050,29 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     // free of both problems, since the window's screen footprint never changes.
     // An attached toast grows out of an edge that is there to see: the screen's own under a
     // fullscreen game, else the taskbar's.
-    const RECT area = attached && CoversMonitor(fg, mi.rcMonitor) ? mi.rcMonitor : mi.rcWork;
+    const RECT edge_area = CoversMonitor(fg, mi.rcMonitor) ? mi.rcMonitor : mi.rcWork;
 
     // First pass: create at a 96-dpi guess so we have an HWND to query the real per-monitor DPI
     // from. Second pass corrects size/position and creates the swapchain at the real scale.
     // The card's size comes from the theme's density (ToastCard::Height), set above.
     const bool save = toast.IsPending() || event == L"save_ok";
-    const auto place_at = [&](float scale) {
-        return PlaceToast(spot, attached, area, static_cast<int>(std::ceil(ToastCard::Width(toast.GetTheme(), scale))),
-                          static_cast<int>(std::ceil(toast.CardHeight(save))), ToastCard::EdgeRadius(toast.GetTheme(), scale), scale);
+    const auto place_at = [&](float scale, bool at_edge, const std::vector<RECT>& panels) {
+        toast.SetSpot(spot, at_edge);  // the card measures and draws itself by it
+        return PlaceToastPast(panels, spot, at_edge, at_edge ? edge_area : mi.rcWork,
+                              static_cast<int>(std::ceil(ToastCard::Width(toast.GetTheme(), scale))),
+                              static_cast<int>(std::ceil(toast.CardHeight(save))),
+                              ToastCard::EdgeRadius(toast.GetTheme(), scale), scale);
     };
-    const ToastPlacement guess = place_at(1.0f);
+    const ToastPlacement guess = place_at(1.0f, attached, {}).value_or(ToastPlacement{});
     if (!toast.CreateHostWindow(guess.x, guess.y, guess.w, guess.h)) return 1;
 
-    const ToastPlacement at = place_at(toast.dpi_scale);
+    // Past the add-ons' panels, which stay put; with no room past them, over them: what it says
+    // matters more for these few seconds. Placed once: a panel that grows later goes under it.
+    const std::vector<RECT> panels = PanelsOnScreen(mi.rcMonitor);
+    std::optional<ToastPlacement> clear = place_at(toast.dpi_scale, attached, panels);
+    if (!clear && attached) clear = place_at(toast.dpi_scale, false, panels);
+    if (!clear) clear = place_at(toast.dpi_scale, attached, {});
+    const ToastPlacement at = *clear;
     toast.SetCardRect(at.card);
     SetWindowPos(toast.Hwnd(), nullptr, at.x, at.y, at.w, at.h, SWP_NOACTIVATE | SWP_NOZORDER);
 
