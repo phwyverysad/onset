@@ -924,6 +924,33 @@ bool ToastCardFor(const std::wstring& event, const ombra::NoticeParams& params, 
     return true;
 }
 
+ToastCard SampleToastCard(const std::function<const ombra::JsonValue*(const char* key)>& value) {
+    using Type = ombra::JsonValue::Type;
+    const auto text = [&](const char* key, const char* fallback) {
+        const auto* v = value(key);
+        return v && v->type == Type::String ? v->str : std::string(fallback);
+    };
+    const auto on = [&](const char* key) {
+        const auto* v = value(key);
+        return v && v->type == Type::Bool ? v->b : true;
+    };
+    ToastCard card;
+    ToastCardFor(L"save_ok", {}, &card);
+    ombra::SaveToastInfo saved;
+    saved.clips = 1;
+    if (const auto* v = value("buffer.seconds"); v && v->type == Type::Number) saved.seconds = static_cast<float>(v->num);
+    const ombra::ToastText words = ombra::SavedToastText(saved);
+    card.title     = words.title;
+    card.detail    = words.detail;
+    card.stat      = words.stat;
+    card.compact   = text("ui.toast_style", "card") == "compact";
+    card.attached  = text("ui.toast_attach", "attached") == "attached";
+    card.details   = on("ui.toast_details");
+    card.time_bar  = on("ui.toast_time_bar");
+    card.bar_fill  = 0.6f;  // a still from mid-hold, as --toasttest draws it
+    return card;
+}
+
 ToastPlacement PlaceToast(ToastSpot spot, bool attached, const RECT& area, int card_w, int card_h, float radius, float s) {
     const bool centre = ToastSpotCenter(spot), right = ToastSpotRight(spot), top = ToastSpotTop(spot);
     const int fillet = attached ? static_cast<int>(std::ceil(radius)) : 0;

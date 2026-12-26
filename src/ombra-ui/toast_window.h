@@ -25,6 +25,9 @@ namespace ombra_ui {
 // tone; no geometry and no ui.* options. False for an unrecognized event. Settings' sample toast
 // is a "save_ok"; the Notifications panel words its Earlier entries (notice_log.h) with it.
 bool ToastCardFor(const std::wstring& event, const ombra::NoticeParams& params, ToastCard* out);
+// A saved clip's, for showing where notifications go and how they look: styled by the `ui.toast_*`
+// keys, and as long as `buffer.seconds`. `value`: a config key's value; null: its default.
+ToastCard SampleToastCard(const std::function<const ombra::JsonValue*(const char* key)>& value);
 
 // Every event the popup knows, for the test that each sits on a Settings row (ombra/toast_events.h).
 std::vector<std::wstring> ToastEventNames();

@@ -3130,30 +3130,7 @@ void SettingsScreen::BuildAppearanceLayoutPage() {
 std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const FieldSpec& spec) {
     auto picture = std::make_shared<ToastPositionControl>();
     picture->id = spec.key;
-    ToastCard& card = picture->card;
-    ToastCardFor(L"save_ok", {}, &card);
-    ombra::SaveToastInfo saved;
-    saved.clips = 1;
-    if (const auto* v = EffectiveConfigValue("buffer.seconds"); v && v->type == ombra::JsonValue::Type::Number)
-        saved.seconds = static_cast<float>(v->num);
-    const ombra::ToastText text = ombra::SavedToastText(saved);
-    card.title = text.title;
-    card.detail = text.detail;
-    card.stat = text.stat;
-    auto str_of = [&](const std::string& key, const char* fallback) {
-        const auto* v = EffectiveConfigValue(key);
-        return v && v->type == ombra::JsonValue::Type::String ? v->str : std::string(fallback);
-    };
-    auto bool_of = [&](const char* key, bool fallback) {
-        const auto* v = EffectiveConfigValue(key);
-        return v && v->type == ombra::JsonValue::Type::Bool ? v->b : fallback;
-    };
-    card.compact = str_of("ui.toast_style", "card") == "compact";
-    card.details = bool_of("ui.toast_details", true);
-    card.time_bar = bool_of("ui.toast_time_bar", true);
-    card.bar_fill = 0.6f;  // a still from mid-hold, as --toasttest draws it
-
-    card.attached = str_of("ui.toast_attach", "attached") == "attached";
+    picture->card = SampleToastCard([this](const char* key) { return EffectiveConfigValue(key); });
 
     std::vector<std::string> options(kToastSpots);
     for (const auto& opt : spec.enum_options) {
@@ -3161,7 +3138,8 @@ std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const Fi
         options[i] = opt;
         picture->names[i] = OptionLabelFor(spec.key, opt);
     }
-    picture->selected = static_cast<int>(ParseToastSpot(str_of(spec.key, "top_right")));
+    const auto* spot = EffectiveConfigValue(spec.key);
+    picture->selected = static_cast<int>(ParseToastSpot(spot && spot->type == ombra::JsonValue::Type::String ? spot->str : "top_right"));
     const FieldSpec s = spec;
     picture->on_change = [this, s, options](int i) {
         if (i >= 0 && i < kToastSpots && !options[i].empty()) ApplySettingChange(s, ombra::JsonValue::MakeStr(options[i]));
