@@ -122,6 +122,7 @@ add_library(ombra_core STATIC
     src/ombra/hud_layout.cpp
     src/ombra/game_library.cpp
     src/ombra/encoder.cpp
+    src/ombra/gpu_scheduling.cpp
     src/ombra/nvenc.cpp
     src/ombra/nvenc13.cpp
     src/ombra/nvenc11.cpp

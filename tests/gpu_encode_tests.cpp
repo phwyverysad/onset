@@ -19,6 +19,7 @@
 #include "ombra/encode_target.h"
 #include "ombra/encoder.h"
 #include "ombra/encoder_health.h"
+#include "ombra/gpu_scheduling.h"
 #include "ombra/hevc.h"
 #include "ombra/mux.h"
 #include "ombra/nvenc.h"
@@ -260,11 +261,20 @@ void RoundTripColours(const EncodeAdapter& adapter, const std::wstring& out_name
     }
 }
 
+// Both of NVENC's inputs, whatever this PC's GPU scheduling picks.
+void RoundTripNvencColours(const std::wstring& out_name, VideoCodec codec) {
+    for (const bool nv12 : {false, true}) {
+        CAPTURE(nv12);
+        const NvencInputForTest input(nv12 ? NvencInput::Nv12 : NvencInput::Bgra);
+        RoundTripColours(NvidiaAdapter(), (nv12 ? L"nv12-" : L"bgra-") + out_name, codec);
+    }
+}
+
 }  // namespace
 
 TEST_CASE("gpu: NVENC round-trips solid colours and tags the stream BT.709 limited" *
           doctest::test_suite("gpu")) {
-    RoundTripColours(NvidiaAdapter(), L"colours.h264");
+    RoundTripNvencColours(L"colours.h264", VideoCodec::H264);
 }
 
 TEST_CASE("gpu: AMF round-trips solid colours and tags the stream BT.709 limited" *
@@ -279,12 +289,12 @@ TEST_CASE("gpu: AMF round-trips solid colours and tags the stream BT.709 limited
 
 TEST_CASE("gpu: NVENC HEVC round-trips solid colours, tags BT.709 limited, flags key frames" *
           doctest::test_suite("gpu")) {
-    RoundTripColours(NvidiaAdapter(), L"colours.hevc", VideoCodec::HEVC);
+    RoundTripNvencColours(L"colours.hevc", VideoCodec::HEVC);
 }
 
 TEST_CASE("gpu: NVENC HEVC through API 11.1 round-trips solid colours" * doctest::test_suite("gpu")) {
     NvencApiCapForTest cap(kNvencApi11_1);
-    RoundTripColours(NvidiaAdapter(), L"colours-api11.hevc", VideoCodec::HEVC);
+    RoundTripNvencColours(L"colours-api11.hevc", VideoCodec::HEVC);
 }
 
 TEST_CASE("gpu: AMF HEVC round-trips solid colours, tags BT.709 limited, flags key frames" *
@@ -305,7 +315,7 @@ TEST_CASE("gpu: NVENC AV1 round-trips solid colours, tags BT.709 limited, flags 
         MESSAGE("this NVIDIA GPU has no AV1 encoder: skipped");
         return;
     }
-    RoundTripColours(NvidiaAdapter(), L"colours.obu", VideoCodec::AV1);
+    RoundTripNvencColours(L"colours.obu", VideoCodec::AV1);
 }
 
 TEST_CASE("gpu: AMF AV1 round-trips solid colours, tags BT.709 limited, flags key frames" *
@@ -593,8 +603,8 @@ TEST_CASE("gpu: a closed NVENC encoder lets go of the driver's library" * doctes
     CHECK_FALSE(loaded());
 }
 
-// Every slot is converted into one shared NVENC input, so a slot encoded late or twice in a row must
-// still give its own picture.
+// With NV12 input every slot is converted into one shared texture, so a slot encoded late or twice in a
+// row must still give its own picture.
 TEST_CASE("gpu: NVENC encodes the slot it is given, in any order" * doctest::test_suite("gpu")) {
     const EncodeAdapter                 adapter = NvidiaAdapter();
     winrt::com_ptr<ID3D11Device>        device;
@@ -607,39 +617,61 @@ TEST_CASE("gpu: NVENC encodes the slot it is given, in any order" * doctest::tes
     D3D11_TEXTURE2D_DESC td{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                             D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
 
-    const auto encoder = CreateVideoEncoder(adapter.backend);
-    REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 8000, 1, {}), encoder->FaultReason());
-    for (const Colour& c : slots) {
-        winrt::com_ptr<ID3D11Texture2D>        texture;
-        winrt::com_ptr<ID3D11RenderTargetView> rtv;
-        REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
-        REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.get(), nullptr, rtv.put())));
-        const float rgba[4] = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f};
-        context->ClearRenderTargetView(rtv.get(), rgba);
-        REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
-    }
+    for (const bool nv12 : {false, true}) {
+        CAPTURE(nv12);
+        const NvencInputForTest input(nv12 ? NvencInput::Nv12 : NvencInput::Bgra);
+        const auto encoder = CreateVideoEncoder(adapter.backend);
+        REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 8000, 1, {}), encoder->FaultReason());
+        for (const Colour& c : slots) {
+            winrt::com_ptr<ID3D11Texture2D>        texture;  // the encoder keeps it
+            winrt::com_ptr<ID3D11RenderTargetView> rtv;
+            REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+            REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.get(), nullptr, rtv.put())));
+            const float rgba[4] = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f};
+            context->ClearRenderTargetView(rtv.get(), rgba);
+            REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
+        }
 
-    const uint32_t       order[] = {2, 0, 1, 1, 0, 2, 1, 2, 0, 0};
-    std::vector<uint8_t> stream;
-    for (size_t i = 0; i < std::size(order); ++i) {
-        const auto au = encoder->EncodeSlot(order[i], kW, kH, i);
-        REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
-        stream.insert(stream.end(), au.data, au.data + au.size);
-        encoder->UnlockLast();
-    }
-    CHECK_FALSE(encoder->EncodeSlot(3, kW, kH, std::size(order)).ok);  // never registered
-    encoder->Close();
+        const uint32_t       order[] = {2, 0, 1, 1, 0, 2, 1, 2, 0, 0};
+        std::vector<uint8_t> stream;
+        for (size_t i = 0; i < std::size(order); ++i) {
+            const auto au = encoder->EncodeSlot(order[i], kW, kH, i);
+            REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
+            stream.insert(stream.end(), au.data, au.data + au.size);
+            encoder->UnlockLast();
+        }
+        CHECK_FALSE(encoder->EncodeSlot(3, kW, kH, std::size(order)).ok);  // never registered
+        encoder->Close();
 
-    const std::wstring file = TestOutputPath(L"gpu\\nvenc_slots.h264");
-    REQUIRE(WriteFileBytes(file, stream));
-    const VideoBgra decoded = DecodeVideoBgra(file);
-    REQUIRE(decoded.FrameCount() == std::size(order));
-    for (size_t i = 0; i < std::size(order); ++i) {
-        const Colour& c = slots[order[i]];
-        CAPTURE(i);
-        CHECK(std::abs(CentreMean(decoded, i, 2) - c.r) <= 12);
-        CHECK(std::abs(CentreMean(decoded, i, 1) - c.g) <= 12);
-        CHECK(std::abs(CentreMean(decoded, i, 0) - c.b) <= 12);
+        const std::wstring file = TestOutputPath(nv12 ? L"gpu\\nvenc_slots_nv12.h264" : L"gpu\\nvenc_slots_bgra.h264");
+        REQUIRE(WriteFileBytes(file, stream));
+        const VideoBgra decoded = DecodeVideoBgra(file);
+        REQUIRE(decoded.FrameCount() == std::size(order));
+        for (size_t i = 0; i < std::size(order); ++i) {
+            const Colour& c = slots[order[i]];
+            CAPTURE(i);
+            CHECK(std::abs(CentreMean(decoded, i, 2) - c.r) <= 12);
+            CHECK(std::abs(CentreMean(decoded, i, 1) - c.g) <= 12);
+            CHECK(std::abs(CentreMean(decoded, i, 0) - c.b) <= 12);
+        }
+    }
+}
+
+// Whether Windows' answer is right can't be checked here: the MESSAGE says what it was.
+TEST_CASE("gpu: NVENC's input follows hardware GPU scheduling" * doctest::test_suite("gpu")) {
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(NvidiaAdapter().luid, device, context, error), error);
+    MESSAGE("hardware GPU scheduling " << (HardwareSchedulingOn(device.get()) ? "on" : "off"));
+    CHECK(NvencInputFor(device.get()) == (HardwareSchedulingOn(device.get()) ? NvencInput::Nv12 : NvencInput::Bgra));
+    {
+        const NvencInputForTest forced(NvencInput::Nv12);
+        CHECK(NvencInputFor(device.get()) == NvencInput::Nv12);
+    }
+    {
+        const NvencInputForTest forced(NvencInput::Bgra);
+        CHECK(NvencInputFor(device.get()) == NvencInput::Bgra);
     }
 }
 

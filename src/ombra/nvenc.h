@@ -44,6 +44,19 @@ struct NvencApiCapForTest {
     NvencApiCapForTest& operator=(const NvencApiCapForTest&) = delete;
 };
 
+// What NVENC reads: the slots' own BGRA textures, or an NV12 copy of each. Auto: NV12 with hardware-accelerated
+// GPU scheduling on, where BGRA makes Windows show the 3D engine as 20-80% busy on an idle desktop; BGRA
+// otherwise, where the copy waits behind a game that keeps the GPU full and frames are missed.
+enum class NvencInput { Auto, Bgra, Nv12 };
+NvencInput NvencInputFor(ID3D11Device* device);  // never Auto
+// Test seam: forces one for a scope, whatever this PC's setting.
+struct NvencInputForTest {
+    explicit NvencInputForTest(NvencInput input);
+    ~NvencInputForTest();
+    NvencInputForTest(const NvencInputForTest&)            = delete;
+    NvencInputForTest& operator=(const NvencInputForTest&) = delete;
+};
+
 // One throwaway session on `device`, through the copy NvencApiFor picks; never leaves it open.
 struct NvencSessionProbe {
     bool        session_ok = false;

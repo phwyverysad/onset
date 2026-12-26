@@ -1,5 +1,7 @@
 #include "ombra/nvenc.h"
 
+#include "ombra/gpu_scheduling.h"
+
 #include <windows.h>
 
 #include <atomic>
@@ -10,6 +12,7 @@ namespace ombra {
 namespace {
 
 std::atomic<uint32_t> g_max_api_for_test{0};
+std::atomic<NvencInput> g_input_for_test{NvencInput::Auto};
 
 // OMBRA_NVENC_MAX_API="major.minor", read once; 0 when unset or malformed.
 uint32_t MaxApiFromEnvironment() {
@@ -52,6 +55,14 @@ uint32_t NvencEffectiveMaxApi(uint32_t reported) {
     const uint32_t        test     = g_max_api_for_test.load();
     const uint32_t        cap      = test ? test : from_env;
     return cap && cap < reported ? cap : reported;
+}
+
+NvencInputForTest::NvencInputForTest(NvencInput input) { g_input_for_test.store(input); }
+NvencInputForTest::~NvencInputForTest() { g_input_for_test.store(NvencInput::Auto); }
+
+NvencInput NvencInputFor(ID3D11Device* device) {
+    if (const NvencInput test = g_input_for_test.load(); test != NvencInput::Auto) return test;
+    return HardwareSchedulingOn(device) ? NvencInput::Nv12 : NvencInput::Bgra;
 }
 
 NvencSessionProbe ProbeNvencSession(ID3D11Device* device) {

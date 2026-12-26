@@ -3,9 +3,8 @@
 // everything in ombra::OMBRA_NVENC_NS so the two copies never share a symbol. The only differences
 // between the APIs are under NVENCAPI_MAJOR_VERSION.
 //
-// Synchronous mode, one bitstream buffer and one NV12 input texture, which every slot is converted
-// into. NVENC takes BGRA too, but with hardware-accelerated GPU scheduling on, Windows then shows the
-// GPU's 3D engine as 20-80% busy on an idle desktop.
+// Synchronous mode, one bitstream buffer. The input is each capture slot's BGRA texture, registered once,
+// or one NV12 texture every slot is converted into: NvencInputFor picks at Open.
 
 #ifndef OMBRA_NVENC_NS
 #error "include nvenc_impl.inl from nvenc13.cpp or nvenc11.cpp"
@@ -104,7 +103,8 @@ private:
     NVENCSTATUS BuildInit(const std::string& preset);
     NVENCSTATUS ReadSequenceParams(std::vector<uint8_t>& out);
     bool        EndSession();  // false when the driver refused to destroy it
-    HRESULT     CreateInput(ID3D11Device* device);
+    HRESULT     CreateNv12Input(ID3D11Device* device);
+    bool        RegisterInput(ID3D11Texture2D* tex, NV_ENC_BUFFER_FORMAT format);  // appends to reg_
     bool        OpenFailedD3D(const char* what, HRESULT hr);  // OMBRA_OPEN_FAIL with the HRESULT; always false
 
     [[noreturn]] void DieNv(const char* what, NVENCSTATUS s);
@@ -115,7 +115,9 @@ private:
     HMODULE                            dll_;  // owned; Close() frees it, and fn_ points into it
     NV_ENCODE_API_FUNCTION_LIST        fn_{};
     void*                              enc_ = nullptr;
-    NV_ENC_REGISTERED_PTR              input_reg_ = nullptr;  // input_, registered
+    std::vector<NV_ENC_REGISTERED_PTR> reg_;  // BGRA: one per slot; NV12: input_ alone
+    // reg_'s textures. NVENC doesn't hold them, and a failed pipeline build can free the slots' owner first.
+    std::vector<winrt::com_ptr<ID3D11Texture2D>> reg_textures_;
     NV_ENC_OUTPUT_PTR                  bs_     = nullptr;
     bool                               locked_ = false;
     VideoCodec                         codec_  = VideoCodec::H264;
@@ -128,7 +130,8 @@ private:
     NV_ENC_CONFIG                      cfg_{};
     NV_ENC_INITIALIZE_PARAMS           init_{};
 
-    // EncodeSlot returns with its frame encoded, so one input texture serves every slot.
+    // NV12 input only. EncodeSlot returns with its frame encoded, so one texture serves every slot.
+    bool                                                  nv12_ = false;
     winrt::com_ptr<ID3D11Device>                          device_;
     winrt::com_ptr<ID3D11DeviceContext>                   context_;
     winrt::com_ptr<ID3D11Multithread>                     multithread_;
@@ -303,18 +306,26 @@ bool NvencEncoder::Open(ID3D11Device* device, uint32_t w, uint32_t h, uint32_t f
 
     OMBRA_NVC_OPEN(ReadSequenceParams(sequence_params_));
 
-    if (const HRESULT hr = CreateInput(device); FAILED(hr)) return OpenFailedD3D("NVENC: creating the NV12 input failed", hr);
+    nv12_ = NvencInputFor(device) == NvencInput::Nv12;
+    Log::Info("nvenc input       %s", nv12_ ? "NV12" : "BGRA");
+    if (!nv12_) return true;  // RegisterSlot registers the slots themselves
+    if (const HRESULT hr = CreateNv12Input(device); FAILED(hr)) return OpenFailedD3D("NVENC: creating the NV12 input failed", hr);
+    return RegisterInput(input_.get(), NV_ENC_BUFFER_FORMAT_NV12);
+}
+
+bool NvencEncoder::RegisterInput(ID3D11Texture2D* tex, NV_ENC_BUFFER_FORMAT format) {
     NV_ENC_REGISTER_RESOURCE rr{};
     rr.version            = NV_ENC_REGISTER_RESOURCE_VER;
     rr.resourceType       = NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
-    rr.width              = w;
-    rr.height             = h;
+    rr.width              = width_;
+    rr.height             = height_;
     rr.pitch              = 0;
-    rr.resourceToRegister = input_.get();
-    rr.bufferFormat       = NV_ENC_BUFFER_FORMAT_NV12;
+    rr.resourceToRegister = tex;
+    rr.bufferFormat       = format;
     rr.bufferUsage        = NV_ENC_INPUT_IMAGE;
     OMBRA_NVC_OPEN(fn_.nvEncRegisterResource(enc_, &rr));
-    input_reg_ = rr.registeredResource;
+    reg_.push_back(rr.registeredResource);
+    reg_textures_.emplace_back().copy_from(tex);
     return true;
 }
 
@@ -331,7 +342,7 @@ bool NvencEncoder::OpenFailedD3D(const char* what, HRESULT hr) {
 
 // The texture NVENC reads and what draws a slot into it. NV12 needs an even size: ResolveOutputSize
 // keeps a recording's even, and a trimmed clip keeps its recording's.
-HRESULT NvencEncoder::CreateInput(ID3D11Device* device) {
+HRESULT NvencEncoder::CreateNv12Input(ID3D11Device* device) {
     device_.copy_from(device);
     device->GetImmediateContext(context_.put());
     multithread_ = context_.try_as<ID3D11Multithread>();
@@ -461,7 +472,7 @@ NVENCSTATUS NvencEncoder::BuildInit(const std::string& preset_name) {
         cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;  // every IDR carries SPS/PPS in-band
         auto& vui                        = cfg.encodeCodecConfig.h264Config.h264VUIParameters;
         vui.videoSignalTypePresentFlag   = 1;
-        vui.videoFullRangeFlag           = 0;  // limited (tv) range: what Nv12Converter writes
+        vui.videoFullRangeFlag           = 0;  // limited (tv) range: what NVENC makes of BGRA, and Nv12Converter writes
         vui.colourDescriptionPresentFlag = 1;
         vui.colourPrimaries              = Bt709<decltype(vui.colourPrimaries)>();
         vui.transferCharacteristics      = Bt709<decltype(vui.transferCharacteristics)>();
@@ -537,6 +548,8 @@ IVideoEncoder::PresetChange NvencEncoder::SetPreset(const std::string& preset) {
 }
 
 bool NvencEncoder::RegisterSlot(ID3D11Texture2D* tex, uint32_t, uint32_t) {
+    // NVENC's names are word-ordered, DXGI's byte-ordered: ARGB is DXGI_FORMAT_B8G8R8A8_UNORM.
+    if (!nv12_) return RegisterInput(tex, NV_ENC_BUFFER_FORMAT_ARGB);
     winrt::com_ptr<ID3D11ShaderResourceView> srv;
     if (const HRESULT hr = device_->CreateShaderResourceView(tex, nullptr, srv.put()); FAILED(hr))
         return OpenFailedD3D("NVENC: CreateShaderResourceView(slot) failed", hr);
@@ -548,18 +561,20 @@ bool NvencEncoder::RegisterSlot(ID3D11Texture2D* tex, uint32_t, uint32_t) {
 #undef OMBRA_OPEN_FAIL
 
 NvencEncoder::AccessUnit NvencEncoder::EncodeSlot(uint32_t slot, uint32_t w, uint32_t h, uint64_t timestamp) {
-    if (slot >= srvs_.size()) {
+    if (slot >= (nv12_ ? srvs_.size() : reg_.size())) {
         ReportFault("EncodeSlot on an unregistered slot", NV_ENC_ERR_INVALID_PARAM);
         return AccessUnit{.ok = false};
     }
-    // Held for the draw only: the capture thread shares the immediate context.
-    if (multithread_) multithread_->Enter();
-    converter_.Draw(context_.get(), srvs_[slot].get(), input_planes_);
-    if (multithread_) multithread_->Leave();
+    if (nv12_) {
+        // Held for the draw only: the capture thread shares the immediate context.
+        if (multithread_) multithread_->Enter();
+        converter_.Draw(context_.get(), srvs_[slot].get(), input_planes_);
+        if (multithread_) multithread_->Leave();
+    }
 
     NV_ENC_MAP_INPUT_RESOURCE map{};
     map.version            = NV_ENC_MAP_INPUT_RESOURCE_VER;
-    map.registeredResource = input_reg_;
+    map.registeredResource = reg_[nv12_ ? 0 : slot];
     NVENCSTATUS map_s = fn_.nvEncMapInputResource(enc_, &map);
     if (map_s != NV_ENC_SUCCESS) {
         ReportFault("nvEncMapInputResource", map_s);
@@ -627,7 +642,8 @@ void NvencEncoder::UnlockLast() {
 void NvencEncoder::Close() {
     const bool ended = EndSession();
     fn_              = {};
-    // Views of the capture's textures: kept, they would hold its device alive.
+    // The capture's textures and views of them: kept, they would hold its device alive.
+    reg_textures_.clear();
     srvs_.clear();
     input_planes_ = {};
     input_        = nullptr;
@@ -653,12 +669,12 @@ bool NvencEncoder::EndSession() {
     eos.version        = NV_ENC_PIC_PARAMS_VER;
     eos.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
     fn_.nvEncEncodePicture(enc_, &eos);
-    if (input_reg_) fn_.nvEncUnregisterResource(enc_, input_reg_);
+    for (auto r : reg_) fn_.nvEncUnregisterResource(enc_, r);
     if (bs_) fn_.nvEncDestroyBitstreamBuffer(enc_, bs_);
     const NVENCSTATUS s = fn_.nvEncDestroyEncoder(enc_);
     enc_ = nullptr;
     bs_  = nullptr;
-    input_reg_ = nullptr;
+    reg_.clear();
     if (s != NV_ENC_SUCCESS) Log::Warn("nvenc             closing the session failed (NVENCSTATUS=%d)", static_cast<int>(s));
     return s == NV_ENC_SUCCESS;
 }
