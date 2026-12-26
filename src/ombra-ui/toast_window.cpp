@@ -65,18 +65,8 @@ constexpr float kEdgeGapDip     = 4.0f;    // gap from the work-area's edge on t
                                             // The gap is inside the window, which sits flush with the edge, so the
                                             // slide clips at the screen edge rather than 4 dip short of it.
 
-// Motion runs as DirectComposition animations: the card is rendered and presented once, and DWM
-// evaluates offset/opacity curves at the panel's own refresh rate (144 Hz here) with no per-frame
-// work in this process. The old WM_TIMER loop re-rendered at the 15.6 ms system-timer cadence off a
-// GetTickCount64 clock, so frames landed every 2-3 vsyncs at uneven intervals -- visible judder.
-// Short travel with cubic easing, the shape Captail's notification uses (WPF, 26/18 px, 230/180 ms).
-constexpr double kEnterSlideSec = 0.24;
-constexpr double kEnterFadeSec  = 0.17;
-constexpr double kLeaveSec      = 0.18;
-constexpr float  kEnterTravelDip = 28.0f;
-constexpr float  kLeaveTravelDip = 18.0f;
-constexpr ULONGLONG kEnterMs = static_cast<ULONGLONG>(kEnterSlideSec * 1000);
-constexpr ULONGLONG kLeaveMs = static_cast<ULONGLONG>(kLeaveSec * 1000) + 20;  // + a frame of slack before Close
+constexpr ULONGLONG kEnterMs = static_cast<ULONGLONG>(kPopupEnterSec * 1000);
+constexpr ULONGLONG kLeaveMs = static_cast<ULONGLONG>(kPopupLeaveSec * 1000) + 20;  // + a frame of slack before Close
 int64_t QpcNow() {
     LARGE_INTEGER t{};
     QueryPerformanceCounter(&t);
@@ -381,9 +371,7 @@ private:
     // A pending card's countdown, and its end and names re-read when the engine `changed` them;
     // true if the card needs drawing again.
     bool RefreshPending(bool changed);
-    // The slide in from the spot's edge, or back out. An attached card comes out of the edge whole,
-    // solid; a floating one travels a little and fades.
-    bool Animate(bool enter);
+    bool Animate(bool enter) { return SlidePopup(gfx_, surface_, spot_, attached_, enter, dpi_scale); }
     // The time bar's fill as a child visual whose clip DWM drains over the hold, after `delay_sec`
     // (what is left of the enter): no frame drawn in this process while it runs.
     bool StartBar(double delay_sec);
@@ -487,38 +475,6 @@ void ToastWindow::RenderCard() {
     HRESULT hr = gfx_.dc->EndDraw();
     // Present(0): nothing is paced by this present any more, so don't block on a vsync.
     if (SUCCEEDED(hr) && surface_.swapchain) surface_.swapchain->Present(0, 0);
-}
-
-// One cubic segment from `from` to `to` over `sec`: ease-out 1-(1-s)^3 = 3s-3s^2+s^3, ease-in s^3.
-static ComPtr<IDCompositionAnimation> MakeCurve(IDCompositionDevice* dev, float from, float to,
-                                                double sec, bool ease_out) {
-    ComPtr<IDCompositionAnimation> anim;
-    if (FAILED(dev->CreateAnimation(&anim))) return nullptr;
-    const float d = to - from;
-    const float t = static_cast<float>(sec);
-    if (ease_out) anim->AddCubic(0.0, from, 3.0f * d / t, -3.0f * d / (t * t), d / (t * t * t));
-    else          anim->AddCubic(0.0, from, 0.0f, 0.0f, d / (t * t * t));
-    anim->End(sec, to);
-    return anim;
-}
-
-bool ToastWindow::Animate(bool enter) {
-    if (!gfx_.dcomp || !surface_.visual || !surface_.effect || !surface_.bitmap) return false;
-    IDCompositionDevice* dev = gfx_.dcomp.Get();
-    const bool vertical = attached_ || ToastSpotCenter(spot_);
-    const float sign = vertical ? (ToastSpotTop(spot_) ? -1.0f : 1.0f) : (ToastSpotRight(spot_) ? 1.0f : -1.0f);
-    const float away = sign * (attached_ ? surface_.bitmap->GetSize().height
-                                         : (enter ? kEnterTravelDip : kLeaveTravelDip) * dpi_scale);
-    ComPtr<IDCompositionAnimation> slide = MakeCurve(dev, enter ? away : 0.0f, enter ? 0.0f : away,
-                                                     enter ? kEnterSlideSec : kLeaveSec, /*ease_out=*/enter);
-    if (!slide || FAILED(vertical ? surface_.visual->SetOffsetY(slide.Get()) : surface_.visual->SetOffsetX(slide.Get())))
-        return false;
-    if (!attached_) {
-        ComPtr<IDCompositionAnimation> op = MakeCurve(dev, enter ? 0.0f : 1.0f, enter ? 1.0f : 0.0f,
-                                                      enter ? kEnterFadeSec : kLeaveSec, /*ease_out=*/enter);
-        if (!op || FAILED(surface_.effect->SetOpacity(op.Get()))) return false;
-    }
-    return SUCCEEDED(gfx_.dcomp->Commit());
 }
 
 bool ToastWindow::StartBar(double delay_sec) {

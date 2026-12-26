@@ -3,6 +3,7 @@
 #include "ombra-ui/popup_window.h"
 
 #include "ombra-ui/monitor_adapter.h"
+#include "ombra-ui/ui/containers.h"
 #include "ombra-ui/ui/theme.h"
 #include "ombra/config.h"
 #include "ombra/log.h"
@@ -160,6 +161,50 @@ void PopupSurface::Reset() {
     visual.Reset();
     target.Reset();
     swapchain.Reset();
+}
+
+namespace {
+
+// Motion runs as DirectComposition animations: the card is rendered and presented once, and DWM
+// evaluates offset/opacity curves at the panel's own refresh rate (144 Hz here) with no per-frame
+// work in this process. The old WM_TIMER loop re-rendered at the 15.6 ms system-timer cadence off a
+// GetTickCount64 clock, so frames landed every 2-3 vsyncs at uneven intervals -- visible judder.
+// Short travel with cubic easing, the shape Captail's notification uses (WPF, 26/18 px, 230/180 ms).
+constexpr double kEnterFadeSec   = 0.17;
+constexpr float  kEnterTravelDip = 28.0f;
+constexpr float  kLeaveTravelDip = 18.0f;
+
+// One cubic segment from `from` to `to` over `sec`: ease-out 1-(1-s)^3 = 3s-3s^2+s^3, ease-in s^3.
+ComPtr<IDCompositionAnimation> MakeCurve(IDCompositionDevice* dev, float from, float to,
+                                         double sec, bool ease_out) {
+    ComPtr<IDCompositionAnimation> anim;
+    if (FAILED(dev->CreateAnimation(&anim))) return nullptr;
+    const float d = to - from;
+    const float t = static_cast<float>(sec);
+    if (ease_out) anim->AddCubic(0.0, from, 3.0f * d / t, -3.0f * d / (t * t), d / (t * t * t));
+    else          anim->AddCubic(0.0, from, 0.0f, 0.0f, d / (t * t * t));
+    anim->End(sec, to);
+    return anim;
+}
+
+}  // namespace
+
+bool SlidePopup(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool enter, float scale) {
+    if (!g.dcomp || !surface.visual || !surface.effect || !surface.bitmap) return false;
+    const bool   vertical = attached || ToastSpotCenter(spot);
+    const float  sign = vertical ? (ToastSpotTop(spot) ? -1.0f : 1.0f) : (ToastSpotRight(spot) ? 1.0f : -1.0f);
+    const float  away = sign * (attached ? surface.bitmap->GetSize().height : (enter ? kEnterTravelDip : kLeaveTravelDip) * scale);
+    const double sec  = enter ? kPopupEnterSec : kPopupLeaveSec;
+    const ComPtr<IDCompositionAnimation> slide =
+        MakeCurve(g.dcomp.Get(), enter ? away : 0.0f, enter ? 0.0f : away, sec, /*ease_out=*/enter);
+    if (!slide || FAILED(vertical ? surface.visual->SetOffsetY(slide.Get()) : surface.visual->SetOffsetX(slide.Get())))
+        return false;
+    if (!attached) {
+        const ComPtr<IDCompositionAnimation> fade = MakeCurve(g.dcomp.Get(), enter ? 0.0f : 1.0f, enter ? 1.0f : 0.0f,
+                                                              enter ? kEnterFadeSec : kPopupLeaveSec, /*ease_out=*/enter);
+        if (!fade || FAILED(surface.effect->SetOpacity(fade.Get()))) return false;
+    }
+    return SUCCEEDED(g.dcomp->Commit());
 }
 
 HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, const RECT& at, bool in_captures, void* param) {

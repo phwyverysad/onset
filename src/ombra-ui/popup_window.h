@@ -19,6 +19,7 @@ struct ConfigLoadResult;
 namespace ombra_ui {
 
 struct Theme;
+enum class ToastSpot;
 
 struct PopupGraphics {
     Microsoft::WRL::ComPtr<ID3D11Device>        d3d;
@@ -54,6 +55,13 @@ struct PopupSurface {
 private:
     bool TakeBuffer(const PopupGraphics& g);
 };
+
+// The slide in from the spot's edge, or back out, committed with whatever else is pending on
+// `g.dcomp`. An attached popup comes out of the edge whole, solid; a floating one travels a little
+// and fades. DWM runs it: no frame is drawn here meanwhile.
+bool SlidePopup(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool enter, float scale);
+inline constexpr double kPopupEnterSec = 0.24;
+inline constexpr double kPopupLeaveSec = 0.18;
 
 // A hidden topmost popup of the class `cls` (registered on first use), in physical pixels. Clicks go
 // through it to the game. `param` reaches `proc` with WM_NCCREATE. Without `in_captures`, screen
