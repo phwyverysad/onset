@@ -1,7 +1,7 @@
 #pragma once
 
 // The overlay's clock, and who keeps its frames coming. Controls change state at once: nothing here
-// fades or moves. A timer read at draw time asks for the next frame, so there are none at rest.
+// fades or moves, but the scrim's holes follow add-on panels sliding clear of the header. A timer read at draw time asks for the next frame, so there are none at rest.
 
 namespace ombra_ui {
 

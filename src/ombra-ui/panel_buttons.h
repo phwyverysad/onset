@@ -22,7 +22,15 @@ struct PanelCard {
     RECT  at{};       // on the desktop; an attached one's without its fillets
     float radius = 0;
     int   spot   = -1;  // attached: the ToastSpot its shape grows from
-    bool operator==(const PanelCard& o) const { return EqualRect(&at, &o.at) && radius == o.radius && spot == o.spot; }
+    // On its way to `at` (PopupSlide): how far off it began, and when (motion::NowMs, one clock for all processes).
+    POINT  from{};
+    double since_ms = 0;
+    bool   Moving(double now_ms) const;
+    RECT   Now(double now_ms) const;
+    bool   operator==(const PanelCard& o) const {
+        return EqualRect(&at, &o.at) && radius == o.radius && spot == o.spot && from.x == o.from.x && from.y == o.from.y &&
+               since_ms == o.since_ms;
+    }
 };
 
 struct PanelButtonAt {

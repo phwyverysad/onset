@@ -82,6 +82,25 @@ private:
     double start_ = 0;
 };
 
+// A popup's content on its way to another place, inside a window that holds both. Points are the desktop's.
+class PopupSlide {
+public:
+    // `origin`: the window's. Turned round midway, it goes on from where it is. `now` as PopupAway's.
+    bool  Go(const PopupGraphics& g, const PopupSurface& surface, POINT origin, POINT from, POINT to, double now);
+    bool  Put(const PopupGraphics& g, const PopupSurface& surface, POINT origin, POINT at);
+    // For content that something else puts in its window: only what the others here say.
+    void  Set(POINT at) { from_ = to_ = at; }
+    POINT At(double now) const;
+    POINT From() const { return from_; }
+    POINT To() const { return to_; }
+    double Start() const { return start_; }
+    bool  Moving(double now) const { return (from_.x != to_.x || from_.y != to_.y) && now < start_ + kPopupEnterSec; }
+
+private:
+    POINT  from_{}, to_{};
+    double start_ = 0;
+};
+
 // A hidden topmost popup of the class `cls` (registered on first use), in physical pixels. Clicks go
 // through it to the game. `param` reaches `proc` with WM_NCCREATE. Without `in_captures`, screen
 // capture never sees it. Null on failure, logged.

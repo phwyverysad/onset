@@ -11,6 +11,8 @@
 
 #include <d2d1_1helper.h>
 
+#include <cmath>
+
 namespace ombra_ui {
 
 using Microsoft::WRL::ComPtr;
@@ -241,6 +243,33 @@ bool PopupAway::Put(const PopupGraphics& g, const PopupSurface& surface, ToastSp
     from_ = to_ = away ? 1.0f : 0.0f;
     return SUCCEEDED(attached ? surface.visual->SetOffsetY(to_ * AwayOffset(surface, spot)) : surface.effect->SetOpacity(1 - to_)) &&
            SUCCEEDED(g.dcomp->Commit());
+}
+
+bool PopupSlide::Go(const PopupGraphics& g, const PopupSurface& surface, POINT origin, POINT from, POINT to, double now) {
+    if (!g.dcomp || !surface.visual) return false;
+    from_  = from;
+    to_    = to;
+    start_ = now;
+    const auto curve = [&](LONG a, LONG b, LONG zero) {
+        return MakeCurve(g.dcomp.Get(), static_cast<float>(a - zero), static_cast<float>(b - zero), kPopupEnterSec, /*ease_out=*/true);
+    };
+    const ComPtr<IDCompositionAnimation> x = curve(from.x, to.x, origin.x), y = curve(from.y, to.y, origin.y);
+    return x && y && SUCCEEDED(surface.visual->SetOffsetX(x.Get())) && SUCCEEDED(surface.visual->SetOffsetY(y.Get())) &&
+           SUCCEEDED(g.dcomp->Commit());
+}
+
+bool PopupSlide::Put(const PopupGraphics& g, const PopupSurface& surface, POINT origin, POINT at) {
+    if (!g.dcomp || !surface.visual) return false;
+    Set(at);
+    return SUCCEEDED(surface.visual->SetOffsetX(static_cast<float>(at.x - origin.x))) &&
+           SUCCEEDED(surface.visual->SetOffsetY(static_cast<float>(at.y - origin.y))) && SUCCEEDED(g.dcomp->Commit());
+}
+
+POINT PopupSlide::At(double now) const {
+    const auto at = [&](LONG a, LONG b) {
+        return std::lround(CurveAt(static_cast<float>(a), static_cast<float>(b), kPopupEnterSec, /*ease_out=*/true, now - start_));
+    };
+    return {at(from_.x, to_.x), at(from_.y, to_.y)};
 }
 
 HWND CreatePopupWindow(const wchar_t* cls, const wchar_t* title, WNDPROC proc, const RECT& at, bool in_captures, void* param) {

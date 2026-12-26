@@ -106,3 +106,75 @@ TEST_CASE("panel stack: spots never overlap each other") {
     CHECK(StackPanels({}, kArea, 12, 1).windows.empty());
     CHECK(StackPanels({Panel(ToastSpot::TopLeft, 3000, 40)}, kArea, 12, 1).hidden.size() == 1);
 }
+
+namespace {
+// The overlay's header on kArea's display: logo left, buttons right.
+const std::vector<RECT> kHeader{{132, 82, 280, 122}, {1800, 82, 1988, 122}};
+}  // namespace
+
+TEST_CASE("panel stack: a floating panel in the header's way starts below it") {
+    const std::vector<StackPanel> panels{Panel(ToastSpot::TopRight, 260, 68), Panel(ToastSpot::TopLeft, 260, 68), Panel(ToastSpot::BottomRight, 260, 68)};
+    const StackResult             r = StackPanels(panels, kArea, 12, 1, kHeader);
+    REQUIRE(r.windows.size() == 3);
+    CHECK(r.hidden.empty());
+    CHECK(Same(r.windows[0].bounds, 116, 130, 376, 198));  // 8 under the logo
+    CHECK(Same(r.windows[1].bounds, 1744, 130, 2004, 198));
+    CHECK(r.windows[1].home.x == 1744);
+    CHECK(r.windows[1].home.y == 66);
+    const StackResult rest = StackPanels(panels, kArea, 12, 1);
+    CHECK(EqualRect(&r.windows[2].bounds, &rest.windows[2].bounds));
+    CHECK(r.windows[2].home.y == r.windows[2].bounds.top);
+}
+
+TEST_CASE("panel stack: a centred panel moves only when the header reaches it") {
+    const std::vector<StackPanel> panels{Panel(ToastSpot::TopCenter, 300, 40)};
+    CHECK(StackPanels(panels, kArea, 12, 1, kHeader).windows[0].bounds.top == 66);
+    std::vector<RECT> recording = kHeader;
+    recording.push_back({300, 82, 960, 122});
+    CHECK(StackPanels(panels, kArea, 12, 1, recording).windows[0].bounds.top == 130);
+}
+
+TEST_CASE("panel stack: an attached panel in the header's way floats, apart from those behind it") {
+    const std::vector<StackPanel> panels{Panel(ToastSpot::TopRight, 200, 40, true), Panel(ToastSpot::TopRight, 100, 30)};
+    const StackResult             rest = StackPanels(panels, kArea, 12, 1), r = StackPanels(panels, kArea, 12, 1, kHeader);
+    REQUIRE(rest.windows.size() == 2);
+    CHECK(rest.windows[0].docks);
+    REQUIRE(r.windows.size() == 2);
+    CHECK(r.windows[0].docks);
+    CHECK_FALSE(r.windows[0].attached);
+    CHECK_FALSE(r.windows[1].docks);
+    CHECK(Same(r.windows[0].bounds, 1804, 130, 2004, 170));
+    CHECK(r.windows[0].home.x == 1820);  // its card on the edge, not its window with the fillets
+    CHECK(r.windows[0].home.y == 50);
+    CHECK(r.windows[1].bounds.top == 178);
+    CHECK(r.windows[1].home.y == rest.windows[1].bounds.top);
+}
+
+TEST_CASE("panel stack: the header at another scale, and an area that starts lower") {
+    const RECT              area{100, 146, 2020, 1130};  // a taskbar on top
+    const std::vector<RECT> header{{164, 114, 460, 194}};
+    const StackResult       r = StackPanels({Panel(ToastSpot::TopLeft, 300, 40)}, area, 24, 2, header);
+    CHECK(r.windows[0].bounds.top == 210);
+    CHECK(StackPanels({Panel(ToastSpot::TopLeft, 300, 40)}, {100, 250, 2020, 1130}, 24, 2, header).windows[0].bounds.top == 282);
+}
+
+TEST_CASE("panel stack: below the header, what has no room left is hidden") {
+    const std::vector<StackPanel> panels{Panel(ToastSpot::TopLeft, 100, 500), Panel(ToastSpot::TopLeft, 100, 500)};
+    CHECK(StackPanels(panels, kArea, 12, 1).hidden.empty());
+    CHECK(StackPanels(panels, kArea, 12, 1, kHeader).hidden == std::vector<size_t>{1});
+}
+
+TEST_CASE("panel stack: a panel that gets room only once another moved clears the header too") {
+    const std::vector<StackPanel> panels{Panel(ToastSpot::TopLeft, 1700, 40), Panel(ToastSpot::TopRight, 260, 40)};
+    CHECK(StackPanels(panels, kArea, 12, 1).hidden == std::vector<size_t>{1});
+    for (const StackWindow& w : StackPanels(panels, kArea, 12, 1, kHeader).windows) CHECK(w.bounds.top >= 130);
+}
+
+TEST_CASE("panel stack: an area that starts just above the header's end keeps its margin") {
+    const StackResult r = StackPanels({Panel(ToastSpot::TopLeft, 100, 40)}, {100, 120, 2020, 1130}, 12, 1, {{132, 82, 280, 134}});
+    REQUIRE(r.windows.size() == 1);
+    CHECK(r.windows[0].bounds.top == 142);
+    const StackResult low = StackPanels({Panel(ToastSpot::TopLeft, 100, 40, true)}, {100, 120, 2020, 1130}, 12, 1, kHeader);
+    REQUIRE(low.windows.size() == 1);
+    CHECK(low.windows[0].bounds.top == 136);  // 16 in, not the 10 that would clear it
+}

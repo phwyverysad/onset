@@ -1,6 +1,7 @@
 #include "ombra-ui/panel_buttons.h"
 
 #include "ombra-ui/pipe_client.h"
+#include "ombra-ui/popup_window.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
 #include "ombra/protocol.h"
@@ -8,6 +9,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <deque>
 #include <mutex>
@@ -22,6 +24,7 @@ namespace {
 constexpr wchar_t kButtonWindowClass[] = L"OmbraPanelButton";  // not the panels' class: toasts go around those
 constexpr size_t  kMaxUnsent           = 8;                    // the engine doesn't answer: later presses are lost
 constexpr DWORD   kEngineMs            = 1500;
+constexpr size_t  kLabelMax            = 192;
 
 // What PanelButtonPointer sends: wparam one of these, lparam the point on the desktop. Not the mouse's own
 // messages: the pointer isn't over the window, so tracking its leaving would end at once.
@@ -43,8 +46,9 @@ HWND ButtonWindowAt(POINT at) {
 
 // A button's card is its window's title, which another process can read.
 void Label(HWND hwnd, const PanelCard& c) {
-    wchar_t text[96];
-    swprintf_s(text, L"%ld %ld %ld %ld %.2f %d", c.at.left, c.at.top, c.at.right, c.at.bottom, c.radius, c.spot);
+    wchar_t text[kLabelMax];
+    swprintf_s(text, L"%ld %ld %ld %ld %.2f %d %ld %ld %.0f", c.at.left, c.at.top, c.at.right, c.at.bottom, c.radius, c.spot,
+               c.from.x, c.from.y, c.since_ms);
     SetWindowTextW(hwnd, text);
 }
 
@@ -74,6 +78,15 @@ HWND MakeWindow(WNDPROC proc, const RECT& at) {
 }
 
 }  // namespace
+
+bool PanelCard::Moving(double now_ms) const { return (from.x || from.y) && now_ms < since_ms + kPopupEnterSec * 1000; }
+
+RECT PanelCard::Now(double now_ms) const {
+    const float left = CurveAt(1, 0, kPopupEnterSec, /*ease_out=*/true, (now_ms - since_ms) / 1000);
+    RECT        r    = at;
+    OffsetRect(&r, std::lround(static_cast<float>(from.x) * left), std::lround(static_cast<float>(from.y) * left));
+    return r;
+}
 
 LRESULT CALLBACK PanelButtons::Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -203,10 +216,11 @@ void PanelButtons::Set(const std::vector<PanelButtonAt>& buttons) {
 std::vector<PanelCard> PanelCardsWithButtons() {
     std::vector<PanelCard> cards;
     for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, kButtonWindowClass, nullptr)) != nullptr;) {
-        wchar_t   text[96]{};
+        wchar_t   text[kLabelMax]{};
         PanelCard c;
         if (!IsWindowVisible(h) || !GetWindowTextW(h, text, ARRAYSIZE(text)) ||
-            swscanf_s(text, L"%ld %ld %ld %ld %f %d", &c.at.left, &c.at.top, &c.at.right, &c.at.bottom, &c.radius, &c.spot) != 6)
+            swscanf_s(text, L"%ld %ld %ld %ld %f %d %ld %ld %lf", &c.at.left, &c.at.top, &c.at.right, &c.at.bottom, &c.radius, &c.spot,
+                      &c.from.x, &c.from.y, &c.since_ms) != 9)
             continue;
         if (!IsRectEmpty(&c.at) && std::find(cards.begin(), cards.end(), c) == cards.end()) cards.push_back(c);
     }

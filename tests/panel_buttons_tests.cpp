@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include "ombra-ui/panel_buttons.h"
+#include "ombra-ui/panel_window.h"
 
 #include <vector>
 
@@ -154,8 +155,43 @@ TEST_CASE("panel buttons: the overlay learns which cards have some") {
     last.card.at.right += 20;
     r.buttons.Set({last});
     CHECK(ours() == std::vector<PanelCard>{last.card});
+    last.card.from     = {-16, -80};
+    last.card.since_ms = 1234567;
+    r.buttons.Set({last});
+    CHECK(ours() == std::vector<PanelCard>{last.card});  // on its way, too
     r.buttons.Set({});
     CHECK(ours().empty());
+}
+
+TEST_CASE("panel buttons: a card on its way is where its panel is") {
+    PanelCard card{{100, 200, 300, 260}, 12};
+    CHECK_FALSE(card.Moving(0));
+    CHECK(card.Now(0).top == 200);
+    card.from     = {16, -80};
+    card.since_ms = 1000;
+    CHECK(card.Moving(1000));
+    CHECK(card.Now(1000).left == 116);
+    CHECK(card.Now(1000).top == 120);
+    CHECK(card.Now(1120).top == 190);  // 7/8 of the way at half the time
+    CHECK_FALSE(card.Moving(1240));
+    CHECK(card.Now(1240).top == 200);
+    CHECK(card.Now(1240).bottom == 260);
+}
+
+TEST_CASE("the open overlay's header is read from its window") {
+    const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, kFar, kFar, 3000, 50, nullptr, nullptr, nullptr, nullptr);
+    REQUIRE(window);
+    CHECK(HeaderParts(window).empty());
+    SetHeaderParts(window, {{32, 32, 180, 72}, {2700, 32, 2968, 72}});
+    const std::vector<RECT> parts = HeaderParts(window);
+    REQUIRE(parts.size() == 2);
+    const RECT right{kFar + 2700, kFar + 32, kFar + 2968, kFar + 72};
+    CHECK(EqualRect(&parts[1], &right));
+    SetHeaderParts(window, {{32, 32, 180, 72}});
+    CHECK(HeaderParts(window).size() == 1);
+    SetHeaderParts(window, {});
+    CHECK(HeaderParts(window).empty());
+    DestroyWindow(window);
 }
 
 TEST_CASE("panel buttons: they take clicks but never the focus, right above their panel") {

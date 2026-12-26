@@ -23,6 +23,7 @@
 #include "ombra/util.h"
 #include "ombra/version.h"
 
+#include <dwmapi.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <algorithm>
@@ -860,6 +861,14 @@ std::vector<PanelCard> OverlayHost::CardsToPress() const {
     return cards;
 }
 
+// A frame drawn now is seen about two refreshes after what the compositor moves by itself (measured at 120 Hz).
+static double ScrimLeadMs() {
+    DWM_TIMING_INFO info{sizeof(info)};
+    LARGE_INTEGER   freq{};
+    if (FAILED(DwmGetCompositionTimingInfo(nullptr, &info)) || !QueryPerformanceFrequency(&freq)) return 1000.0 / 60;
+    return 2000.0 * static_cast<double>(info.qpcRefreshPeriod) / static_cast<double>(freq.QuadPart);
+}
+
 void OverlayHost::DrawScrim(float view_w, float view_h) {
     bright_ = CardsToPress();
     const D2D1_RECT_F            all = D2D1::RectF(0, 0, view_w, view_h);
@@ -870,9 +879,13 @@ void OverlayHost::DrawScrim(float view_w, float view_h) {
     d2d_context_->GetFactory(&factory);
     if (bright_.empty() || FAILED(factory->CreateRectangleGeometry(all, &whole))) return d2d_context_->FillRectangle(all, brush.Get());
     ComPtr<ID2D1Geometry> scrim = whole;
+    const double          now   = motion::NowMs();
     for (const PanelCard& c : bright_) {
-        const D2D1_RECT_F at = D2D1::RectF(static_cast<float>(c.at.left - bounds_.left), static_cast<float>(c.at.top - bounds_.top),
-                                           static_cast<float>(c.at.right - bounds_.left), static_cast<float>(c.at.bottom - bounds_.top));
+        const bool moving = c.Moving(now);
+        if (moving) motion::KeepRunning();
+        const RECT        r  = moving ? c.Now(now + ScrimLeadMs()) : c.at;
+        const D2D1_RECT_F at = D2D1::RectF(static_cast<float>(r.left - bounds_.left), static_cast<float>(r.top - bounds_.top),
+                                           static_cast<float>(r.right - bounds_.left), static_cast<float>(r.bottom - bounds_.top));
         ComPtr<ID2D1Geometry> card;
         if (c.spot >= 0) {
             card = AttachedToastPath(d2d_context_.Get(), static_cast<ToastSpot>(c.spot), at, c.radius);
@@ -888,6 +901,24 @@ void OverlayHost::DrawScrim(float view_w, float view_h) {
             scrim = rest;
     }
     d2d_context_->FillGeometry(scrim.Get(), brush.Get());
+}
+
+// After the header is drawn, while `boxes_` holds nothing else.
+void OverlayHost::TellHeader() {
+    if (headless_tex_ || !hwnd_) return;
+    std::vector<RECT> parts;
+    const auto        add = [&](const D2D1_RECT_F& r) {
+        parts.push_back({static_cast<LONG>(std::floor(r.left)), static_cast<LONG>(std::floor(r.top)), static_cast<LONG>(std::ceil(r.right)),
+                         static_cast<LONG>(std::ceil(r.bottom))});
+    };
+    for (const D2D1_RECT_F& box : boxes_) add(box);
+    if (!rec_pills_.Entries().empty()) add(rec_pills_.Placed());
+    if (std::equal(parts.begin(), parts.end(), header_told_.begin(), header_told_.end(),
+                   [](const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; }))
+        return;
+    SetHeaderParts(hwnd_, parts);
+    header_told_ = std::move(parts);
+    WakePanels();
 }
 
 bool OverlayHost::OverPanels(D2D1_POINT_2F pt) const {
@@ -2501,7 +2532,10 @@ HRESULT OverlayHost::DrawFrame() {
     // is the phase-1 percentage-of-view-width formula (ContentWidth); a visible panel background
     // only exists when ui.panel_attach is on (drawn per screen below).
     if (arranging) hud_btn_.bounds = hud_edit_btn_.bounds = {};
-    else DrawFloatingHeader(view_w, view_h);
+    else {
+        DrawFloatingHeader(view_w, view_h);
+        TellHeader();  // not without one: arranging hides the panels, which needn't go back first
+    }
 
     if (active_screen_ == ActiveScreen::Home && home_screen_) {
         const float pad = PanelPadding();
@@ -3072,6 +3106,8 @@ void OverlayHost::CleanupWindowResources() {
     if (hwnd_) {
         HWND h = hwnd_;
         hwnd_ = nullptr;
+        SetHeaderParts(h, {});
+        header_told_.clear();
         DestroyWindow(h);
     }
 }

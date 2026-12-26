@@ -1897,6 +1897,12 @@ void RecordingPillsControl::Place(float left, float right, float cy, const Theme
     bounds = D2D1::RectF(left, cy - h / 2, (std::max)(left, x), cy + h / 2);
 }
 
+D2D1_RECT_F RecordingPillsControl::Placed() const {
+    if (shown_ == 0) return more_;
+    const D2D1_RECT_F &first = pills_.front()->box, &last = pills_[shown_ - 1]->box;
+    return D2D1::RectF(first.left, first.top, (std::max)(last.right, more_.right), first.bottom);
+}
+
 void RecordingPillsControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible) return;
     const Paint p{dc, t, s};

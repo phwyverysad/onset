@@ -19,8 +19,8 @@ class PanelBoard {
 public:
     // What is up from now on. A panel sent as it was keeps its view and its revision.
     void Set(const ombra::PanelFeed& feed);
-    // Measures them and places them in `area`, on the desktop. The theme's font scale must be `s`.
-    void Place(const Theme& t, const RECT& area, float s);
+    // Measures them and places them in `area`, on the desktop. The theme's font scale must be `s`. `keep_clear` as StackPanels'.
+    void Place(const Theme& t, const RECT& area, float s, const std::vector<RECT>& keep_clear = {});
     const std::vector<StackWindow>& Windows() const { return windows_; }
     // Those the last Place found no room for, by their place in the feed.
     const std::vector<size_t>& NoRoom() const { return no_room_; }
@@ -64,7 +64,13 @@ std::vector<RECT> PanelsOnScreen(const RECT& monitor);
 
 // Has every panel window look whether it stands in a toast's place (ToastInPlaceOf). Doesn't wait.
 void TellPanels();
-// Has them see now whether the overlay is open, for their buttons. Doesn't wait.
+// Has them see now whether the overlay is open, for their buttons and its header. Doesn't wait.
 void WakePanels();
+// What the open overlay shows at its top, in its window, for as long as that lives: panels in the way move below it.
+// At most kHeaderParts.
+inline constexpr size_t kHeaderParts = 4;
+void SetHeaderParts(HWND overlay, const std::vector<RECT>& parts);
+// Those of `overlay`, on the desktop.
+std::vector<RECT> HeaderParts(HWND overlay);
 
 }  // namespace ombra_ui

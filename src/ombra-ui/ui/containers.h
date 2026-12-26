@@ -587,6 +587,8 @@ public:
     const std::vector<Entry>& Entries() const { return entries_; }
     // Places the pills left to right from `left`, centred on `cy`, ending before `right`.
     void Place(float left, float right, float cy, const Theme& theme, float s);
+    // Around all that is placed; empty when nothing is.
+    D2D1_RECT_F Placed() const;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     bool HitTest(D2D1_POINT_2F pt) const override;
     CursorKind CursorAt(D2D1_POINT_2F pt) const override;

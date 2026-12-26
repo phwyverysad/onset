@@ -134,14 +134,14 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
     std::erase_if(pictures_, [&](const auto& p) { return p.second.icon ? p.second.icon.use_count() == 1 : pictures_.size() > kRefusedMax; });
 }
 
-void PanelBoard::Place(const Theme& t, const RECT& area, float s) {
+void PanelBoard::Place(const Theme& t, const RECT& area, float s, const std::vector<RECT>& keep_clear) {
     std::vector<StackPanel> stack;
     for (const Panel& p : panels_) {
         const D2D1_SIZE_F size = p.view->Measure(t, s * static_cast<float>(p.item.scale));
         stack.push_back({ParseToastSpot(p.item.spot), p.item.attached, p.item.in_clips, static_cast<int>(size.width),
                          static_cast<int>(size.height)});
     }
-    StackResult placed = StackPanels(stack, area, ToastCard::EdgeRadius(t, s), s);
+    StackResult placed = StackPanels(stack, area, ToastCard::EdgeRadius(t, s), s, keep_clear);
     windows_ = std::move(placed.windows);
     no_room_ = std::move(placed.hidden);
 }
@@ -294,6 +294,7 @@ public:
             PickGame();
             FollowSettings();
         }
+        FollowHeader();
         const bool ok = Arrange();
         if (look) StayAbove();
         return ok;
@@ -301,6 +302,8 @@ public:
 
     // Which buttons can be pressed now, and what the pointer does to them. After anything else changed.
     bool Settle() {
+        FollowHeader();
+        if (!placed_ && !Arrange()) return false;
         SetButtons();
         bool changed = false;
         for (auto& [device, side] : sides_) changed |= side.board.Point(buttons_.Pointed(), buttons_.Down());
@@ -311,12 +314,15 @@ public:
         return true;
     }
 
-    // Until the game is to be looked at again, or a panel comes back.
+    // Until the game is to be looked at again, a panel comes back or has moved.
     DWORD Wait() const {
         const ULONGLONG now  = GetTickCount64();
         DWORD           wait = !any_ ? INFINITE : now >= look_at_ ? 0 : static_cast<DWORD>(look_at_ - now);
-        for (const Live& l : live_)
-            if (l.back_at > 0) wait = (std::min)(wait, static_cast<DWORD>(std::ceil((std::max)(0.0, l.back_at - Now()) * 1000)));
+        const auto until = [&](double at) {
+            if (at > 0) wait = (std::min)(wait, static_cast<DWORD>(std::ceil((std::max)(0.0, at - Now()) * 1000)));
+        };
+        for (const Live& l : live_) until(l.back_at);
+        until(settle_at_);
         return wait;
     }
 
@@ -358,8 +364,10 @@ private:
         HWND                 hwnd     = nullptr;
         std::string          device;  // whose Side it is of
         ToastSpot            spot     = ToastSpot::TopLeft;
-        bool                 attached = false, in_clips = false;
-        RECT                 bounds{};
+        bool                 attached = false, docks = false, in_clips = false;
+        RECT                 bounds{};       // its panels', where they stand or are on their way to
+        RECT                 frame{};        // the window: also where they'd stand without the overlay
+        PopupSlide           slide{};        // a floating one's, out of the overlay's header or back
         std::vector<int64_t> look{};
         PopupSurface         surface{};
         PopupAway            away{};         // out of a toast's place; its window stays
@@ -372,6 +380,30 @@ private:
         for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, ombra::kOverlayWindowClassW, nullptr)) != nullptr;)
             if (IsWindowVisible(h)) return h;
         return nullptr;
+    }
+
+    // The overlay opened, closed or shows something else at its top. The panels go back floating, and are again what
+    // they were once there: an attached shape makes no sense off its edge.
+    void FollowHeader() {
+        const HWND        overlay = OpenOverlay();
+        std::vector<RECT> parts   = overlay ? HeaderParts(overlay) : std::vector<RECT>{};
+        const bool        same    = std::equal(parts.begin(), parts.end(), header_.begin(), header_.end(),
+                                               [](const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; });
+        if (!parts.empty() && (!same || returning_)) {
+            header_    = std::move(parts);
+            returning_ = false;
+            slide_     = animate_;
+            placed_    = false;
+        } else if (parts.empty() && !header_.empty() && !returning_) {
+            returning_ = true;
+            slide_     = animate_;
+            settle_at_ = animate_ ? Now() + kPopupEnterSec : Now();
+            placed_    = false;
+        }
+        if (settle_at_ <= 0 || Now() < settle_at_) return;
+        settle_at_ = 0;
+        placed_    = false;
+        if (std::exchange(returning_, false)) header_.clear();
     }
 
     // A panel's button above the overlay would take the clicks meant for what the overlay shows there.
@@ -490,20 +522,34 @@ private:
         for (auto& [device, side] : sides_) {
             if (!side.where) continue;
             side.theme.SetFontScale(side.where->scale);
-            side.board.Place(side.theme, side.where->area, side.where->scale);
-            for (const StackWindow& w : side.board.Windows()) {
-                const auto old = std::find_if(before.begin(), before.end(), [&](const Live& l) {
-                    return l.hwnd && l.device == device && l.spot == w.spot && l.attached == w.attached && l.in_clips == w.in_clips;
-                });
-                Live live{nullptr, device, w.spot, w.attached, w.in_clips};
+            side.board.Place(side.theme, side.where->area, side.where->scale, header_);
+            for (StackWindow w : side.board.Windows()) {
+                if (returning_) OffsetRect(&w.bounds, w.home.x - w.bounds.left, w.home.y - w.bounds.top);
+                const auto of = [&](bool attached) {
+                    return std::find_if(before.begin(), before.end(), [&](const Live& l) {
+                        return l.hwnd && l.device == device && l.spot == w.spot && l.attached == attached && l.docks == w.docks &&
+                               l.in_clips == w.in_clips;
+                    });
+                };
+                const auto old = of(w.attached);
+                Live live{nullptr, device, w.spot, w.attached, w.docks, w.in_clips};
                 if (old != before.end()) std::swap(live, *old);
+                // Off its edge an attached one is another window, which starts where that one is.
+                else live.slide.Set(w.docks && !w.attached && of(true) != before.end() ? w.home : POINT{w.bounds.left, w.bounds.top});
                 live_.push_back(std::move(live));
-                if (!(ok = Show(live_.back(), side, w))) break;
-                live_.back().buttons.clear();
-                live_.back().buttons = side.board.Buttons(side.theme, side.where->scale, w);
+                Live& l = live_.back();
+                if (!(ok = Show(l, side, w))) break;
+                l.buttons.clear();
+                l.buttons = side.board.Buttons(side.theme, side.where->scale, w);
+                if (l.slide.Moving(Now()))
+                    for (PanelButtonAt& b : l.buttons) {
+                        b.card.from     = {l.slide.From().x - l.slide.To().x, l.slide.From().y - l.slide.To().y};
+                        b.card.since_ms = std::round(l.slide.Start() * 1000);
+                    }
             }
             if (!ok) break;
         }
+        slide_ = false;
         for (Live& l : before) live_.push_back(std::move(l));
         const size_t keep = live_.size() - before.size();
         while (live_.size() > keep) Drop(live_.size() - 1);
@@ -592,24 +638,44 @@ private:
     bool Show(Live& l, Side& side, const StackWindow& w) {
         std::vector<int64_t> look  = side.board.Look(w);
         const bool           moved = !EqualRect(&l.bounds, &w.bounds);
-        if (l.hwnd && !moved && look == l.look) return true;
-        const int  width = w.bounds.right - w.bounds.left, height = w.bounds.bottom - w.bounds.top;
-        const bool first = !l.hwnd;
+        const int            width = w.bounds.right - w.bounds.left, height = w.bounds.bottom - w.bounds.top;
+        const bool           first = !l.hwnd;
+        const double         now   = Now();
+        const POINT          to{w.bounds.left, w.bounds.top}, at = l.slide.At(now);
+        const bool           off   = l.slide.To().x != to.x || l.slide.To().y != to.y;  // not where it stands or goes
+        // Resized on the way, it goes on from where it is.
+        const bool           go    = (slide_ || l.slide.Moving(now)) && !w.attached && off && (at.x != to.x || at.y != to.y);
+        RECT                 frame = w.bounds;
+        const auto           hold  = [&](const RECT& r) { UnionRect(&frame, &frame, &r); };
+        if (!w.attached) hold({w.home.x, w.home.y, w.home.x + width, w.home.y + height});
+        if (go) hold({at.x, at.y, at.x + width, at.y + height});
+        else if (!off && l.slide.Moving(now)) hold(l.frame);
+        const bool reframed = !EqualRect(&frame, &l.frame);
+        if (!first && !moved && !reframed && look == l.look) return true;
         const bool resized = width != l.bounds.right - l.bounds.left || height != l.bounds.bottom - l.bounds.top;
         if (first) {
-            l.hwnd = CreatePopupWindow(kPanelWindowClass, L"" OMBRA_PRODUCT_NAME " Panel", PanelProc, w.bounds, w.in_clips, nullptr);
+            l.hwnd = CreatePopupWindow(kPanelWindowClass, L"" OMBRA_PRODUCT_NAME " Panel", PanelProc, frame, w.in_clips, nullptr);
             if (!l.hwnd || !l.surface.Create(gfx_, l.hwnd, width, height)) return false;
         } else if (resized) {
             if (!l.surface.Resize(gfx_, width, height)) return false;
             if (l.away.Gone()) {  // as far as it is high now
-                const double now = Now();
                 if (!(l.away.At(now) < 1 ? l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/true, now)
                                          : l.away.Put(gfx_, l.surface, l.spot, l.attached, /*away=*/true)))
                     return false;
             }
         }
-        if (!first && moved)  // its order kept: raised, it would cover a toast. StayAbove sees to the game
-            SetWindowPos(l.hwnd, nullptr, w.bounds.left, w.bounds.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+        if (!first && reframed)  // its order kept: raised, it would cover a toast. StayAbove sees to the game
+            SetWindowPos(l.hwnd, nullptr, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+        const POINT origin{frame.left, frame.top};
+        if (w.attached) {
+            l.slide.Set(to);  // its place in the window is PopupAway's
+        } else if (!first && go) {
+            if (!l.slide.Go(gfx_, l.surface, origin, at, to, now)) return false;
+        } else if (!first && (off || origin.x != l.frame.left || origin.y != l.frame.top)) {
+            if (!l.slide.Put(gfx_, l.surface, origin, to)) return false;
+        }
+        l.frame = frame;
         if (first || resized || look != l.look) {
             gfx_.dc->SetTarget(l.surface.bitmap.Get());
             gfx_.dc->SetTextRenderingParams(side.theme.TextRendering());
@@ -626,10 +692,12 @@ private:
         l.bounds = w.bounds;
         l.look   = std::move(look);
         if (first) {
+            if (!w.attached && !(go ? l.slide.Go(gfx_, l.surface, origin, at, to, Now()) : l.slide.Put(gfx_, l.surface, origin, to))) return false;
             const DWORD toast = ToastInPlaceOf(l.bounds);
             if (!l.away.Put(gfx_, l.surface, l.spot, l.attached, toast != 0)) return false;  // with the first commit
             ShowWindow(l.hwnd, SW_SHOWNOACTIVATE);
         }
+        if (go) settle_at_ = Now() + kPopupEnterSec;
         return !moved || MakeWay(l);
     }
 
@@ -651,6 +719,10 @@ private:
     bool                 animate_   = true;     // ui.toast_animate, for making way
     HANDLE               toast_     = nullptr;  // the process panels are away for
     DWORD                toast_pid_ = 0;
+    std::vector<RECT>    header_{};           // the open overlay's, on the desktop: kept clear
+    bool                 returning_ = false;  // it closed, and what it moved is on its way back
+    bool                 slide_     = false;  // what moves next does so because of it
+    double               settle_at_ = 0;      // when what moves is there; 0: nothing does
     bool                 placed_ = false;  // the boards' windows are of the last feed and theme
 };
 
@@ -733,5 +805,31 @@ static void PostToPanels(UINT msg) {
 }
 void TellPanels() { PostToPanels(LookMessage()); }
 void WakePanels() { PostToPanels(WM_NULL); }
+
+// A property each, its four sides in 16 bits: another process reads it without asking.
+static std::wstring HeaderProp(size_t i) { return L"OmbraHeader" + std::to_wstring(i); }
+
+void SetHeaderParts(HWND overlay, const std::vector<RECT>& parts) {
+    const auto side = [](LONG v) { return static_cast<uint64_t>(std::clamp<LONG>(v, 0, 0xFFFF)); };
+    for (size_t i = 0; i < kHeaderParts; ++i) {
+        const RECT r = i < parts.size() ? parts[i] : RECT{};
+        if (IsRectEmpty(&r)) RemovePropW(overlay, HeaderProp(i).c_str());
+        else SetPropW(overlay, HeaderProp(i).c_str(), reinterpret_cast<HANDLE>(side(r.left) << 48 | side(r.top) << 32 | side(r.right) << 16 | side(r.bottom)));
+    }
+}
+
+std::vector<RECT> HeaderParts(HWND overlay) {
+    std::vector<RECT> parts;
+    RECT              window{};
+    if (!GetWindowRect(overlay, &window)) return parts;
+    for (size_t i = 0; i < kHeaderParts; ++i) {
+        const uint64_t v = reinterpret_cast<uint64_t>(GetPropW(overlay, HeaderProp(i).c_str()));
+        RECT r{static_cast<LONG>(v >> 48), static_cast<LONG>(v >> 32 & 0xFFFF), static_cast<LONG>(v >> 16 & 0xFFFF), static_cast<LONG>(v & 0xFFFF)};
+        if (!v) continue;
+        OffsetRect(&r, window.left, window.top);
+        parts.push_back(r);
+    }
+    return parts;
+}
 
 }  // namespace ombra_ui

@@ -534,6 +534,8 @@ private:
     PanelButtonPointer       panel_pointer_;
     std::vector<PanelCard>   bright_;  // panels to press, as last drawn: the scrim leaves them out
     std::vector<PanelCard>   CardsToPress() const;
+    std::vector<RECT>        header_told_;  // to the panels (SetHeaderParts)
+    void                     TellHeader();
     void                     DrawScrim(float view_w, float view_h);
     bool     mouse_pressed_ = false;  // the left button went down here and hasn't come up
     uint64_t home_refresh_generation_ = 0;
