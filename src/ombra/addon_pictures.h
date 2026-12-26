@@ -2,7 +2,7 @@
 // confined one can't write into its own folder, and the process that draws panels can't read
 // anywhere else of its.
 //
-// Each is a file of ours, `<dir>\<name>.png`, where no add-on can write: what was checked is what gets
+// Each is a file of ours, `<dir>\<name>.img`, where no add-on can write: what was checked is what gets
 // drawn. A layout names it "@<name>". The name holds its content's hash, so another picture is
 // another layout, which is what makes the panel load it. Where they are: addon_path.h.
 //
@@ -20,15 +20,13 @@
 
 namespace ombra {
 
-// In base64 it fits a message (kMaxApiMessageBytes); 120 x 120 pixels at 24 bits always do.
-inline constexpr size_t kGivenPictureMaxBytes = 45 * 1024;
 inline constexpr size_t kGivenPicturesMax     = 40;  // of one run; more than its panels can show at once
 
 struct GivenPicture {
-    std::string png;
+    std::string bytes;
     std::string hash;
 };
-// A PNG in base64, checked; null with `error`. Slow enough to do outside a lock.
+// A PNG or JPEG in base64, checked; null with `error`. Slow enough to do outside a lock.
 std::optional<GivenPicture> ReadGivenPicture(std::string_view base64, std::string& error);
 
 class AddonPictures {

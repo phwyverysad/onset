@@ -40,23 +40,23 @@ std::optional<std::string> FromBase64(std::string_view text) {
 
 std::optional<GivenPicture> ReadGivenPicture(std::string_view base64, std::string& error) {
     if (base64.size() > (kGivenPictureMaxBytes + 2) / 3 * 4) {
-        error = "\"png\" is over " + std::to_string(kGivenPictureMaxBytes / 1024) + " KB";
+        error = "\"image\" is over " + std::to_string(kGivenPictureMaxBytes / 1024) + " KB";
         return std::nullopt;
     }
-    std::optional<std::string> png = FromBase64(base64);
-    if (!png) {
-        error = "\"png\" must be a PNG file in base64";
+    std::optional<std::string> bytes = FromBase64(base64);
+    if (!bytes) {
+        error = "\"image\" must be a PNG or JPEG file in base64";
         return std::nullopt;
     }
-    if (!CheckAddonPicture(png->substr(0, kAddonIconHeadBytes), png->size(), error)) return std::nullopt;
-    std::string hash = Sha256Hex(*png).substr(0, 16);
-    return GivenPicture{std::move(*png), std::move(hash)};
+    if (!CheckGivenPicture(*bytes, error)) return std::nullopt;
+    std::string hash = Sha256Hex(*bytes).substr(0, 16);
+    return GivenPicture{std::move(*bytes), std::move(hash)};
 }
 
 std::optional<std::string> AddonPictures::Add(uint64_t run_id, const GivenPicture& picture, const std::vector<std::string>& in_use,
                                               std::string& error) {
-    const std::string& png  = picture.png;
-    const std::string  name = "@" + std::to_string(run_id) + "-" + picture.hash;
+    const std::string& bytes = picture.bytes;
+    const std::string  name  = "@" + std::to_string(run_id) + "-" + picture.hash;
     if (const auto it = std::find_if(given_.begin(), given_.end(), [&](const Given& g) { return g.name == name; }); it != given_.end()) {
         std::rotate(it, it + 1, given_.end());  // the newest again
         return name;
@@ -66,8 +66,8 @@ std::optional<std::string> AddonPictures::Add(uint64_t run_id, const GivenPictur
                             ? CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)
                             : INVALID_HANDLE_VALUE;
     DWORD      wrote = 0;
-    const bool ok = file != INVALID_HANDLE_VALUE && WriteFile(file, png.data(), static_cast<DWORD>(png.size()), &wrote, nullptr) &&
-                    wrote == png.size();
+    const bool ok = file != INVALID_HANDLE_VALUE && WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) &&
+                    wrote == bytes.size();
     if (!ok) Log::Warn("addons: keeping a panel's picture at %ls failed (%lu)", path.c_str(), GetLastError());
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     if (!ok) {

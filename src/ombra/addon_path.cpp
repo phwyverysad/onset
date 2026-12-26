@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <utility>
 
 namespace ombra {
 
@@ -77,13 +78,54 @@ bool CheckAddonPicture(const std::string& head, uint64_t size, std::string& erro
     return CheckPng("\"picture\"", false, head, size, error);
 }
 
+// A JPEG's width and height, from the frame header that comes before its pixels; null when there is none.
+static std::optional<std::pair<uint32_t, uint32_t>> JpegSize(const std::string& s) {
+    const auto byte = [&](size_t at) { return static_cast<uint32_t>(static_cast<uint8_t>(s[at])); };
+    if (s.size() < 4 || byte(0) != 0xff || byte(1) != 0xd8) return std::nullopt;
+    for (size_t at = 2; at + 4 <= s.size();) {
+        if (byte(at) != 0xff) return std::nullopt;
+        const uint32_t marker = byte(at + 1);
+        if (marker == 0xff) {  // padding
+            ++at;
+            continue;
+        }
+        const size_t length = byte(at + 2) << 8 | byte(at + 3);  // its own two bytes included
+        if (marker >= 0xc0 && marker <= 0xc2) {                  // baseline, extended, progressive
+            if (length < 8 || at + 9 > s.size()) return std::nullopt;
+            return std::pair{byte(at + 7) << 8 | byte(at + 8), byte(at + 5) << 8 | byte(at + 6)};
+        }
+        // The pixels, the end, or a marker that has no length: too early for any of them.
+        if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xda) || length < 2) return std::nullopt;
+        at += 2 + length;
+    }
+    return std::nullopt;
+}
+
+bool CheckGivenPicture(const std::string& bytes, std::string& error) {
+    if (bytes.size() > kGivenPictureMaxBytes) {
+        error = "\"image\" is over " + std::to_string(kGivenPictureMaxBytes / 1024) + " KB";
+        return false;
+    }
+    if (bytes.starts_with("\x89PNG")) return CheckPng("\"image\"", false, bytes.substr(0, kAddonIconHeadBytes), bytes.size(), error);
+    const auto size = JpegSize(bytes);
+    if (!size || size->first == 0 || size->second == 0) {
+        error = "\"image\" isn't a PNG or a JPEG";
+        return false;
+    }
+    if (size->first > kAddonIconMaxPx || size->second > kAddonIconMaxPx) {
+        error = "\"image\" is over " + std::to_string(kAddonIconMaxPx) + " pixels a side";
+        return false;
+    }
+    return true;
+}
+
 std::wstring AddonPicturesDir() {
     const std::wstring& data = Instance().data_dir;
     return data.empty() ? std::wstring() : data + L"\\addon-pictures";
 }
 
 std::wstring GivenPicturePath(const std::wstring& dir, const std::string& name) {
-    return dir + L"\\" + WideFromUtf8(name.substr(1)) + L".png";
+    return dir + L"\\" + WideFromUtf8(name.substr(1)) + L".img";
 }
 
 std::wstring PanelPicturePath(const std::wstring& folder, const std::string& picture) {

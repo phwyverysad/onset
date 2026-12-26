@@ -235,12 +235,12 @@
 //                      each time, whether subscribed or not. While eight of them wait to be read, more are dropped.
 //                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
 //                      (not a game's or a desktop run).
-//   picture         -> {"png":string}   (scope panels; a game's or a desktop run)
+//   picture         -> {"image":string}   (scope panels; a game's or a desktop run)
 //                   <- {"picture":string}
-//                      Hands over a picture made while running: a PNG file of at most 45 KB, in padded base64
+//                      Hands over a picture made while running: a PNG or JPEG file of at most 45 KB, in padded base64
 //                      without spaces. The answer is the name for "picture" in this run's layouts, the same
 //                      one for the same picture. Kept until the run ends: the last 40, and any a panel shows.
-//                      Errors: bad_request (not a PNG, too big, couldn't be kept), not_allowed (not a game's
+//                      Errors: bad_request (neither, too big, couldn't be kept), not_allowed (not a game's
 //                      or a desktop run). A message over 64 KB ends the connection, as any does.
 //
 // Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from

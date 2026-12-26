@@ -59,17 +59,19 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 }
 
 bool PictureAllowed(const std::wstring& path) {
+    const std::wstring given_dir = ombra::AddonPicturesDir();
+    const bool         given     = !given_dir.empty() && path.starts_with(given_dir + L"\\");
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     std::string error = "it can't be opened";
     bool        ok    = false;
     if (file != INVALID_HANDLE_VALUE) {
-        std::string   head(ombra::kAddonIconHeadBytes, '\0');
+        std::string   head(given ? ombra::kGivenPictureMaxBytes + 1 : ombra::kAddonIconHeadBytes, '\0');
         LARGE_INTEGER size{};
         DWORD         got = 0;
         if (GetFileSizeEx(file, &size) && ReadFile(file, head.data(), static_cast<DWORD>(head.size()), &got, nullptr)) {
             head.resize(got);
-            ok = ombra::CheckAddonPicture(head, static_cast<uint64_t>(size.QuadPart), error);
+            ok = given ? ombra::CheckGivenPicture(head, error) : ombra::CheckAddonPicture(head, static_cast<uint64_t>(size.QuadPart), error);
         }
         CloseHandle(file);
     }

@@ -79,12 +79,34 @@ TEST_CASE("add-on pictures: kept by their content, and gone with their run") {
 TEST_CASE("add-on pictures: what isn't a small PNG is refused") {
     Rig r;
     CHECK(r.Add(1, "GIF89a").empty());
-    CHECK(r.error == "\"picture\" isn't a PNG");
+    CHECK(r.error == "\"image\" isn't a PNG or a JPEG");
     CHECK_FALSE(r.Add(1, Png(1, kGivenPictureMaxBytes)).empty());
     CHECK(r.Add(1, Png(1, kGivenPictureMaxBytes + 1)).empty());
-    CHECK(r.error == "\"png\" is over 45 KB");
+    CHECK(r.error == "\"image\" is over 45 KB");
     CHECK_FALSE(ReadGivenPicture("no", r.error));
-    CHECK(r.error == "\"png\" must be a PNG file in base64");
+    CHECK(r.error == "\"image\" must be a PNG or JPEG file in base64");
+}
+
+TEST_CASE("add-on pictures: a JPEG is judged by its frame header") {
+    const std::string start("\xff\xd8\xff\xe0\x00\x06" "JFIF", 10);
+    const auto        frame = [](char marker, int w, int h) {
+        return std::string("\xff") + marker + std::string("\x00\x0b\x08", 3) + static_cast<char>(h >> 8) + static_cast<char>(h) + static_cast<char>(w >> 8) +
+               static_cast<char>(w) + std::string("\x01\x01\x11\x00", 4);
+    };
+    std::string error;
+    for (const char marker : {'\xc0', '\xc1', '\xc2'}) CHECK(CheckGivenPicture(start + frame(marker, 256, 200), error));
+    CHECK(CheckGivenPicture(start + "\xff" + frame('\xc0', 1024, 1), error));  // a padding byte
+    CHECK_FALSE(CheckGivenPicture(start + frame('\xc0', 1025, 1), error));
+    CHECK(error == "\"image\" is over 1024 pixels a side");
+    CHECK_FALSE(CheckGivenPicture(start + frame('\xc0', 1, 1025), error));
+    const std::string good = start + frame('\xc0', 8, 8);
+    for (const std::string& bad : {start, start + frame('\xc0', 0, 8), start + frame('\xc3', 8, 8), good.substr(0, 17), good.substr(0, 1), good.substr(2),
+                                   start + std::string("\xff\xda\x00\x02", 4) + frame('\xc0', 8, 8), start + std::string("\xff\xe1\x00\x00", 4) + frame('\xc0', 8, 8),
+                                   start + std::string("\xff\xe1\xff\xff", 4)}) {
+        CAPTURE(bad.size());
+        CHECK_FALSE(CheckGivenPicture(bad, error));
+        CHECK(error == "\"image\" isn't a PNG or a JPEG");
+    }
 }
 
 TEST_CASE("add-on pictures: the oldest goes past the limit, not one a panel shows") {

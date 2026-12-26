@@ -24,6 +24,10 @@ bool CheckAddonPicture(const std::string& head, uint64_t size, std::string& erro
 
 // The pictures running add-ons handed over (addon_pictures.h): <data_dir>\addon-pictures, and the file
 // of one there by its name, "@" included.
+// Each is a PNG or a JPEG, whichever its content says.
+inline constexpr size_t kGivenPictureMaxBytes = 45 * 1024;  // in base64 it fits a message (kMaxApiMessageBytes)
+// Judges one by its whole content, before anything decodes it. False with `error`, about "image".
+bool CheckGivenPicture(const std::string& bytes, std::string& error);
 std::wstring AddonPicturesDir();
 std::wstring GivenPicturePath(const std::wstring& dir, const std::string& name);
 // The file behind a layout's "picture": in `folder`, the add-on's, or one it handed over.

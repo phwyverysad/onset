@@ -453,15 +453,15 @@ it moves when the text changes.
 
 #### Pictures you make
 
-A picture that isn't in your folder, like the cover of a song, goes to Ombra first. `AddPicture` takes a PNG file's bytes, at
-most 45 KB (120 x 120 pixels at 24 bits always fit), and gives the name to use in the layout:
+A picture that isn't in your folder, like the cover of a song, goes to Ombra first. `AddPicture` takes the bytes of a PNG or JPEG
+file, at most 45 KB, and gives the name to use in the layout:
 
 ```cpp
-const std::string cover = ombra.AddPicture(png.data(), png.size());   // empty: refused, see ErrorMessage()
+const std::string cover = ombra.AddPicture(jpeg.data(), jpeg.size());   // empty: refused, see ErrorMessage()
 row.Push(Json::Object().Set("picture", cover).Set("width", 48).Set("height", 48).Set("radius", "theme"));
 ```
 
-Hand over a picture when it changes, not with every panel. Ombra keeps the last 40 and any your panels show, only until your
+A photo of 256 x 256 pixels fits as a JPEG, seldom as a PNG. Hand over a picture when it changes, not with every panel. Ombra keeps the last 40 and any your panels show, only until your
 run ends: the next run hands them over again. Your sample in the manifest can only use pictures from your folder.
 
 You can list your panels in the manifest, at most 32, each with a sample. The user arranges their

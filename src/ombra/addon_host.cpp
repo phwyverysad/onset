@@ -1650,10 +1650,10 @@ JsonValue AddonHost::Picture(uint64_t run_id, const JsonValue& req) {
     const std::shared_ptr<RunState> state = StateOf(run_id);
     if (!state) return Refused("not_allowed", "this connection has no run");
     if (!state->game && !state->desktop) return Refused("not_allowed", "only a run started by a game or for the desktop shows panels");
-    const JsonValue* png = req.Find("png");
-    if (!png || png->type != JsonValue::Type::String) return Refused("bad_request", "\"png\" must be a PNG file in base64");
+    const JsonValue* image = req.Find("image");
+    if (!image || image->type != JsonValue::Type::String) return Refused("bad_request", "\"image\" must be a PNG or JPEG file in base64");
     std::string                       error;
-    const std::optional<GivenPicture> picture = ReadGivenPicture(png->str, error);
+    const std::optional<GivenPicture> picture = ReadGivenPicture(image->str, error);
     if (!picture) return Refused("bad_request", error);
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_ || state->stopping || !states_.count(run_id)) return Refused("not_allowed", "this run is ending");
