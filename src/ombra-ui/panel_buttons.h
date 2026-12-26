@@ -17,10 +17,19 @@ struct PanelButtonId {
     bool None() const { return button.empty(); }
 };
 
+// The surface a button stands on. The overlay doesn't dim it.
+struct PanelCard {
+    RECT  at{};       // on the desktop; an attached one's without its fillets
+    float radius = 0;
+    int   spot   = -1;  // attached: the ToastSpot its shape grows from
+    bool operator==(const PanelCard& o) const { return EqualRect(&at, &o.at) && radius == o.radius && spot == o.spot; }
+};
+
 struct PanelButtonAt {
     PanelButtonId id;
     RECT          at{};            // on the desktop
     HWND          over = nullptr;  // the window it is drawn in: its own goes right above that one, never higher
+    PanelCard     card{};
 };
 
 class PanelButtons {
@@ -48,8 +57,12 @@ private:
         HWND          hwnd = nullptr;
         RECT          at{};
         PanelButtons* owner = nullptr;
+        PanelCard     card{};
     };
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+    void Move(const Hit& hit, bool inside, bool down);
+    void Hold(const Hit& hit);
+    void Release(const Hit& hit, bool inside);
     void Point(PanelButtonId pointed, PanelButtonId held);
     void PlaceOver(const Hit& hit, HWND panel) const;
 
@@ -58,6 +71,26 @@ private:
     PanelButtonId                     pointed_, held_;
     bool                              warned_ = false;
 };
+
+// The pointer over the open overlay, which covers the panels and so gets their clicks: hands on to a button's
+// window what is meant for it. `free`: the overlay has nothing of its own there. Points are the desktop's.
+class PanelButtonPointer {
+public:
+    void Move(POINT at, bool free);
+    bool Down(POINT at, bool free);  // true: a press on a button began, the overlay leaves it alone
+    bool Up(POINT at);               // true: it was that press
+    void Leave();
+    bool Over() const { return over_ != nullptr; }
+    bool Pressing() const { return pressed_ != nullptr; }
+
+private:
+    HWND over_ = nullptr, pressed_ = nullptr;
+};
+
+// The cards of all buttons that can be pressed now, whichever process shows them.
+std::vector<PanelCard> PanelCardsWithButtons();
+// Sent to the overlay's window when they may have changed.
+UINT PanelCardsMessage();
 
 // Tells the engine a button was pressed. Doesn't wait; presses arrive in order.
 void SendPanelPress(const PanelButtonId& id);

@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 
 #include "ombra-ui/clips_screen.h"
+#include "ombra-ui/panel_buttons.h"
 #include "ombra-ui/setup_screen.h"
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/engine_events.h"
@@ -522,6 +523,14 @@ private:
     ComPtr<ID3D11Texture2D>     headless_tex_;  // StartHeadless's render target
     HRESULT  forced_render_hr_ = S_OK;  // ForceRenderResultForTest
     bool     device_lost_ = false;
+    // What the overlay's own boxes cover, as last drawn; elsewhere a click may be a panel's under it.
+    std::vector<D2D1_RECT_F> boxes_;
+    bool                     OverPanels(D2D1_POINT_2F pt) const;
+    POINT                    OnDesktop(D2D1_POINT_2F pt) const;
+    PanelButtonPointer       panel_pointer_;
+    std::vector<PanelCard>   bright_;  // panels to press, as last drawn: the scrim leaves them out
+    std::vector<PanelCard>   CardsToPress() const;
+    void                     DrawScrim(float view_w, float view_h);
     bool     mouse_pressed_ = false;  // the left button went down here and hasn't come up
     uint64_t home_refresh_generation_ = 0;
 };

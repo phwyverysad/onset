@@ -8,6 +8,7 @@
 #include "ombra/display_id.h"
 #include "ombra/log.h"
 #include "ombra/panel_visibility.h"
+#include "ombra/protocol.h"
 #include "ombra/util.h"
 #include "ombra/window_target.h"
 
@@ -164,11 +165,15 @@ std::vector<PanelButtonAt> PanelBoard::Buttons(const Theme& t, float s, const St
         const Panel&      p    = panels_[i.panel];
         const D2D1_RECT_F card = D2D1::RectF(static_cast<float>(i.rect.left), static_cast<float>(i.rect.top),
                                              static_cast<float>(i.rect.right), static_cast<float>(i.rect.bottom));
+        PanelCard         on{w.attached ? w.shape : i.rect,
+                             w.attached ? ToastCard::EdgeRadius(t, s) : p.view->Radius(t, s * static_cast<float>(p.item.scale), card),
+                             w.attached ? static_cast<int>(w.spot) : -1};
+        OffsetRect(&on.at, w.bounds.left, w.bounds.top);
         for (PanelView::Button& b : p.view->Buttons(t, s * static_cast<float>(p.item.scale), card)) {
             RECT at{static_cast<LONG>(std::lround(b.rect.left)), static_cast<LONG>(std::lround(b.rect.top)),
                     static_cast<LONG>(std::lround(b.rect.right)), static_cast<LONG>(std::lround(b.rect.bottom))};
             OffsetRect(&at, w.bounds.left, w.bounds.top);
-            if (!IsRectEmpty(&at)) out.push_back({{p.item.addon, p.item.id, std::move(b.id)}, at});
+            if (!IsRectEmpty(&at)) out.push_back({{p.item.addon, p.item.id, std::move(b.id)}, at, nullptr, on});
         }
     }
     return out;
@@ -356,6 +361,23 @@ private:
         std::vector<PanelButtonAt> buttons{};
     };
 
+    // The open overlay, in front or not. It takes every click on its display and hands on those meant for a panel.
+    static HWND OpenOverlay() {
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, ombra::kOverlayWindowClassW, nullptr)) != nullptr;)
+            if (IsWindowVisible(h)) return h;
+        return nullptr;
+    }
+
+    // A panel's button above the overlay would take the clicks meant for what the overlay shows there.
+    void StayUnder(HWND overlay) const {
+        if (!(GetWindowLongPtrW(overlay, GWL_EXSTYLE) & WS_EX_TOPMOST)) return;
+        std::vector<HWND> above;
+        for (HWND h = GetWindow(overlay, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV))
+            if (std::any_of(live_.begin(), live_.end(), [&](const Live& l) { return l.hwnd == h; })) above.push_back(h);
+        for (const HWND h : above)
+            SetWindowPos(h, overlay, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+
     // Over the game, clicks are the game's. Where the engine says a panel is on a display instead, the game
     // isn't what that one shows; but it may just have come back there.
     bool GameInFrontOn(const std::string& device) const {
@@ -383,13 +405,23 @@ private:
     void SetButtons() {
         std::vector<PanelButtonAt> now;
         bool                       any = false;
+        const HWND                 overlay = OpenOverlay();
+        RECT                       dimmed{};
+        if (overlay) {
+            GetWindowRect(overlay, &dimmed);
+            StayUnder(overlay);
+        }
         for (const Live& l : live_) {
             if (l.buttons.empty()) continue;
             any = true;
-            if (l.away.Gone() || GameInFrontOn(l.device)) continue;
-            const std::vector<std::string>& covered = Covered();
-            if (std::find(covered.begin(), covered.end(), l.device) != covered.end()) continue;
-            for (const PanelButtonAt& b : l.buttons) now.push_back({b.id, b.at, l.hwnd});
+            RECT       both{};
+            const bool under = IntersectRect(&both, &dimmed, &l.bounds) != FALSE;  // the overlay
+            if (l.away.Gone() || (!under && (l.device.empty() || GameInFrontOn(l.device)))) continue;
+            if (!l.device.empty()) {
+                const std::vector<std::string>& covered = Covered();
+                if (std::find(covered.begin(), covered.end(), l.device) != covered.end()) continue;
+            }
+            for (const PanelButtonAt& b : l.buttons) now.push_back({b.id, b.at, l.hwnd, b.card});
         }
         WatchFront(any);
         if (now.empty() && buttons_.Empty()) return;
@@ -462,7 +494,7 @@ private:
                 live_.push_back(std::move(live));
                 if (!(ok = Show(live_.back(), side, w))) break;
                 live_.back().buttons.clear();
-                if (!device.empty()) live_.back().buttons = side.board.Buttons(side.theme, side.where->scale, w);
+                live_.back().buttons = side.board.Buttons(side.theme, side.where->scale, w);
             }
             if (!ok) break;
         }
@@ -689,9 +721,11 @@ std::vector<RECT> PanelsOnScreen(const RECT& monitor) {
     return found.rects;
 }
 
-void TellPanels() {
+static void PostToPanels(UINT msg) {
     HWND panel = nullptr;
-    while ((panel = FindWindowExW(nullptr, panel, kPanelWindowClass, nullptr)) != nullptr) PostMessageW(panel, LookMessage(), 0, 0);
+    while ((panel = FindWindowExW(nullptr, panel, kPanelWindowClass, nullptr)) != nullptr) PostMessageW(panel, msg, 0, 0);
 }
+void TellPanels() { PostToPanels(LookMessage()); }
+void WakePanels() { PostToPanels(WM_NULL); }
 
 }  // namespace ombra_ui

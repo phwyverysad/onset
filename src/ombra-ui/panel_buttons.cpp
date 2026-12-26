@@ -3,10 +3,12 @@
 #include "ombra-ui/pipe_client.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
+#include "ombra/protocol.h"
 
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -20,6 +22,31 @@ namespace {
 constexpr wchar_t kButtonWindowClass[] = L"OmbraPanelButton";  // not the panels' class: toasts go around those
 constexpr size_t  kMaxUnsent           = 8;                    // the engine doesn't answer: later presses are lost
 constexpr DWORD   kEngineMs            = 1500;
+
+// What PanelButtonPointer sends: wparam one of these, lparam the point on the desktop. Not the mouse's own
+// messages: the pointer isn't over the window, so tracking its leaving would end at once.
+enum : WPARAM { kSentLeave, kSentMove, kSentDown, kSentUp };
+UINT SentMessage() {
+    static const UINT message = RegisterWindowMessageW(L"OmbraPanelButtonPointer");
+    return message;
+}
+
+void Send(HWND hwnd, WPARAM what, POINT at = {}) { PostMessageW(hwnd, SentMessage(), what, MAKELPARAM(at.x, at.y)); }
+
+HWND ButtonWindowAt(POINT at) {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, kButtonWindowClass, nullptr)) != nullptr;) {
+        RECT r{};
+        if (IsWindowVisible(h) && GetWindowRect(h, &r) && PtInRect(&r, at)) return h;
+    }
+    return nullptr;
+}
+
+// A button's card is its window's title, which another process can read.
+void Label(HWND hwnd, const PanelCard& c) {
+    wchar_t text[96];
+    swprintf_s(text, L"%ld %ld %ld %ld %.2f %d", c.at.left, c.at.top, c.at.right, c.at.bottom, c.radius, c.spot);
+    SetWindowTextW(hwnd, text);
+}
 
 bool Inside(HWND hwnd, LPARAM at) {
     RECT client{};
@@ -57,35 +84,58 @@ LRESULT CALLBACK PanelButtons::Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     }
     const Hit* hit = reinterpret_cast<const Hit*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!hit) return DefWindowProcW(hwnd, msg, wparam, lparam);
-    PanelButtons&       self = *hit->owner;
-    const PanelButtonId id   = hit->id;
+    PanelButtons& self = *hit->owner;
+    if (msg == SentMessage()) {
+        RECT at{};
+        GetWindowRect(hwnd, &at);
+        const bool inside = PtInRect(&at, POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}) != FALSE;
+        switch (wparam) {
+            case kSentLeave:
+                if (self.pointed_ == hit->id || self.held_ == hit->id) self.Point({}, {});
+                break;
+            case kSentMove: self.Move(*hit, inside, /*down=*/true); break;
+            case kSentDown: self.Hold(*hit); break;
+            case kSentUp:   self.Release(*hit, inside); break;
+        }
+        return 0;
+    }
     switch (msg) {
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&leave);
             // Without the button down, its release was missed.
-            self.Point(Inside(hwnd, lparam) ? id : PanelButtonId{}, wparam & MK_LBUTTON ? self.held_ : PanelButtonId{});
+            self.Move(*hit, Inside(hwnd, lparam), (wparam & MK_LBUTTON) != 0);
             return 0;
         }
         case WM_MOUSELEAVE:
-            if (self.pointed_ == id) self.Point({}, self.held_);
+            if (self.pointed_ == hit->id) self.Point({}, self.held_);
             return 0;
         case WM_LBUTTONDOWN:
             SetCapture(hwnd);
-            self.Point(id, id);
+            self.Hold(*hit);
             return 0;
         case WM_LBUTTONUP: {
-            const bool inside = Inside(hwnd, lparam), pressed = inside && self.held_ == id;
-            self.Point(inside ? id : PanelButtonId{}, {});
+            self.Release(*hit, Inside(hwnd, lparam));  // first: ending the capture ends the press
             if (GetCapture() == hwnd) ReleaseCapture();
-            if (pressed) self.press_(id);
             return 0;
         }
         case WM_CAPTURECHANGED:
-            if (self.held_ == id) self.Point(self.pointed_, {});
+            if (self.held_ == hit->id) self.Point(self.pointed_, {});
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void PanelButtons::Move(const Hit& hit, bool inside, bool down) {
+    Point(inside ? hit.id : PanelButtonId{}, down ? held_ : PanelButtonId{});
+}
+
+void PanelButtons::Hold(const Hit& hit) { Point(hit.id, hit.id); }
+
+void PanelButtons::Release(const Hit& hit, bool inside) {
+    const bool pressed = inside && held_ == hit.id;
+    Point(inside ? hit.id : PanelButtonId{}, {});
+    if (pressed) press_(hit.id);
 }
 
 void PanelButtons::Point(PanelButtonId pointed, PanelButtonId held) {
@@ -110,12 +160,14 @@ void PanelButtons::PlaceOver(const Hit& hit, HWND panel) const {
 }
 
 void PanelButtons::Set(const std::vector<PanelButtonAt>& buttons) {
+    bool changed = false;
     std::erase_if(hits_, [&](const auto& hit) {
         if (std::any_of(buttons.begin(), buttons.end(), [&](const PanelButtonAt& b) { return b.id == hit->id; })) return false;
         if (pointed_ == hit->id) Point({}, held_);
         if (held_ == hit->id) Point(pointed_, {});
         SetWindowLongPtrW(hit->hwnd, GWLP_USERDATA, 0);  // the messages of its end aren't the user's
         DestroyWindow(hit->hwnd);
+        changed = true;
         return true;
     });
     for (const PanelButtonAt& b : buttons) {
@@ -136,9 +188,66 @@ void PanelButtons::Set(const std::vector<PanelButtonAt>& buttons) {
             SetWindowPos(hit.hwnd, nullptr, b.at.left, b.at.top, b.at.right - b.at.left, b.at.bottom - b.at.top,
                          SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
         }
+        if (added || !(hit.card == b.card)) {
+            hit.card = b.card;
+            Label(hit.hwnd, b.card);
+            changed = true;
+        }
         if (b.over) PlaceOver(hit, b.over);
         if (added) ShowWindow(hit.hwnd, SW_SHOWNOACTIVATE);
     }
+    if (!changed) return;
+    if (const HWND overlay = FindWindowW(ombra::kOverlayWindowClassW, nullptr)) PostMessageW(overlay, PanelCardsMessage(), 0, 0);
+}
+
+std::vector<PanelCard> PanelCardsWithButtons() {
+    std::vector<PanelCard> cards;
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, kButtonWindowClass, nullptr)) != nullptr;) {
+        wchar_t   text[96]{};
+        PanelCard c;
+        if (!IsWindowVisible(h) || !GetWindowTextW(h, text, ARRAYSIZE(text)) ||
+            swscanf_s(text, L"%ld %ld %ld %ld %f %d", &c.at.left, &c.at.top, &c.at.right, &c.at.bottom, &c.radius, &c.spot) != 6)
+            continue;
+        if (!IsRectEmpty(&c.at) && std::find(cards.begin(), cards.end(), c) == cards.end()) cards.push_back(c);
+    }
+    // The windows' order changes on its own.
+    std::sort(cards.begin(), cards.end(), [](const PanelCard& a, const PanelCard& b) {
+        return std::pair(a.at.left, a.at.top) < std::pair(b.at.left, b.at.top);
+    });
+    return cards;
+}
+
+UINT PanelCardsMessage() {
+    static const UINT message = RegisterWindowMessageW(L"OmbraPanelCards");
+    return message;
+}
+
+void PanelButtonPointer::Move(POINT at, bool free) {
+    if (pressed_) return Send(pressed_, kSentMove, at);
+    const HWND now = free ? ButtonWindowAt(at) : nullptr;
+    if (now == over_) return;
+    if (over_) Send(over_, kSentLeave);
+    over_ = now;
+    if (over_) Send(over_, kSentMove, at);
+}
+
+bool PanelButtonPointer::Down(POINT at, bool free) {
+    Move(at, free);
+    if (!over_) return false;
+    pressed_ = over_;
+    Send(pressed_, kSentDown);
+    return true;
+}
+
+bool PanelButtonPointer::Up(POINT at) {
+    if (!pressed_) return false;
+    Send(std::exchange(pressed_, nullptr), kSentUp, at);
+    return true;
+}
+
+void PanelButtonPointer::Leave() {
+    if (over_) Send(over_, kSentLeave);
+    over_ = pressed_ = nullptr;
 }
 
 void SendPanelPress(const PanelButtonId& id) {

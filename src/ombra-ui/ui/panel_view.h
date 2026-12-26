@@ -38,6 +38,9 @@ public:
     // part of (DrawAttachedShape's). Measure first.
     void Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const D2D1_RECT_F& card, ID2D1Geometry* shape = nullptr);
 
+    // The card's corners, unless it is part of an attached shape.
+    float Radius(const Theme& t, float s, const D2D1_RECT_F& card) const;
+
     // Where its buttons that can be pressed are, for a card as Draw is given; cut at the card.
     struct Button {
         std::string id;

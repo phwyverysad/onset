@@ -444,7 +444,8 @@ if (event["event"].String() == "panel_button" && event["button"].String() == "ne
 ```
 
 Buttons can be pressed on the desktop, and on another display than the game's while one runs. Pressing one leaves
-the focus where it was. Over the game they can't: there every click is the game's.
+the focus where it was. Over the game they can only be pressed while the overlay is open: otherwise every
+click there is the game's.
 
 You can list your panels in the manifest, at most 32, each with a sample. The user arranges their
 panels in the overlay, where the sample stands in while your add-on isn't running, or its name in a plain box without one.

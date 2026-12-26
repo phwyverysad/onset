@@ -849,6 +849,64 @@ bool OverlayHost::MoveKeyFocus(bool back) {
     return true;
 }
 
+std::vector<PanelCard> OverlayHost::CardsToPress() const {
+    std::vector<PanelCard> cards;
+    if (headless_tex_ || active_screen_ == ActiveScreen::Hud) return cards;
+    cards = PanelCardsWithButtons();
+    std::erase_if(cards, [&](const PanelCard& c) {
+        RECT both{};
+        return !IntersectRect(&both, &c.at, &bounds_);
+    });
+    return cards;
+}
+
+void OverlayHost::DrawScrim(float view_w, float view_h) {
+    bright_ = CardsToPress();
+    const D2D1_RECT_F            all = D2D1::RectF(0, 0, view_w, view_h);
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (FAILED(d2d_context_->CreateSolidColorBrush(theme_.color.scrim, &brush))) return;
+    ComPtr<ID2D1Factory>           factory;
+    ComPtr<ID2D1RectangleGeometry> whole;
+    d2d_context_->GetFactory(&factory);
+    if (bright_.empty() || FAILED(factory->CreateRectangleGeometry(all, &whole))) return d2d_context_->FillRectangle(all, brush.Get());
+    ComPtr<ID2D1Geometry> scrim = whole;
+    for (const PanelCard& c : bright_) {
+        const D2D1_RECT_F at = D2D1::RectF(static_cast<float>(c.at.left - bounds_.left), static_cast<float>(c.at.top - bounds_.top),
+                                           static_cast<float>(c.at.right - bounds_.left), static_cast<float>(c.at.bottom - bounds_.top));
+        ComPtr<ID2D1Geometry> card;
+        if (c.spot >= 0) {
+            card = AttachedToastPath(d2d_context_.Get(), static_cast<ToastSpot>(c.spot), at, c.radius);
+        } else {
+            ComPtr<ID2D1RoundedRectangleGeometry> round;
+            factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(at, c.radius, c.radius), &round);
+            card = round;
+        }
+        ComPtr<ID2D1PathGeometry> rest;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (card && SUCCEEDED(factory->CreatePathGeometry(&rest)) && SUCCEEDED(rest->Open(&sink)) &&
+            SUCCEEDED(scrim->CombineWithGeometry(card.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) && SUCCEEDED(sink->Close()))
+            scrim = rest;
+    }
+    d2d_context_->FillGeometry(scrim.Get(), brush.Get());
+}
+
+bool OverlayHost::OverPanels(D2D1_POINT_2F pt) const {
+    if (headless_tex_ || active_screen_ == ActiveScreen::Hud || (active_modal_ && active_modal_->visible) ||
+        (active_popup_ && active_popup_->visible) || rec_pills_.HitTest(pt))
+        return false;
+    if (theme_.screen_frame) {
+        const float edge = theme_.screen_frame_thickness * dpi_scale_;
+        if (pt.x < edge || pt.y < edge || pt.x >= static_cast<float>(bounds_.right - bounds_.left) - edge ||
+            pt.y >= static_cast<float>(bounds_.bottom - bounds_.top) - edge)
+            return false;
+    }
+    return std::none_of(boxes_.begin(), boxes_.end(), [&](const D2D1_RECT_F& box) { return PointIn(box, pt); });
+}
+
+POINT OverlayHost::OnDesktop(D2D1_POINT_2F pt) const {
+    return {bounds_.left + static_cast<LONG>(pt.x), bounds_.top + static_cast<LONG>(pt.y)};
+}
+
 // A press takes the keys from wherever Tab left them; the screen clears its own when it gets it.
 bool OverlayHost::HeaderMouseDown(D2D1_POINT_2F pt) {
     ClearHeaderFocus();
@@ -2345,6 +2403,12 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
                    D2D1::RectF(logo_cx + logo_sz * 0.5f + z.space_md() * dpi_scale_, top, view_w * 0.5f, top + logo_sz),
                    brush.Get());
         d2d_context_->SetTextRenderingParams(ui_params.Get());
+        ComPtr<IDWriteTextLayout> name;
+        DWRITE_TEXT_METRICS       size{};
+        if (SUCCEEDED(theme_.dwrite->CreateTextLayout(kWordmark, static_cast<UINT32>(wcslen(kWordmark)), wordmark, view_w, logo_sz, &name)) &&
+            SUCCEEDED(name->GetMetrics(&size)))
+            boxes_.push_back(D2D1::RectF(margin, margin, margin + logo_sz + z.space_md() * dpi_scale_ + size.widthIncludingTrailingWhitespace,
+                                         margin + logo_sz));
     }
 
     // Gear/back+close pill: a small standalone rounded rect in the top-right corner, its corners
@@ -2360,6 +2424,7 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
     const float pill_r = (z.radius_control() + z.space_xs()) * dpi_scale_;
     p.Fill(pill_rect, pill_r, theme_.color.card);
     p.Stroke(pill_rect, pill_r, theme_.color.line);
+    boxes_.push_back(pill_rect);
 
     float bx = pill_rect.left + pill_pad;
     const float by = pill_rect.top + pill_pad;
@@ -2370,6 +2435,7 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
         const D2D1_RECT_F box = D2D1::RectF(right - btn_sz * n - pill_pad * (n + 1.0f), pill_rect.top, right, pill_rect.bottom);
         p.Fill(box, pill_r, theme_.color.card);
         p.Stroke(box, pill_r, theme_.color.line);
+        boxes_.push_back(box);
         const float ex = box.left + pill_pad, lx = box.right - pill_pad - btn_sz;
         if (HudShown()) {
             hud_btn_.bounds = D2D1::RectF(ex, by, ex + btn_sz, by + btn_sz);
@@ -2425,13 +2491,9 @@ void OverlayHost::RenderFrame() {
 
     // Full-screen scrim: dims the whole monitor behind the overlay, not just any one element's own
     // footprint. Shared by both screens regardless of their chrome model.
-    {
-        ComPtr<ID2D1SolidColorBrush> scrim_brush;
-        d2d_context_->CreateSolidColorBrush(theme_.color.scrim, &scrim_brush);
-        D2D1_RECT_F scrim_rect = D2D1::RectF(0.0f, 0.0f, view_w, view_h);
-        d2d_context_->FillRectangle(&scrim_rect, scrim_brush.Get());
-    }
+    DrawScrim(view_w, view_h);
 
+    boxes_.clear();
     // Screen frame goes under everything else so the header and panel sit on top of it.
     // Arranging the panels has neither it nor the header: they'd cover the spots panels stand in.
     const bool arranging = active_screen_ == ActiveScreen::Hud;
@@ -2455,6 +2517,7 @@ void OverlayHost::RenderFrame() {
         const D2D1_SIZE_F box = home_screen_->Measure(row_w, row_h, dpi_scale_, MaxContentHeight(view_h));
         const Placement place = ComputePlacement(box.width, box.height, view_w, view_h);
         if (place.attached) DrawAttachedPanel(place.panel);
+        boxes_.push_back(place.attached ? place.panel.bg : place.content);
 
         home_screen_->Layout(place.content, dpi_scale_);
         home_screen_->Draw(d2d_context_.Get(), theme_, dpi_scale_);
@@ -2497,8 +2560,12 @@ void OverlayHost::RenderFrame() {
         }
         settings_screen_->SetMemoryCardSlot(show_card, card_left, card_inside);
         settings_screen_->Layout(place.content, dpi_scale_);
+        if (show_card && !card_inside)
+            boxes_.push_back(D2D1::RectF(place.content.left - (card_left ? card_extra : 0), place.content.top,
+                                         place.content.right + (card_left ? 0 : card_extra), place.content.bottom));
 
         if (place.attached) DrawAttachedPanel(place.panel);
+        boxes_.push_back(place.attached ? place.panel.bg : place.content);
         settings_screen_->Draw(d2d_context_.Get(), theme_, dpi_scale_);
 
         std::wstring tooltip_text;
@@ -2515,6 +2582,7 @@ void OverlayHost::RenderFrame() {
         const float row_h = (std::min)(MaxContentHeight(view_h), ClipsScreen::PanelHeightFor(row_w, theme_, dpi_scale_));
         const Placement place = ComputePlacement(row_w, row_h, view_w, view_h);
         if (place.attached) DrawAttachedPanel(place.panel);
+        boxes_.push_back(place.attached ? place.panel.bg : place.content);
         clips_screen_->Layout(place.content, dpi_scale_);
         clips_screen_->Draw(d2d_context_.Get(), theme_, dpi_scale_);
         std::wstring tooltip_text;
@@ -2528,6 +2596,7 @@ void OverlayHost::RenderFrame() {
         const float row_h = (std::min)(kSettingsRowMaxHeightDip * dpi_scale_, MaxContentHeight(view_h));
         const Placement place = ComputePlacement(row_w, row_h, view_w, view_h);
         if (place.attached) DrawAttachedPanel(place.panel);
+        boxes_.push_back(place.attached ? place.panel.bg : place.content);
         // A step is laid out to a fixed height with its buttons at the foot, and setup doesn't
         // scroll. A panel shorter than that (1920x1080 at 200%: 406 DIP) draws the step smaller,
         // fonts too, rather than overlapping; the rest of the frame keeps the window's scale.
@@ -2568,6 +2637,10 @@ void OverlayHost::RenderFrame() {
     if (active_popup_ && active_popup_->visible) {
         active_popup_->Draw(d2d_context_.Get(), theme_, dpi_scale_);
     }
+
+    // A dialog or another screen came under a pointer that stands still.
+    if (POINT at{}; panel_pointer_.Over() && !panel_pointer_.Pressing() && GetCursorPos(&at))
+        panel_pointer_.Move(at, OverPanels(D2D1::Point2F(static_cast<float>(at.x - bounds_.left), static_cast<float>(at.y - bounds_.top))));
 
     HRESULT hr = d2d_context_->EndDraw();
     if (SUCCEEDED(hr) && swapchain_) hr = swapchain_->Present(1, 0);
@@ -2857,6 +2930,7 @@ bool OverlayHost::Show(PipeClient* client, ActiveScreen first_screen) {
     OpenTiming::Mark("foreground");
 
     RenderFrame();
+    WakePanels();  // the foreground may not have come
     OpenTiming::Mark("drawn");
     ombra::Log::Info("OverlayHost: overlay shown on monitor (%d,%d - %dx%d), foreground %s",
                      mi.rcMonitor.left, mi.rcMonitor.top, width, height,
@@ -2912,6 +2986,7 @@ void OverlayHost::Hide() {
     hud_left_.reset();
     hud_from_.clear();
     panels_hold_.reset();
+    panel_pointer_.Leave();
     ClearHeaderFocus();  // the controls outlive the window: the next open starts without a ring
     ClearScreenFocus();
     on_external_return_ = nullptr;  // the next window is created topmost anyway
@@ -2953,6 +3028,7 @@ void OverlayHost::Hide() {
             prev_foreground_ = nullptr;
         }
         CleanupWindowResources();
+        WakePanels();  // the foreground went back before the window did
     }
 }
 
@@ -3181,6 +3257,10 @@ void OverlayHost::PasteText(const std::wstring& text) {
 
 LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     NoteInput(msg, wp, lp);  // for UserMovedForeground, before any handler below returns early
+    if (msg == PanelCardsMessage()) {
+        if (IsWindowVisible(hwnd) && CardsToPress() != bright_) RenderFrame();
+        return 0;
+    }
     // Back from the window OpenExternalWindow made room for. Input counts as well as activation:
     // after TakeForeground's attach, activation messages may not come.
     if (on_external_return_ && external_left_ &&
@@ -3434,6 +3514,11 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 rep |= clips_screen_->OnMouseMove(pt);
             }
             UpdateCursor(pt);
+            panel_pointer_.Move(OnDesktop(pt), !mouse_pressed_ && OverPanels(pt));
+            if (panel_pointer_.Over()) {
+                TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&leave);
+            }
             if (rep) RenderFrame();
             break;
         }
@@ -3451,6 +3536,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // Signed: another display's, passed on by SideWndProc, may be left of this one or above it.
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
+            if (panel_pointer_.Down(OnDesktop(pt), OverPanels(pt))) return 0;
             if (active_modal_ && active_modal_->visible) {
                 if (active_modal_->OnMouseDown(pt)) {
                     ProcessModalResult();
@@ -3532,6 +3618,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
+            if (panel_pointer_.Up(OnDesktop(pt))) return 0;
             for (IconButtonControl* b : {&hud_btn_, &hud_edit_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->OnMouseUp(pt);
             // A pill's Stop opens its confirm here: that release isn't the modal's.
             const bool had_modal = active_modal_ && active_modal_->visible;
@@ -3616,6 +3703,8 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == kStatusTimerId) OnStatusTick();
+            // Buttons whose process ended said nothing.
+            if (wp == kStatusTimerId && !bright_.empty() && CardsToPress() != bright_) RenderFrame();
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Hud && SyncSideWindows()) RenderFrame();
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Settings && settings_screen_)
                 settings_screen_->OnStatusTick();
@@ -3624,6 +3713,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kMeterTimerId && active_screen_ == ActiveScreen::Settings && settings_screen_ &&
                 settings_screen_->OnMeterTick())
                 RequestRepaint();
+            return 0;
+
+        case WM_MOUSELEAVE:
+            if (!panel_pointer_.Pressing()) panel_pointer_.Leave();
             return 0;
 
         case WM_CLOSE:

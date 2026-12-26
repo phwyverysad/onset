@@ -64,5 +64,7 @@ std::vector<RECT> PanelsOnScreen(const RECT& monitor);
 
 // Has every panel window look whether it stands in a toast's place (ToastInPlaceOf). Doesn't wait.
 void TellPanels();
+// Has them see now whether the overlay is open, for their buttons. Doesn't wait.
+void WakePanels();
 
 }  // namespace ombra_ui
