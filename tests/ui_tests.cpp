@@ -8276,8 +8276,10 @@ TEST_CASE("overlay: the header's eye shows while an add-on has panels, and turns
     host.SwitchScreen(ActiveScreen::Home);
     status(R"({"panels":null})");
     CHECK_FALSE(host.HudOnForTest().has_value());
-    CHECK(host.HeaderStopsForTest().size() == without);
+    CHECK(host.HeaderStopsForTest().size() == without + 1);  // the notifications can still be arranged
     CHECK(host.HudBounds().right == 0);
+    CHECK(host.HudEditBounds().right > 0);
+    CHECK(host.HudEditBounds().right < host.BellBounds().left);
 }
 
 TEST_CASE("overlay: Space and Enter act on Home and the header only where Tab put the ring") {
@@ -10143,6 +10145,8 @@ namespace {
 struct HudHost : FakeScreenHost {
     ActiveScreen went = ActiveScreen::Hud;
     void SwitchScreen(ActiveScreen s) override { went = s; }
+    int  opened_settings = 0;
+    void OpenNotificationSettings() override { ++opened_settings; }
     JsonValue patch;
     std::function<void(std::optional<JsonValue>)> answer;
     void RequestAsync(JsonValue req, DWORD, std::function<void(std::optional<JsonValue>)> on_result) override {
@@ -10156,6 +10160,7 @@ struct HudBench {
     HudHost      host;
     HudScreen    screen{&host};
     D2D1_RECT_F  area = D2D1::RectF(0, 0, 1280, 720);
+    std::optional<D2D1_RECT_F> work;  // without the taskbar; none: `area`
     float        scale = 1;
 
     static JsonValue Panels(const char* game = "") {
@@ -10171,7 +10176,7 @@ struct HudBench {
         h.dc->BeginDraw();
         h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         h.theme.SetFontScale(scale);
-        screen.Draw(h.dc.Get(), h.theme, area, scale);
+        screen.Draw(h.dc.Get(), h.theme, area, work.value_or(area), scale);
         REQUIRE(SUCCEEDED(h.dc->EndDraw()));
     }
     D2D1_POINT_2F Middle(const char* id) {
@@ -10704,6 +10709,252 @@ TEST_CASE("hud screen: panels with no room are offered another spot") {
     REQUIRE(b.screen.Selected());
     CHECK((*b.screen.Selected() == static_cast<size_t>(hidden) || *b.screen.Selected() == 2));
     CHECK_FALSE(b.screen.Edit().Get(*b.screen.Selected()).spot.empty());
+}
+
+namespace {
+D2D1_POINT_2F MiddleOf(const D2D1_RECT_F& r) { return D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2); }
+struct HudToastBench : HudBench {
+    D2D1_RECT_F Toast() {
+        const auto r = screen.ToastRect();
+        REQUIRE(r);
+        return *r;
+    }
+    void Press(const char* control) {
+        Control* c = screen.ControlForTest(control);
+        REQUIRE(c);
+        Click(MiddleOf(c->bounds));
+    }
+    // `keys`: more of the config, each followed by a comma.
+    static JsonValue With(const std::string& keys, const char* layout = "[]") {
+        return ombra::ParseJson("{\"config\":{" + keys + "\"capture.target\":\"monitor\",\"ui.hud_layout\":" + layout + "}}");
+    }
+    static JsonValue NoPanels() { return ombra::ParseJson(R"({"panels":[]})"); }
+};
+constexpr const char* kOneTopRight = R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_right"},
+    {"addon":"a.x","id":"two","spot":"bottom_left"},{"addon":"b.y","id":"bare","hidden":true}]}])";
+}  // namespace
+
+TEST_CASE("hud screen: the notification is dragged to a spot, past the panels there, and styled in the card") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_left","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().left == 0);  // attached, nothing at its edge
+    CHECK(b.Toast().top == 0);
+
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(1270, 10));
+    CHECK(b.screen.Dragging());
+    CHECK_FALSE(b.screen.Dirty());
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 10));
+    b.Draw();
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "top_right");
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    const auto one = *b.screen.PanelRect("one");
+    CHECK(b.Toast().top >= one.bottom);  // under the panel
+    CHECK(b.Toast().right < 1280);       // floats there, though set to attached
+    CHECK(b.screen.Toast().Find("ui.toast_attach")->str == "attached");
+
+    REQUIRE(b.screen.ControlForTest("ui.toast_time_bar"));
+    CHECK(b.screen.ControlForTest("ui.toast_time_bar")->enabled);
+    const auto wide = b.Toast();
+    const auto style = b.screen.ControlForTest("ui.toast_style")->bounds;
+    b.Click(D2D1::Point2F(style.right - 10, (style.top + style.bottom) / 2));
+    CHECK(b.screen.Toast().Find("ui.toast_style")->str == "compact");
+    CHECK_FALSE(b.screen.ControlForTest("ui.toast_time_bar")->enabled);  // a pill has none
+    const auto pill = b.Toast();
+    CHECK(pill.right - pill.left < wide.right - wide.left);
+
+    b.Press("settings");
+    CHECK(b.host.opened_settings == 1);
+
+    // Delete turns nothing off, the arrows take it along the spots.
+    b.Click(D2D1::Point2F(640, 20));
+    REQUIRE_FALSE(b.screen.Selected());
+    for (int i = 0; i < 40 && b.screen.Selected() != HudScreen::kToast; ++i) {
+        b.screen.MoveFocus(false);
+        b.Draw();
+        if (b.screen.FocusedForTest()) continue;  // a button of the card
+        b.screen.OnKeyDown(VK_RETURN);
+        b.Draw();
+    }
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    b.screen.OnKeyDown(VK_DELETE);
+    b.Draw();
+    CHECK(b.screen.ToastRect());
+    b.screen.OnKeyDown(VK_LEFT);
+    b.Draw();
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "top_center");
+}
+
+TEST_CASE("hud screen: the notification floats clear of the taskbar and covers a panel only with no room") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    b.work = D2D1::RectF(0, 0, 1280, 672);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"bottom_right","ui.toast_attach":"floating",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().bottom <= 672);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"bottom_right","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().bottom == 720);
+
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_right",)", kOneTopRight)));
+    b.area.bottom = 110;
+    b.work.reset();
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    CHECK(b.Toast().top < b.screen.PanelRect("one")->bottom);
+}
+
+TEST_CASE("hud screen: a panel that names no spot keeps out of the corner the notification is moved to") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(1270, 10));
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 10));
+    b.Draw();
+    CHECK(b.Middle("one").x < 640);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(10, 10));
+    CHECK(b.Middle("one").x > 640);  // while it is dragged, too
+    b.screen.OnMouseUp(D2D1::Point2F(10, 10));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+}
+
+TEST_CASE("hud screen: notifications can be arranged without add-ons, and turned off they are only listed") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudToastBench::NoPanels(), HudToastBench::With("")));
+    b.Draw();
+    b.Click(MiddleOf(b.Toast()));
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    CHECK(b.screen.Dirty());
+    b.Press("reset");
+    CHECK_FALSE(b.screen.Dirty());
+
+    REQUIRE(b.screen.Open(HudToastBench::NoPanels(), HudToastBench::With(R"("ui.toast_enabled":false,)")));
+    b.Draw();
+    CHECK_FALSE(b.screen.ToastRect());
+    b.Press("settings");
+    CHECK(b.host.opened_settings == 1);
+    CHECK_FALSE(b.screen.ControlForTest("reset")->enabled);
+}
+
+TEST_CASE("hud screen: only the notification keys that changed are saved, and a refused one stays an edit") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    std::vector<std::string> told;
+    b.screen.on_saved = [&](const std::string& key, const JsonValue&) { told.push_back(key); };
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_left",)", kOneTopRight)));
+    b.Draw();
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    b.Press("ui.toast_details");
+    b.Press("save");
+    REQUIRE(b.host.answer);
+    b.Draw();
+    b.Press("settings");  // not before the answer, which would find this screen gone
+    CHECK(b.host.opened_settings == 0);
+    CHECK(b.host.patch.obj.size() == 2);
+    REQUIRE(b.host.patch.Find("ui.toast_position"));
+    CHECK(b.host.patch.Find("ui.toast_position")->str == "bottom_center");
+    REQUIRE(b.host.patch.Find("ui.toast_details"));
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true,"rejected":[{"key":"ui.toast_details","reason":"no"}]})"));
+    b.Draw();
+    CHECK(told == std::vector<std::string>{"ui.toast_position"});
+    CHECK(b.screen.Dirty());
+    CHECK(b.host.went == ActiveScreen::Hud);  // stays, and says so
+    b.Press("save");
+    REQUIRE(b.host.answer);
+    CHECK(b.host.patch.obj.size() == 1);
+    CHECK(b.host.patch.Find("ui.toast_details"));
+}
+
+TEST_CASE("hud screen: edits left for Settings come back over what was saved there") {
+    HudSetsBench b;
+    b.Tab();
+    b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox")));
+    b.Drag(b.Middle("two"), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    b.Drag(MiddleOf(*b.screen.ToastRect()), D2D1::Point2F(1270, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 700));
+    b.Draw();
+    const HudScreen::Edits left = b.screen.Unsaved();
+    CHECK(left.dirty);
+    CHECK(left.notifications);
+    b.screen.Close();
+
+    // Meanwhile Settings saved a place, which was edited here too, and a style, which was not.
+    JsonValue config = HudAddonConfig();
+    for (auto& [key, value] : config.obj)
+        if (key == "config") {
+            value.Set("ui.toast_position", JsonValue::MakeStr("bottom_left"));
+            value.Set("ui.toast_style", JsonValue::MakeStr("compact"));
+        }
+    const JsonValue addons = HudAddons();
+    REQUIRE(b.screen.Open(HudBench::Panels(), config, &addons));
+    b.screen.Resume(left);
+    b.Draw();
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    CHECK(b.screen.Edit().Get(1).spot == "bottom_center");
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "bottom_right");
+    CHECK(b.screen.Toast().Find("ui.toast_style")->str == "compact");
+    b.Click(HudSetsBench::Centre(b.At("save")));
+    REQUIRE(b.host.answer);
+    CHECK(b.host.patch.obj.size() == 3);
+    CHECK(b.host.patch.Find("addons"));
+    CHECK(b.host.patch.Find("ui.hud_layout"));
+    CHECK(b.host.patch.Find("ui.toast_position"));
+}
+
+TEST_CASE("overlay: the notification settings lead back to the arranging as it was left") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":null})"));
+    const auto open = [&] { return host.OpenHud(HudToastBench::NoPanels(), HudToastBench::With("")); };
+    REQUIRE(open());
+    host.RenderForDriver();
+    HudScreen* hud = host.GetHudScreen();
+    REQUIRE(hud->ToastRect());
+    ClickAt(host, *hud->ToastRect());
+    host.RenderForDriver();
+    hud->OnKeyDown(VK_TAB);
+    REQUIRE(hud->ControlForTest("ui.toast_details"));
+    ClickAt(host, hud->ControlForTest("ui.toast_details")->bounds);
+    CHECK(hud->Dirty());
+    host.RenderForDriver();
+    ClickAt(host, hud->ControlForTest("settings")->bounds);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    host.RenderForDriver();
+
+    // Closing would lose them, so it asks.
+    ClickAt(host, host.HeaderButtonBounds(true));
+    CHECK(host.ModalOpen());
+    PressKey(host, VK_ESCAPE);
+    REQUIRE_FALSE(host.ModalOpen());
+    CHECK(host.HeadlessOpen());
+
+    PressKey(host, VK_ESCAPE);  // back, but there is no engine to ask: it says so and keeps them
+    CHECK(host.HeadlessOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    CHECK(host.ModalOpen());
+    PressKey(host, VK_ESCAPE);
+    REQUIRE(open());
+    host.RenderForDriver();
+    CHECK(hud->Dirty());
+    CHECK(hud->Selected() == HudScreen::kToast);
+
+    // Gone once they are back.
+    hud->Close();
+    REQUIRE(open());
+    CHECK_FALSE(hud->Dirty());
 }
 
 TEST_CASE("overlay: the button by the eye opens the arranging, and Esc goes back to it") {

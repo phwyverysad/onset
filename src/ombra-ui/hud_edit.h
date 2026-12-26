@@ -45,6 +45,8 @@ public:
     // Back to what was saved.
     void Discard();
     const ombra::HudLayout& Layout() const { return layout_; }
+    // The edits made in an earlier HudEdit, over what is saved now.
+    void Resume(const HudEdit& was);
     // `layout` is what is saved now; the edits may have gone on meanwhile.
     void Saved(ombra::HudLayout layout) { saved_ = std::move(layout); }
 

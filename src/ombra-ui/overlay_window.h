@@ -15,6 +15,7 @@
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/engine_events.h"
 #include "ombra-ui/frame_clock.h"
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/notifications_panel.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
@@ -35,8 +36,6 @@
 namespace ombra_ui {
 
 using Microsoft::WRL::ComPtr;
-
-class HudScreen;
 
 class OverlayHost : public ScreenHost {
 public:
@@ -109,6 +108,7 @@ public:
     HWND OwnerWindow() const override { return hwnd_; }
     void OpenExternalWindow(const std::function<bool()>& open, std::function<void()> on_return) override;
     void SwitchScreen(ActiveScreen screen) override;
+    void OpenNotificationSettings() override;
     void RefreshStatusNow() override;
     void ShowModal(const std::wstring& title, const std::wstring& msg,
                    bool is_danger, std::function<void()> on_confirm,
@@ -419,12 +419,24 @@ private:
     bool     hud_wanted_ = false;     // the last click's, also while a failed status hides the eye
     std::shared_ptr<RequestTail> hud_tail_;  // of the request on its way
     uint64_t hud_settled_ms_ = 0;     // the engine's last answer to a click
-    IconButtonControl hud_edit_btn_;  // right of the eye: arranges the panels
+    // Right of the eye, or alone without add-on panels: arranges them and the notifications.
+    IconButtonControl hud_edit_btn_;
+    bool              hud_editable_ = false;  // the engine answers
+    // Left for the notification settings: what Back opens the HUD editor with.
+    std::optional<HudScreen::Edits> hud_left_;
     // While it lives the engine keeps the live panels hidden: this process draws them itself.
     class PanelsHold;
     std::unique_ptr<PanelsHold> panels_hold_;
-    D2D1_RECT_F HudArea() const;  // where panels may stand on this display, in the window's pixels
+    // Where panels may stand on this display, and the part without the taskbar; the window's pixels.
+    struct HudAreas {
+        D2D1_RECT_F panels{}, work{};
+    };
+    HudAreas HudArea() const;
     bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }
+    bool HudEditShown() const { return active_screen_ == ActiveScreen::Home && hud_editable_; }
+    void HideHud();       // no engine to ask
+    void BackFromSettings();
+    void CloseFromHeader();
     void UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms);
     void SetHudOn(std::optional<bool> on);
     void SendHudOn();

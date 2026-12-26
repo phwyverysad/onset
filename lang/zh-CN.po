@@ -1597,16 +1597,28 @@ msgid "Only {0}"
 msgstr "仅 {0}"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel for this game."
-msgstr "你的插件都没有适用于此游戏的面板。"
-
-#: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel."
-msgstr "你的插件都没有面板。"
+msgid "Add-ons can show panels here too."
+msgstr "插件也可以在这里显示面板。"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Hidden"
 msgstr "已隐藏"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Open settings"
+msgstr "打开设置"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr "通知"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Turned off in Settings"
+msgstr "已在设置中关闭"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Move"
@@ -1639,6 +1651,58 @@ msgstr "放弃更改"
 #: src/ombra-ui/ui/navigation.cpp
 msgid "Save"
 msgstr "保存"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The same in every game."
+msgstr "在所有游戏中相同。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "视觉风格"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "贴边"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "悬浮"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Floating for now: a panel is at this edge."
+msgstr "暂时悬浮：此边缘已有面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Style"
+msgstr "样式"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Card"
+msgstr "卡片"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Compact"
+msgstr "紧凑"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Details line"
+msgstr "详情行"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Time bar"
+msgstr "时间条"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Duration, sounds and events"
+msgstr "时长、声音和事件"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/hud_screen.cpp
@@ -1686,21 +1750,6 @@ msgid "Size"
 msgstr "大小"
 
 #: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "贴边"
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "悬浮"
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "视觉风格"
-
-#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/ui/controls.cpp
 msgid "Background"
 msgstr "背景"
@@ -1722,6 +1771,7 @@ msgid "Take off the screen"
 msgstr "从屏幕上移除"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave without saving?"
 msgstr "不保存就离开？"
 
@@ -1734,12 +1784,18 @@ msgid "Your changes to the layout will be lost."
 msgstr "对布局的更改将丢失。"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave"
 msgstr "离开"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Keep editing"
 msgstr "继续编辑"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "无法保存你的更改，请重试。"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "The layout couldn't be saved. Try again."
@@ -1750,8 +1806,8 @@ msgid "The add-on's settings couldn't be saved. Try again."
 msgstr "无法保存插件设置，请重试。"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "Your changes couldn't be saved. Try again."
-msgstr "无法保存你的更改，请重试。"
+msgid "The notification settings couldn't be saved. Try again."
+msgstr "无法保存通知设置，请重试。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -1847,13 +1903,6 @@ msgid "Clear"
 msgstr "清除"
 
 #: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/overlay_window.cpp
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr "通知"
-
-#: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Now"
 msgstr "现在"
@@ -1871,12 +1920,16 @@ msgid "Nothing earlier"
 msgstr "没有更早的记录"
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD off"
-msgstr "关闭 HUD"
+msgid "Your changes to your HUD will be lost."
+msgstr "你对 HUD 的更改将会丢失。"
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD on"
-msgstr "开启 HUD"
+msgid "Turn add-on panels off"
+msgstr "关闭插件面板"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels on"
+msgstr "开启插件面板"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
@@ -2134,14 +2187,6 @@ msgstr "顶部居中"
 #: src/ombra-ui/screens.cpp
 msgid "Bottom center"
 msgstr "底部居中"
-
-#: src/ombra-ui/screens.cpp
-msgid "Card"
-msgstr "卡片"
-
-#: src/ombra-ui/screens.cpp
-msgid "Compact"
-msgstr "紧凑"
 
 #: src/ombra-ui/screens.cpp
 msgid "Comfortable"
@@ -2719,10 +2764,6 @@ msgid "Click an edge or the middle to place the panel"
 msgstr "点击边缘或中间位置放置面板"
 
 #: src/ombra-ui/screens.cpp
-msgid "Style"
-msgstr "样式"
-
-#: src/ombra-ui/screens.cpp
 msgid "Attached fuses into the edge."
 msgstr "“贴边”会融入屏幕边缘。"
 
@@ -2842,16 +2883,8 @@ msgid "A card, or a pill as wide as its text."
 msgstr "卡片，或与文字等宽的胶囊形。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Details line"
-msgstr "详情行"
-
-#: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."
 msgstr "第二行：片段时长和游戏，或失败原因。"
-
-#: src/ombra-ui/screens.cpp
-msgid "Time bar"
-msgstr "时间条"
 
 #: src/ombra-ui/screens.cpp
 msgid "A line along the card's foot runs down until it goes. Not on a pill."
@@ -4873,3 +4906,15 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
+
+#~ msgid "None of your add-ons has a panel for this game."
+#~ msgstr "你的插件都没有适用于此游戏的面板。"
+
+#~ msgid "None of your add-ons has a panel."
+#~ msgstr "你的插件都没有面板。"
+
+#~ msgid "Turn your HUD off"
+#~ msgstr "关闭 HUD"
+
+#~ msgid "Turn your HUD on"
+#~ msgstr "开启 HUD"

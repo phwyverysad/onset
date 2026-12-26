@@ -17,7 +17,7 @@
 //
 // A target is "text" (exact match, else prefix; "text"#2 = second match in draw order, default
 // the top-most; "text" in "row" = the match level with another text, as "Its settings" in "Game
-// events"), key:<setting.key>, x,y, gear, back, close, bell, hud, hudedit or panel:ID (one being arranged). Commands (one per line, # comments):
+// events"), key:<setting.key>, x,y, gear, back, close, bell, hud, hudedit, hudtoast (the sample notification) or panel:ID (one being arranged). Commands (one per line, # comments):
 //   home | settings | clips | setup | rail NAME|N | tab N|"label"
 //   seedclips N [SECONDS]: N short cuts of the user's newest clips into the sandbox's clips folder
 //     (the only folder the Clips screen lists in an isolated instance); the originals are only read
@@ -84,7 +84,7 @@
 //     with LEFT s of space left, APPS (0-5) sample apps' recordings as header pills, KEYS the record hotkey
 //   fixture hud on|off|-: an add-on has panels, switched on or off (- = none has): the header's eye.
 //     Click it as `hud`; `fixture rec` keeps it
-//   fixture arrange [game] [none] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
+//   fixture arrange [game] [none] [off] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
 //     with a game running (none: no panels at all; target: capture.target)
 //   fixture run GAME|"GAME"|- TARGET MODE [off]: the status Capture > Video reads (- = no game running)
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
@@ -503,7 +503,12 @@ private:
         if (spec == "hud" || spec == "hudedit") {
             const D2D1_RECT_F r = spec == "hud" ? host_.HudBounds() : host_.HudEditBounds();
             if (r.right > r.left) return Hit{r, spec};
-            std::printf("  no add-on has panels, so %s doesn't show\n", spec.c_str());
+            std::printf("  %s doesn't show here\n", spec.c_str());
+            return std::nullopt;
+        }
+        if (spec == "hudtoast") {
+            if (const auto r = host_.GetHudScreen()->ToastRect()) return Hit{*r, spec};
+            std::printf("  notifications are off, or nothing is being arranged\n");
             return std::nullopt;
         }
         if (spec.rfind("panel:", 0) == 0) {
@@ -573,7 +578,7 @@ private:
             }
             if (arg(1) == "arrange") {
                 const auto has = [&](const char* word) { return std::find(w.begin() + 2, w.end(), word) != w.end(); };
-                return ArrangeFixture(has("game"), has("none"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
+                return ArrangeFixture(has("game"), has("none"), has("off"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
             }
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
@@ -1646,7 +1651,7 @@ private:
         }
     }
 
-    void ArrangeFixture(bool game, bool none, const char* target) {
+    void ArrangeFixture(bool game, bool none, bool off, const char* target) {
         const auto panels = ombra::ParseJson(none ? R"({"panels":[]})" : R"({"panels":[
             {"addon":"example.score","id":"score","name":"Match stats","title":"Score","folder":"","up":false,"panel":{"panel":"score","layout":{"column":[
                 {"text":"Match point","size":12},{"text":"13 : 9","size":22}]}}},
@@ -1666,6 +1671,7 @@ private:
             reply.Set("game", std::move(g));
         }
         flat.Set("ui.hud_layout", layout);
+        if (off) flat.Set("ui.toast_enabled", ombra::JsonValue::MakeBool(false));
         flat.Set("capture.target", ombra::JsonValue::MakeStr(target));
         config.Set("config", std::move(flat));
         const auto addons = ombra::ParseJson(R"({"addons":[{"addon":"example.score","settings":[

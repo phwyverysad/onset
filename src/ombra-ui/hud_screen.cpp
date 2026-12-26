@@ -1,7 +1,9 @@
 #include "ombra-ui/hud_screen.h"
 
+#include "ombra-ui/toast_window.h"
 #include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/paint.h"
+#include "ombra/config.h"
 #include "ombra/hud_layout.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
@@ -43,13 +45,17 @@ int IndexOf(ToastSpot spot) {
 constexpr float kCardW = 440, kCardPad = 20, kCardTop = 16, kHead = 56, kGameRow = 42, kFoot = 60;
 constexpr float kNameRow = 26, kTabRow = 36, kRow = 35, kNote = 20, kListHead = 22, kListRow = 40, kGap = 12, kAfter = 6;
 constexpr float kInner = kCardW - 2 * kCardPad;
-constexpr int   kOptionRows = 6, kListMax = 6;
+constexpr int   kOptionRows = 6, kToastRows = 5, kListMax = 6;
 constexpr float kSpotW = 200, kSpotH = 64, kDragStart = 4;
 
 constexpr D2D1_POINT_2F kNowhere{-1.0e6f, -1.0e6f};
 
+// The notification's keys that can be changed here.
+constexpr const char* kToastKeys[] = {"ui.toast_position", "ui.toast_attach", "ui.toast_style", "ui.toast_details", "ui.toast_time_bar"};
+
 float Width(const D2D1_RECT_F& r) { return r.right - r.left; }
 float Height(const D2D1_RECT_F& r) { return r.bottom - r.top; }
+RECT  Rounded(const D2D1_RECT_F& r) { return {std::lround(r.left), std::lround(r.top), std::lround(r.right), std::lround(r.bottom)}; }
 bool  Overlap(const D2D1_RECT_F& a, const D2D1_RECT_F& b) {
     return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
@@ -126,9 +132,17 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
     game_name_ = game ? ombra::WideFromUtf8(Str(*game, "name")) : std::wstring();
     if (game_name_.empty()) game_name_ = ombra::WideFromUtf8(game_);
     target_ = Str(*config, "capture.target");
-    // The corner the notifications don't use, as the engine places them.
-    default_spot_ = Str(*config, "ui.toast_position") == "top_left" ? ToastSpot::TopRight : ToastSpot::TopLeft;
-    edit_         = HudEdit(ombra::ParseHudLayout(*layout), game_, std::move(names));
+    const JsonValue defaults = ombra::SerializeConfigFlat(ombra::Config{});
+    const auto      setting  = [&](const char* key) {
+        const JsonValue *now = config->Find(key), *usual = defaults.Find(key);
+        return now && now->type == usual->type ? *now : *usual;
+    };
+    toast_ = JsonValue::MakeObject();
+    for (const char* key : kToastKeys) toast_.Set(key, setting(key));
+    toast_saved_    = toast_;
+    toast_on_       = setting("ui.toast_enabled").b;
+    replay_seconds_ = setting("buffer.seconds");
+    edit_           = HudEdit(ombra::ParseHudLayout(*layout), game_, std::move(names));
 
     std::vector<AddonView> addons;
     if (const JsonValue* all = addons_reply ? addons_reply->Find("addons") : nullptr; all && all->type == JsonValue::Type::Array) {
@@ -156,6 +170,7 @@ void HudScreen::Close() {
     focused_.reset();
     shown_.clear();
     no_room_.clear();
+    sample_shown_ = floats_for_now_ = false;
     live_.clear();
     controls_.clear();
     card_ = view_ = {};
@@ -164,7 +179,77 @@ void HudScreen::Close() {
 }
 
 ToastSpot HudScreen::SpotOf(const ombra::HudPanel& how) const {
-    return how.spot.empty() ? default_spot_ : ParseToastSpot(how.spot);
+    return how.spot.empty() ? DefaultSpot() : ParseToastSpot(how.spot);
+}
+
+HudScreen::Edits HudScreen::Unsaved() const {
+    Edits out;
+    if (edit_.Dirty()) out.layout = edit_;
+    out.settings      = settings_;
+    out.toast         = ToastPatch();
+    out.notifications = selected_ == kToast;
+    out.dirty         = Dirty();
+    return out;
+}
+
+void HudScreen::Resume(const Edits& edits) {
+    if (edits.layout) edit_.Resume(*edits.layout);
+    settings_.Resume(edits.settings);
+    for (const auto& [key, value] : edits.toast.obj) toast_.Set(key, value);
+    if (edits.notifications && toast_on_) Select(kToast);
+}
+
+std::string HudScreen::ToastText(const char* key) const { return Str(toast_, key); }
+
+bool HudScreen::ToastFlag(const char* key) const {
+    const JsonValue* v = toast_.Find(key);
+    return v && v->type == JsonValue::Type::Bool && v->b;
+}
+
+JsonValue HudScreen::ToastPatch() const {
+    JsonValue out = JsonValue::MakeObject();
+    for (const auto& [key, value] : toast_.obj)
+        if (const JsonValue* was = toast_saved_.Find(key); !was || !ombra::JsonEquals(*was, value)) out.Set(key, value);
+    return out;
+}
+
+ToastSpot HudScreen::ToastSpotNow() const {
+    if (Dragging() && drag_->panel == kToast && !drag_->spot.empty()) return ParseToastSpot(drag_->spot);
+    return ParseToastSpot(ToastText("ui.toast_position"));
+}
+
+ToastCard HudScreen::SampleCard(ToastSpot spot, bool attached) const {
+    ToastCard card = SampleToastCard([this](const char* key) { return std::string_view(key) == "buffer.seconds" ? &replay_seconds_ : toast_.Find(key); });
+    card.spot      = spot;
+    card.attached  = attached;
+    card.ShareBrand(sample_);
+    return card;
+}
+
+void HudScreen::PlaceSample() {
+    sample_shown_ = toast_on_;
+    if (!toast_on_) {
+        floats_for_now_ = false;
+        return;
+    }
+    std::vector<RECT> panels;
+    for (const StackWindow& w : board_.Windows()) panels.push_back(w.bounds);
+    const ToastSpot  spot     = ToastSpotNow();
+    const bool       attached = ToastText("ui.toast_attach") == "attached";
+    const auto       size     = [&](bool at_edge) -> SIZE {
+        return {static_cast<LONG>(std::ceil(ToastCard::Width(*theme_, s_))),
+                static_cast<LONG>(std::ceil(SampleCard(spot, at_edge).FitHeight(*theme_, s_, true)))};
+    };
+    const ToastStand stand = StandToast(panels, spot, attached, Rounded(area_), Rounded(work_), size, ToastCard::EdgeRadius(*theme_, s_), s_);
+    floats_for_now_ = attached && !stand.attached;
+    sample_         = SampleCard(spot, stand.attached);
+    const D2D1_RECT_F& c  = stand.at.card;
+    const float        dx = static_cast<float>(stand.at.x), dy = static_cast<float>(stand.at.y);
+    sample_.bounds = D2D1::RectF(dx + c.left, dy + c.top, dx + c.right, dy + c.bottom);
+}
+
+std::optional<D2D1_RECT_F> HudScreen::ToastRect() const {
+    return sample_shown_ ? std::optional(sample_.Shape()) : std::nullopt;
 }
 
 std::vector<HudScreen::Shown> HudScreen::Arrange(const HudEdit& edit, std::optional<size_t> ghost, std::optional<size_t> without) {
@@ -180,8 +265,7 @@ std::vector<HudScreen::Shown> HudScreen::Arrange(const HudEdit& edit, std::optio
         order.push_back(place.panel);
     }
     board_.Set(feed);
-    const RECT area{std::lround(area_.left), std::lround(area_.top), std::lround(area_.right), std::lround(area_.bottom)};
-    board_.Place(*theme_, area, s_);
+    board_.Place(*theme_, Rounded(area_), s_);
     no_room_.clear();
     for (size_t i : board_.NoRoom()) no_room_.push_back(order[i]);
     std::vector<Shown> out;
@@ -198,7 +282,8 @@ std::vector<HudScreen::Shown> HudScreen::Arrange(const HudEdit& edit, std::optio
 // first panel there whose middle is further from the edge.
 void HudScreen::Aim() {
     Drag& d = *drag_;
-    if (!d.others) d.others = Arrange(edit_, std::nullopt, d.panel);
+    const bool toast = d.panel == kToast;
+    if (!d.others) d.others = toast ? std::vector<Shown>() : Arrange(edit_, std::nullopt, d.panel);
     const float fx = (mouse_.x - area_.left) / (std::max)(1.0f, Width(area_));
     const bool  bottom = mouse_.y > (area_.top + area_.bottom) * 0.5f;
     const Spot& spot = kSpots[(fx < 1.0f / 3 ? 0 : fx < 2.0f / 3 ? 1 : 2) * 2 + (bottom ? 1 : 0)];
@@ -300,24 +385,25 @@ void HudScreen::DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool ta
     p.Text(name, TypeRole::Caption, chip, theme_->color.on_scrim, {TextAlign::Center});
 }
 
-void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, float s) {
+void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, const D2D1_RECT_F& work, float s) {
     dc_    = dc;
     theme_ = &theme;
     area_  = area;
+    work_  = work;
     s_     = s;
     live_.clear();
     view_          = {};
     in_view_first_ = in_view_end_ = 0;
     const D2D1_RECT_F last_card = std::exchange(card_, {});
 
-    const bool moving = Dragging();
+    const bool moving = Dragging(), moving_toast = moving && drag_->panel == kToast;
     std::optional<HudEdit> preview;
-    if (moving) {
-        Aim();
+    if (moving) Aim();
+    if (moving && !moving_toast) {
         preview = edit_;
         preview->Move(drag_->panel, drag_->spot, drag_->before);
     }
-    shown_ = Arrange(preview ? *preview : edit_, moving ? std::optional(drag_->panel) : std::nullopt, std::nullopt);
+    shown_ = Arrange(preview ? *preview : edit_, preview ? std::optional(drag_->panel) : std::nullopt, std::nullopt);
     if (to_room_ && !moving) {
         if (const auto spot = SpotWithRoom(*to_room_)) {
             edit_.Move(*to_room_, *spot, std::nullopt);
@@ -329,8 +415,10 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
         shown_ = Arrange(edit_, std::nullopt, std::nullopt);
     }
     // Discard, Reset or the other layout may have hidden it.
-    if (selected_ && edit_.Get(*selected_).hidden) selected_.reset();
-    if (focused_ && edit_.Get(*focused_).hidden) focused_.reset();
+    const auto gone = [&](const std::optional<size_t>& i) { return i && (*i == kToast ? !toast_on_ : edit_.Get(*i).hidden); };
+    if (gone(selected_)) selected_.reset();
+    if (gone(focused_)) focused_.reset();
+    PlaceSample();
 
     D2D1::Matrix3x2F base;
     dc->GetTransform(&base);
@@ -340,6 +428,16 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
         dc->SetTransform(base);
     };
     for (const StackWindow& w : board_.Windows()) draw(board_, w, static_cast<float>(w.bounds.left), static_cast<float>(w.bounds.top));
+    if (sample_shown_) {
+        // Drawn while dragged too, for its shape; then only the outline of where it lands shows.
+        if (moving_toast) {
+            D2D1_LAYER_PARAMETERS nothing = D2D1::LayerParameters();
+            nothing.opacity = 0;
+            dc->PushLayer(nothing, nullptr);
+        }
+        sample_.Draw(dc, theme, s);
+        if (moving_toast) dc->PopLayer();
+    }
 
     const std::string target = moving ? drag_->spot : std::string();
     const bool        lands  = moving && std::none_of(no_room_.begin(), no_room_.end(), [&](size_t i) { return i == drag_->panel; });
@@ -357,11 +455,27 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
         // Its name under the card (a small display at a high scale) would show in part.
         if (!moving && Overlap(last_card, D2D1::RectF(r.left, (r.top + r.bottom) * 0.5f - 11 * s, r.right, (r.top + r.bottom) * 0.5f + 11 * s)))
             continue;
-        if (std::none_of(shown_.begin(), shown_.end(), [&](const Shown& o) { return Overlap(o.rect, r); })) DrawSpot(r, Tr(spot.name), false);
+        if (std::none_of(shown_.begin(), shown_.end(), [&](const Shown& o) { return Overlap(o.rect, r); }) &&
+            !(sample_shown_ && Overlap(sample_.Shape(), r)))
+            DrawSpot(r, Tr(spot.name), false);
     }
 
     const float radius = theme.size.radius_card() * s;
-    if (moving) {
+    const auto outline = [&](const ToastCard& card, float width) {
+        const D2D1_RECT_F r = card.Shape();
+        Paint{dc, theme, s}.Stroke(r, card.Pill() || theme.size.pill ? Height(r) * 0.5f : radius, Mark(), width);
+    };
+    if (moving_toast) {
+        DrawSpot(sample_.Shape(), Tr(kSpots[IndexOf(sample_.spot)].name), true);
+        ToastCard   carried = SampleCard(sample_.spot, false);
+        const float w = Width(sample_.bounds), h = Height(sample_.bounds);
+        // Held where it was pressed; `grab` is in its shape, which in a pill's bounds stands to a side.
+        const float x = std::round(mouse_.x - (std::min)(drag_->grab.x, w)), y = std::round(mouse_.y - (std::min)(drag_->grab.y, h));
+        carried.spot   = ToastSpot::TopLeft;
+        carried.bounds = D2D1::RectF(x, y, x + w, y + h);
+        carried.Draw(dc, theme, s);
+        outline(carried, 2.0f);
+    } else if (moving) {
         for (const Shown& o : shown_)
             if (o.panel == drag_->panel) DrawSpot(o.rect, Tr(kSpots[IndexOf(o.spot)].name), true);
         if (!lands) drag_->spot.clear();
@@ -381,6 +495,8 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
             if (o.panel == focused_) Paint{dc, theme, s}.Stroke(o.rect, radius, Mark(), 3.5f);
             else if (o.panel == selected_) Paint{dc, theme, s}.Stroke(o.rect, radius, Mark(), 2.0f);
         }
+        if (sample_shown_ && focused_ == kToast) outline(sample_, 3.5f);
+        else if (sample_shown_ && selected_ == kToast) outline(sample_, 2.0f);
         DrawCard();
         // One that went away or off mustn't come back with the keys.
         for (auto& [name, control] : controls_)
@@ -400,22 +516,25 @@ void HudScreen::DrawCard() {
     };
     std::vector<Row> rows;
     if (!selected_) {
+        if (!toast_on_) rows.push_back({kToast, false});
         for (size_t i : no_room_) rows.push_back({i, true});
         for (const ombra::HudPlace& p : edit_.Places())
             if (p.how.hidden) rows.push_back({p.panel, false});
     }
-    const float note = selected_ ? ClipsNoteHeight() : 0;
-    const bool  full = selected_ && std::find(no_room_.begin(), no_room_.end(), *selected_) != no_room_.end();
-    const float fixed = kCardTop + kHead + (InGame() ? kGameRow : 0) + kFoot + (problem_.empty() ? 0 : kNote + kAfter);
+    const bool  panel = selected_ && *selected_ != kToast;
+    const float note = panel ? ClipsNoteHeight() : 0;
+    const bool  full = panel && std::find(no_room_.begin(), no_room_.end(), *selected_) != no_room_.end();
+    const float fixed = kCardTop + kHead + (InGame() && !Alone() ? kGameRow : 0) + kFoot + (problem_.empty() ? 0 : kNote + kAfter);
     const float room  = Height(area_) / s_ - 2 * kPanelMarginDip;
     const size_t max_rows = static_cast<size_t>((std::clamp)((room - fixed - kGap - kListHead - kAfter - kNote) / kListRow, 1.0f, static_cast<float>(kListMax)));
     const size_t more     = rows.size() > max_rows ? rows.size() - max_rows : 0;
     rows.resize(rows.size() - more);
 
     float h = fixed;
-    if (selected_) h += kGap + (Configurable(*selected_) ? kTabRow : kNameRow) + kRow * kOptionRows + note + (full ? kListRow : 0) + kAfter;
+    if (selected_ && !panel) h += ToastOptionsHeight();
+    if (panel) h += kGap + (Configurable(*selected_) ? kTabRow : kNameRow) + kRow * kOptionRows + note + (full ? kListRow : 0) + kAfter;
     if (!rows.empty()) h += kGap + kListHead + kListRow * static_cast<float>(rows.size()) + (more ? kNote : 0) + kAfter;
-    if (panels_.empty()) h += kNote + kAfter;
+    if (Alone()) h += kNote + kAfter;
 
     // Smaller, fonts too, on a display it wouldn't fit (1366x768 at 200%).
     cs_ = s_ * (std::min)({1.0f, room / h, (Width(area_) / s_ - 2 * kPanelMarginDip) / kCardW});
@@ -440,7 +559,7 @@ void HudScreen::DrawCard() {
     const float close_w = close.Measure(LayoutConstraints{}, LayoutContext{cs_, theme_}).width / cs_;
     Text(Tr(L"Drag a panel to another spot, or click it to change it."), TypeRole::Caption, x, y + 24, kInner, 18, c.text3);
     y += kHead;
-    if (InGame()) {
+    if (InGame() && !Alone()) {
         const float label = p.TextW(Tr(L"Layout for"), TypeRole::Body) / cs_ + 1;
         Text(Tr(L"Layout for"), TypeRole::Body, x, y, label, 28, c.text);
         auto& seg = Get<SegmentedControl>("game");
@@ -457,12 +576,12 @@ void HudScreen::DrawCard() {
         PutRight(seg, right, y + 14);
         y += kGameRow;
     }
-    if (panels_.empty()) {
-        Text(InGame() ? Tr(L"None of your add-ons has a panel for this game.") : Tr(L"None of your add-ons has a panel."), TypeRole::Body, x, y, kInner,
-             kNote, c.text2);
+    if (Alone()) {
+        Text(Tr(L"Add-ons can show panels here too."), TypeRole::Body, x, y, kInner, kNote, c.text2);
         y += kNote + kAfter;
     }
-    if (selected_) DrawOptions(y);
+    if (panel) DrawOptions(y);
+    else if (selected_) DrawToastOptions(y);
     if (!rows.empty()) {
         Divider(y);
         y += kGap;
@@ -470,6 +589,16 @@ void HudScreen::DrawCard() {
         y += kListHead;
         for (const Row& row : rows) {
             const size_t i  = row.panel;
+            if (i == kToast) {
+                auto& open  = Button("settings", Tr(L"Open settings"), ButtonControl::Kind::Secondary, [this] { host_->OpenNotificationSettings(); });
+                open.in_row  = true;
+                open.enabled = !saving_;
+                const float w = kInner - PutRight(open, right, y + 20) - theme_->size.space_md();
+                Text(Tr(L"Notifications"), TypeRole::Body, x, y + 3, w, 18, c.text);
+                Text(Tr(L"Turned off in Settings"), TypeRole::Caption, x, y + 21, w, 16, c.text3);
+                y += kListRow;
+                continue;
+            }
             const Panel& pl = panels_[i];
             auto& show = Button("show:" + pl.addon + "/" + pl.id, Tr(row.no_room ? N_(L"Move") : N_(L"Show")), ButtonControl::Kind::Secondary,
                                 [this, i, move = row.no_room] {
@@ -503,12 +632,18 @@ void HudScreen::DrawCard() {
     Divider(y);
     const float cy    = y + 28;
     const bool  dirty = Dirty();
-    auto& reset     = Button("reset", Tr(L"Reset layout"), ButtonControl::Kind::Secondary, [this] { edit_.Reset(); });
-    reset.enabled   = !panels_.empty();
+    auto& reset     = Button("reset", Tr(L"Reset layout"), ButtonControl::Kind::Secondary, [this] {
+        if (!Alone()) edit_.Reset();
+        if (!toast_on_ || ForOneGame()) return;  // it isn't part of one game's layout
+        const JsonValue usual = ombra::SerializeConfigFlat(ombra::Config{});
+        for (const char* key : kToastKeys) toast_.Set(key, *usual.Find(key));
+    });
+    reset.enabled   = !Alone() || toast_on_;
     PutLeft(reset, x, cy);
     auto& discard   = Button("discard", Tr(L"Discard"), ButtonControl::Kind::Secondary, [this] {
         edit_.Discard();
         settings_.Discard();
+        toast_ = toast_saved_;
         problem_.clear();
     });
     auto& save      = Button("save", Tr(L"Save"), ButtonControl::Kind::Primary, [this] { Save(); });
@@ -517,6 +652,54 @@ void HudScreen::DrawCard() {
     PutRight(discard, right - save_w - 8, cy);
     PutRight(save, right, cy);
     PutLeft(close, right - close_w + 6, kCardTop + 12);  // last in the Tab order
+}
+
+float HudScreen::ToastOptionsHeight() const {
+    return kGap + kNameRow + kRow * kToastRows + (ForOneGame() ? kNote : 0) + (floats_for_now_ ? kNote : 0) + kAfter;
+}
+
+void HudScreen::DrawToastOptions(float& y) {
+    const ColorRoles& c = theme_->color;
+    const float       x = kCardPad, right = kCardW - kCardPad;
+    Divider(y);
+    y += kGap;
+    Text(Tr(L"Notifications"), TypeRole::Label, x, y, kInner, 20, c.text);
+    y += kNameRow;
+    const auto note = [&](const std::wstring& text) {
+        Text(text, TypeRole::Caption, x, y - 5, kInner, 18, c.text3);
+        y += kNote;
+    };
+    if (ForOneGame()) note(Tr(L"The same in every game."));
+    const auto row = [&](const std::wstring& label, Control& control) {
+        const float w = PutRight(control, right, y + 14);
+        Text(label, TypeRole::Body, x, y, kInner - w - theme_->size.space_sm(), 28, control.enabled ? c.text2 : c.text3);
+        y += kRow;
+    };
+    const auto choice = [&](const char* key, const char* first, const char* second, std::wstring first_label, std::wstring second_label) -> Control& {
+        auto& seg     = Get<SegmentedControl>(key);
+        seg.options   = {std::move(first_label), std::move(second_label)};
+        seg.selected  = ToastText(key) == first ? 0 : 1;
+        seg.on_change = [=, this](int i) { toast_.Set(key, JsonValue::MakeStr(i == 0 ? first : second)); };
+        return seg;
+    };
+    const auto flag = [&](const char* key) -> Control& {
+        auto& sw     = Get<SwitchControl>(key);
+        sw.on        = ToastFlag(key);
+        sw.on_change = [=, this](bool on) { toast_.Set(key, JsonValue::MakeBool(on)); };
+        return sw;
+    };
+    row(Tr(L"Look"), choice("ui.toast_attach", "attached", "floating", Tr(L"Attached"), Tr(L"Floating")));
+    if (floats_for_now_) note(Tr(L"Floating for now: a panel is at this edge."));
+    row(Tr(L"Style"), choice("ui.toast_style", "card", "compact", Tr(L"Card"), Tr(L"Compact")));
+    row(Tr(L"Details line"), flag("ui.toast_details"));
+    Control& bar = flag("ui.toast_time_bar");
+    bar.enabled  = ToastText("ui.toast_style") != "compact";  // a pill has none
+    row(Tr(L"Time bar"), bar);
+    auto& open  = Button("settings", Tr(L"Open settings"), ButtonControl::Kind::Secondary, [this] { host_->OpenNotificationSettings(); });
+    open.in_row  = true;
+    open.enabled = !saving_;  // the answer is for this screen
+    row(Tr(L"Duration, sounds and events"), open);
+    y += kAfter;
 }
 
 std::wstring HudScreen::ClipsNote() const {
@@ -859,6 +1042,11 @@ bool HudScreen::OnMouseDown(D2D1_POINT_2F pt) {
         else hit = c->OnMouseDown(Reaches(*c, pt) ? pt : kNowhere);
     }
     if (hit || PointIn(card_, pt)) return true;
+    if (const auto r = ToastRect(); r && PointIn(*r, pt)) {  // drawn over the panels
+        Select(kToast);
+        drag_ = Drag{kToast, pt, D2D1::Point2F(pt.x - r->left, pt.y - r->top)};
+        return true;
+    }
     for (const Shown& o : shown_) {
         if (!PointIn(o.rect, pt)) continue;
         Select(o.panel);
@@ -900,6 +1088,10 @@ void HudScreen::OnMouseUp(D2D1_POINT_2F pt) {
     if (!drag_) return;
     const Drag d = *std::exchange(drag_, std::nullopt);
     if (!d.moving || d.spot.empty() || (pt.x == -1 && pt.y == -1)) return;
+    if (d.panel == kToast) {
+        toast_.Set("ui.toast_position", JsonValue::MakeStr(d.spot));
+        return;
+    }
     // Put down in the spot it was in, one that names none goes on naming none.
     const bool same = ParseToastSpot(d.spot) == SpotOf(edit_.Get(d.panel));
     HudEdit moved = edit_;
@@ -919,6 +1111,7 @@ CursorKind HudScreen::CursorAt(D2D1_POINT_2F pt) const {
     for (const Control* c : live_)
         if (const CursorKind k = c->CursorAt(Reaches(*c, pt) ? pt : kNowhere); k != CursorKind::Arrow) return k;
     if (PointIn(card_, pt)) return CursorKind::Arrow;
+    if (const auto r = ToastRect(); r && PointIn(*r, pt)) return CursorKind::Move;
     for (const Shown& o : shown_)
         if (PointIn(o.rect, pt)) return CursorKind::Move;
     return CursorKind::Arrow;
@@ -943,7 +1136,7 @@ void HudScreen::Leave() {
     }
     if (!Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
     host_->ShowModal(Tr(L"Leave without saving?"),
-                     settings_.Dirty() ? Tr(L"Your changes will be lost.") : Tr(L"Your changes to the layout will be lost."), true,
+                     settings_.Dirty() || ToastDirty() ? Tr(L"Your changes will be lost.") : Tr(L"Your changes to the layout will be lost."), true,
                      [this] { host_->SwitchScreen(ActiveScreen::Home); }, nullptr, ModalButtons{N_(L"Leave"), N_(L"Keep editing")});
 }
 
@@ -958,6 +1151,8 @@ void HudScreen::Save() {
     const JsonValue        settings = settings_.Patch(), all_settings = settings_.With(settings);
     if (arranged) patch.Set("ui.hud_layout", value);
     if (set) patch.Set("addons", settings);
+    const JsonValue toast = ToastPatch();
+    for (const auto& [key, to] : toast.obj) patch.Set(key, to);
     host_->RequestSetConfigAsync(patch, [=, this, opened = opened_](std::optional<JsonValue> reply) {
         const JsonValue* ok = reply ? reply->Find("ok") : nullptr;
         // The engine takes one key and refuses the other, and calls that ok.
@@ -967,18 +1162,27 @@ void HudScreen::Save() {
             return !refused || std::none_of(refused->arr.begin(), refused->arr.end(), [&](const JsonValue& r) { return Str(r, "key") == key; });
         };
         const bool layout_saved = arranged && took("ui.hud_layout"), settings_saved = set && took("addons");
-        const bool saved = layout_saved == arranged && settings_saved == set;
+        JsonValue  toast_took = JsonValue::MakeObject();
+        for (const auto& [key, to] : toast.obj)
+            if (took(key.c_str())) toast_took.Set(key, to);
+        const bool layout_failed = layout_saved != arranged, settings_failed = settings_saved != set;
+        const bool toast_failed = toast_took.obj.size() != toast.obj.size();
+        const bool saved = !layout_failed && !settings_failed && !toast_failed;
         if (layout_saved && on_saved) on_saved("ui.hud_layout", value);
         if (settings_saved && on_saved) on_saved("addons", all_settings);
+        for (const auto& [key, to] : toast_took.obj)
+            if (on_saved) on_saved(key, to);
         if (opened != opened_) return;
+        for (const auto& [key, to] : toast_took.obj) toast_saved_.Set(key, to);
         saving_ = false;
         const bool leave = std::exchange(leaving_, false);
         if (layout_saved) edit_.Saved(sent);
         if (settings_saved) settings_.Saved(settings);
         if (!saved)
-            problem_ = settings_saved == set  ? Tr(L"The layout couldn't be saved. Try again.")
-                       : layout_saved == arranged ? Tr(L"The add-on's settings couldn't be saved. Try again.")
-                                                  : Tr(L"Your changes couldn't be saved. Try again.");
+            problem_ = layout_failed + settings_failed + toast_failed > 1 ? Tr(L"Your changes couldn't be saved. Try again.")
+                       : layout_failed   ? Tr(L"The layout couldn't be saved. Try again.")
+                       : settings_failed ? Tr(L"The add-on's settings couldn't be saved. Try again.")
+                                         : Tr(L"The notification settings couldn't be saved. Try again.");
         host_->RequestRepaint();
         if (saved && leave) Leave();
     });
@@ -988,6 +1192,7 @@ void HudScreen::MoveFocus(bool back) {
     std::vector<size_t>   panels;
     std::vector<Control*> controls;
     for (const Shown& o : shown_) panels.push_back(o.panel);
+    if (sample_shown_) panels.push_back(kToast);
     for (Control* c : live_)
         if (c->enabled && c->visible) controls.push_back(c);
     const int n = static_cast<int>(panels.size() + controls.size());
@@ -1028,6 +1233,7 @@ bool HudScreen::OnKeyDown(UINT vk) {
     if (drag_) return false;
     if (!focused_) {
         const std::vector<Control*> live = live_;
+        const auto                  keep = controls_;  // a button may leave this screen
         for (Control* c : live)
             if (c->focused && c->enabled) return c->OnKeyDown(vk);
         return false;
@@ -1037,12 +1243,13 @@ bool HudScreen::OnKeyDown(UINT vk) {
         Select(i);
         return true;
     }
+    const bool toast = i == kToast;
     if (vk == VK_DELETE) {
-        Hide(i);
+        if (!toast) Hide(i);  // turning them off is a setting
         return true;
     }
-    int at = IndexOf(SpotOf(edit_.Get(i)));
-    if (vk == VK_UP || vk == VK_DOWN) {
+    int at = IndexOf(toast ? ToastSpotNow() : SpotOf(edit_.Get(i)));
+    if (!toast && (vk == VK_UP || vk == VK_DOWN)) {
         // Past the next one in the stack; at its end, on to the other spot.
         const bool to_edge = (vk == VK_UP) == (at % 2 == 0);
         if (const auto next = Neighbour(i, to_edge)) {
@@ -1055,7 +1262,8 @@ bool HudScreen::OnKeyDown(UINT vk) {
     else if (vk == VK_UP && at % 2) --at;
     else if (vk == VK_DOWN && at % 2 == 0) ++at;
     else return vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN;
-    edit_.Move(i, kSpots[at].key, std::nullopt);
+    if (toast) toast_.Set("ui.toast_position", JsonValue::MakeStr(kSpots[at].key));
+    else edit_.Move(i, kSpots[at].key, std::nullopt);
     return true;
 }
 

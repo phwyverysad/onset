@@ -1631,16 +1631,28 @@ msgid "Only {0}"
 msgstr "Только {0}"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel for this game."
-msgstr "Ни у одного из ваших дополнений нет панели для этой игры."
-
-#: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel."
-msgstr "Ни у одного из ваших дополнений нет панели."
+msgid "Add-ons can show panels here too."
+msgstr "Дополнения тоже могут показывать здесь панели."
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Hidden"
 msgstr "Скрытые"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Open settings"
+msgstr "Открыть настройки"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr "Уведомления"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Turned off in Settings"
+msgstr "Отключены в настройках"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Move"
@@ -1673,6 +1685,58 @@ msgstr "Отменить"
 #: src/ombra-ui/ui/navigation.cpp
 msgid "Save"
 msgstr "Сохранить"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The same in every game."
+msgstr "Одинаково во всех играх."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "Вид"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "У края"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "Отдельно"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Floating for now: a panel is at this edge."
+msgstr "Пока отдельно: у этого края стоит панель."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Style"
+msgstr "Стиль"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Card"
+msgstr "Карточка"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Compact"
+msgstr "Компактно"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Details line"
+msgstr "Подробности"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Time bar"
+msgstr "Полоса времени"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Duration, sounds and events"
+msgstr "Длительность, звуки и события"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/hud_screen.cpp
@@ -1720,21 +1784,6 @@ msgid "Size"
 msgstr "Размер"
 
 #: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "У края"
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "Отдельно"
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "Вид"
-
-#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/ui/controls.cpp
 msgid "Background"
 msgstr "Фон"
@@ -1756,6 +1805,7 @@ msgid "Take off the screen"
 msgstr "Убрать с экрана"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave without saving?"
 msgstr "Выйти без сохранения?"
 
@@ -1768,12 +1818,18 @@ msgid "Your changes to the layout will be lost."
 msgstr "Изменения расположения будут потеряны."
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave"
 msgstr "Выйти"
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Keep editing"
 msgstr "Продолжить"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "Не удалось сохранить изменения. Попробуйте ещё раз."
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "The layout couldn't be saved. Try again."
@@ -1784,8 +1840,8 @@ msgid "The add-on's settings couldn't be saved. Try again."
 msgstr "Не удалось сохранить настройки дополнения. Попробуйте ещё раз."
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "Your changes couldn't be saved. Try again."
-msgstr "Не удалось сохранить изменения. Попробуйте ещё раз."
+msgid "The notification settings couldn't be saved. Try again."
+msgstr "Не удалось сохранить настройки уведомлений. Попробуйте ещё раз."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -1881,13 +1937,6 @@ msgid "Clear"
 msgstr "Очистить"
 
 #: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/overlay_window.cpp
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr "Уведомления"
-
-#: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Now"
 msgstr "Сейчас"
@@ -1905,12 +1954,16 @@ msgid "Nothing earlier"
 msgstr "Ранее ничего не было"
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD off"
-msgstr "Выключить HUD"
+msgid "Your changes to your HUD will be lost."
+msgstr "Изменения вашего HUD будут потеряны."
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD on"
-msgstr "Включить HUD"
+msgid "Turn add-on panels off"
+msgstr "Выключить панели дополнений"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels on"
+msgstr "Включить панели дополнений"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
@@ -2168,14 +2221,6 @@ msgstr "Сверху по центру"
 #: src/ombra-ui/screens.cpp
 msgid "Bottom center"
 msgstr "Снизу по центру"
-
-#: src/ombra-ui/screens.cpp
-msgid "Card"
-msgstr "Карточка"
-
-#: src/ombra-ui/screens.cpp
-msgid "Compact"
-msgstr "Компактно"
 
 #: src/ombra-ui/screens.cpp
 msgid "Comfortable"
@@ -2761,10 +2806,6 @@ msgid "Click an edge or the middle to place the panel"
 msgstr "Щелчок по краю или середине ставит туда панель"
 
 #: src/ombra-ui/screens.cpp
-msgid "Style"
-msgstr "Стиль"
-
-#: src/ombra-ui/screens.cpp
 msgid "Attached fuses into the edge."
 msgstr "«У края» сливается с краем экрана."
 
@@ -2884,16 +2925,8 @@ msgid "A card, or a pill as wide as its text."
 msgstr "Карточка или плашка по ширине текста."
 
 #: src/ombra-ui/screens.cpp
-msgid "Details line"
-msgstr "Подробности"
-
-#: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."
 msgstr "Вторая строка: длина клипа и игра или причина сбоя."
-
-#: src/ombra-ui/screens.cpp
-msgid "Time bar"
-msgstr "Полоса времени"
 
 #: src/ombra-ui/screens.cpp
 msgid "A line along the card's foot runs down until it goes. Not on a pill."
@@ -4927,3 +4960,15 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "None of your add-ons has a panel for this game."
+#~ msgstr "Ни у одного из ваших дополнений нет панели для этой игры."
+
+#~ msgid "None of your add-ons has a panel."
+#~ msgstr "Ни у одного из ваших дополнений нет панели."
+
+#~ msgid "Turn your HUD off"
+#~ msgstr "Выключить HUD"
+
+#~ msgid "Turn your HUD on"
+#~ msgstr "Включить HUD"

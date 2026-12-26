@@ -1947,6 +1947,8 @@ void SettingsScreen::SetActiveRail(int index) {
     ShowPage(index, subtab_[static_cast<size_t>(index)]);
 }
 
+void SettingsScreen::OpenNotifications() { ShowPage(kRailAppearance, 2); }
+
 void SettingsScreen::SetActiveSubTab(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.tabs.size()) || index == ActiveSubTab()) return;
     ShowPage(rail_.selected, index);

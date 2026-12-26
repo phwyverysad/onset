@@ -105,6 +105,13 @@ TEST_CASE("hud edit: a layout for one game starts as the one for all, then goes 
     e.SetOnlyThisGame(false);
     CHECK_FALSE(e.Get(1).hidden);
     CHECK_FALSE(e.Dirty());
+    HudEdit resumed(e.Layout(), "cs2.exe", kThree), other(e.Layout(), "dota2.exe", kThree);
+    resumed.Resume(e);
+    resumed.SetOnlyThisGame(true);
+    CHECK(resumed.Get(1).hidden);
+    other.Resume(e);  // another game runs by now
+    other.SetOnlyThisGame(true);
+    CHECK_FALSE(other.Get(1).hidden);
     e.SetOnlyThisGame(true);  // a look at the other one loses nothing
     CHECK(e.Get(1).hidden);
     e.Saved(e.Layout());

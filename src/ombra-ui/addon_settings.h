@@ -62,6 +62,8 @@ public:
     ombra::JsonValue With(const ombra::JsonValue& patch) const;
     // `patch` was saved; what changed since it was sent stays an edit.
     void Saved(const ombra::JsonValue& patch);
+    // The edits of an earlier one, over what is saved now; an add-on that went away takes its own along.
+    void Resume(const AddonEdits& was);
 
 private:
     void Put(const std::string& addon, ombra::JsonValue values);

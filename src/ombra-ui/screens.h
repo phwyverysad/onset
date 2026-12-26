@@ -243,6 +243,8 @@ public:
     // the keys meanwhile (hotkeys_suspend). The host renews the engine's lease while this is true.
     virtual void SetHotkeysSuspended(bool suspended) { (void)suspended; }
     virtual void SwitchScreen(ActiveScreen screen) = 0;
+    // From the HUD editor to Settings' notifications; Back there returns to the editor as it was left.
+    virtual void OpenNotificationSettings() {}
     // Asks get_status now: after the user starts or stops a recording (shown at once, before the
     // engine's event), and on each engine event.
     virtual void RefreshStatusNow() {}
@@ -599,6 +601,7 @@ public:
     // A sub-tab of the active page, in kSettingsPages' order (Capture: Video, Audio); a no-op on a
     // page without sub-tabs. Test/deep-link use, same contract as SetActiveRail.
     void SetActiveSubTab(int index);
+    void OpenNotifications();  // Appearance > Notifications
 
     // --snapshots only (no engine to answer list_monitors): fills the Monitors grid with `count`
     // fake monitors, each with a synthetic gradient preview (unless !thumbs). `layout` places the

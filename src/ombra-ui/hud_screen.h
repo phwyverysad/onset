@@ -39,9 +39,20 @@ public:
     void Close();
     bool InGame() const { return !game_.empty(); }
 
-    // `area`: the part of the display panels may use, in the window's pixels. Gives the theme its font
-    // scale back.
-    void Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, float s);
+    // `area`: the part of the display panels may use, in the window's pixels; `work`: the part without the
+    // taskbar, where a floating notification stands. Gives the theme its font scale back.
+    void Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, const D2D1_RECT_F& work, float s);
+
+    // What was changed and not saved, to leave for the notification settings and come back to: Open, then Resume.
+    struct Edits {
+        std::optional<HudEdit> layout;  // none: as saved
+        AddonEdits       settings;
+        ombra::JsonValue toast;  // the changed keys
+        bool             notifications = false;  // they were selected
+        bool             dirty = false;
+    };
+    Edits Unsaved() const;
+    void  Resume(const Edits& edits);
 
     bool       OnMouseMove(D2D1_POINT_2F pt);
     bool       OnMouseDown(D2D1_POINT_2F pt);
@@ -59,7 +70,11 @@ public:
 
     const HudEdit&             Edit() const { return edit_; }
     const AddonEdits&          Settings() const { return settings_; }
-    bool                       Dirty() const { return edit_.Dirty() || settings_.Dirty(); }
+    bool                       Dirty() const { return edit_.Dirty() || settings_.Dirty() || ToastDirty(); }
+    const ombra::JsonValue&    Toast() const { return toast_; }  // the `ui.toast_*` keys, as edited
+    // Selected() is this for the notification.
+    static constexpr size_t    kToast = static_cast<size_t>(-1);
+    std::optional<D2D1_RECT_F> ToastRect() const;  // the sample as last drawn; none: they are off
     std::optional<size_t>      Selected() const { return selected_; }
     bool                       Dragging() const { return drag_ && drag_->moving; }
     std::optional<D2D1_RECT_F> PanelRect(const std::string& id) const;  // as last drawn; none: not on screen
@@ -81,7 +96,7 @@ private:
         bool        attached = false;
     };
     struct Drag {
-        size_t        panel = 0;
+        size_t        panel = 0;  // or kToast
         D2D1_POINT_2F from{}, grab{};  // where it was pressed: in the window, and in the panel
         bool          moving = false;
         std::optional<std::vector<Shown>> others;  // where they stand without it, so the target can't flicker
@@ -91,6 +106,19 @@ private:
 
     const std::wstring& Title(size_t panel) const { return panels_[panel].title.empty() ? panels_[panel].name : panels_[panel].title; }
     ToastSpot           SpotOf(const ombra::HudPanel& how) const;
+    // Of a panel that names none: the corner the notifications don't use, as the engine places them.
+    ToastSpot           DefaultSpot() const { return ToastSpotNow() == ToastSpot::TopLeft ? ToastSpot::TopRight : ToastSpot::TopLeft; }
+    ToastSpot           ToastSpotNow() const;  // where the drag has it, else as edited
+    std::string         ToastText(const char* key) const;
+    bool                ToastFlag(const char* key) const;
+    bool                ToastDirty() const { return !ToastPatch().obj.empty(); }
+    ombra::JsonValue    ToastPatch() const;  // the keys that changed
+    ToastCard           SampleCard(ToastSpot spot, bool attached) const;
+    void                PlaceSample();  // among the panels of the last Arrange
+    void                DrawToastOptions(float& y);
+    float               ToastOptionsHeight() const;
+    bool                Alone() const { return panels_.empty(); }
+    bool                ForOneGame() const { return !Alone() && edit_.OnlyThisGame(); }
     // Puts the panels of `edit` on the board. `ghost` keeps its place but draws nothing; `without` isn't there.
     std::vector<Shown>  Arrange(const HudEdit& edit, std::optional<size_t> ghost, std::optional<size_t> without);
     void                Aim();
@@ -130,7 +158,13 @@ private:
     std::string        game_;
     std::wstring       game_name_;
     std::string        target_;  // capture.target
-    ToastSpot          default_spot_ = ToastSpot::TopLeft;  // of a panel that names none
+    // The notification: a sample of it, moved and styled like a panel, though its keys hold for every game.
+    ombra::JsonValue   toast_ = ombra::JsonValue::MakeObject(), toast_saved_ = toast_;
+    ombra::JsonValue   replay_seconds_;  // the sample is this long
+    bool               toast_on_ = false;
+    ToastCard          sample_;
+    bool               sample_shown_ = false;
+    bool               floats_for_now_ = false;  // set to attached, but a panel is at its edge
     std::optional<size_t> selected_, focused_, to_room_;
     std::optional<Drag>   drag_;
     bool                  saving_ = false, leaving_ = false;  // leaving_: once the save is answered
@@ -144,7 +178,7 @@ private:
     // Only during Draw.
     ID2D1DeviceContext* dc_    = nullptr;
     Theme*              theme_ = nullptr;
-    D2D1_RECT_F         area_{};
+    D2D1_RECT_F         area_{}, work_{};
     float               s_ = 1, cs_ = 1;  // the panels' scale; the card's, smaller where it wouldn't fit
 
     D2D1_RECT_F   card_{};  // pixels; empty while dragging

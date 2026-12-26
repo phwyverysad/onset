@@ -1614,15 +1614,27 @@ msgid "Only {0}"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel for this game."
-msgstr ""
-
-#: src/ombra-ui/hud_screen.cpp
-msgid "None of your add-ons has a panel."
+msgid "Add-ons can show panels here too."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Hidden"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Open settings"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Turned off in Settings"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
@@ -1655,6 +1667,58 @@ msgstr ""
 #: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/ui/navigation.cpp
 msgid "Save"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The same in every game."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Floating for now: a panel is at this edge."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Style"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Card"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Compact"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Details line"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Time bar"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Duration, sounds and events"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -1703,21 +1767,6 @@ msgid "Size"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr ""
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr ""
-
-#: src/ombra-ui/hud_screen.cpp
-#: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr ""
-
-#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/ui/controls.cpp
 msgid "Background"
 msgstr ""
@@ -1739,6 +1788,7 @@ msgid "Take off the screen"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave without saving?"
 msgstr ""
 
@@ -1751,11 +1801,17 @@ msgid "Your changes to the layout will be lost."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Leave"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
 msgid "Keep editing"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
@@ -1767,7 +1823,7 @@ msgid "The add-on's settings couldn't be saved. Try again."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "Your changes couldn't be saved. Try again."
+msgid "The notification settings couldn't be saved. Try again."
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -1864,13 +1920,6 @@ msgid "Clear"
 msgstr ""
 
 #: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/overlay_window.cpp
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr ""
-
-#: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Now"
 msgstr ""
@@ -1888,11 +1937,15 @@ msgid "Nothing earlier"
 msgstr ""
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD off"
+msgid "Your changes to your HUD will be lost."
 msgstr ""
 
 #: src/ombra-ui/overlay_window.cpp
-msgid "Turn your HUD on"
+msgid "Turn add-on panels off"
+msgstr ""
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels on"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -2142,14 +2195,6 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Bottom center"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Card"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Compact"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
@@ -2732,10 +2777,6 @@ msgid "Click an edge or the middle to place the panel"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Style"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
 msgid "Attached fuses into the edge."
 msgstr ""
 
@@ -2855,15 +2896,7 @@ msgid "A card, or a pill as wide as its text."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Details line"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Time bar"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

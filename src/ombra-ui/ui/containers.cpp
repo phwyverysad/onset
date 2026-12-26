@@ -2517,6 +2517,8 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             if (!attached && !ToastSpotCenter(spot)) r.top = Cy(bounds) - h / 2;
             else if (!ToastSpotTop(spot)) r.top = r.bottom - h;
             r.bottom = r.top + h;
+            shape_ = r;
+            pill_  = true;
             fill_surface(r, h / 2);
             const float cx = r.left + lead + d / 2, cy = Cy(r);
             glyph_at(cx, cy, d, /*pill=*/true);
@@ -2543,6 +2545,8 @@ void ToastCard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     }
 
     const D2D1_RECT_F r = bounds;
+    shape_ = r;
+    pill_  = false;
     // ui.corners round: a stadium, its ends half circles, as the pill buttons are.
     const float rad = z.pill ? (r.bottom - r.top) / 2 : z.radius_panel() * s;
     fill_surface(r, rad);

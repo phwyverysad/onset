@@ -658,6 +658,16 @@ public:
     bool  bar_track = true;   // and the track in it (a pending save has none yet)
     float bar_fill = 0.0f;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
+    // What was last drawn: all of `bounds`, or the part of it a pill takes.
+    const D2D1_RECT_F& Shape() const { return shape_; }
+    bool               Pill() const { return pill_; }
+    // Takes the brand mark another card has rasterised, for one made anew each frame.
+    void ShareBrand(const ToastCard& other) {
+        brand_bmp_    = other.brand_bmp_;
+        brand_device_ = other.brand_device_;
+        brand_px_     = other.brand_px_;
+        brand_rgb_    = other.brand_rgb_;
+    }
 
     // The card's size at scale `s`: a fixed width (text never scales with density) and the height
     // of two lines, or one with the detail line off, in the density's padding.
@@ -682,6 +692,8 @@ public:
     float GlyphDip(const Theme& theme) const;
 
 private:
+    D2D1_RECT_F shape_{};
+    bool        pill_ = false;
     // The brand mark rasterised at one size and colour on one device: Settings' sample redraws on
     // every hover and scroll, a toast only a few times.
     Microsoft::WRL::ComPtr<ID2D1Bitmap>   brand_bmp_;

@@ -181,6 +181,12 @@ void AddonEdits::Saved(const JsonValue& patch) {
     for (auto& [id, values] : now) Put(id, std::move(values));
 }
 
+void AddonEdits::Resume(const AddonEdits& was) {
+    const JsonValue moved = MoveEdits(was.With(was.edits_), was.saved_, saved_);
+    for (const auto& [id, values] : was.edits_.obj)
+        if (const JsonValue* now = moved.Find(id)) Put(id, *now);
+}
+
 namespace {
 // One level of keys, or two: an add-on's settings are moved one by one.
 JsonValue MoveKeys(const JsonValue& edited, const JsonValue& was, const JsonValue& now, bool nested) {

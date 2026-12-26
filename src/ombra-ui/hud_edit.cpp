@@ -118,4 +118,10 @@ void HudEdit::Discard() {
     dropped_.reset();
 }
 
+void HudEdit::Resume(const HudEdit& was) {
+    layout_ = was.layout_;
+    dropped_.reset();
+    if (was.dropped_ && ombra::SameHudGame(was.dropped_->game, game_)) dropped_ = was.dropped_;
+}
+
 }  // namespace ombra_ui
