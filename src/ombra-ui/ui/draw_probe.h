@@ -34,7 +34,7 @@ public:
     void Occlude(ID2D1RenderTarget* rt, const D2D1_RECT_F& r);
     // Text recorded since `first` that lies wholly outside the clip `r` (a scroll view's) was never
     // seen: marked occluded, so a card scrolled under the Save bar doesn't read as an overlap. Text
-    // the clip cuts keeps only its visible rows.
+    // the clip cuts keeps only its visible part.
     void ClipSince(size_t first, ID2D1RenderTarget* rt, const D2D1_RECT_F& r);
 
     // Text recorded since `first` was drawn on another display, `x`, `y` from this one.

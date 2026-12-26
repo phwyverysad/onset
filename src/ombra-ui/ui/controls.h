@@ -499,19 +499,21 @@ protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
     size_t caret_ = std::wstring::npos;  // npos = end
+    wchar_t typed_half_ = 0;             // an emoji's first half, until the second comes
     float text_left_ = 0.0f;             // pixels, from Draw: where the text starts, for a click
 };
 
-// A name template (output.filename): known placeholders show as chips that the caret and Backspace
-// treat as one character; a row of "+ Game" chips inserts them at the caret; a preview line shows a
-// real name. The value stays the plain string ("{game} {date}"); an unknown {x} stays text, silently.
+// Text with variables (output.filename): known placeholders show as chips that the caret and Backspace
+// treat as one character; "+ Game" chips under the field, in as many rows as they need, insert them at
+// the caret; a preview line shows a real one. The value stays the plain string ("{game} {date}"); an unknown {x} stays text, silently.
 // Friendly chip names, insert row under the field, live preview.
 class TemplateFieldControl : public Control {
 public:
     struct Token { std::wstring key, label, sample; };  // {L"{game}", L"Game", L"Example"}
     std::vector<Token> tokens;
     std::wstring text;
-    std::wstring suffix = L".mp4";  // drawn at the end of the field and the preview
+    std::wstring suffix;            // drawn at the end of the field and the preview (".mp4")
+    size_t max_bytes = 0;           // the text's UTF-8 length: what doesn't fit isn't taken; 0: no limit
     std::wstring fallback;          // what an empty text stands for, in the preview
     std::function<bool(wchar_t)> accept_char;  // null accepts any printable character
     float width_dip = 420.0f;
@@ -525,7 +527,9 @@ public:
     std::vector<Chip> Chips() const;     // known placeholders in `text`, in order
     size_t Caret() const { return caret_; }
     void SetCaret(size_t c);             // snapped out of any chip
-    void InsertToken(int token);         // at the caret
+    float Scroll() const { return scroll_; }  // DIPs a text too long for the field is moved left by
+    void SetScroll(float dips) { scroll_ = dips; }
+    void InsertToken(int token);         // at the caret, unless it doesn't fit
     std::wstring Preview() const;        // samples substituted, plus suffix (once, like the engine)
 
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
@@ -541,12 +545,15 @@ protected:
 
 private:
     size_t caret_ = 0;
+    wchar_t typed_half_ = 0;             // an emoji's first half, until the second comes
+    float scroll_ = 0.0f;
     // From the last Draw, for hit tests: each in-field chip's box, each insert chip's box, and the
     // x of every caret position in the field (index = position in `text`, NaN inside a chip).
     std::vector<D2D1_RECT_F> chip_boxes_, insert_boxes_;
     std::vector<float> caret_x_;
     D2D1_RECT_F field_ = {};
     std::vector<Chip> ChipsIn(const std::wstring& s) const;
+    std::vector<D2D1_RECT_F> InsertRow(const Theme& t, float s, float width) const;  // from the row's top left
     void Changed();
 };
 

@@ -1277,7 +1277,7 @@ private:
     // The file-name field (Output). It stages every keystroke, and every staged edit rebuilds the
     // page, so focus and caret ride across the rebuild here; `original` is what Esc puts back.
     std::weak_ptr<TemplateFieldControl> template_field_;
-    struct TemplateEdit { std::wstring original; size_t caret = 0; };
+    struct TemplateEdit { std::wstring original; size_t caret = 0; float scroll = 0; };
     std::optional<TemplateEdit> template_edit_;
     bool TemplateFieldFocused() const {
         auto f = template_field_.lock();

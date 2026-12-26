@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace ombra_ui {
 
@@ -1503,16 +1504,19 @@ bool TextFieldControl::OnKeyDown(UINT vk) {
 }
 
 namespace {
+// Its length in UTF-8, half a surrogate pair counted as half of the pair's four.
+size_t Utf8Bytes(const std::wstring& s) {
+    size_t n = 0;
+    for (const wchar_t c : s) n += c < 0x80 ? 1 : c < 0x800 || IS_HIGH_SURROGATE(c) || IS_LOW_SURROGATE(c) ? 2 : 3;
+    return n;
+}
+
 // What a field takes of a pasted line: the characters it accepts, cut where it is full, never
 // through a surrogate pair. `has` is what the field already holds.
 std::wstring PastePart(const std::wstring& line, const std::function<bool(wchar_t)>& accept, const std::wstring& has,
                        size_t max_length, size_t max_bytes) {
     const auto high = [](wchar_t c) { return c >= 0xD800 && c < 0xDC00; };
-    const auto bytes_of = [](wchar_t c) -> size_t {  // half of a pair: half of its four
-        return c < 0x80 ? 1 : c < 0x800 || (c >= 0xD800 && c < 0xE000) ? 2 : 3;
-    };
-    size_t bytes = 0;
-    for (wchar_t c : has) bytes += bytes_of(c);
+    size_t bytes = Utf8Bytes(has);
     std::wstring out;
     for (size_t i = 0; i < line.size(); ++i) {
         const size_t n = high(line[i]) && i + 1 < line.size() ? 2 : 1;
@@ -1520,7 +1524,7 @@ std::wstring PastePart(const std::wstring& line, const std::function<bool(wchar_
         size_t add = 0;
         for (size_t k = i; k < i + n; ++k) {
             ok = ok && line[k] >= 0x20 && line[k] != 0x7f && (!accept || accept(line[k]));
-            add += bytes_of(line[k]);
+            add += Utf8Bytes(line.substr(k, 1));
         }
         if (ok) {
             if (max_length && has.size() + out.size() + n > max_length) break;
@@ -1533,6 +1537,14 @@ std::wstring PastePart(const std::wstring& line, const std::function<bool(wchar_
     return out;
 }
 }  // namespace
+
+// The character a WM_CHAR completes: an emoji comes in two halves, and nothing is typed until both are
+// here. `half` keeps the first.
+static std::wstring TypedCharacter(wchar_t ch, wchar_t& half) {
+    const wchar_t first = std::exchange(half, IS_HIGH_SURROGATE(ch) ? ch : L'\0');
+    if (IS_HIGH_SURROGATE(ch) || (IS_LOW_SURROGATE(ch) && !first)) return {};
+    return IS_LOW_SURROGATE(ch) ? std::wstring{first, ch} : std::wstring(1, ch);
+}
 
 bool TextFieldControl::Paste(const std::wstring& line) {
     if (!focused) return false;
@@ -1548,10 +1560,11 @@ bool TextFieldControl::Paste(const std::wstring& line) {
 bool TextFieldControl::OnChar(wchar_t ch) {
     if (!focused || ch < 0x20 || ch == 0x7f) return false;  // control characters come as keys
     if (accept_char && !accept_char(ch)) return true;
-    if (max_length && text.size() >= max_length) return true;
+    const std::wstring typed = TypedCharacter(ch, typed_half_);
+    if (typed.empty() || (max_length && text.size() + typed.size() > max_length)) return true;
     const size_t c = Caret();
-    text.insert(c, 1, ch);
-    caret_ = c + 1;
+    text.insert(c, typed);
+    caret_ = c + typed.size();
     if (on_edit) on_edit(text);
     return true;
 }
@@ -1588,6 +1601,7 @@ void TemplateFieldControl::Changed() {
 
 void TemplateFieldControl::InsertToken(int token) {
     if (token < 0 || token >= static_cast<int>(tokens.size())) return;
+    if (max_bytes && Utf8Bytes(text) + Utf8Bytes(tokens[token].key) > max_bytes) return;
     SetCaret(caret_);
     text.insert(caret_, tokens[token].key);
     caret_ += tokens[token].key.size();
@@ -1611,10 +1625,33 @@ std::wstring TemplateFieldControl::Preview() const {
     return out + suffix;
 }
 
+// The insert chips' boxes, wrapped at `width`; Reset, the last, at the far end of the last row.
+std::vector<D2D1_RECT_F> TemplateFieldControl::InsertRow(const Theme& t, float s, float width) const {
+    const float px = t.size.space_sm() * s, h = t.size.control_xs() * s, gap = t.size.space_xs() * s;
+    std::vector<D2D1_RECT_F> out;
+    float x = 0, y = 0;
+    const auto place = [&](const std::wstring& label, bool at_end) {
+        const float w = t.MeasureText(t.Font(TypeRole::Caption, {}), label).width + 2 * px;
+        if (x > 0 && x + w > width) {
+            x = 0;
+            y += h + gap;
+        }
+        if (at_end) x = (std::max)(x, width - w);
+        out.push_back(D2D1::RectF(x, y, x + w, y + h));
+        x += w + gap;
+    };
+    for (const Token& token : tokens) place(L"+ " + token.label, false);
+    if (on_reset) place(ombra::Tr(L"Reset"), true);
+    return out;
+}
+
 D2D1_SIZE_F TemplateFieldControl::Measure(const LayoutConstraints&, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
-    const float h = z.control() + z.space_sm() + z.control_xs() + z.space_xs() + LineHeight(TypeRole::Caption);
-    return D2D1::SizeF(width_dip * ctx.dpi_scale, h * ctx.dpi_scale);
+    float insert = z.control_xs() * ctx.dpi_scale;
+    if (ctx.theme)
+        if (const auto boxes = InsertRow(*ctx.theme, ctx.dpi_scale, width_dip * ctx.dpi_scale); !boxes.empty()) insert = boxes.back().bottom;
+    const float h = z.control() + z.space_sm() + z.space_xs() + LineHeight(TypeRole::Caption);
+    return D2D1::SizeF(width_dip * ctx.dpi_scale, h * ctx.dpi_scale + insert);
 }
 
 void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
@@ -1629,33 +1666,60 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     p.Stroke(r, rad, c.line_strong);
     if (focused) p.Typing(r, rad);
 
-    // Walk the text: plain runs as Body text, known placeholders as chips.
+    // Walk the text: plain runs as Body text, known placeholders as chips. First where it all goes...
     const std::vector<Chip> chips = Chips();
     chip_boxes_.assign(chips.size(), {});
     caret_x_.assign(text.size() + 1, std::nanf(""));
     const float chip_h = h - z.space_md() * s, chip_px = z.space_sm() * s, chip_gap = z.space_xxs() * s;
-    float x = r.left + px;
+    const float left = r.left + px, limit = r.right - px - (suffix.empty() ? 0.0f : p.TextW(suffix, TypeRole::Body) + z.space_xs() * s);
+    struct Run { size_t from, to; float x, w; };
+    std::vector<Run> runs;
+    float x = 0;
     size_t at = 0;
-    const float suffix_w = p.TextW(suffix, TypeRole::Body);
-    const float limit = r.right - px - suffix_w;
-    dc->PushAxisAlignedClip(D2D1::RectF(r.left + 1, r.top, limit, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
     auto run = [&](size_t from, size_t to) {
-        for (size_t i = from; i <= to; ++i)
+        for (size_t i = from; i <= to; ++i) {
+            if (i > from && i < to && IS_SURROGATE_PAIR(text[i - 1], text[i])) continue;  // no place inside an emoji
             caret_x_[i] = x + (i == from ? 0.0f : p.TextW(text.substr(from, i - from), TypeRole::Body));
+        }
         if (to > from) {
-            const std::wstring seg = text.substr(from, to - from);
-            const float w = p.TextW(seg, TypeRole::Body);
-            p.Text(seg, TypeRole::Body, D2D1::RectF(x, r.top, x + std::ceil(w) + 1, r.bottom), c.text);
-            x += w;
+            runs.push_back({from, to, x, p.TextW(text.substr(from, to - from), TypeRole::Body)});
+            x += runs.back().w;
         }
     };
     for (size_t k = 0; k < chips.size(); ++k) {
         run(at, chips[k].pos);
-        const std::wstring& label = tokens[chips[k].token].label;
         x += chip_gap;
-        const float w = p.TextW(label, TypeRole::Label) + 2 * chip_px;
-        const auto box = D2D1::RectF(x, Cy(r) - chip_h / 2, x + w, Cy(r) + chip_h / 2);
-        chip_boxes_[k] = box;
+        const float w = p.TextW(tokens[chips[k].token].label, TypeRole::Label) + 2 * chip_px;
+        chip_boxes_[k] = D2D1::RectF(x, Cy(r) - chip_h / 2, x + w, Cy(r) + chip_h / 2);
+        x += w + chip_gap;
+        at = chips[k].pos + chips[k].len;
+        caret_x_[at] = x;
+    }
+    run(at, text.size());
+
+    // ...then how far it is moved, so that a text longer than the field shows the caret.
+    const float room = limit - left - 2 * s;
+    float scroll = scroll_ * s;
+    if (focused && caret_ < caret_x_.size() && !std::isnan(caret_x_[caret_]))
+        scroll = std::clamp(scroll, caret_x_[caret_] - room, (std::max)(caret_x_[caret_] - room, caret_x_[caret_]));
+    scroll = focused ? std::clamp(scroll, 0.0f, (std::max)(0.0f, x - room)) : 0.0f;
+    scroll_ = scroll / s;
+    const float origin = left - scroll;
+    for (float& cx : caret_x_) cx += origin;
+
+    const auto clip = D2D1::RectF(scroll > 0 ? left - 1 : r.left + 1, r.top, limit, r.bottom);
+    const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
+    dc->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    for (const Run& seg : runs)
+        p.Text(text.substr(seg.from, seg.to - seg.from), TypeRole::Body,
+               D2D1::RectF(origin + seg.x, r.top, origin + seg.x + std::ceil(seg.w) + 1, r.bottom), c.text);
+    for (size_t k = 0; k < chips.size(); ++k) {
+        const std::wstring& label = tokens[chips[k].token].label;
+        auto box = chip_boxes_[k];
+        box.left += origin;
+        box.right += origin;
+        // What is moved out of the field isn't there for the mouse.
+        chip_boxes_[k] = D2D1::RectF((std::max)(box.left, left), box.top, (std::max)(left, (std::min)(box.right, limit)), box.bottom);
         const bool sel = static_cast<int>(k) == selected_chip, hov = static_cast<int>(k) == hovered_chip;
         // A soft pill: tint only, no outline, regular weight.
         const float pr = (box.bottom - box.top) / 2;
@@ -1663,37 +1727,30 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         p.Fill(box, pr, pressed && hov ? c.PressedLayer() : c.HoverLayer(ItemHover(static_cast<int>(k), hovered_chip)));
         if (sel) p.Stroke(box, pr, c.accent_text, 1.5f);
         p.Text(label, TypeRole::Body, box, c.accent_text, {TextAlign::Center});
-        x = box.right + chip_gap;
-        at = chips[k].pos + chips[k].len;
-        caret_x_[at] = x;
     }
-    run(at, text.size());
     if (focused && selected_chip < 0 && caret_ < caret_x_.size() && !std::isnan(caret_x_[caret_])) {
         p.Bar(caret_x_[caret_], r, c.text);
     }
     dc->PopAxisAlignedClip();
+    if (g_draw_probe) g_draw_probe->ClipSince(probe_first, dc, clip);
     p.Text(suffix, TypeRole::Body, D2D1::RectF(limit, r.top, r.right - px, r.bottom), c.text3, {TextAlign::Trailing});
     if (focus_visible) p.Focus(r, rad);
 
-    // Insert row: "+ Game" chips, Reset at the far end, then the preview.
+    // Insert chips, then the preview.
     const float iy = r.bottom + z.space_sm() * s, ih = z.control_xs() * s;
-    const size_t n_insert = tokens.size() + (on_reset ? 1 : 0);
-    insert_boxes_.assign(n_insert, {});
-    float ix = r.left;
-    for (size_t i = 0; i < n_insert; ++i) {
-        const bool reset = i == tokens.size();
-        const std::wstring label = reset ? std::wstring(ombra::Tr(L"Reset")) : L"+ " + tokens[i].label;
-        const float w = p.TextW(label, TypeRole::Caption) + 2 * chip_px;
-        if (reset) ix = r.right - w;
-        const auto box = D2D1::RectF(ix, iy, ix + w, iy + ih);
-        insert_boxes_[i] = box;
+    insert_boxes_ = InsertRow(t, s, r.right - r.left);
+    float insert_bottom = iy + ih;
+    for (size_t i = 0; i < insert_boxes_.size(); ++i) {
+        const std::wstring label = i == tokens.size() ? std::wstring(ombra::Tr(L"Reset")) : L"+ " + tokens[i].label;
+        D2D1_RECT_F& box = insert_boxes_[i];
+        box = D2D1::RectF(box.left + r.left, box.top + iy, box.right + r.left, box.bottom + iy);
+        insert_bottom = box.bottom;
         const bool hov = static_cast<int>(i) == hovered_insert;
         const float hv = ItemHover(static_cast<int>(i), hovered_insert);
         p.Fill(box, ih / 2, pressed && hov ? c.PressedLayer() : c.HoverLayer(hv));
         p.Text(label, TypeRole::Caption, box, Mix(c.text2, c.text, hv), {TextAlign::Center});
-        ix = box.right + z.space_xs() * s;
     }
-    p.Text(Preview(), TypeRole::Caption, D2D1::RectF(r.left, iy + ih + z.space_xs() * s, bounds.right, bounds.bottom),
+    p.Text(Preview(), TypeRole::Caption, D2D1::RectF(r.left, insert_bottom + z.space_xs() * s, bounds.right, bounds.bottom),
            c.text3, {TextAlign::Leading, false, true});
 }
 
@@ -1758,25 +1815,29 @@ bool TemplateFieldControl::OnKeyDown(UINT vk) {
         return true;
     }
     selected_chip = -1;
+    caret_ = (std::min)(caret_, text.size());
+    // A surrogate pair (an emoji) is one character, as in TextFieldControl.
+    const auto   pair   = [this](size_t i) { return i + 1 < text.size() && IS_SURROGATE_PAIR(text[i], text[i + 1]); };
+    const size_t before = caret_ >= 2 && pair(caret_ - 2) ? 2 : 1, after = pair(caret_) ? 2 : 1;
     switch (vk) {
         case VK_LEFT:
-            if (caret_ > 0) { const Chip* ch = chip_ending_at(caret_); caret_ = ch ? ch->pos : caret_ - 1; }
+            if (caret_ > 0) { const Chip* ch = chip_ending_at(caret_); caret_ = ch ? ch->pos : caret_ - before; }
             return true;
         case VK_RIGHT:
-            if (caret_ < text.size()) { const Chip* ch = chip_starting_at(caret_); caret_ = ch ? ch->pos + ch->len : caret_ + 1; }
+            if (caret_ < text.size()) { const Chip* ch = chip_starting_at(caret_); caret_ = ch ? ch->pos + ch->len : caret_ + after; }
             return true;
         case VK_HOME: caret_ = 0; return true;
         case VK_END: caret_ = text.size(); return true;
         case VK_BACK:
             if (caret_ == 0) return true;
             if (const Chip* ch = chip_ending_at(caret_)) { text.erase(ch->pos, ch->len); caret_ = ch->pos; }
-            else text.erase(--caret_, 1);
+            else { caret_ -= before; text.erase(caret_, before); }
             Changed();
             return true;
         case VK_DELETE:
             if (caret_ >= text.size()) return true;
             if (const Chip* ch = chip_starting_at(caret_)) text.erase(ch->pos, ch->len);
-            else text.erase(caret_, 1);
+            else text.erase(caret_, after);
             Changed();
             return true;
     }
@@ -1787,8 +1848,10 @@ bool TemplateFieldControl::OnChar(wchar_t ch) {
     if (!focused || ch < 0x20 || ch == 0x7f) return false;
     if (accept_char && !accept_char(ch)) return true;  // refused, but consumed
     SetCaret(caret_);
-    text.insert(caret_, 1, ch);
-    ++caret_;  // closing a "}" may have just made a chip; the caret already sits after it
+    const std::wstring typed = TypedCharacter(ch, typed_half_);
+    if (typed.empty() || (max_bytes && Utf8Bytes(text) + Utf8Bytes(typed) > max_bytes)) return true;
+    text.insert(caret_, typed);
+    caret_ += typed.size();  // closing a "}" may have just made a chip; the caret already sits after it
     selected_chip = -1;
     Changed();
     return true;
@@ -1796,7 +1859,11 @@ bool TemplateFieldControl::OnChar(wchar_t ch) {
 
 bool TemplateFieldControl::Paste(const std::wstring& line) {
     if (!focused) return false;
-    const std::wstring part = PastePart(line, accept_char, text, 0, 0);
+    std::wstring part = PastePart(line, accept_char, text, 0, max_bytes);
+    // Full in the middle of a variable: up to it, not half of it.
+    const std::wstring all = PastePart(line, accept_char, text, 0, 0);
+    for (const Chip& ch : ChipsIn(all))
+        if (ch.pos < part.size() && ch.pos + ch.len > part.size()) part.resize(ch.pos);
     if (part.empty()) return true;
     SetCaret(caret_);
     text.insert(caret_, part);

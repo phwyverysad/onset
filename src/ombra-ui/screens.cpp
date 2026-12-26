@@ -2308,6 +2308,7 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     if (auto f = template_field_.lock(); f && f->focused) {
         if (!template_edit_) template_edit_ = TemplateEdit{f->text};
         template_edit_->caret = f->Caret();
+        template_edit_->scroll = f->Scroll();
     } else {
         template_edit_.reset();
     }
@@ -3645,6 +3646,7 @@ void SettingsScreen::BuildOutputPage() {
         field->tokens = {{L"{game}", ombra::Tr(L"Game"), L"Valorant"}, {L"{date}", ombra::Tr(L"Date"), date},
                          {L"{time}", ombra::Tr(L"Time"), time}, {L"{monitor_suffix}", ombra::Tr(L"Monitor"), L""}};
         field->text = str_of(spec->key.c_str());
+        field->suffix = L".mp4";
         field->fallback = Utf8ToWide(kDefault);  // the engine names an empty pattern this way
         // Characters Windows rejects in a file name never get typed (the engine replaces them too).
         field->accept_char = [](wchar_t c) { return !wcschr(L"<>:\"/\\|?*", c); };
@@ -3652,6 +3654,7 @@ void SettingsScreen::BuildOutputPage() {
         if (template_edit_) {
             field->focused = true;
             field->SetCaret(template_edit_->caret);
+            field->SetScroll(template_edit_->scroll);
         } else {
             field->SetCaret(field->text.size());
         }

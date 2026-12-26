@@ -14,6 +14,7 @@ TemplateFieldControl NameField(const std::wstring& text) {
     TemplateFieldControl f;
     f.tokens = {{L"{game}", L"Game", L"Valorant"}, {L"{date}", L"Date", L"2026-10-29"},
                 {L"{time}", L"Time", L"00-21-33"}, {L"{monitor_suffix}", L"Monitor", L""}};
+    f.suffix = L".mp4";
     f.text = text;
     f.focused = true;
     return f;
@@ -63,6 +64,70 @@ TEST_CASE("template field: typing the closing brace makes a chip; inserting puts
     f.selected_chip = 0;  // a clicked chip: Backspace removes it, wherever the caret is
     f.OnKeyDown(VK_BACK);
     CHECK(f.text == L"{game}x");
+}
+
+TEST_CASE("template field: a full one takes no more, and a variable only whole") {
+    auto f = NameField(L"{date} \u00b7");  // 9 bytes: the dot is two
+    f.max_bytes = 15;
+    f.SetCaret(f.text.size());
+    f.InsertToken(0);  // six more: just fits
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.InsertToken(0);
+    f.OnChar(L'x');
+    f.Paste(L"xyz");
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.max_bytes = 18;
+    f.OnChar(0xD83D);  // an emoji is four
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.max_bytes = 19;
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"{date} \u00b7{game}\U0001F600");
+}
+
+TEST_CASE("template field: a pasted variable that doesn't fit is left out whole") {
+    auto f = NameField(L"");
+    f.max_bytes = 5;
+    f.Paste(L"a {game}");
+    CHECK(f.text == L"a ");
+}
+
+TEST_CASE("text field: an emoji needs room for both its halves") {
+    TextFieldControl f;
+    f.focused = true;
+    f.max_length = 2;
+    f.OnChar(L'a');
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"a");
+    f.max_length = 3;
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"a\U0001F600");
+}
+
+TEST_CASE("template field: an emoji is one character, told once it is whole") {
+    auto f = NameField(L"");
+    int told = 0;
+    f.on_change = [&](const std::wstring&) { ++told; };
+    f.OnChar(0xDE00);  // the second half alone
+    CHECK(f.text.empty());
+    f.OnChar(0xD83D);
+    CHECK(told == 0);
+    CHECK(f.text.empty());
+    f.OnChar(0xDE00);
+    CHECK(told == 1);
+    f.OnKeyDown(VK_LEFT);
+    CHECK(f.Caret() == 0);
+    f.OnKeyDown(VK_RIGHT);
+    CHECK(f.Caret() == 2);
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text.empty());
+    f.text = L"\U0001F600a";
+    f.SetCaret(0);
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"a");
 }
 
 TEST_CASE("template field: refused characters, the empty fallback and a typed .mp4 in the preview") {
