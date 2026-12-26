@@ -1372,6 +1372,11 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
                 }
                 return;
             }
+            // Half an emoji: the rest comes next, and a rebuild now would lose this half.
+            if (const auto f = weak.lock()) {
+                const size_t at = f->Caret();
+                if (at && at <= text.size() && IS_HIGH_SURROGATE(text[at - 1])) return;
+            }
             StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(*utf8)));
         };
         if (s.required && field->text.empty()) {

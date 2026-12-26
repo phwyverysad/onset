@@ -9187,6 +9187,19 @@ TEST_CASE("ui: a stored value an add-on no longer takes shows its default and go
     CHECK(far_end.Find("p")->Find("thirds")->num == doctest::Approx(0.9));
     screen.DiscardAllForTest();
 
+    // An emoji typed comes in two halves, and the page rebuilds between edits.
+    const auto key = [&] { return std::dynamic_pointer_cast<TextFieldControl>(row(L"Key")->controls.at(0)); };
+    REQUIRE(key());
+    key()->focused = true;
+    CHECK(screen.OnChar(L'\xD83D'));
+    CHECK(screen.OnChar(L'\xDE00'));
+    CHECK(key()->text == L"\xD83D\xDE00");
+    const JsonValue typed = screen.StagedAddonValuesForTest();
+    REQUIRE(typed.Find("p"));
+    REQUIRE(typed.Find("p")->Find("key"));
+    CHECK(typed.Find("p")->Find("key")->str == "\xF0\x9F\x98\x80");
+    screen.DiscardAllForTest();
+
     // Nor after a Reset where nothing stored was of use.
     screen.OpenAddonPage("q");
     screen.StageAddonValueForTest("q", "on", JsonValue::MakeBool(false));
