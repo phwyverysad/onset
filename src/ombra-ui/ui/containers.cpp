@@ -1253,7 +1253,7 @@ void GameSettingsRow::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         DrawIcon(dc, t, IconType::Gamepad2, (box.left + box.right) * 0.5f, cy, ib * 0.6f, p.B(c.text2).Get());
     }
 
-    full.Chevron(bounds.right - pad - z.glyph() * 0.4f * s, cy, open, Mix(c.text2, c.text, head_fade_.Track(head_hovered_, kFadeMs)));
+    full.Chevron(bounds.right - pad - z.glyph() * 0.4f * s, cy, open, Mix(c.text2, c.text, head_hovered_ ? 1.0f : 0.0f));
     if (on) on->Draw(dc, t, s);
     head->Draw(dc, t, s);
 
@@ -2660,14 +2660,13 @@ void ToastPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(stage_, rad, rad), &screen);
     }
     if (screen) dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), screen.Get()), nullptr);
-    TrackItems(hovered_index);
     for (int i = 0; i < kToastSpots; ++i) {
         if (i == selected) continue;
         const D2D1_RECT_F& r = slots_[i];
-        const D2D1_COLOR_F fill = pressed && i == hovered_index ? c.PressedLayer() : c.HoverLayer(item_hover_.Amount(i));
+        const D2D1_COLOR_F fill = pressed && i == hovered_index ? c.PressedLayer() : c.HoverLayer(ItemHover(i, hovered_index));
         if (card.attached) {
             // A faint one of the card: outlines would run into the neighbours' where fillets meet.
-            const float a = pressed && i == hovered_index ? 0.9f : 0.5f + 0.25f * item_hover_.Amount(i);
+            const float a = pressed && i == hovered_index ? 0.9f : 0.5f + 0.25f * ItemHover(i, hovered_index);
             if (const auto path = AttachedToastPath(dc, static_cast<ToastSpot>(i), r, ToastCard::EdgeRadius(t, s)))
                 dc->FillGeometry(path.Get(), p.B(paint::Faded(c.panel, a)).Get());
         } else {

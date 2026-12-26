@@ -1805,7 +1805,6 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         }
 
         // Tiles as the Capture page's: raised, a hairline edge, the hover layer; the picture inset.
-        tile_fade_.Track(hover_tile_, kFadeMs);
         const float tpad = z.space_sm() * s;
         for (const auto& b : run_cancel_btns_) b->visible = false;  // DrawRun shows those it places
         dc->PushAxisAlignedClip(grid_rect_, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1817,7 +1816,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             ClipEntry& clip = clips_[vis[i]];
             const float rad = z.radius_card() * s;
             p.Fill(r, rad, c.raised);
-            p.Fill(r, rad, c.HoverLayer(tile_fade_.Amount(static_cast<int>(i))));
+            if (static_cast<int>(i) == hover_tile_) p.Fill(r, rad, c.HoverLayer());
             p.Stroke(r, rad, c.line_strong);
 
             const D2D1_RECT_F thumb = D2D1::RectF(r.left + tpad, r.top + tpad, r.right - tpad,

@@ -3713,18 +3713,16 @@ D2D1_POINT_2F RowCenter(const MenuPopup& m, const wchar_t* label, const Theme& t
     return D2D1::Point2F(-1, -1);
 }
 
-// The submenu's show delay on a hand-driven clock, with motion off: the delay is a timer, not a fade.
+// The submenu's show delay on a hand-driven clock.
 double g_menu_now = 1000.0;
 struct MenuClock {
     MenuClock() {
         g_menu_now = 1000.0;
         motion::SetClockForTest([] { return g_menu_now; });
-        motion::SetForcedOff(true);
         motion::TakeRunning();
     }
     ~MenuClock() {
         motion::SetClockForTest(nullptr);
-        motion::SetForcedOff(false);
     }
 };
 

@@ -173,13 +173,13 @@ inline D2D1_COLOR_F Over(const D2D1_COLOR_F& base, const D2D1_COLOR_F& layer) {
                         base.b + (layer.b - base.b) * a, base.a);
 }
 
-// a at k = 0, b at k = 1 (a hover fade between two colours).
+// a at k = 0, b at k = 1 (a hover between two colours).
 inline D2D1_COLOR_F Mix(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b, float k) {
     return D2D1::ColorF(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, a.a + (b.a - a.a) * k);
 }
 inline D2D1_COLOR_F Faded(D2D1_COLOR_F c, float k) { c.a *= k; return c; }
 
-// Field background: raised, a hover layer (`hover`: 0..1, a fade) or the pressed layer on top.
+// Field background: raised, a hover layer (`hover`: 0..1) or the pressed layer on top.
 inline D2D1_COLOR_F FieldFill(const Theme& t, float hover, bool pressed) {
     if (pressed) return Over(t.color.raised, t.color.PressedLayer());
     return Over(t.color.raised, t.color.HoverLayer(hover));

@@ -1,9 +1,11 @@
 #include "ombra-ui/ui/controls.h"
+
 #include "ombra/brand.h"
 
 #include "ombra-ui/ui/color.h"
 #include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/layout.h"
+#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra/hotkey_spec.h"
 #include "ombra/i18n.h"
@@ -174,11 +176,11 @@ void SplitButtonControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const D2D1_RECT_F r = bounds;
     const float rad = t.size.control_radius(r.bottom - r.top, s);
     const float sx = std::round(r.right - arrow_w_);
-    TrackItems(open ? kArrow : hovered_part_);
+    const int lit = open ? kArrow : hovered_part_;
     for (int part : {kAction, kArrow}) {
         dc->PushAxisAlignedClip(part == kArrow ? D2D1::RectF(sx, r.top, r.right, r.bottom) : D2D1::RectF(r.left, r.top, sx, r.bottom),
                                 D2D1_ANTIALIAS_MODE_ALIASED);
-        p.Fill(r, rad, FieldFill(t, item_hover_.Amount(part), pressed && pressed_part_ == part));
+        p.Fill(r, rad, FieldFill(t, ItemHover(part, lit), pressed && pressed_part_ == part));
         dc->PopAxisAlignedClip();
     }
     p.Stroke(r, rad, c.line_strong);
@@ -308,13 +310,12 @@ void ChipGroupControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Paint p{dc, t, s, enabled ? 1.0f : 0.4f};
     const ColorRoles& c = t.color;
     const float h = t.size.control_xs() * s;
-    TrackItems(hovered_index);
     float x = bounds.left;
     for (size_t i = 0; i < options.size(); ++i) {
         const D2D1_RECT_F r = RowBox(bounds, x, chip_w_[i] * s, h);
         const float rad = t.size.radius_full(h, s);
         const bool sel = static_cast<int>(i) == selected, hov = static_cast<int>(i) == hovered_index;
-        const float hv = item_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_index);
         const D2D1_COLOR_F layer = pressed && hov ? c.PressedLayer() : c.HoverLayer(hv);
         D2D1_COLOR_F ink = Mix(c.text2, c.text, hv);
         if (sel) {
@@ -428,23 +429,16 @@ void VolumeControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const ColorRoles& c = t.color;
     const D2D1_RECT_F sp = Speaker();
     const float rad = t.size.radius_control() * s;
-    const float reveal = reveal_.Track(Shown() && enabled, kFadeMs);
     const float hv = Hover();
     p.Fill(sp, rad, pressed && !dragging_ ? c.PressedLayer() : c.HoverLayer(hv));
     DrawIcon(dc, t, muted ? IconType::VolumeOff : IconType::Volume, (sp.left + sp.right) * 0.5f, Cy(sp), t.size.icon() * s,
              p.B(Mix(c.text2, c.text, hv)).Get());
     if (focus_visible) p.Focus(sp, rad);
-    if (reveal <= 0.0f) return;
+    if (!Shown() || !enabled) return;
 
     const D2D1_RECT_F box = SliderBox();
     const float th = 2.0f * s, v = static_cast<float>(std::clamp(muted ? 0.0 : value, 0.0, 1.0));
     const D2D1_COLOR_F fill = muted ? c.text_off : c.text;
-    // Fades in with the column, shadow included (a layer, so the shadow bitmap fades too).
-    const bool fading = reveal < 1.0f;
-    if (fading)
-        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                             D2D1::IdentityMatrix(), reveal),
-                      nullptr);
     shadow_.Draw(dc, t, s, box, rad);
     p.Fill(box, rad, c.raised);
     p.Stroke(box, rad, c.line_strong);
@@ -452,7 +446,6 @@ void VolumeControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Fill(D2D1::RectF(cx - th, top, cx + th, b), th, c.HoverLayer(2.0f));
     p.Fill(D2D1::RectF(cx - th, ky, cx + th, b), th, fill);
     p.Circle(cx, ky, (dragging_ ? 6.0f : 5.0f) * s, fill);
-    if (fading) dc->PopLayer();
 }
 
 void VolumeControl::SetFrom(D2D1_POINT_2F pt) {
@@ -543,11 +536,10 @@ void SegmentedControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Stroke(r, rad, c.line_strong);
     float x = r.left + inset;
     const float inner = (std::max)(0.0f, rad - inset);
-    TrackItems(hovered_index);
     for (size_t i = 0; i < options.size(); ++i) {
         const auto seg = D2D1::RectF(x, r.top + inset, x + seg_w_[i] * s, r.bottom - inset);
         const bool sel = static_cast<int>(i) == selected, hov = static_cast<int>(i) == hovered_index;
-        const float hv = item_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_index);
         D2D1_COLOR_F ink = Mix(c.text2, c.text, hv);
         if (sel) {
             p.Fill(seg, inner, c.accent);
@@ -637,11 +629,10 @@ void LevelTilesControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float rad = z.radius_control() * s, pad = z.space_md() * s, lh = LineHeight(TypeRole::Label) * s;
     const float rr = kRadioR * s, tx = pad + (2 * kRadioR + z.space_sm()) * s;
     const TextOpts wrap{TextAlign::Leading, true};
-    TrackItems(hovered_index);
     for (int i = 0; i < static_cast<int>(options.size()); ++i) {
         const D2D1_RECT_F r = TileRect(i);
         const bool on = i == selected;
-        const float hover = item_hover_.Amount(i);
+        const float hover = ItemHover(i, hovered_index);
         // TileControl's chosen look: accent tint and a 1.5 DIP accent outline.
         p.Fill(r, rad, c.raised);
         if (on) p.Fill(r, rad, c.accent_soft);
@@ -744,7 +735,6 @@ int g_shadow_renders = 0;
 int SoftShadow::RendersForTest() { return g_shadow_renders; }
 
 void Popup::Opened() {
-    appear_.Snap(false);
     shadow_.Reset();
     closed_ = false;
     visible = true;
@@ -857,7 +847,7 @@ bool MenuPopup::InChild(D2D1_POINT_2F pt) const { return child_ && child_->visib
 void MenuPopup::OpenSubmenu(int i, bool enter) {
     if (!HasSubmenu(i) || !theme_) return;
     if (child_row_ != i || !child_ || !child_->visible) {
-        child_ = std::make_unique<MenuPopup>();  // fresh: no hover fade left over from another row's
+        child_ = std::make_unique<MenuPopup>();
         child_->items = rows_[i].children;
         for (MenuItem& c : child_->items) c.children.clear();  // one level
         child_->options.clear();
@@ -1007,14 +997,8 @@ void DrawTooltip(ID2D1DeviceContext* dc, const Theme& t, float s, const std::wst
     p.Text(text, TypeRole::Caption, D2D1::RectF(r.left + px, r.top + py, r.right - px, r.bottom - py), t.color.text, wrap);
 }
 
-void Popup::BeginSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
+void Popup::DrawSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Sizes& z = t.size;
-    const float a = appear_.Track(true, kPopupFadeMs);
-    fading_ = a < 1.0f;
-    if (fading_)
-        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                             D2D1::IdentityMatrix(), a),
-                      nullptr);
     shadow_.Draw(dc, t, s, bounds, z.radius_card() * s);
     const Paint p{dc, t, s};
     p.Fill(bounds, z.radius_card() * s, t.color.raised);
@@ -1022,24 +1006,19 @@ void Popup::BeginSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (g_draw_probe) g_draw_probe->Occlude(dc, bounds);  // text under the popup can't be seen or clicked
 }
 
-void Popup::EndSurface(ID2D1DeviceContext* dc) {
-    if (fading_) dc->PopLayer();
-    fading_ = false;
-}
-
 void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible || rows_.empty()) return;
     SettleSubmenu();  // a hover delay that ran out since the last event
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     const float rad = z.radius_control() * s;
 
     // Clipped to the padded inside: a scrolled list has rows partly out of it.
     const auto inner = D2D1::RectF(bounds.left + pad_, bounds.top + pad_, bounds.right - pad_, bounds.bottom - pad_);
     dc->PushAxisAlignedClip(inner, D2D1_ANTIALIAS_MODE_ALIASED);
-    TrackItems(hovered_index >= 0 ? hovered_index : child_row_);  // an open submenu keeps its row lit
+    const int lit = hovered_index >= 0 ? hovered_index : child_row_;  // an open submenu keeps its row lit
     const float irad = (std::max)(0.0f, rad - pad_ * 0.5f);
     const float inset = z.space_sm() * s, ic = z.icon() * s;
     for (size_t i = 0; i < rows_.size(); ++i) {
@@ -1069,7 +1048,7 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             p.Fill(item, irad, c.accent_soft);
             ink = icon_ink = c.accent_text;
         }
-        p.Fill(item, irad, c.HoverLayer(item_hover_.Amount(static_cast<int>(i))));
+        p.Fill(item, irad, c.HoverLayer(ItemHover(static_cast<int>(i), lit)));
         if (sel) {  // a short accent bar sets the current item apart from a hovered one
             const float bh = z.icon() * s, bw = z.space_xxs() * s;
             p.Fill(D2D1::RectF(item.left, Cy(item) - bh * 0.5f, item.left + bw, Cy(item) + bh * 0.5f), bw * 0.5f, c.accent);
@@ -1096,7 +1075,6 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
                {TextAlign::Leading, false, true});
     }
     dc->PopAxisAlignedClip();
-    EndSurface(dc);
     if (child_ && child_->visible) child_->Draw(dc, t, s);
 }
 
@@ -1408,13 +1386,13 @@ void StepperControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const auto minus = D2D1::RectF(r.left, r.top, r.left + h, r.bottom);
     const auto plus = D2D1::RectF(r.right - h, r.top, r.right, r.bottom);
     const float inset = t.size.space_xxs() * s;
-    TrackItems(hovered_side == 0 ? -1 : hovered_side + 1);  // sides -1/+1 as items 0/2
+    const int lit = hovered_side == 0 ? -1 : hovered_side + 1;  // sides -1/+1 as items 0/2
     auto side = [&](const D2D1_RECT_F& b, int which, bool at_limit) {
         const auto in = D2D1::RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
         if (!at_limit)
             p.Fill(in, (std::max)(0.0f, rad - inset),
                    pressed && pressed_side == which && hovered_side == which ? c.PressedLayer()
-                                                                             : c.HoverLayer(item_hover_.Amount(which + 1)));
+                                                                             : c.HoverLayer(ItemHover(which + 1, lit)));
         const D2D1_COLOR_F ink = at_limit ? c.text_off : c.text2;
         const float cx = (b.left + b.right) * 0.5f, cy = Cy(b), a = t.size.glyph() * 0.5f * s;
         p.Line(cx - a, cy, cx + a, cy, ink);
@@ -1648,8 +1626,6 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     field_ = D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + h);
     const D2D1_RECT_F& r = field_;
     p.Fill(r, rad, focused ? c.card : FieldFill(t, Hover(hovered && hovered_chip < 0 && hovered_insert < 0), false));
-    TrackItems(hovered_chip);
-    insert_hover_.Track(enabled ? hovered_insert : -1, kFadeMs);
     p.Stroke(r, rad, c.line_strong);
     if (focused) p.Typing(r, rad);
 
@@ -1684,7 +1660,7 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         // A soft pill: tint only, no outline, regular weight.
         const float pr = (box.bottom - box.top) / 2;
         p.Fill(box, pr, c.accent_soft);
-        p.Fill(box, pr, pressed && hov ? c.PressedLayer() : c.HoverLayer(item_hover_.Amount(static_cast<int>(k))));
+        p.Fill(box, pr, pressed && hov ? c.PressedLayer() : c.HoverLayer(ItemHover(static_cast<int>(k), hovered_chip)));
         if (sel) p.Stroke(box, pr, c.accent_text, 1.5f);
         p.Text(label, TypeRole::Body, box, c.accent_text, {TextAlign::Center});
         x = box.right + chip_gap;
@@ -1712,7 +1688,7 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         const auto box = D2D1::RectF(ix, iy, ix + w, iy + ih);
         insert_boxes_[i] = box;
         const bool hov = static_cast<int>(i) == hovered_insert;
-        const float hv = insert_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_insert);
         p.Fill(box, ih / 2, pressed && hov ? c.PressedLayer() : c.HoverLayer(hv));
         p.Text(label, TypeRole::Caption, box, Mix(c.text2, c.text, hv), {TextAlign::Center});
         ix = box.right + z.space_xs() * s;
@@ -2091,7 +2067,6 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float ring = d / 2 + z.space_xxs() * s + 1 * s;  // a 2 DIP ring with a gap outside the swatch
     const int n = static_cast<int>(presets.size()) + 1;
     auto divider = [&](float x) { p.Line(x, cy - d / 2 + pad, x, cy + d / 2 - pad, c.line_strong, 1.0f); };
-    TrackItems(hovered_index);
     for (int i = 0; i < n; ++i) {
         const bool custom_slot = i == n - 1;
         const uint32_t hex = custom_slot ? custom : presets[i];
@@ -2099,7 +2074,7 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const auto col = D2D1::ColorF(rgb.r, rgb.g, rgb.b);
         const float x = SlotLeft(i, s), cx = x + d / 2;
         const bool sel = i == selected;
-        if (!sel) p.Ring(cx, cy, ring, Faded(c.line_strong, item_hover_.Amount(i)), 2.0f);
+        if (!sel) p.Ring(cx, cy, ring, Faded(c.line_strong, ItemHover(i, hovered_index)), 2.0f);
         p.Circle(cx, cy, d / 2, col);
         if (i < lead && lead_backdrop) {  // the left half: the colour this one comes from
             const Rgb b = RgbFromHex(*lead_backdrop);
@@ -2305,7 +2280,6 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
     const float rad = z.radius_control() * s, ring_gap = z.space_xxs() * s + 1 * s;
-    TrackItems(hovered_index);
     ComPtr<ID2D1Factory> factory;
     dc->GetFactory(&factory);
     auto col = [](uint32_t hex) { return D2d(RgbFromHex(hex)); };
@@ -2322,7 +2296,7 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const Tile& tile = tiles[i];
         const D2D1_RECT_F& r = tile_rects_[i];
         const bool sel = static_cast<int>(i) == selected;
-        const float hover = item_hover_.Amount(static_cast<int>(i));
+        const float hover = ItemHover(static_cast<int>(i), hovered_index);
         ComPtr<ID2D1RoundedRectangleGeometry> clip;
         if (factory) factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(r, rad, rad), &clip);
         if (clip) dc->PushLayer(D2D1::LayerParameters1(r, clip.Get()), nullptr);
@@ -2359,7 +2333,7 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     }
     for (int i = 0; i < static_cast<int>(field_rects_.size()); ++i) {
         const D2D1_RECT_F& r = field_rects_[i];
-        const float hover = item_hover_.Amount(static_cast<int>(tiles.size()) + i);
+        const float hover = ItemHover(static_cast<int>(tiles.size()) + i, hovered_index);
         if (hover > 0) p.Fill(r, rad, c.HoverLayer(hover));
         const uint32_t rgb = FieldOf(tiles[selected].colors, i);
         const float d = z.control_xs() * s * 0.75f, pad = z.space_xs() * s, cy = paint::Cy(r);
@@ -2582,7 +2556,7 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     theme_ = &t;
     s_ = s;
     Layout(t, s);
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
@@ -2607,7 +2581,6 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     hex_.Draw(dc, t, s);
     if (!accent_foot) {
-        EndSurface(dc);
         return;
     }
 
@@ -2639,7 +2612,6 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     why = ombra::Tr(why);
     p.Text(why, TypeRole::Caption, D2D1::RectF(foot_.left, foot_.top + line + z.space_xxs() * s, foot_.right, foot_.bottom),
            c.text3, {TextAlign::Leading, false, true});
-    EndSurface(dc);
 }
 
 CursorKind ColorEditorPopup::CursorAt(D2D1_POINT_2F pt) const {
@@ -2802,11 +2774,10 @@ void TextPromptPopup::Layout(const Theme& t, float s) {
 void TextPromptPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible) return;
     Layout(t, s);
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     p.Text(caption, TypeRole::Caption, caption_, t.color.text2, {TextAlign::Leading, false, true});
     field_.Draw(dc, t, s);
-    EndSurface(dc);
 }
 
 CursorKind TextPromptPopup::CursorAt(D2D1_POINT_2F pt) const {
@@ -2913,7 +2884,7 @@ void PanelPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     p.Fill(sr, rad, c.panel);
     p.Stroke(sr, rad, screen_frame ? c.text2 : c.line_strong, screen_frame ? 3.0f : 1.0f);
 
-    // The other slots: dashed outlines like a DropSlot; the hovered one fades to the accent tint.
+    // The other slots: dashed outlines like a DropSlot; the hovered one takes the accent tint.
     ComPtr<ID2D1Factory> factory;
     dc->GetFactory(&factory);
     ComPtr<ID2D1StrokeStyle> dash;
@@ -2922,12 +2893,11 @@ void PanelPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
                                                                D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_CUSTOM),
                                    dashes, 2, &dash);
-    TrackItems(hovered_index);
     const float r = t.size.radius_inner() * s, i = 0.5f * s;
     for (int k = 0; k < static_cast<int>(options.size()); ++k) {
         if (k == selected) continue;
         const D2D1_RECT_F slot = PanelRect(options[k], attached && options[k] != L"center");
-        const float hov = item_hover_.Amount(k);
+        const float hov = ItemHover(k, hovered_index);
         if (hov > 0.0f) p.Fill(slot, r, Faded(pressed && k == hovered_index ? c.accent_line : c.accent_soft, hov));
         const auto in = D2D1::RectF(slot.left + i, slot.top + i, slot.right - i, slot.bottom - i);
         dc->DrawRoundedRectangle(D2D1::RoundedRect(in, r - i, r - i), p.B(Mix(c.line_strong, c.accent, hov)).Get(), 1.0f * s,

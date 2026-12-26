@@ -298,8 +298,8 @@ private:
     // they were asked for (a thread per request could deliver a quick Esc's resume before the
     // suspend), and it renews the engine's lease every few seconds while recording.
     void HotkeySuspendLoop();
-    // Vsync ticks (frame_clock.h). Two callers want them: Clips playback (SetFrameTimer) and a fade
-    // still running at the end of RenderFrame (motion::TakeRunning). The clock runs while either
+    // Vsync ticks (frame_clock.h). Two callers want them: Clips playback (SetFrameTimer) and a timer
+    // still waiting at the end of RenderFrame (motion::TakeRunning). The clock runs while either
     // does; neither turns off the other's.
     FrameDemand             frame_demand_;
     bool                    meter_timer_on_ = false;

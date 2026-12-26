@@ -258,7 +258,6 @@ private:
     bool OnHead(D2D1_POINT_2F pt) const;                // the first line, but its switch
     D2D1_RECT_F help_{};   // last Arrange's
     bool head_hovered_ = false;
-    Fade head_fade_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> icon_bitmap_;  // `icon` on this device, built on the first Draw
 };
 

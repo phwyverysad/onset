@@ -284,7 +284,6 @@ private:
     ScrollBar    bar_;                 // the grid's, placed by Draw
     int          hover_tile_ = -1;
     std::optional<D2D1_POINT_2F> pointer_;  // the last mouse move: the menu key's tile is under it
-    ItemFade     tile_fade_;
     std::vector<ClipAddonRun> runs_;
     bool         runs_pending_ = false;
     int          runs_missed_ = 0;              // unanswered polls in a row

@@ -2396,11 +2396,11 @@ void OverlayHost::RenderFrame() {
                           static_cast<unsigned long>(d3d_device_ ? d3d_device_->GetDeviceRemovedReason() : S_OK));
         UiPoster()([this] { CloseOverlay(); });
     }
-    // Here, not in the tick handler: a hover's repaint is synchronous (RequestRepaint), so the fade
-    // it starts has to switch the clock on from the frame that drew its first step.
-    const bool fading = motion::TakeRunning();
-    if (fading != frame_demand_.motion) {
-        frame_demand_.motion = fading;
+    // Here, not in the tick handler: a hover's repaint is synchronous (RequestRepaint), so a
+    // timer it starts has to switch the clock on from that very frame.
+    const bool waiting = motion::TakeRunning();
+    if (waiting != frame_demand_.timer) {
+        frame_demand_.timer = waiting;
         UpdateFrameClock();
     }
 }
@@ -3412,7 +3412,6 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_SETTINGCHANGE:
-            if (wp == SPI_SETCLIENTAREAANIMATION) motion::RefreshEnabled();
             if (lp && std::wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0 &&
                 settings_screen_) {
                 settings_screen_->OnSystemThemeChanged();  // ui.theme "system" follows Windows live

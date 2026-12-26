@@ -377,7 +377,7 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     else Layout(t, s);
     const Sizes& z = t.size;
     const ColorRoles& c = t.color;
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     p.Text(Tr(L"Notifications"), TypeRole::Title, title_, c.text);
 
@@ -479,7 +479,6 @@ void NotificationsPanel::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     }
     dc->PopAxisAlignedClip();
     p.ScrollThumb(bounds.right - z.space_xs() * s, body_.top, body_.bottom - body_.top, content_h_, scroll_y_);
-    EndSurface(dc);
 }
 
 // --- Input ------------------------------------------------------------------------------------

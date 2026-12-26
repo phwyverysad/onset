@@ -84,11 +84,10 @@ void NavRail::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Sizes& z = t.size;
     const float ic = (z.icon() + 4) * s, label_h = LineHeight(TypeRole::Caption) * s;
     const float pw = (z.control_lg() + z.space_sm()) * s, ph = z.control_sm() * s;
-    TrackItems(hover_index);
     for (int i = 0; i < static_cast<int>(items.size()); ++i) {
         const D2D1_RECT_F r = ItemRect(t, s, i);
         const bool sel = i == selected;
-        const float hv = item_hover_.Amount(i);
+        const float hv = ItemHover(i, hover_index);
         const D2D1_COLOR_F ink = sel ? c.accent_text : Mix(c.text2, c.text, hv);
         // The icon and name centred as one block; the pill sits behind the icon only.
         const float block = ic + z.space_sm() * s + label_h;
@@ -149,11 +148,10 @@ void TabBar::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
     p.Fill(D2D1::RectF(bounds.left, bounds.bottom - s, bounds.right, bounds.bottom), 0, c.line);
-    TrackItems(hover_index);
     for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
         const D2D1_RECT_F r = TabRect(i);
         const bool sel = i == selected;
-        const float hv = sel ? 0.0f : item_hover_.Amount(i);
+        const float hv = sel ? 0.0f : ItemHover(i, hover_index);
         p.Fill(D2D1::RectF(r.left, r.top, r.right, r.bottom - s), z.radius_control() * s, c.HoverLayer(hv));
         if (sel) p.Fill(D2D1::RectF(r.left, r.bottom - 2 * s, r.right, r.bottom), s, c.accent);
         p.Text(tabs[i], sel ? TypeRole::Label : TypeRole::Body, r, sel ? c.text : Mix(c.text2, c.text, hv), {TextAlign::Center, false, true});

@@ -71,13 +71,6 @@ struct TextOpts {
     bool vcenter = true;   // centred in its box; false = top-aligned (wrapping paragraphs)
 };
 
-// Motion: hover/selection fades, popups fade in, press is instant. Nothing loops or moves layout,
-// and all of it is off when Windows "Animation effects" is off (AnimationsEnabled). Performance first
-//: frames only during a transition, none at rest. Not built yet.
-constexpr int kFadeMs      = 100;
-constexpr int kPopupFadeMs = 120;
-bool AnimationsEnabled();  // SPI_GETCLIENTAREAANIMATION, read per call (cheap)
-
 // Colours named by job. Hover and pressed are layers of `text` at hover_a / pressed_a over
 // whatever surface is underneath. The accent roles all derive from the one picked colour
 // (ui/color.h DeriveAccent); status hues are never the accent.
@@ -95,7 +88,7 @@ struct ColorRoles {
     D2D1_COLOR_F accent_text;                  // accent as text/icon: 4.5:1 on card, raised, hover
     D2D1_COLOR_F accent_soft, accent_line;     // picked colour at soft_a / line_a
     bool accent_near_danger = false;           // the picker shows a note
-    D2D1_COLOR_F HoverLayer(float k = 1.0f) const { return D2D1::ColorF(text.r, text.g, text.b, hover_a * k); }  // k: a hover fade
+    D2D1_COLOR_F HoverLayer(float k = 1.0f) const { return D2D1::ColorF(text.r, text.g, text.b, hover_a * k); }  // k: how much of it
     D2D1_COLOR_F PressedLayer() const { return D2D1::ColorF(text.r, text.g, text.b, pressed_a); }
 };
 

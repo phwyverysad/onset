@@ -15,7 +15,6 @@
 #include "ombra-ui/screens.h"
 #include "ombra-ui/panel_window.h"
 #include "ombra-ui/toast_window.h"
-#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/widget.h"
 #include "ombra-ui/driver.h"
 
@@ -1093,10 +1092,8 @@ int RunUi() {
 
     // --drive is always an isolated instance: set before Log::Init, the first reader of OMBRA_HOME.
     const bool drive = argv && argc > 1 && std::wstring(argv[1]) == L"--drive";
-    // Headless renders show end states: a snap right after a hover never catches a fade mid-way.
     if (drive || (argv && argc > 1 && (std::wstring(argv[1]) == L"--gallery" || std::wstring(argv[1]) == L"--snapshots")))
     {
-        ombra_ui::motion::SetForcedOff(true);
         ombra_ui::SetSystemThemeLightProbe([] { return false; });
     }
 #ifdef OMBRA_GALLERY_INC

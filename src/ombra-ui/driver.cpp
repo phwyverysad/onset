@@ -1240,8 +1240,7 @@ private:
     // overlay alone, premultiplied BGRA, so a compositor lays it over gameplay) and `record end`
     // writes DIR\track.json: {fps, width, height, dpi, frames:[[x, y, pressed]...] (the cursor,
     // which the compositor draws), marks:{name: frame}, rects:{name: [x, y, w, h]}}, in pixels.
-    // A virtual clock (1/FPS a frame) drives the fades, which run here though --drive forces
-    // them off elsewhere. Real-time work (thumbnails, a clip loading) gets real time before a
+    // A virtual clock (1/FPS a frame) drives timers and playback. Real-time work (thumbnails, a clip loading) gets real time before a
     // frame is written, with the virtual clock stopped, so no frame shows a half-loaded screen.
     static inline double g_vclock_ms = 0;
     static double VClock() { return g_vclock_ms; }
@@ -1273,16 +1272,12 @@ private:
         if (cursor_.x < 0) cursor_ = D2D1::Point2F(opt_.width * 0.5f, opt_.height * 0.62f);
         g_vclock_ms = motion::NowMs();
         motion::SetClockForTest(&VClock);
-        motion::SetForcedOff(false);
-        motion::SetForcedOn(true);
         std::printf("  recording to %s at %d fps\n", Narrow(rec_dir_).c_str(), rec_fps_);
     }
 
     void RecordEnd() {
         if (!rec_) return Fail("not recording");
         rec_ = false;
-        motion::SetForcedOn(false);
-        motion::SetForcedOff(true);
         motion::SetClockForTest(nullptr);
         std::ofstream f(std::filesystem::path(rec_dir_) / L"track.json", std::ios::binary);
         f << "{\"fps\":" << rec_fps_ << ",\"width\":" << opt_.width << ",\"height\":" << opt_.height << ",\"dpi\":" << opt_.dpi
@@ -1345,7 +1340,7 @@ private:
     }
 
     // The cursor eases to `to` over `ms` (default from the distance), a mouse move every frame so
-    // hovers fade in and out as it passes.
+    // hovers come and go as it passes.
     void GlideTo(D2D1_POINT_2F to, int ms) {
         const float dist = std::hypot(to.x - cursor_.x, to.y - cursor_.y) / opt_.dpi;
         if (ms <= 0) ms = static_cast<int>((std::clamp)(220.0f + dist * 0.45f, 260.0f, 700.0f));

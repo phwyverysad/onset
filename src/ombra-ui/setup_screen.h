@@ -5,7 +5,7 @@
 // recommended, as one set_config; appearance previews live on the overlay's own theme.
 //
 // Immediate style: Draw lays out and paints the current step and records what's clickable, so the
-// layout and the hit tests can't disagree. Controls persist by name, keeping their hover fades.
+// layout and the hit tests can't disagree. Controls persist by name, keeping their state.
 
 #include "ombra-ui/screens.h"
 #include "ombra-ui/ui/controls.h"

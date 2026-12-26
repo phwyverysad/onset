@@ -7,7 +7,6 @@
 // any state directly and the real input path sets the same fields. Like the existing widgets they
 // act on mouse down; `pressed` lasts until mouse up.
 
-#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/picture_box.h"
 #include "ombra-ui/ui/widget.h"
 #include "ombra/ui_palette.h"
@@ -37,15 +36,11 @@ public:
 protected:
     // Called from OnMouseDown when the press lands on the control.
     virtual void Press(D2D1_POINT_2F pt) { (void)pt; }
-    // Hover as drawn, 0..1: fades in kFadeMs (ui/motion.h); `on` defaults to `hovered`. Press is instant.
-    float Hover() { return Hover(hovered); }
-    float Hover(bool on) { return hover_fade_.Track(on && enabled, kFadeMs); }
-    // The same for a control's parts (segments, menu rows, rail pages): once per Draw, then Amount(i).
-    void TrackItems(int hovered_item) { item_hover_.Track(enabled ? hovered_item : -1, kFadeMs); }
-    ItemFade item_hover_;
-
-private:
-    Fade hover_fade_;
+    // Hover as drawn, 0 or 1; `on` defaults to `hovered`.
+    float Hover() const { return Hover(hovered); }
+    float Hover(bool on) const { return on && enabled ? 1.0f : 0.0f; }
+    // The same for one of a control's parts (segments, menu rows, rail pages).
+    float ItemHover(int item, int hovered_item) const { return Hover(item == hovered_item); }
 };
 
 // Bool.
@@ -167,7 +162,7 @@ private:
 };
 
 // A floating surface's shadow (menus, the volume column): its rounded shape blurred by D2D's
-// shadow effect into a bitmap, redone only when the size, corner or theme changes, so a fade or a
+// shadow effect into a bitmap, redone only when the size, corner or theme changes, so a
 // hover just draws the bitmap.
 class SoftShadow {
 public:
@@ -246,7 +241,6 @@ protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
     bool dragging_ = false;
-    Fade reveal_;
     SoftShadow shadow_;
     float side_ = 0, track_ = 0, pad_ = 0;  // px from the last Measure: speaker square, track length, track inset
     D2D1_RECT_F Speaker() const;
@@ -276,7 +270,7 @@ protected:
 // A floating surface above everything else: a menu, the colour editor. The host (OverlayHost) keeps
 // one at a time, draws it last and gives it every input first; it's modal, so a click outside goes
 // to it too (and dismisses it). Floating, so it has a shadow, blurred once per open into a cached
-// bitmap, and fades in over kPopupFadeMs.
+// bitmap.
 class Popup : public Control {
 public:
     // Against `anchor` inside `view`, pixels; once per open (it ends with Opened()).
@@ -293,15 +287,13 @@ public:
 
 protected:
     void Close() { closed_ = true; visible = false; }
-    // Once per open, after `bounds` is set: restarts the fade-in and drops the cached shadow.
+    // Once per open, after `bounds` is set: drops the cached shadow.
     void Opened();
-    // The shadow, the raised fill and its outline, inside the fade-in's layer; EndSurface pops it.
-    void BeginSurface(ID2D1DeviceContext* dc, const Theme& theme, float s);
-    void EndSurface(ID2D1DeviceContext* dc);
+    // The shadow, the raised fill and its outline.
+    void DrawSurface(ID2D1DeviceContext* dc, const Theme& theme, float s);
 
 private:
-    bool closed_ = false, fading_ = false;
-    Fade appear_;
+    bool closed_ = false;
     SoftShadow shadow_;
 };
 
@@ -375,8 +367,8 @@ private:
     int child_want_ = -1;     // the row the pointer asks for (-1: none), applied after the delay
     int child_pick_ = -2;     // the child's on_select result; -2 = nothing yet
     bool keys_in_child_ = false;
-    // When child_want_ applies (motion::NowMs). A timer, not motion: Windows keeps the menu show
-    // delay with Animation effects off, and it is what lets the pointer cut a corner past other
+    // When child_want_ applies (motion::NowMs). Windows' own menu show
+    // delay: it is what lets the pointer cut a corner past other
     // rows on its way into the submenu.
     double child_due_ms_ = 0.0;
     int show_delay_ms_ = 400; // SPI_GETMENUSHOWDELAY, read on Place
@@ -554,7 +546,6 @@ private:
     std::vector<D2D1_RECT_F> chip_boxes_, insert_boxes_;
     std::vector<float> caret_x_;
     D2D1_RECT_F field_ = {};
-    ItemFade insert_hover_;  // the insert row; item_hover_ has the in-field chips
     std::vector<Chip> ChipsIn(const std::wstring& s) const;
     void Changed();
 };

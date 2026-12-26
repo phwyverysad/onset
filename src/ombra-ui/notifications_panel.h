@@ -66,7 +66,7 @@ public:
 
     // Under `anchor` (the bell), right edges aligned, inside `view`. Pixels.
     void Place(const D2D1_RECT_F& anchor, const D2D1_RECT_F& view, const Theme& theme, float s) override;
-    // After `now` or `earlier` changed: the new height, the scroll kept in range, no fade.
+    // After `now` or `earlier` changed: the new height, the scroll kept in range.
     void Relayout(const Theme& theme, float s);
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     CursorKind CursorAt(D2D1_POINT_2F pt) const override;
@@ -121,7 +121,7 @@ private:
     D2D1_RECT_F title_{}, body_{}, clear_{};  // clear_ empty without entries
     std::vector<RowBoxes> rows_;
     // Now's buttons: one ButtonControl per card, kept across relayouts so a status poll doesn't
-    // restart its hover fade; the secondary is a text box.
+    // drop its hover or a press; the secondary is a text box.
     std::vector<ButtonControl> now_primary_;
     std::vector<D2D1_RECT_F> now_secondary_;
     float content_h_ = 0, scroll_y_ = 0;
