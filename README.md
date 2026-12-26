@@ -62,13 +62,15 @@ Pick the displays to record, laid out as they sit on your desk.
 
 ## Add-ons
 
-<a href="#add-ons"><img src="docs/img/readme/addons.jpg" alt="Settings > Add-ons: Game events and Motion blur, both official, each with its own settings and switch"></a>
+<a href="#add-ons"><img src="docs/img/readme/addons.jpg" alt="Settings > Add-ons: Game events, Motion blur, Performance overlay and Mini player, each with its own settings and switch"></a>
 
 Get them in Settings > Add-ons, or install anyone's from its GitHub link.
 
 - **Game events** (included) marks your best moments and can clip them for you.
   Supported games: Counter-Strike 2, with more to come.
 - **Motion blur** adds motion blur to clips recorded at 120 fps or more.
+- **Performance overlay** shows your fps over the game, and tells you when your clips lose frames.
+- **Mini player** shows the song or video that is playing, over your game or always on the desktop.
 
 Something missing? [Make your own](sdk/README.md), or see how the
 [official ones](https://github.com/Zyrecx/ombra-addons) are built.
@@ -223,7 +225,7 @@ Ombra is two programs:
 
 - [ ] **Ombra as a library:** other apps can offer replay and recording without their users
       installing Ombra, and use the installed Ombra when there is one
-- [ ] **More add-ons:** a performance overlay, and more games in Game events
+- [ ] **More games in Game events**
 
 **Not done yet** (ideas, open to suggestions and pull requests)
 
