@@ -10390,6 +10390,41 @@ TEST_CASE("hud screen: a panel whose display is off stands last on the game's an
     CHECK(b.Middle("one").x > 1280);
 }
 
+TEST_CASE("hud screen: an open Display menu still means its own displays once one is unplugged") {
+    HudSidesBench b;
+    b.on.push_back({R"(\\?\DISPLAY#CCC0003#3)", "Third", "third", false, {}});
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    const auto draw = [&](bool all) {
+        HudDisplays d;
+        const D2D1_RECT_F own = D2D1::RectF(0, 0, 1280, 720), second = D2D1::RectF(1280, 0, 2560, 720), third = D2D1::RectF(2560, 0, 3840, 720);
+        d.on = b.on;
+        d.sides.push_back({"first", own, own, own, 1});
+        if (all) d.sides.push_back({"second", second, second, second, 1});
+        else d.on.erase(d.on.begin() + 1);
+        if (!all) d.on.back().device = "second";  // Windows hands the names out anew
+        d.sides.push_back({d.on.back().device, third, third, third, 1});
+        b.h.dc->BeginDraw();
+        b.screen.Draw(b.h.dc.Get(), b.h.theme, d);
+        REQUIRE(SUCCEEDED(b.h.dc->EndDraw()));
+    };
+    draw(true);
+    b.screen.OnMouseDown(b.Middle("one"));
+    b.screen.OnMouseUp(b.Middle("one"));
+    draw(true);
+    auto* menu = dynamic_cast<SelectControl*>(b.screen.ControlForTest("display:menu"));
+    REQUIRE(menu);
+    REQUIRE(menu->on_open);
+    menu->on_open(*menu);
+    REQUIRE(b.host.dropdown_options == std::vector<std::wstring>{L"Game's display", L"Side", L"Third"});
+    const auto pick = b.host.dropdown_pick;
+    draw(false);
+    pick(1);  // gone, though another has its device name now
+    CHECK(b.screen.Edit().Get(0).display.empty());
+    pick(2);
+    CHECK(b.screen.Edit().Get(0).display_name == "Third");
+}
+
 TEST_CASE("hud screen: another display of the same model as the one a panel is put on is remembered") {
     HudSidesBench b;
     b.on = {{R"(\\?\DISPLAY#AAA0001#1)", "Desk", "first", false, {}}, {R"(\\?\DISPLAY#AAA0001#2)", "Desk", "second", false, {}}};

@@ -248,6 +248,17 @@ void HudScreen::NameDisplay(ombra::HudPanel& how, size_t side) const {
     how.display_name  = d ? d->name : std::string();
 }
 
+// The named display, also when the game is on it by now: an open menu outlives a change of the displays.
+void HudScreen::StayOn(ombra::HudPanel& how, const std::string& id) const {
+    for (const ombra::ActiveDisplay& d : shows_.on) {
+        if (d.id != id) continue;
+        how.display       = d.id;
+        how.display_alike = ombra::HasTwin(shows_.on, d.id);
+        how.display_name  = d.name;
+        return;
+    }
+}
+
 // Where it is already it goes on as it is: a panel whose own display is off keeps it, moved to another spot.
 void HudScreen::PutOn(HudEdit& edit, size_t panel, size_t side) const {
     if (WhereOf(edit.Get(panel)).side != side) edit.Change(panel, [&](ombra::HudPanel& how) { NameDisplay(how, side); });
@@ -266,12 +277,13 @@ std::vector<HudScreen::DisplayChoice> HudScreen::DisplayChoices(const ombra::Hud
     out.push_back({Tr(L"Game's display"), [this](ombra::HudPanel& h) { NameDisplay(h, shows_.game); }});
     selected = 0;
     for (size_t side : sides) {
+        const ombra::ActiveDisplay* d = DisplayOf(side);
         const bool here = !how.display.empty() && !at.missing && at.side == side;
         if (here) selected = static_cast<int>(out.size());
         // The game's own only for a panel that stays there when the game moves.
-        if (here || side != shows_.game)
+        if (here || (d && side != shows_.game))
             out.push_back({DisplayLabel(side), here ? std::function<void(ombra::HudPanel&)>([](ombra::HudPanel&) {})
-                                                    : [this, side](ombra::HudPanel& h) { NameDisplay(h, side); }});
+                                                    : [this, id = d->id](ombra::HudPanel& h) { StayOn(h, id); }});
     }
     if (at.missing) {
         selected = static_cast<int>(out.size());

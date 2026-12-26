@@ -144,6 +144,7 @@ private:
     size_t              SideAt(D2D1_POINT_2F pt) const;
     // Has the panel's options name a display; the game's: none, it follows the game.
     void                NameDisplay(ombra::HudPanel& how, size_t side) const;
+    void                StayOn(ombra::HudPanel& how, const std::string& id) const;
     void                PutOn(HudEdit& edit, size_t panel, size_t side) const;
     const ombra::ActiveDisplay* DisplayOf(size_t side) const;
     std::wstring        DisplayLabel(size_t side) const;
