@@ -114,6 +114,8 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
         panel.name  = ombra::WideFromUtf8(Str(p, "name"));
         panel.title = ombra::WideFromUtf8(Str(p, "title"));
         panel.dir   = ombra::WideFromUtf8(Str(p, "folder"));
+        const JsonValue* desktop = p.Find("desktop");
+        panel.desktop = desktop && desktop->type == JsonValue::Type::Bool && desktop->b;
         const JsonValue* holds = p.Find("panel");
         auto parsed = holds ? ombra::ParsePanelLayout(*holds, error) : std::nullopt;
         if (parsed) {
@@ -927,6 +929,10 @@ std::wstring HudScreen::ClipsNote() const {
     return TrF(L"Not now: Record is set to {0}, which leaves panels out.", {Tr(target_ == "window" ? N_(L"One window") : N_(L"The game"))});
 }
 
+std::wstring HudScreen::AlwaysNote(size_t panel, const ombra::HudPanel& how) const {
+    return AsksWhen(panel) && how.always ? Tr(L"Hides while another program is in fullscreen on its display.") : std::wstring();
+}
+
 float HudScreen::NoteHeight(const std::wstring& note) const {
     if (note.empty()) return 0;
     const float scale = card_.right > card_.left ? cs_ : s_;  // what the fonts are at
@@ -945,7 +951,8 @@ float HudScreen::OptionsHeight(size_t panel) const {
     const ombra::HudPanel how  = edit_.Get(panel);
     int                   at   = 0;
     const bool            full = std::find(no_room_.begin(), no_room_.end(), panel) != no_room_.end();
-    return kRow * static_cast<float>(kOptionRows + (DisplayChoices(how, at).empty() ? 0 : 1)) + NoteHeight(MissingNote(how)) + ClipsNoteHeight() +
+    return kRow * static_cast<float>(kOptionRows + (AsksWhen(panel) ? 1 : 0) + (DisplayChoices(how, at).empty() ? 0 : 1)) +
+           NoteHeight(AlwaysNote(panel, how)) + NoteHeight(MissingNote(how)) + ClipsNoteHeight() +
            (full ? kListRow : 0);
 }
 
@@ -1018,6 +1025,15 @@ void HudScreen::DrawOptions(float& y) {
         y += kRow;
     };
     const auto change = [this, i](auto set) { edit_.Change(i, set); };
+
+    if (AsksWhen(i)) {
+        auto& when     = Get<SegmentedControl>("when");
+        when.options   = {Tr(L"In games"), Tr(L"Always")};
+        when.selected  = how.always ? 1 : 0;
+        when.on_change = [change](int v) { change([v](ombra::HudPanel& h) { h.always = v == 1; }); };
+        row(Tr(L"When"), when);
+        Note(AlwaysNote(i, how), y);
+    }
 
     int at = 0;
     if (const std::vector<DisplayChoice> displays = DisplayChoices(how, at); !displays.empty()) {

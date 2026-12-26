@@ -2101,6 +2101,7 @@ void SettingsScreen::AdoptSavedValue(const std::string& key, const ombra::JsonVa
         StageAddonValues(staged);
         return;
     }
+    if (key == "ui.hud_layout" && addons_fetched_) FetchAddonsAsync();  // says which now run all the time
     current_config_.Set(key, val);
     pending_changes_.erase(key);
     RecomputePendingWorstApply();

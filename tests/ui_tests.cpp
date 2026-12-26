@@ -10389,6 +10389,29 @@ struct HudSidesBench : HudBench {
 };
 }  // namespace
 
+TEST_CASE("hud screen: only a panel that can be up outside games asks when, and not in one game's layout") {
+    HudBench  b;
+    JsonValue panels = HudBench::Panels(R"(,"game":{"exe":"cs2.exe","name":"Counter-Strike 2"})");
+    JsonValue list   = *panels.Find("panels");
+    list.arr[0].Set("desktop", JsonValue::MakeBool(true));
+    panels.Set("panels", list);
+    REQUIRE(b.screen.Open(panels, HudBench::Config("[]"), nullptr));
+    b.Draw();
+    b.Click(b.Middle("two"));
+    CHECK_FALSE(b.screen.ControlForTest("when"));
+    b.Click(b.Middle("one"));
+    auto* when = static_cast<SegmentedControl*>(b.screen.ControlForTest("when"));
+    REQUIRE(when);
+    CHECK(when->selected == 0);
+    when->on_change(1);
+    b.Draw();
+    CHECK(b.screen.Edit().Get(0).always);
+    CHECK(b.screen.Dirty());
+    static_cast<SegmentedControl*>(b.screen.ControlForTest("game"))->on_change(1);
+    b.Draw();
+    CHECK_FALSE(b.screen.ControlForTest("when"));
+}
+
 TEST_CASE("hud screen: a panel dragged to another display is put there, and back on the game's it names none") {
     HudSidesBench b;
     REQUIRE(b.h.ok);

@@ -1658,7 +1658,7 @@ private:
                 {"text":"Double kill"},{"text":"Headshot, 34 m"},{"text":"Round won"}]}}},
             {"addon":"example.timer","id":"timer","name":"Round timer","title":"Timer","folder":"","up":false,"panel":{"panel":"timer","layout":{"column":[
                 {"text":"1:24","size":22}]}}},
-            {"addon":"example.plain","id":"plain","name":"Crosshair tips","folder":"","up":false}]})");
+            {"addon":"example.plain","id":"plain","name":"Crosshair tips","folder":"","up":false,"desktop":true}]})");
         const std::string score = away ? R"("top_left","display":"\\\\?\\DISPLAY#CCC0003#3","display_name":"DELL U2723QE")" : R"("top_left")";
         const auto layout = ombra::ParseJson(R"([{"game":"","panels":[{"addon":"example.score","id":"score","spot":)" + score + R"(},
             {"addon":"example.score","id":"feed","spot":"top_right"},{"addon":"example.timer","id":"timer","spot":"top_center","hidden":true},

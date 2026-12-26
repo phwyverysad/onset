@@ -1484,6 +1484,11 @@ TEST_CASE("addons host: past the places for desktop runs, an add-on still runs w
     rig.host.Scan();
     for (const InstalledAddon& a : addons) REQUIRE_MESSAGE(ApproveAddon(a, error), error);
     rig.host.SetHudLayout(ParseHudLayout(ParseJson(R"([{"game":"","panels":[)" + panels + "]}]")));
+    const AddonPanelList listed = rig.host.ListPanels();
+    // Other cases' add-ons may still be installed.
+    const auto own = [](const std::string& id) { return id.starts_with("stub-desktop-"); };
+    CHECK(std::count_if(listed.panels.begin(), listed.panels.end(), [&](const auto& p) { return own(p.addon) && p.desktop; }) == kMaxRunningAddons + 1);
+    for (const AddonListing& a : rig.host.List()) CHECK(a.always == own(a.manifest.id));
     REQUIRE(RunningSoon(rig.host, kMaxRunningAddons));
     FakeGame game;
     rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);

@@ -226,6 +226,7 @@ struct AddonListing {
     std::string    source;           // AddonApproval::source
     bool           updates = true;   // AddonApproval::updates
     bool           cs2_restart = false;  // the CS2 that is running posts to it only once restarted
+    bool           always = false;       // the user has a panel of it set to Always
 };
 
 // The panels the user can arrange, whether they are up or not.
@@ -236,6 +237,7 @@ struct AddonPanelList {
         std::string  title;  // empty: its manifest doesn't list this panel
         std::wstring dir;    // where its pictures are
         bool         up = false;
+        bool         desktop = false;  // HudPanel::always works for it
         JsonValue    panel;  // what ParsePanelLayout takes: what it holds now, else its sample; Null: neither
     };
     std::string       game;       // the running game's exe, as ui.hud_layout names it; empty: none

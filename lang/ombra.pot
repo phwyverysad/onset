@@ -467,6 +467,12 @@ msgstr ""
 msgid "Exit"
 msgstr ""
 
+#: src/ombra-ui/addon_settings.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Required"
+msgstr ""
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Ombra's engine didn't answer."
 msgstr ""
@@ -574,6 +580,10 @@ msgid "Runs on every saved clip"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
 msgid "All its games are off"
 msgstr ""
 
@@ -665,6 +675,10 @@ msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs only while you play a game it covers"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time once you set one of its panels to Always"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -772,6 +786,10 @@ msgstr ""
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All the time, once you set one of its panels to Always"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
@@ -990,17 +1008,12 @@ msgid "Reset to defaults"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Needed before it can run"
+msgstr ""
+
+#: src/ombra-ui/addons_page.cpp
 #: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
-msgstr ""
-
-#: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/hud_screen.cpp
-msgid "Required"
-msgstr ""
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Needed before it can run"
 msgstr ""
 
 #. {0}, {1}... are filled in; keep them, in any order
@@ -1797,6 +1810,10 @@ msgid "The game"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Hides while another program is in fullscreen on its display."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Panel"
 msgstr ""
@@ -1807,6 +1824,20 @@ msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In games"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Always"
+msgstr ""
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "When"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
@@ -2165,11 +2196,6 @@ msgstr ""
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/ui/controls.cpp
 msgid "Browse"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Always"
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

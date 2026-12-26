@@ -380,6 +380,8 @@
 //                       restarted),
 //                       "clip_actions":[title], "games":[name to show, "*" for any],
 //                       "on_save":bool (it runs for every saved clip),
+//                       "desktop":bool (it runs all the time once a panel of it is set to),
+//                       "always"?:true (one is),
 //                       "scopes":[name], "settings":[{"id", "type", "title", "description"?,
 //                       "default", "min"/"max"/"step" | "options":[{"value", "title"}] |
 //                       "max_length"/"required", a template's "variables":[{"id", "title",
@@ -403,6 +405,7 @@
 //                       it is on screen)} (the one running),
 //                       "panels":[{"addon", "id", "name" (the add-on's), "title"? (when its
 //                       manifest lists it), "folder" (its pictures'), "up":bool,
+//                       "desktop"?:true (ui.hud_layout's "always" works for it),
 //                       "panel"? (as `panel` takes it: what it holds now, else its sample)}]}
 //                      Of the add-ons that can run, in the running game if there is one, and
 //                      any panel that is up; also with ui.panels off. Text in ui.language. Where
@@ -465,7 +468,7 @@
 //                   <- {"ok":true, "token", "addon", "name", "author", "version", "description",
 //                       "icon"?, "icon_time"? (as addon_list's; gone once the offer is),
 //                       "access":"confined"|"full", "scopes":[string], "clip_actions":[title],
-//                       "games", "on_save" (both as addon_list's), "settings":number,
+//                       "games", "on_save", "desktop" (as addon_list's), "settings":number,
 //                       "replaces"?, "new_scopes"?:[string], "new_full_access"?:bool,
 //                       "new_on_save"?:bool} | {"ok":false, "error":string}
 //                      Copies the folder aside (any link or hard-linked file refuses it) and reads

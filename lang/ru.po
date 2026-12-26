@@ -478,6 +478,12 @@ msgstr "Собрать логи"
 msgid "Exit"
 msgstr "Выход"
 
+#: src/ombra-ui/addon_settings.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Required"
+msgstr "Обязательно"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Ombra's engine didn't answer."
 msgstr "Движок Ombra не ответил."
@@ -585,6 +591,10 @@ msgid "Runs on every saved clip"
 msgstr "Работает с каждым сохранённым клипом"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time"
+msgstr "Работает постоянно"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "All its games are off"
 msgstr "Все его игры выключены"
 
@@ -677,6 +687,10 @@ msgstr "Работает, только пока вы играете"
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs only while you play a game it covers"
 msgstr "Работает, только пока вы играете в поддерживаемую игру"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time once you set one of its panels to Always"
+msgstr "Работает постоянно, если для одной из его панелей выбрано «Всегда»"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -787,6 +801,10 @@ msgstr "Пока вы играете в любую игру"
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
 msgstr "Пока вы играете в {0}"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All the time, once you set one of its panels to Always"
+msgstr "Постоянно, если для одной из его панелей выбрано «Всегда»"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Every time a clip is saved"
@@ -1004,18 +1022,13 @@ msgid "Reset to defaults"
 msgstr "Сбросить настройки"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Needed before it can run"
+msgstr "Нужно для запуска"
+
+#: src/ombra-ui/addons_page.cpp
 #: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
 msgstr "Клип"
-
-#: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/hud_screen.cpp
-msgid "Required"
-msgstr "Обязательно"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Needed before it can run"
-msgstr "Нужно для запуска"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -1814,6 +1827,10 @@ msgid "The game"
 msgstr "Игра"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Hides while another program is in fullscreen on its display."
+msgstr "Скрывается, пока на её экране другая программа открыта на весь экран."
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Panel"
 msgstr "Панель"
@@ -1825,6 +1842,20 @@ msgstr "Настройки дополнения"
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "Не показана: на её месте не хватает места."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In games"
+msgstr "В играх"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Always"
+msgstr "Всегда"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "When"
+msgstr "Когда"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Display"
@@ -2191,11 +2222,6 @@ msgstr "Диагностика"
 #: src/ombra-ui/ui/controls.cpp
 msgid "Browse"
 msgstr "Обзор"
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Always"
-msgstr "Всегда"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp

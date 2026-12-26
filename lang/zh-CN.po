@@ -456,6 +456,12 @@ msgstr "获取日志"
 msgid "Exit"
 msgstr "退出"
 
+#: src/ombra-ui/addon_settings.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Required"
+msgstr "必需权限"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Ombra's engine didn't answer."
 msgstr "Ombra 引擎没有响应。"
@@ -563,6 +569,10 @@ msgid "Runs on every saved clip"
 msgstr "对每个保存的片段运行"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time"
+msgstr "一直运行"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "All its games are off"
 msgstr "其所有游戏均已关闭"
 
@@ -655,6 +665,10 @@ msgstr "仅在玩游戏时运行"
 #: src/ombra-ui/addons_page.cpp
 msgid "Runs only while you play a game it covers"
 msgstr "仅在玩其支持的游戏时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time once you set one of its panels to Always"
+msgstr "将它的任一面板设为“始终”后，会一直运行"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -759,6 +773,10 @@ msgstr "玩任意游戏时"
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
 msgstr "玩 {0} 时"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All the time, once you set one of its panels to Always"
+msgstr "将它的任一面板设为“始终”后，一直运行"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Every time a clip is saved"
@@ -976,18 +994,13 @@ msgid "Reset to defaults"
 msgstr "恢复默认值"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Needed before it can run"
+msgstr "运行前需要"
+
+#: src/ombra-ui/addons_page.cpp
 #: src/ombra-ui/hud_screen.cpp
 msgid "Clip"
 msgstr "片段"
-
-#: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/hud_screen.cpp
-msgid "Required"
-msgstr "必需权限"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Needed before it can run"
-msgstr "运行前需要"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -1780,6 +1793,10 @@ msgid "The game"
 msgstr "游戏窗口"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Hides while another program is in fullscreen on its display."
+msgstr "所在显示器上有其他程序全屏时会隐藏。"
+
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Panel"
 msgstr "面板"
@@ -1791,6 +1808,20 @@ msgstr "插件设置"
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "未显示：所在位置放不下。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In games"
+msgstr "游戏中"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Always"
+msgstr "始终"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "When"
+msgstr "何时"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Display"
@@ -2157,11 +2188,6 @@ msgstr "诊断"
 #: src/ombra-ui/ui/controls.cpp
 msgid "Browse"
 msgstr "浏览"
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Always"
-msgstr "始终"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp

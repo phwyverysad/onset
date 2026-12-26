@@ -579,6 +579,7 @@ struct AddonView {
     bool         bundled = false;  // comes with Ombra: its switch and settings only, never uninstalled
     bool         cs2_restart = false;  // the running CS2 posts to it only once restarted
     bool         on_save = false;  // runs for every saved clip
+    bool         desktop = false, always = false;  // runs all the time once one of its panels is set to Always; one is
     std::vector<std::wstring> clip_actions, games;
     std::vector<std::string>  scopes;  // protocol.h names
     std::vector<Setting> settings;
@@ -1162,6 +1163,7 @@ private:
         std::wstring link, release;  // from a link: the repo and the release it was taken from
         bool full_access = false, new_full_access = false;
         bool on_save = false, new_on_save = false;  // runs for every saved clip; the installed version doesn't
+        bool desktop = false;  // as AddonView's
         std::vector<std::string> scopes, new_scopes;
         std::vector<std::wstring> clip_actions, games;
     };

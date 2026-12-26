@@ -152,6 +152,8 @@ void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
             a.clip_actions = Strings(o, "clip_actions");
             a.games = Strings(o, "games");
             a.on_save = Flag(o, "on_save");
+            a.desktop = Flag(o, "desktop");
+            a.always = Flag(o, "always");
             ReadAddonSettings(o, a);
             addons_.push_back(std::move(a));
         }
@@ -420,6 +422,7 @@ void SettingsScreen::ApplyAddonOfferReply(const JsonValue* resp) {
     o.clip_actions = Strings(*resp, "clip_actions");
     o.games = Strings(*resp, "games");
     o.on_save = Flag(*resp, "on_save");
+    o.desktop = Flag(*resp, "desktop");
     o.new_on_save = Flag(*resp, "new_on_save");
     if (o.token.empty()) {
         addon_folder_error_ = Tr(L"" OMBRA_PRODUCT_NAME "'s engine didn't answer.");
@@ -623,6 +626,9 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     } else if (a.on_save) {
         row->status = Tr(L"Runs on every saved clip");
         row->tone = Tone::Good;
+    } else if (a.always) {
+        row->status = Tr(L"Runs all the time");
+        row->tone = Tone::Good;
     } else if (!a.games.empty()) {
         // Less the games switched off on its page: it doesn't start with those.
         std::vector<std::wstring> games = a.games;
@@ -679,10 +685,11 @@ std::shared_ptr<AccessLines> MakeAccessLines(const AddonView& a) {
     if (a.on_save) list->lines.push_back({IconType::Save, Tr(L"Runs every time a clip is saved")});
     if (!a.games.empty())
         list->lines.push_back({IconType::Gamepad2,
-                               !a.clip_actions.empty() ? (AnyGame(a.games) ? std::wstring(Tr(L"Runs while you play any game"))
+                               !a.clip_actions.empty() || a.desktop ? (AnyGame(a.games) ? std::wstring(Tr(L"Runs while you play any game"))
                                                                            : ombra::TrF(L"Runs while you play {0}", {JoinList(a.games)}))
                                : AnyGame(a.games)      ? std::wstring(Tr(L"Runs only while you play a game"))
                                                        : std::wstring(Tr(L"Runs only while you play a game it covers"))});
+    if (a.desktop) list->lines.push_back({IconType::Monitor, Tr(L"Runs all the time once you set one of its panels to Always")});
     if (!a.full_access) list->kept = KeptApart();
     return list;
 }
@@ -774,6 +781,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     if (!o.games.empty())
         runs.lines.push_back({IconType::Gamepad2, AnyGame(o.games) ? std::wstring(Tr(L"While you play any game"))
                                                                    : ombra::TrF(L"While you play {0}", {JoinList(o.games)})});
+    if (o.desktop) runs.lines.push_back({IconType::Monitor, Tr(L"All the time, once you set one of its panels to Always")});
     if (o.on_save && !run_is_new) runs.lines.push_back({IconType::Save, Tr(L"Every time a clip is saved")});
     if (!runs.lines.empty()) card->sections.push_back(std::move(runs));
     // Nothing vouches for the next release of a repo or a shared list: whoever controls it ships it.

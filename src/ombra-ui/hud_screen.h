@@ -113,6 +113,7 @@ private:
         std::string      addon, id;
         std::wstring     name, title, dir;  // the add-on's name; the panel's, empty when it isn't listed
         ombra::JsonValue panel;             // what it holds, or its add-on's name in a plain box
+        bool             desktop = false;   // can be up outside games
         double           own_background = 100, own_opacity = 100;  // the add-on's, in percent
     };
     struct Shown {
@@ -154,6 +155,8 @@ private:
         std::function<void(ombra::HudPanel&)> put;
     };
     std::vector<DisplayChoice> DisplayChoices(const ombra::HudPanel& how, int& selected) const;
+    bool                AsksWhen(size_t panel) const { return panels_[panel].desktop && !ForOneGame(); }  // one game's layout has no say
+    std::wstring        AlwaysNote(size_t panel, const ombra::HudPanel& how) const;
     std::wstring        MissingNote(const ombra::HudPanel& how) const;
     // Of a panel that names none: the corner the notifications don't use, as the engine places them.
     ToastSpot           DefaultSpot() const { return ToastSpotNow() == ToastSpot::TopLeft ? ToastSpot::TopRight : ToastSpot::TopLeft; }

@@ -820,9 +820,11 @@ std::vector<AddonListing> AddonHost::List() const {
     std::vector<AddonListing> out;
     JsonValue                 stored;
     std::vector<AddonDevLink> links;
+    HudLayout                 hud;
     const bool dev_on = dev_enabled_ && dev_enabled_();  // reads the config: not under mutex_
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        hud = hud_;
         for (const InstalledAddon& a : installed_) {
             AddonListing entry;
             entry.manifest = a.manifest;
@@ -897,6 +899,7 @@ std::vector<AddonListing> AddonHost::List() const {
             if (!cs2_started) cs2_started = Cs2Started();
             entry.cs2_restart = cs2_->NeedsRestart(m.id, *cs2_started);
         }
+        entry.always   = WantsDesktop(m, hud);
         entry.manifest = shown;
     }
     return out;
@@ -1846,12 +1849,13 @@ AddonPanelList AddonHost::ListPanels() const {
             !HasTrigger(m.triggers, AddonTrigger::kGame))
             continue;
         if (in_game && (!CoversGame(m, game_->exe) || AddonGameSwitchedOff(m, out.game, stored_settings_.Find(m.id)))) continue;
-        for (const AddonPanel& p : m.panels) found[{m.id, p.id}] = {m.id, p.id, m.name, p.title, a.dir, false, p.sample};
+        for (const AddonPanel& p : m.panels) 
+            found[{m.id, p.id}] = {m.id, p.id, m.name, p.title, a.dir, false, HasTrigger(m.triggers, AddonTrigger::kDesktop), p.sample};
         // One it doesn't list, and may have taken down on hearing the user hid it, can still be put back.
         for (const HudGame& g : hud_) {
             if (in_game && !g.game.empty() && !SameFileName(g.game, out.game)) continue;  // another game's
             for (const HudPanel& p : g.panels)
-                if (p.addon == m.id) found.try_emplace({m.id, p.id}, AddonPanelList::Item{m.id, p.id, m.name, {}, a.dir, false, {}});
+                if (p.addon == m.id) found.try_emplace({m.id, p.id}, AddonPanelList::Item{m.id, p.id, m.name, {}, a.dir});
         }
     }
     for (PanelRegistry::Panel& p : panels_.All()) {
@@ -1868,6 +1872,7 @@ AddonPanelList AddonHost::ListPanels() const {
             for (const AddonPanel& listed : m.panels)
                 if (listed.id == p.id) item.title = listed.title;
         }
+        item.desktop = HasTrigger(state.manifest.triggers, AddonTrigger::kDesktop) && !item.title.empty();
         item.dir   = state.dir;  // a developer's runs from a copy
         item.up    = true;
         item.panel = std::move(p.panel);

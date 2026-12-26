@@ -2047,6 +2047,8 @@ JsonValue PipeRequest::OnAddonList() {
             entry.Set("clip_actions", std::move(actions));
             entry.Set("games", GameTitles(m));
             entry.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
+            entry.Set("desktop", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kDesktop)));
+            if (a.always) entry.Set("always", JsonValue::MakeBool(true));
             entry.Set("scopes", ScopeNames(m.scopes));
             JsonValue settings = JsonValue::MakeArray();
             for (const AddonSetting& s : m.settings) settings.arr.push_back(AddonSettingJson(s));
@@ -2080,6 +2082,7 @@ JsonValue PipeRequest::OnAddonPanels() {
         if (!p.title.empty()) entry.Set("title", JsonValue::MakeStr(std::move(p.title)));
         entry.Set("folder", JsonValue::MakeStr(NarrowUtf8(p.dir)));
         entry.Set("up", JsonValue::MakeBool(p.up));
+        if (p.desktop) entry.Set("desktop", JsonValue::MakeBool(true));
         if (p.panel.type == JsonValue::Type::Object) entry.Set("panel", std::move(p.panel));
         list.arr.push_back(std::move(entry));
     }
@@ -2201,6 +2204,7 @@ JsonValue AddonOfferJson(const AddonInstallOffer& offer) {
     resp.Set("clip_actions", std::move(actions));
     resp.Set("games", GameTitles(m));
     resp.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
+    resp.Set("desktop", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kDesktop)));
     resp.Set("settings", JsonValue::MakeNum(static_cast<double>(m.settings.size())));
     return resp;
 }
