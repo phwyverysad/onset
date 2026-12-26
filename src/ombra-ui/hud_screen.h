@@ -202,7 +202,14 @@ private:
     const AddonView*  Configurable(size_t panel) const;  // its add-on, when that has such settings
     bool              Reaches(const Control& c, D2D1_POINT_2F pt) const;  // not one scrolled out of view
     float             ScrollMax() const { return (std::max)(0.0f, content_h_ - (view_.bottom - view_.top)); }
-    TextFieldControl* Typing() const;
+    TextFieldControl*     Typing() const;
+    TemplateFieldControl* TypingTemplate() const;
+    // What Esc puts back in the template being typed in: its control's name, and how.
+    struct TemplateUndo {
+        std::string           name;
+        std::function<void()> undo;
+    };
+    std::optional<TemplateUndo> template_undo_;
     std::wstring ClipsNote() const;  // why "Show in clips" does nothing now
     float        ClipsNoteHeight() const;
     float        NoteHeight(const std::wstring& note) const;  // two lines where a language needs them

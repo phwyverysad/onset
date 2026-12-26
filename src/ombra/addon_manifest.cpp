@@ -157,6 +157,7 @@ bool FitsSetting(const AddonSetting& s, const JsonValue& v) {
                 if (o.value == v.str) return true;
             return false;
         case AddonSettingKind::kText:
+        case AddonSettingKind::kTemplate:  // a `{word}` that is no variable is text
             return v.type == JsonValue::Type::String && v.str.size() <= s.max_length && PlainText(v.str);
         case AddonSettingKind::kInfo: return false;
     }
@@ -168,6 +169,30 @@ bool NumberField(const JsonValue& obj, const char* key, double& out) {
     if (!v) return true;
     if (v->type != JsonValue::Type::Number || !std::isfinite(v->num)) return false;
     out = v->num;
+    return true;
+}
+
+// A template's "variables", into `s.options`.
+bool ParseVariables(const JsonValue& e, AddonSetting& s, const std::string& named, std::string& error) {
+    const JsonValue* variables = e.Find("variables");
+    if (!variables || variables->type != JsonValue::Type::Array || variables->arr.empty() || variables->arr.size() > kListMax) {
+        error = named + "a template needs 1-" + std::to_string(kListMax) + " \"variables\"";
+        return false;
+    }
+    const auto shown = [](const JsonValue* v) { return v && v->type == JsonValue::Type::String && ValidAppName(v->str); };
+    for (const JsonValue& v : variables->arr) {
+        const JsonValue *id = v.Find("id"), *title = v.Find("title"), *sample = v.Find("sample");
+        if (!id || id->type != JsonValue::Type::String || !ValidSettingId(id->str) || !shown(title) || !shown(sample)) {
+            error = named + "each variable needs an \"id\" (as a setting's), a \"title\" and a \"sample\" (1-64 visible bytes)";
+            return false;
+        }
+        for (const AddonSettingOption& seen : s.options)
+            if (seen.value == id->str) {
+                error = named + "variable \"" + id->str + "\" is listed twice";
+                return false;
+            }
+        s.options.push_back({id->str, title->str, sample->str});
+    }
     return true;
 }
 
@@ -189,6 +214,7 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
     else if (kind == "number") s.kind = AddonSettingKind::kNumber;
     else if (kind == "dropdown") s.kind = AddonSettingKind::kDropdown;
     else if (kind == "text") s.kind = AddonSettingKind::kText;
+    else if (kind == "template") s.kind = AddonSettingKind::kTemplate;
     else if (kind == "info") s.kind = AddonSettingKind::kInfo;
     else if (kind == "event") {
         s.kind    = AddonSettingKind::kEvent;
@@ -197,7 +223,7 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
         error = named + "\"" + kind + "\" settings aren't supported yet";
         return std::nullopt;
     } else {
-        error = named + "\"type\" must be checkbox, number, dropdown, text, event or info";
+        error = named + "\"type\" must be checkbox, number, dropdown, text, template, event or info";
         return std::nullopt;
     }
 
@@ -247,7 +273,8 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
                 }
             s.options.push_back({value->str, otitle->str});
         }
-    } else if (s.kind == AddonSettingKind::kText) {
+    } else if (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate) {
+        if (s.kind == AddonSettingKind::kTemplate && !ParseVariables(e, s, named, error)) return std::nullopt;
         double length = static_cast<double>(kTextDefaultMaxLength);
         if (!NumberField(e, "max_length", length) || length < 1 || length > static_cast<double>(kTextMaxLength) ||
             length != std::floor(length)) {
@@ -280,9 +307,9 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
         }
     }
 
-    // A text may start empty; everything else has a value from the start.
+    // A text or template may start empty; everything else has a value from the start.
     const JsonValue* def = e.Find("default");
-    if (!def && s.kind == AddonSettingKind::kText) {
+    if (!def && (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate)) {
         s.def = JsonValue::MakeStr("");
     } else if (!def || !FitsSetting(s, *def)) {
         error = named + "\"default\" is missing or doesn't fit the setting";
@@ -463,10 +490,12 @@ void ParseL10n(const JsonValue& l10n, AddonManifest& m) {
                 L10nString(st, "title", declared->kind == AddonSettingKind::kInfo ? kSettingTextMaxBytes : kAppNameMaxBytes,
                            text.title, where, m.warnings);
                 L10nString(st, "description", kSettingTextMaxBytes, text.description, where, m.warnings);
-                if (const JsonValue* options = st.Find("options"); options && options->type == JsonValue::Type::Object) {
+                const bool is_template = declared->kind == AddonSettingKind::kTemplate;
+                if (const JsonValue* options = st.Find(is_template ? "variables" : "options");
+                    options && options->type == JsonValue::Type::Object) {
                     for (const auto& [value, title] : options->obj) {
                         std::string otitle;
-                        L10nText(title, kAppNameMaxBytes, otitle, where + "option \"" + value + "\"", m.warnings);
+                        L10nText(title, kAppNameMaxBytes, otitle, where + (is_template ? "variable \"" : "option \"") + value + "\"", m.warnings);
                         if (!otitle.empty()) text.options[value] = otitle;
                     }
                 }

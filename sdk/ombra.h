@@ -452,6 +452,37 @@ inline HANDLE HandleOf(const Json& value) {
 // ---------------------------------------------------------------------------------------------
 // Connection: the add-on's line to Ombra.
 
+// A template setting's value in pieces: the user's text, and the variables in it by their ids.
+// `variables` are the ids addon.json gives the setting; any other {word} is text.
+//     std::string line;
+//     for (const auto& p : ombra::TemplateParts(ombra.Settings()["line"].String(), {"fps"}))
+//         line += p.variable ? std::to_string(fps) : p.text;
+struct TemplatePart {
+    bool        variable = false;
+    std::string text;  // the variable's id, or the text itself
+};
+inline std::vector<TemplatePart> TemplateParts(std::string_view value, const std::vector<std::string>& variables) {
+    std::vector<TemplatePart> parts;
+    size_t                    text = 0;  // where the text not yet in `parts` starts
+    const auto flush = [&](size_t end) {
+        if (end > text) parts.push_back({false, std::string(value.substr(text, end - text))});
+    };
+    for (size_t at = value.find('{'); at != std::string_view::npos; at = value.find('{', at)) {
+        const std::string* found = nullptr;
+        for (const std::string& v : variables)
+            if (value.substr(at + 1, v.size()) == v && value.substr(at + 1 + v.size(), 1) == "}") found = &v;
+        if (!found) {
+            ++at;
+            continue;
+        }
+        flush(at);
+        parts.push_back({true, *found});
+        text = at += found->size() + 2;
+    }
+    flush(value.size());
+    return parts;
+}
+
 // Why Ombra started the add-on, from the hello's reply.
 struct Run {
     std::string trigger;  // "clip_action", "clip_saved" or "game"

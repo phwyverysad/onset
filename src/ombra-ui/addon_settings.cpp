@@ -55,6 +55,8 @@ void ReadAddonSettings(const JsonValue& o, AddonView& a) {
             s.important = Flag(d, "important");
             if (const auto* opts = d.Find("options"); opts && opts->type == JsonValue::Type::Array)
                 for (const auto& op : opts->arr) s.options.emplace_back(Narrow(op, "value"), Wide(op, "title"));
+            if (const auto* vars = d.Find("variables"); vars && vars->type == JsonValue::Type::Array)
+                for (const auto& v : vars->arr) s.variables.push_back({Narrow(v, "id"), Wide(v, "title"), Wide(v, "sample")});
             a.settings.push_back(std::move(s));
         }
     }
@@ -84,10 +86,19 @@ bool Fits(const AddonView::Setting& s, const JsonValue& v) {
     if (s.type == "event") return v.str == "off" || v.str == "marker" || v.str == "clip";
     if (s.type == "dropdown")
         return std::any_of(s.options.begin(), s.options.end(), [&](const auto& o) { return o.first == v.str; });
-    if (s.type == "text")
+    if (s.type == "text" || s.type == "template")
         return (!s.max_length || v.str.size() <= s.max_length) &&
                std::none_of(v.str.begin(), v.str.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; });
     return false;
+}
+
+void FillTemplateField(const AddonView::Setting& s, TemplateFieldControl& field) {
+    field.tokens.clear();
+    for (const auto& v : s.variables)
+        field.tokens.push_back({L"{" + ombra::WideFromUtf8(v.id) + L"}", v.title.empty() ? ombra::WideFromUtf8(v.id) : v.title, v.sample});
+    field.max_bytes = s.max_length;
+    field.spaced = true;
+    field.placeholder = s.required ? ombra::Tr(L"Required") : std::wstring();
 }
 
 double NearestFit(const AddonView::Setting& s, double x) {

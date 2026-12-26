@@ -381,10 +381,12 @@
 //                       "on_save":bool (it runs for every saved clip),
 //                       "scopes":[name], "settings":[{"id", "type", "title", "description"?,
 //                       "default", "min"/"max"/"step" | "options":[{"value", "title"}] |
-//                       "max_length"/"required" | "kind"/"important" (an event's marker)}],
+//                       "max_length"/"required", a template's "variables":[{"id", "title",
+//                       "sample"}] | "kind"/"important" (an event's marker)}],
 //                       "game_settings"?:[{"game" (its exe), "title", "description"?, "switch" (the
 //                       id of its checkbox), "settings":[id], "icon"? (a local image or exe)}]}]}
-//                      A setting's "type": "checkbox", "number", "dropdown", "text", "info" or
+//                      A setting's "type": "checkbox", "number", "dropdown", "text", "template"
+//                      (text with its variables in it as `{id}`), "info" or
 //                      "event" (value "off", "marker" or "clip"; the page names them).
 //                      Bundled and installed add-ons, then the linked developer's while developer.addons is
 //                      on; text in ui.language. "state": "ready", "too_new" (needs a newer Ombra,

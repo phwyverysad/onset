@@ -545,11 +545,13 @@ FileIcon SampleAddonPicture(const std::wstring& path, UINT px);
 // One add-on as addon_list reports it (protocol.h), for the Add-ons page.
 struct AddonView {
     struct Setting {
-        std::string  id, type;  // "checkbox" | "number" | "dropdown" | "event" | "text" | "info"
+        std::string  id, type;  // "checkbox" | "number" | "dropdown" | "event" | "text" | "template" | "info"
         std::wstring title, description;
         ombra::JsonValue def;
         double min = 0, max = 0, step = 0;
         std::vector<std::pair<std::string, std::wstring>> options;  // value, title
+        struct Variable { std::string id; std::wstring title, sample; };
+        std::vector<Variable> variables;  // a template's
         size_t max_length = 0;
         bool required = false;
         IconType marker = IconType::None;  // an event's, as the timeline draws it
@@ -733,7 +735,7 @@ public:
     bool OnPaste(const std::wstring& line);  // into that field; false: none is being edited
     // A text field has an edit in progress: Esc cancels that edit instead of closing the overlay.
     bool IsEditingText() const {
-        return TemplateFieldFocused() || FocusedAddonTextField();
+        return FocusedTemplateField() || FocusedAddonTextField();
     }
     // A shortcut row is recording: the overlay sends it every key down/up (WM_SYSKEY* too) instead
     // of its usual handling, Esc and Alt+F4 included.
@@ -1274,15 +1276,23 @@ private:
     };
     HotkeyStatusView hotkey_status_;
     void ApplyHotkeyStatus(const ombra::JsonValue& status);
-    // The file-name field (Output). It stages every keystroke, and every staged edit rebuilds the
-    // page, so focus and caret ride across the rebuild here; `original` is what Esc puts back.
-    std::weak_ptr<TemplateFieldControl> template_field_;
-    struct TemplateEdit { std::wstring original; size_t caret = 0; float scroll = 0; };
+    // The page's fields with variables (the file name, an add-on's template). They stage every keystroke, and
+    // every staged edit rebuilds the page, so focus and caret ride across the rebuild here; `original` is
+    // what Esc puts back, through `stage`.
+    std::vector<std::weak_ptr<TemplateFieldControl>> template_fields_;
+    struct TemplateEdit {
+        std::string id;  // the field's
+        std::wstring original;
+        std::function<void(const std::string&)> stage;
+        size_t caret = 0;
+        float scroll = 0;
+    };
     std::optional<TemplateEdit> template_edit_;
-    bool TemplateFieldFocused() const {
-        auto f = template_field_.lock();
-        return f && f->focused;
-    }
+    std::shared_ptr<TemplateFieldControl> FocusedTemplateField() const;
+    // Once it has its id and text: takes up the edit under way, and stages what is typed. `initial`: where Reset
+    // goes back to.
+    void WireTemplateField(const std::shared_ptr<TemplateFieldControl>& field, const std::string& initial,
+                           std::function<void(const std::string&)> stage);
     void EndTemplateEdit(bool revert);
     // Stages new_val for spec.key instead of committing it -- see pending_changes_'s comment.
     // Re-derives the overlay's appearance (accent, panel placement, screen frame) from saved +

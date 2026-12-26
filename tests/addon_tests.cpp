@@ -277,6 +277,47 @@ TEST_CASE("addons settings: a manifest declares them, strictly") {
     CHECK(refused(R"({"id":"x","type":"checkbox","title":"X","default":true},{"id":"x","type":"checkbox","title":"Y","default":true})"));
 }
 
+TEST_CASE("addons settings: a template names its variables") {
+    const std::string line =
+        R"({"id":"line","type":"template","title":"Text","max_length":20,"default":"{fps} fps","variables":[)"
+        R"({"id":"fps","title":"FPS","sample":"144"},{"id":"gpu_temp","title":"GPU temperature","sample":"62 \u00b0C"}]})";
+    std::string error;
+    const auto  m = Parse(ManifestWith("a", "1.0.0", R"(,"settings":[)" + line +
+        R"(],"l10n":{"de":{"settings":{"line":{"title":"Zeile","variables":{"gpu_temp":"GPU-Temperatur"}}}}})"), &error);
+    REQUIRE_MESSAGE(m, error);
+    CHECK(m->warnings.empty());
+    REQUIRE(m->settings.size() == 1);
+    const AddonSetting& s = m->settings[0];
+    CHECK(s.kind == AddonSettingKind::kTemplate);
+    CHECK(s.def.str == "{fps} fps");
+    REQUIRE(s.options.size() == 2);
+    CHECK(s.options[1].value == "gpu_temp");
+    CHECK(s.options[1].sample == "62 \xc2\xb0" "C");
+    const AddonManifest de = LocalizedAddonManifest(*m, "de");
+    CHECK(de.settings[0].title == "Zeile");
+    CHECK(de.settings[0].options[0].title == "FPS");
+    CHECK(de.settings[0].options[1].title == "GPU-Temperatur");
+    CHECK(de.settings[0].options[1].sample == s.options[1].sample);
+
+    CHECK(CheckAddonSettingValues(*m, ParseJson(R"({"line":"{gpu_temp} {what}"})"), error));  // no variable: text
+    CHECK(CheckAddonSettingValues(*m, ParseJson(R"({"line":""})"), error));
+    CHECK_FALSE(CheckAddonSettingValues(*m, ParseJson(R"({"line":"0123456789 0123456789"})"), error));  // 21 bytes
+    CHECK_FALSE(CheckAddonSettingValues(*m, ParseJson(R"({"line":"a\nb"})"), error));
+    CHECK_FALSE(CheckAddonSettingValues(*m, ParseJson(R"({"line":1})"), error));
+
+    const auto refused = [](const std::string& variables) {
+        std::string err;
+        return !Parse(ManifestWith("a", "1.0.0", R"(,"settings":[{"id":"x","type":"template","title":"X")" + variables + "}]"), &err) &&
+               !err.empty();
+    };
+    CHECK(refused(""));
+    CHECK(refused(R"(,"variables":[])"));
+    CHECK(refused(R"(,"variables":[{"id":"Fps","title":"FPS","sample":"1"}])"));
+    CHECK(refused(R"(,"variables":[{"id":"fps","title":"FPS"}])"));
+    CHECK(refused(R"(,"variables":[{"id":"fps","title":"FPS","sample":"1"},{"id":"fps","title":"F","sample":"1"}])"));
+    CHECK_FALSE(refused(R"(,"variables":[{"id":"fps","title":"FPS","sample":"1"}])"));  // may start empty
+}
+
 namespace {
 
 // A manifest for two games, the first with settings of its own (`own`: its "game_settings" entries).

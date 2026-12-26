@@ -165,6 +165,8 @@ to each run (`Settings()`). At most 32, in the order shown:
   { "id": "amount", "type": "number", "title": "Amount", "min": 0, "max": 1, "step": 0.05, "default": 1 },
   { "id": "weighting", "type": "dropdown", "title": "Weighting", "default": "equal",
     "options": [{ "value": "equal", "title": "Equal" }, { "value": "pyramid", "title": "Pyramid" }] },
+  { "id": "caption", "type": "template", "title": "Caption", "default": "{amount} blur",
+    "variables": [{ "id": "amount", "title": "Amount", "sample": "80%" }, { "id": "fps", "title": "Frame rate", "sample": "60 fps" }] },
   { "id": "about", "type": "info", "title": "Works best on clips of 120 fps or more." }
 ]
 ```
@@ -176,6 +178,7 @@ to each run (`Settings()`). At most 32, in the order shown:
 | `dropdown` | an option's `value` | `options`: 1-32 of `value` (as an id) and `title`, `default` |
 | `event` | `"off"`, `"marker"` or `"clip"` | `default`, `kind`?, `important`?. What the add-on does when a game's event happens; Ombra names the three choices, and draws the marker's icon by the title: give the `kind` (default `generic`) and `important` you send with [`marker`](#other-languages-the-protocol) |
 | `text` | one line | `max_length`? (1-1024, default 256), `required`? (a run won't start while it's empty), `default`? (`""`) |
+| `template` | one line with variables | `variables`: 1-32 of `id` (as a setting's), `title` and `sample` (1-64 bytes each), `max_length`?, `required`?, `default`? as for `text`. The user writes a line and puts your variables in it; the value has each as `{id}`, and your add-on fills them in. The `sample` stands in for one in the line Ombra shows under the field: write it as you would show it, unit included. A `{word}` you didn't declare is text. `ombra::TemplateParts` in `ombra.h` splits the value |
 | `info` | none | a line of text on the page (`title`, up to 300 bytes) |
 
 Each has an `id` (lowercase letters, digits and `_`, starting with a letter; at most 32), a
@@ -219,7 +222,8 @@ user's language, then its base (`pt` for `pt-BR`), then the manifest's own text:
     "name": "Desfoque de movimento",
     "description": "...",
     "clip_actions": { "blur": "Desfocar..." },
-    "settings": { "weighting": { "title": "Peso", "description": "...", "options": { "equal": "Igual" } } }
+    "settings": { "weighting": { "title": "Peso", "description": "...", "options": { "equal": "Igual" } },
+                  "caption": { "title": "Legenda", "variables": { "amount": "Intensidade" } } }
   }
 }
 ```

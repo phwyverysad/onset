@@ -1601,10 +1601,22 @@ void TemplateFieldControl::Changed() {
 
 void TemplateFieldControl::InsertToken(int token) {
     if (token < 0 || token >= static_cast<int>(tokens.size())) return;
-    if (max_bytes && Utf8Bytes(text) + Utf8Bytes(tokens[token].key) > max_bytes) return;
     SetCaret(caret_);
-    text.insert(caret_, tokens[token].key);
-    caret_ += tokens[token].key.size();
+    std::wstring key = tokens[token].key;
+    size_t       end = key.size();  // where the caret goes: before a space put after it
+    if (spaced) {
+        bool before = caret_ > 0 && IsCharAlphaNumericW(text[caret_ - 1]);
+        bool after  = caret_ < text.size() && IsCharAlphaNumericW(text[caret_]);
+        for (const Chip& ch : Chips()) {
+            before |= ch.pos + ch.len == caret_;
+            after |= ch.pos == caret_;
+        }
+        if (before) key.insert(0, 1, L' '), ++end;
+        if (after) key += L' ';
+    }
+    if (max_bytes && Utf8Bytes(text) + Utf8Bytes(key) > max_bytes) return;
+    text.insert(caret_, key);
+    caret_ += end;
     selected_chip = -1;
     Changed();
 }
@@ -1641,7 +1653,7 @@ std::vector<D2D1_RECT_F> TemplateFieldControl::InsertRow(const Theme& t, float s
         x += w + gap;
     };
     for (const Token& token : tokens) place(L"+ " + token.label, false);
-    if (on_reset) place(ombra::Tr(L"Reset"), true);
+    place(ombra::Tr(L"Reset"), true);  // its room also while there's nothing to reset: the page doesn't jump
     return out;
 }
 
@@ -1733,6 +1745,7 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     }
     dc->PopAxisAlignedClip();
     if (g_draw_probe) g_draw_probe->ClipSince(probe_first, dc, clip);
+    if (text.empty()) p.Text(placeholder, TypeRole::Body, D2D1::RectF(left, r.top, limit, r.bottom), c.text3, {TextAlign::Leading, false, true});
     p.Text(suffix, TypeRole::Body, D2D1::RectF(limit, r.top, r.right - px, r.bottom), c.text3, {TextAlign::Trailing});
     if (focus_visible) p.Focus(r, rad);
 
@@ -1745,11 +1758,13 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         D2D1_RECT_F& box = insert_boxes_[i];
         box = D2D1::RectF(box.left + r.left, box.top + iy, box.right + r.left, box.bottom + iy);
         insert_bottom = box.bottom;
+        if (i == tokens.size() && !on_reset) continue;
         const bool hov = static_cast<int>(i) == hovered_insert;
         const float hv = ItemHover(static_cast<int>(i), hovered_insert);
         p.Fill(box, ih / 2, pressed && hov ? c.PressedLayer() : c.HoverLayer(hv));
         p.Text(label, TypeRole::Caption, box, Mix(c.text2, c.text, hv), {TextAlign::Center});
     }
+    if (!on_reset) insert_boxes_.pop_back();
     p.Text(Preview(), TypeRole::Caption, D2D1::RectF(r.left, insert_bottom + z.space_xs() * s, bounds.right, bounds.bottom),
            c.text3, {TextAlign::Leading, false, true});
 }

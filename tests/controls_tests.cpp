@@ -86,6 +86,31 @@ TEST_CASE("template field: a full one takes no more, and a variable only whole")
     CHECK(f.text == L"{date} \u00b7{game}\U0001F600");
 }
 
+TEST_CASE("template field: a spaced one keeps variables apart") {
+    auto f = NameField(L"");
+    f.spaced = true;
+    f.InsertToken(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{game} {date}");
+    for (wchar_t c : std::wstring(L" (")) f.OnChar(c);
+    f.InsertToken(0);
+    CHECK(f.text == L"{game} {date} ({game}");
+    f.OnChar(L')');
+    f.OnChar(L'x');
+    f.InsertToken(0);
+    CHECK(f.text == L"{game} {date} ({game})x {game}");
+
+    f.text = L"{game}";
+    f.SetCaret(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{date} {game}");
+    CHECK(f.Caret() == 6);
+    f.text = L"fps";
+    f.SetCaret(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{date} fps");
+}
+
 TEST_CASE("template field: a pasted variable that doesn't fit is left out whole") {
     auto f = NameField(L"");
     f.max_bytes = 5;

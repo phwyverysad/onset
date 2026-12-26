@@ -1103,8 +1103,18 @@ void HudScreen::DrawSettings(const AddonView& a, float top, float h) {
     const auto           info_h = [&](const AddonView::Setting& s) {
         return std::ceil(theme_->MeasureText(theme_->Font(TypeRole::Caption, kInfoText), s.title, kInner * cs_).height / cs_) + 10;
     };
+    // A template is as wide as the card, under its title.
+    constexpr float kTitle = 26;
+    const auto      template_h = [&](const AddonView::Setting& s) {
+        TemplateFieldControl field;
+        FillTemplateField(s, field);
+        field.width_dip = kInner;
+        return field.Measure(LayoutConstraints{}, ctx).height / cs_;
+    };
     float content = 0;
-    for (const auto* s : here) content += s->type == "info" ? info_h(*s) : kRow;
+    for (const auto* s : here) content += s->type == "info" ? info_h(*s) : s->type == "template" ? kTitle + template_h(*s) + 10 : kRow;
+    if (template_undo_)
+        if (const auto it = controls_.find(template_undo_->name); it == controls_.end() || !it->second->focused) template_undo_.reset();
 
     view_      = R(0, top, kCardW, h);
     content_h_ = content * cs_;
@@ -1144,6 +1154,32 @@ void HudScreen::DrawSettings(const AddonView& a, float top, float h) {
             } else if (std::find(g.settings.begin(), g.settings.end(), s->id) != g.settings.end()) {
                 on = GameOn(a, g, values);
             }
+        }
+
+        if (s->type == "template") {
+            auto& field     = Get<TemplateFieldControl>(name);
+            field.width_dip = kInner;
+            field.enabled   = on;
+            FillTemplateField(*s, field);
+            const std::wstring was = ombra::WideFromUtf8(text);
+            if (field.text != was) {
+                field.text = was;
+                field.SetCaret(field.focused ? field.Caret() : was.size());
+            }
+            if (!field.focused) field.selected_chip = -1;
+            const auto change = [this, set, name, text](const std::string& to) {  // Esc undoes a Reset too
+                if (!template_undo_ || template_undo_->name != name) template_undo_ = TemplateUndo{name, [set, text] { set(JsonValue::MakeStr(text)); }};
+                set(JsonValue::MakeStr(to));
+            };
+            field.on_change = [change](const std::wstring& to) { change(ombra::NarrowUtf8(to)); };
+            field.on_reset = nullptr;
+            if (const std::string def = s->def.type == JsonValue::Type::String ? s->def.str : std::string(); text != def)
+                field.on_reset = [change, def] { change(def); };
+            Text(label, TypeRole::Body, x, y, kInner, kTitle, on ? c.text2 : c.text3);
+            const float fh = template_h(*s);
+            PutLeft(field, x, y + kTitle + fh / 2);
+            y += kTitle + fh + 10;
+            continue;
         }
 
         Control* control = nullptr;
@@ -1222,6 +1258,12 @@ bool HudScreen::Reaches(const Control& c, D2D1_POINT_2F pt) const {
 TextFieldControl* HudScreen::Typing() const {
     for (Control* c : live_)
         if (auto* field = dynamic_cast<TextFieldControl*>(c); field && field->focused) return field;
+    return nullptr;
+}
+
+TemplateFieldControl* HudScreen::TypingTemplate() const {
+    for (Control* c : live_)
+        if (auto* field = dynamic_cast<TemplateFieldControl*>(c); field && field->focused) return field;
     return nullptr;
 }
 
@@ -1313,11 +1355,13 @@ bool HudScreen::OnMouseWheel(float delta) {
 }
 
 bool HudScreen::OnChar(wchar_t ch) {
+    if (TemplateFieldControl* field = TypingTemplate()) return field->OnChar(ch);
     TextFieldControl* field = Typing();
     return field && field->OnChar(ch);
 }
 
 bool HudScreen::OnPaste(const std::wstring& line) {
+    if (TemplateFieldControl* field = TypingTemplate()) return field->Paste(line);
     TextFieldControl* field = Typing();
     return field && field->Paste(line);
 }
@@ -1367,6 +1411,12 @@ CursorKind HudScreen::CursorAt(D2D1_POINT_2F pt) const {
 void HudScreen::Escape() {
     if (drag_) {
         drag_.reset();
+        return;
+    }
+    if (TemplateFieldControl* field = TypingTemplate()) {  // back to what it was, as on the settings pages
+        field->focused = field->focus_visible = false;
+        field->selected_chip = -1;
+        if (const auto undo = std::exchange(template_undo_, std::nullopt)) undo->undo();
         return;
     }
     if (TextFieldControl* field = Typing()) {  // what was typed stays an edit
@@ -1481,6 +1531,11 @@ bool HudScreen::OnKeyDown(UINT vk) {
     if (!focused_) {
         const std::vector<Control*> live = live_;
         const auto                  keep = controls_;  // a button may leave this screen
+        if (TemplateFieldControl* field = TypingTemplate(); field && vk == VK_RETURN) {
+            field->focused = field->focus_visible = false;
+            field->selected_chip = -1;
+            return true;
+        }
         for (Control* c : live)
             if (c->focused && c->enabled) return c->OnKeyDown(vk);
         return false;

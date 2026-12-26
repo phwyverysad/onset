@@ -2210,7 +2210,7 @@ std::optional<SettingsScreen::KeyPlace> SettingsScreen::PlaceOfFocus() const {
 
 void SettingsScreen::FocusStop(Control* to) {
     // A text field's edit ends as a click elsewhere ends it: what was typed stays staged.
-    if (auto f = template_field_.lock(); f && f->focused && f.get() != to) EndTemplateEdit(false);
+    if (auto f = FocusedTemplateField(); f && f.get() != to) EndTemplateEdit(false);
     if (auto f = FocusedAddonTextField(); f && f.get() != to) addon_text_edit_.reset();
     while (Widget* w = FindWidget(scroll_area_.children, HasFocus)) {
         w->focused = false;
@@ -2305,14 +2305,14 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     }
     rebuilding_group_rows_ = true;
     ++rebuild_body_depth_for_test_;
-    if (auto f = template_field_.lock(); f && f->focused) {
-        if (!template_edit_) template_edit_ = TemplateEdit{f->text};
+    if (auto f = FocusedTemplateField()) {
+        if (!template_edit_ || template_edit_->id != f->id) template_edit_ = TemplateEdit{f->id, f->text};
         template_edit_->caret = f->Caret();
         template_edit_->scroll = f->Scroll();
     } else {
         template_edit_.reset();
     }
-    template_field_.reset();  // BuildOutputPage sets it again
+    template_fields_.clear();  // WireTemplateField fills it again
     if (auto f = FocusedAddonTextField()) addon_text_edit_ = AddonTextEdit{f->id, f->Caret()};
     else if (addon_text_edit_ && addon_text_edit_->opening) addon_text_edit_->opening = false;
     else addon_text_edit_.reset();
@@ -2445,7 +2445,7 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     reveal_.reset();
     scroll_area_.scroll_y = std::clamp(scroll_area_.scroll_y, 0.0f, (std::max)(0.0f, page_h - view_h));
     --rebuild_body_depth_for_test_;
-    if (template_field_.expired()) template_edit_.reset();
+    if (!FocusedTemplateField()) template_edit_.reset();
     if (!FocusedAddonTextField()) addon_text_edit_.reset();
     // A shortcut was recording and the page it was on is gone (rail or sub-tab switch): release the
     // engine's hotkeys now rather than when the lease lapses.
@@ -3651,29 +3651,10 @@ void SettingsScreen::BuildOutputPage() {
         // Characters Windows rejects in a file name never get typed (the engine replaces them too).
         field->accept_char = [](wchar_t c) { return !wcschr(L"<>:\"/\\|?*", c); };
         field->width_dip = 420.0f;
-        if (template_edit_) {
-            field->focused = true;
-            field->SetCaret(template_edit_->caret);
-            field->SetScroll(template_edit_->scroll);
-        } else {
-            field->SetCaret(field->text.size());
-        }
-        const FieldSpec s = *spec;
-        const std::wstring built = field->text;
-        field->on_change = [this, s, built](const std::wstring& text) {
-            if (!template_edit_) template_edit_ = TemplateEdit{built};
-            ApplySettingChange(s, ombra::JsonValue::MakeStr(WideToUtf8(text)));
-        };
-        template_field_ = field;
+        WireTemplateField(field, kDefault, [this, s = *spec](const std::string& text) {
+            ApplySettingChange(s, ombra::JsonValue::MakeStr(text));
+        });
         controls_by_key_[spec->key] = field;
-
-        // Back to the shipped pattern, off the default only (as a shortcut's reset).
-        if (WideToUtf8(field->text) != kDefault) {
-            field->on_reset = [this, s]() {
-                template_edit_.reset();
-                ApplySettingChange(s, ombra::JsonValue::MakeStr(kDefault));
-            };
-        }
 
         // {monitor_suffix} is " - <name>" for every monitor but the first (config.cpp).
         auto row = row_of(L"File name", L"Monitor adds the monitor's name when you record several, except on the first one.", {field});
@@ -3684,18 +3665,42 @@ void SettingsScreen::BuildOutputPage() {
     groups_.push_back(std::move(sec));
 }
 
-// Leaves the file-name field: Enter and a click elsewhere keep what's staged, Esc puts back what
+std::shared_ptr<TemplateFieldControl> SettingsScreen::FocusedTemplateField() const {
+    for (const auto& w : template_fields_)
+        if (auto f = w.lock(); f && f->focused) return f;
+    return nullptr;
+}
+
+void SettingsScreen::WireTemplateField(const std::shared_ptr<TemplateFieldControl>& field, const std::string& initial,
+                                       std::function<void(const std::string&)> stage) {
+    if (field->enabled && template_edit_ && template_edit_->id == field->id) {
+        field->focused = true;
+        field->SetCaret(template_edit_->caret);
+        field->SetScroll(template_edit_->scroll);
+    } else {
+        field->SetCaret(field->text.size());
+    }
+    // Esc undoes a Reset too, so both go through here.
+    const auto change = [this, id = field->id, built = field->text, stage](const std::string& text) {
+        if (!template_edit_ || template_edit_->id != id) template_edit_ = TemplateEdit{id, built};
+        template_edit_->stage = stage;
+        stage(text);
+    };
+    field->on_change = [change](const std::wstring& text) { change(WideToUtf8(text)); };
+    // Off the default only (as a shortcut's reset).
+    if (WideToUtf8(field->text) != initial) field->on_reset = [change, initial] { change(initial); };
+    template_fields_.push_back(field);
+}
+
+// Leaves a field with variables: Enter and a click elsewhere keep what's staged, Esc puts back what
 // the field held when the edit began.
 void SettingsScreen::EndTemplateEdit(bool revert) {
-    auto f = template_field_.lock();
+    auto f = FocusedTemplateField();
     if (!f) return;
     f->focused = f->focus_visible = false;
     f->selected_chip = -1;
     const std::optional<TemplateEdit> edit = std::exchange(template_edit_, std::nullopt);
-    if (revert && edit && edit->original != f->text) {
-        if (const FieldSpec* spec = FindSpecIn(specs_, f->id))
-            ApplySettingChange(*spec, ombra::JsonValue::MakeStr(WideToUtf8(edit->original)));
-    }
+    if (revert && edit && edit->stage && edit->original != f->text) edit->stage(WideToUtf8(edit->original));
 }
 
 // --- Games ---------------------------------------------------------------------------------------
@@ -7319,7 +7324,7 @@ CursorKind SettingsScreen::CursorAt(D2D1_POINT_2F pt) const {
 }
 
 bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
+    if (auto tf = FocusedTemplateField()) {
         D2D1_POINT_2F scrolled = pt;
         scrolled.y += scroll_area_.scroll_y;
         if (!tf->HitTest(scrolled)) EndTemplateEdit(false);
@@ -7395,7 +7400,7 @@ bool SettingsScreen::OnMouseUp(D2D1_POINT_2F pt) {
 
 bool SettingsScreen::OnPaste(const std::wstring& line) {
     // Held, as in OnChar.
-    if (auto tf = template_field_.lock(); tf && tf->focused) tf->Paste(line);
+    if (auto tf = FocusedTemplateField()) tf->Paste(line);
     else if (auto af = FocusedAddonTextField()) af->Paste(line);
     else return false;
     if (host_) host_->RequestRepaint();
@@ -7404,7 +7409,7 @@ bool SettingsScreen::OnPaste(const std::wstring& line) {
 
 bool SettingsScreen::OnChar(wchar_t ch) {
     // Held while the field restages and the page rebuilds under it.
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
+    if (auto tf = FocusedTemplateField()) {
         if (!tf->OnChar(ch)) return false;
         if (host_) host_->RequestRepaint();
         return true;
@@ -7419,7 +7424,7 @@ bool SettingsScreen::OnChar(wchar_t ch) {
 
 bool SettingsScreen::OnKeyDown(UINT vk) {
     if (vk == VK_TAB && GetKeyState(VK_CONTROL) >= 0) return MoveFocus(GetKeyState(VK_SHIFT) < 0);
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
+    if (auto tf = FocusedTemplateField()) {
         if (vk == VK_RETURN || vk == VK_ESCAPE) {
             key_place_ = PlaceOfFocus();  // Tab goes on from the field
             if (key_place_) key_place_->ring = false;

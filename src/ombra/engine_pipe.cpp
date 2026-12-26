@@ -1900,6 +1900,7 @@ const char* AddonSettingKindName(AddonSettingKind k) {
     case AddonSettingKind::kNumber:   return "number";
     case AddonSettingKind::kDropdown: return "dropdown";
     case AddonSettingKind::kText:     return "text";
+    case AddonSettingKind::kTemplate: return "template";
     case AddonSettingKind::kInfo:     return "info";
     case AddonSettingKind::kEvent:    return "event";
     }
@@ -1928,7 +1929,18 @@ JsonValue AddonSettingJson(const AddonSetting& s) {
             options.arr.push_back(std::move(option));
         }
         out.Set("options", std::move(options));
-    } else if (s.kind == AddonSettingKind::kText) {
+    } else if (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate) {
+        if (s.kind == AddonSettingKind::kTemplate) {
+            JsonValue variables = JsonValue::MakeArray();
+            for (const AddonSettingOption& o : s.options) {
+                JsonValue variable = JsonValue::MakeObject();
+                variable.Set("id", JsonValue::MakeStr(o.value));
+                variable.Set("title", JsonValue::MakeStr(o.title));
+                variable.Set("sample", JsonValue::MakeStr(o.sample));
+                variables.arr.push_back(std::move(variable));
+            }
+            out.Set("variables", std::move(variables));
+        }
         out.Set("max_length", JsonValue::MakeNum(static_cast<double>(s.max_length)));
         out.Set("required", JsonValue::MakeBool(s.required));
     } else if (s.kind == AddonSettingKind::kEvent) {

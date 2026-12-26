@@ -9402,6 +9402,67 @@ TEST_CASE("ui: a stored value an add-on no longer takes shows its default and go
     CHECK_FALSE(screen.HasPendingChangesForTest());
 }
 
+TEST_CASE("ui: an add-on's template stages as typed, each field its own edit") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    config.Set("addons", ombra::ParseJson(R"({"p":{"a":"{fps} now"}})"));
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[{"addon":"p","state":"ready","name":"P","settings":[
+        {"id":"a","type":"template","title":"A","default":"{fps} fps","max_length":14,"variables":[
+            {"id":"fps","title":"FPS","sample":"144"},{"id":"temp","title":"Temperature","sample":"62"}]},
+        {"id":"b","type":"template","title":"B","default":"","max_length":14,"variables":[{"id":"fps","title":"FPS","sample":"144"}]}]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("p");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    const auto field = [&](const wchar_t* title) {
+        std::vector<std::shared_ptr<SettingRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<SettingRow>(w, rows);
+        for (const auto& r : rows)
+            if (r->title == title) return std::dynamic_pointer_cast<TemplateFieldControl>(r->controls.at(0));
+        return std::shared_ptr<TemplateFieldControl>();
+    };
+    const auto stored = [&](const char* id) {
+        const JsonValue all = screen.StagedAddonValuesForTest();
+        const JsonValue* p = all.Find("p");
+        const JsonValue* v = p ? p->Find(id) : nullptr;
+        return v ? v->str : std::string("-");
+    };
+    REQUIRE(field(L"A"));
+    REQUIRE(field(L"B"));
+    CHECK(field(L"A")->Preview() == L"144 now");
+    CHECK(field(L"A")->on_reset);
+    CHECK_FALSE(field(L"B")->on_reset);
+
+    field(L"A")->focused = true;
+    field(L"A")->SetCaret(0);
+    CHECK(screen.IsEditingText());
+    for (wchar_t c : std::wstring(L"a\u00b7bcdef")) CHECK(screen.OnChar(c));  // room for five bytes
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+    CHECK(field(L"A")->focused);
+    CHECK(field(L"A")->Caret() == 4);
+    CHECK_FALSE(field(L"B")->focused);
+
+    // The other field's edit begins with its own text, and Esc there leaves the first alone.
+    screen.OnKeyDown(VK_RETURN);
+    CHECK_FALSE(screen.IsEditingText());
+    field(L"B")->focused = true;
+    screen.OnChar(L'x');
+    CHECK(stored("b") == "x");
+    CHECK(field(L"B")->focused);
+    screen.OnKeyDown(VK_ESCAPE);
+    CHECK(field(L"B")->text.empty());
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+
+    field(L"A")->focused = true;  // as the click on Reset does
+    field(L"A")->on_reset();
+    CHECK(field(L"A")->text == L"{fps} fps");
+    CHECK_FALSE(field(L"A")->on_reset);
+    screen.OnKeyDown(VK_ESCAPE);
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+}
+
 TEST_CASE("ui: an add-on's games are cards of their own, folded, locked while switched off") {
     FakeScreenHost host;
     SettingsScreen screen(&host);
@@ -10925,6 +10986,66 @@ TEST_CASE("hud screen: a text setting is typed into, up to its bytes, and Esc en
     CHECK_FALSE(tag.focused);
     CHECK(b.host.modal_count == 0);
     CHECK(b.screen.Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+}
+
+TEST_CASE("hud screen: an add-on's template is typed in its card, and saved") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const JsonValue addons = ombra::ParseJson(R"({"addons":[{"addon":"a.x","settings":[
+        {"id":"line","type":"template","title":"Text","default":"{fps} fps","max_length":16,"variables":[
+            {"id":"fps","title":"FPS","sample":"144"},{"id":"temp","title":"GPU temperature","sample":"62"},
+            {"id":"clock","title":"GPU memory clock","sample":"2000"},{"id":"lost","title":"Frames lost","sample":"0"}]},
+        {"id":"bars","type":"checkbox","title":"Bars","default":true}]}]})");
+    REQUIRE(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{"ui.hud_layout":[],"addons":{}}})"), &addons));
+    b.Draw();
+    b.Click(b.Middle("one"));
+    const auto tabs = b.screen.ControlForTest("tabs")->bounds;
+    b.Click(D2D1::Point2F(tabs.right - 10, (tabs.top + tabs.bottom) / 2));
+    auto* line = dynamic_cast<TemplateFieldControl*>(b.screen.ControlForTest("set:a.x/line#template"));
+    REQUIRE(line);
+    CHECK(line->text == L"{fps} fps");
+    const Control* bars = b.screen.ControlForTest("set:a.x/bars#checkbox");
+    REQUIRE(bars);
+    CHECK(bars->bounds.top > line->bounds.bottom);  // the wrapped chips have their room
+
+    const auto top = D2D1::Point2F(line->bounds.right - 20, line->bounds.top + 10);
+    b.Click(top);
+    REQUIRE(line->focused);
+    CHECK(b.screen.OnChar(L'!'));
+    b.Draw();
+    CHECK(line->Caret() == 10);
+    CHECK(b.screen.OnPaste(L" {temp}"));  // doesn't fit whole
+    b.Draw();
+    CHECK(line->text == L"{fps} fps! ");
+    CHECK(b.screen.Dirty());
+    b.screen.Escape();
+    b.Draw();
+    CHECK(line->text == L"{fps} fps");
+    CHECK_FALSE(line->focused);
+    CHECK_FALSE(b.screen.Dirty());
+
+    b.Click(top);
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    CHECK(b.screen.OnKeyDown(VK_RETURN));
+    b.Draw();
+    CHECK_FALSE(line->focused);
+    CHECK(line->text == L"{fps} fp");
+    b.Click(top);
+    REQUIRE(line->on_reset);
+    line->on_reset();
+    b.Draw();
+    CHECK(line->text == L"{fps} fps");
+    b.screen.Escape();
+    b.Draw();
+    CHECK(line->text == L"{fps} fp");
+    const auto unsaved = b.screen.Unsaved();
+    HudBench again;
+    REQUIRE(again.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{"ui.hud_layout":[],"addons":{}}})"), &addons));
+    again.screen.Resume(unsaved);
+    CHECK(again.screen.Dirty());
     b.screen.Escape();
     CHECK(b.host.modal_count == 1);
 }

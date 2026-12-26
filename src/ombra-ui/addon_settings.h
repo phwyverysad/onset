@@ -23,6 +23,8 @@ void ReadAddonSettings(const ombra::JsonValue& entry, AddonView& a);
 
 // Whether the engine takes `v` for `s`: addon_manifest.cpp's FitsSetting, over the reply's declarations.
 bool Fits(const AddonView::Setting& s, const ombra::JsonValue& v);
+// A template's field: its variables, and as much text as the engine takes.
+void FillTemplateField(const AddonView::Setting& s, TemplateFieldControl& field);
 
 // A number setting's nearest value to `x` the engine takes: the last whole step may be short of
 // `max`, and a slider rounds to the decimals it shows.

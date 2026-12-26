@@ -514,6 +514,8 @@ public:
     std::wstring text;
     std::wstring suffix;            // drawn at the end of the field and the preview (".mp4")
     size_t max_bytes = 0;           // the text's UTF-8 length: what doesn't fit isn't taken; 0: no limit
+    bool   spaced = false;          // a variable put right beside a word or another gets a space between
+    std::wstring placeholder;       // in an empty field
     std::wstring fallback;          // what an empty text stands for, in the preview
     std::function<bool(wchar_t)> accept_char;  // null accepts any printable character
     float width_dip = 420.0f;

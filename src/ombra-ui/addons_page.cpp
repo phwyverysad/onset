@@ -87,10 +87,10 @@ bool WaitsForCs2(const AddonView& a, const JsonValue& values) {
            });
 }
 
-// Required text settings left empty, as the staged values stand: the first one's title.
+// Required text and template settings left empty, as the staged values stand: the first one's title.
 std::wstring MissingSetting(const AddonView& a, const JsonValue& values) {
     for (const auto& s : a.settings) {
-        if (s.type != "text" || !s.required) continue;
+        if ((s.type != "text" && s.type != "template") || !s.required) continue;
         const JsonValue* v = ValueOf(values, s);
         if (!v || v->type != JsonValue::Type::String || v->str.empty()) return s.title;
     }
@@ -1323,6 +1323,11 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
             if (i >= 0 && i < static_cast<int>(values.size())) StageAddonValue(addon, setting, JsonValue::MakeStr(values[i]));
         };
     };
+    const auto needed = [&](const std::wstring& text) {
+        if (!s.required || !text.empty()) return;
+        row->note = Tr(L"Needed before it can run");
+        row->note_tone = SettingRow::Tone::Warning;
+    };
     if (s.type == "checkbox") {
         auto sw = std::make_shared<SwitchControl>();
         sw->on = v && v->type == JsonValue::Type::Bool && v->b;
@@ -1386,17 +1391,18 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& a
                 }
                 return;
             }
-            // Half an emoji: the rest comes next, and a rebuild now would lose this half.
-            if (const auto f = weak.lock()) {
-                const size_t at = f->Caret();
-                if (at && at <= text.size() && IS_HIGH_SURROGATE(text[at - 1])) return;
-            }
             StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(*utf8)));
         };
-        if (s.required && field->text.empty()) {
-            row->note = Tr(L"Needed before it can run");
-            row->note_tone = SettingRow::Tone::Warning;
-        }
+        needed(field->text);
+    } else if (s.type == "template") {
+        auto field = std::make_shared<TemplateFieldControl>();
+        add(field);
+        FillTemplateField(s, *field);
+        field->text = v && v->type == JsonValue::Type::String ? ombra::WideFromUtf8(v->str) : std::wstring();
+        WireTemplateField(field, s.def.type == JsonValue::Type::String ? s.def.str : std::string(),
+                          [this, addon, setting](const std::string& text) { StageAddonValue(addon, setting, JsonValue::MakeStr(text)); });
+        row->align_top = true;
+        needed(field->text);
     }
     return row;
 }

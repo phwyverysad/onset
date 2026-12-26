@@ -112,12 +112,14 @@ enum class AddonSettingKind {
     kNumber,    // a number in [min, max], on `step` when it is above 0
     kDropdown,  // one of `options`' values
     kText,      // up to max_length bytes of text
+    kTemplate,  // the same, with the add-on's variables in it as `{id}`; the add-on fills them in
     kInfo,      // a line of text the add-on shows; no value
     kEvent,     // what a game's event does: "off", "marker" or "clip"; Ombra names the choices
 };
 struct AddonSettingOption {
-    std::string value;  // what the add-on gets
+    std::string value;  // what the add-on gets; a variable's id
     std::string title;  // what the user sees
+    std::string sample; // a variable's: what it might say, for the line under the field
 };
 struct AddonSetting {
     std::string                     id;     // lowercase letters, digits and '_', from a letter
@@ -126,9 +128,9 @@ struct AddonSetting {
     std::string                     description;
     JsonValue                       def;    // the default: a Bool, Number or String by kind; Null for info
     double                          min = 0, max = 0, step = 0;  // kNumber
-    std::vector<AddonSettingOption> options;                     // kDropdown; kEvent: its fixed three, in English
-    size_t                          max_length = 0;              // kText
-    bool                            required = false;            // kText: blocks a run while empty
+    std::vector<AddonSettingOption> options;                     // kDropdown; kTemplate: its variables; kEvent: its fixed three, in English
+    size_t                          max_length = 0;              // kText, kTemplate
+    bool                            required = false;            // kText, kTemplate: blocks a run while empty
     MarkerType                      marker = MarkerType::kGeneric;  // kEvent: the marker it places ("kind"),
     bool                            important = false;              // and whether as an important one
 };
@@ -156,7 +158,7 @@ struct AddonPanel {
 // manifest's own.
 struct AddonSettingText {
     std::string                        title, description;
-    std::map<std::string, std::string> options;  // option value -> title
+    std::map<std::string, std::string> options;  // option value or variable id -> title
 };
 struct AddonText {
     std::string                             name, description;
