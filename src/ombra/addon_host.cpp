@@ -12,6 +12,7 @@
 #include "ombra/update.h"
 #include "ombra/util.h"
 #include "ombra/video_codec.h"
+#include "ombra/window_target.h"
 
 #include <bcrypt.h>
 
@@ -1727,6 +1728,15 @@ AddonPanelList AddonHost::ListPanels() const {
     const std::string               language = Language();  // reads the config: not under mutex_
     AddonPanelList                  out;
     std::map<std::pair<std::string, std::string>, AddonPanelList::Item> found;
+    uint32_t pid = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (game_) pid = game_->pid;
+    }
+    if (pid) {
+        const std::vector<WindowCandidate> windows = SnapshotTargetWindows();
+        if (const int game = GameWindowOf(windows, pid); game >= 0) out.game_window = windows[static_cast<size_t>(game)].id;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     // game_ outlives a game that no add-on starts with.
     const bool in_game = game_ && StillRuns(game_->pid, game_->exe);
@@ -1734,6 +1744,7 @@ AddonPanelList AddonHost::ListPanels() const {
         out.game      = HudGameLocked();
         out.game_name = game_->name;
     }
+    if (!in_game || game_->pid != pid) out.game_window = 0;
     for (const AddonListing& a : addons) {
         const AddonManifest& m = a.manifest;
         if (a.state != AddonListState::kReady || !HasScope(m.scopes, AddonScope::kPanels) ||

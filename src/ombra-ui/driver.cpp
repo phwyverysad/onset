@@ -1,7 +1,8 @@
 // ombra-ui.exe --drive: the real overlay, headless and scriptable, so a UI change can be clicked
 // through and looked at without anyone at the live overlay.
 //
-//   ombra-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--out DIR] [SCRIPT|-]
+//   ombra-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--second WxH@S] [--out DIR] [SCRIPT|-]
+//   --second: a display to the right of it at scale S, for arranging the panels; full snaps then show both
 //
 // OverlayHost::StartHeadless renders into an offscreen texture; input goes through the live
 // window's own message handler; nothing appears on screen and nothing takes focus. The process is
@@ -84,8 +85,8 @@
 //     with LEFT s of space left, APPS (0-5) sample apps' recordings as header pills, KEYS the record hotkey
 //   fixture hud on|off|-: an add-on has panels, switched on or off (- = none has): the header's eye.
 //     Click it as `hud`; `fixture rec` keeps it
-//   fixture arrange [game] [none] [off] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
-//     with a game running (none: no panels at all; target: capture.target)
+//   fixture arrange [game] [none] [off] [away] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
+//     with a game running (none: no panels at all; away: one is on a display that is off; target: capture.target)
 //   fixture run GAME|"GAME"|- TARGET MODE [off]: the status Capture > Video reads (- = no game running)
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
@@ -218,6 +219,8 @@ struct Options {
     bool         engine = false, fresh = false, keep = false, gpu = false;
     int          width = 1920, height = 1080;
     float        dpi = 1.0f;
+    int          second_w = 0, second_h = 0;  // 0: no second display
+    float        second_dpi = 1.0f;
     std::wstring out_dir = L"out\\drive";
     std::wstring script;  // empty or "-" = stdin
 };
@@ -231,6 +234,7 @@ public:
         // Folder pickers and Explorer would land on the user's screen: report them instead.
         SetNativeWindowSink([](const std::wstring& what) { std::printf("  blocked: would open %s\n", Narrow(what).c_str()); });
         if (opt_.engine && !StartEngine()) return 2;
+        host_.SetSecondDisplayForDriver(opt_.second_w, opt_.second_h, opt_.second_dpi);
         if (!host_.StartHeadless(opt_.width, opt_.height, opt_.dpi, opt_.engine ? &client_ : nullptr)) {
             std::printf("FAIL  could not start the headless host\n");
             return 2;
@@ -403,7 +407,7 @@ private:
 
     bool InView(const D2D1_RECT_F& r) const {
         return r.right > r.left && r.bottom > r.top && r.right > 0 && r.bottom > 0 &&
-               r.left < static_cast<float>(opt_.width) && r.top < static_cast<float>(opt_.height);
+               r.left < static_cast<float>(opt_.width + opt_.second_w) && r.top < static_cast<float>((std::max)(opt_.height, opt_.second_h));
     }
 
     // Exact (case-insensitive, trimmed) matches, else prefix matches ("Browse" finds "Browse…").
@@ -578,7 +582,7 @@ private:
             }
             if (arg(1) == "arrange") {
                 const auto has = [&](const char* word) { return std::find(w.begin() + 2, w.end(), word) != w.end(); };
-                return ArrangeFixture(has("game"), has("none"), has("off"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
+                return ArrangeFixture(has("game"), has("none"), has("off"), has("away"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
             }
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
@@ -1646,7 +1650,7 @@ private:
         }
     }
 
-    void ArrangeFixture(bool game, bool none, bool off, const char* target) {
+    void ArrangeFixture(bool game, bool none, bool off, bool away, const char* target) {
         const auto panels = ombra::ParseJson(none ? R"({"panels":[]})" : R"({"panels":[
             {"addon":"example.score","id":"score","name":"Match stats","title":"Score","folder":"","up":false,"panel":{"panel":"score","layout":{"column":[
                 {"text":"Match point","size":12},{"text":"13 : 9","size":22}]}}},
@@ -1655,7 +1659,8 @@ private:
             {"addon":"example.timer","id":"timer","name":"Round timer","title":"Timer","folder":"","up":false,"panel":{"panel":"timer","layout":{"column":[
                 {"text":"1:24","size":22}]}}},
             {"addon":"example.plain","id":"plain","name":"Crosshair tips","folder":"","up":false}]})");
-        const auto layout = ombra::ParseJson(R"([{"game":"","panels":[{"addon":"example.score","id":"score","spot":"top_left"},
+        const std::string score = away ? R"("top_left","display":"\\\\?\\DISPLAY#CCC0003#3","display_name":"DELL U2723QE")" : R"("top_left")";
+        const auto layout = ombra::ParseJson(R"([{"game":"","panels":[{"addon":"example.score","id":"score","spot":)" + score + R"(},
             {"addon":"example.score","id":"feed","spot":"top_right"},{"addon":"example.timer","id":"timer","spot":"top_center","hidden":true},
             {"addon":"example.plain","id":"plain","spot":"bottom_left"}]}])");
         ombra::JsonValue reply = panels, config = ombra::JsonValue::MakeObject(), flat = ombra::SerializeConfigFlat(ombra::Config{});
@@ -1859,6 +1864,22 @@ private:
             }
             px[i + 3] = 255;
         }
+        std::vector<uint8_t> right;
+        if (int rw = 0, rh = 0; host_.ReadFrame(right, rw, rh, true)) {
+            const int both_w = w + rw, both_h = (std::max)(h, rh);
+            std::vector<uint8_t> both(static_cast<size_t>(both_w) * both_h * 4, 0);
+            for (int y = 0; y < h; ++y) std::copy_n(&px[static_cast<size_t>(y) * w * 4], w * 4, &both[static_cast<size_t>(y) * both_w * 4]);
+            for (int y = 0; y < rh; ++y)
+                for (int x = 0; x < rw; ++x) {
+                    const uint8_t* from = &right[(static_cast<size_t>(y) * rw + x) * 4];
+                    uint8_t*       to   = &both[(static_cast<size_t>(y) * both_w + w + x) * 4];
+                    for (int c = 0; c < 3; ++c) to[c] = static_cast<uint8_t>((std::min)(255u, from[c] + 72u * (255u - from[3]) / 255u));
+                    to[3] = 255;
+                }
+            px = std::move(both);
+            w  = both_w;
+            h  = both_h;
+        }
 
         D2D1_RECT_F crop = D2D1::RectF(0, 0, static_cast<float>(w), static_cast<float>(h));
         float scale = 1.0f;
@@ -1945,6 +1966,13 @@ int RunDrive(int argc, wchar_t** argv) {
             wchar_t extra;
             if (swscanf_s(argv[++i], L"%dx%d%c", &opt.width, &opt.height, &extra, 1u) != 2) {
                 std::printf("FAIL  size must be WxH\n");
+                return 2;
+            }
+        } else if (a == L"--second" && i + 1 < argc) {
+            wchar_t extra;
+            if (swscanf_s(argv[++i], L"%dx%d@%f%c", &opt.second_w, &opt.second_h, &opt.second_dpi, &extra, 1u) != 3 || opt.second_w <= 0 ||
+                opt.second_h <= 0 || opt.second_w > 8192 || opt.second_h > 8192 || !(opt.second_dpi >= 0.5f && opt.second_dpi <= 4.0f)) {
+                std::printf("FAIL  the second display must be WxH@SCALE\n");
                 return 2;
             }
         } else if (a == L"--dpi" && i + 1 < argc) {

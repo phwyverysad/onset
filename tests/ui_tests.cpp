@@ -10291,6 +10291,115 @@ struct HudBench {
 };
 }  // namespace
 
+namespace {
+// The overlay's display and, unless `one`, another to its right at 150%, which the game may be on.
+struct HudSidesBench : HudBench {
+    bool        one = false;
+    size_t      game = 0;
+    std::vector<ombra::ActiveDisplay> on{{R"(\\?\DISPLAY#AAA0001#1)", "Desk", "first", false, {}}, {R"(\\?\DISPLAY#BBB0002#2)", "Side", "second", false, {}}};
+
+    void Draw() {
+        HudDisplays d;
+        d.on   = on;
+        d.game = game;
+        const D2D1_RECT_F own = D2D1::RectF(0, 0, 1280, 720), other = D2D1::RectF(1280, 0, 2560, 720);
+        d.sides.push_back({"first", own, own, own, 1});
+        if (one) d.on.pop_back();
+        else d.sides.push_back({"second", other, other, other, 1.5f});
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        h.theme.SetFontScale(1);
+        screen.Draw(h.dc.Get(), h.theme, d);
+        if (!one) screen.DrawSide(h.dc.Get(), h.theme, 1);
+        D2D1::Matrix3x2F left;
+        h.dc->GetTransform(&left);
+        CHECK(left.IsIdentity());
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+    }
+    void Drop(const char* id, D2D1_POINT_2F to) {
+        const D2D1_POINT_2F from = Middle(id);
+        screen.OnMouseMove(from);
+        screen.OnMouseDown(from);
+        screen.OnMouseMove(to);
+        Draw();
+        screen.OnMouseUp(to);
+        Draw();
+    }
+};
+}  // namespace
+
+TEST_CASE("hud screen: a panel dragged to another display is put there, and back on the game's it names none") {
+    HudSidesBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_right"}]}])")));
+    b.Draw();
+    b.Drop("one", D2D1::Point2F(1300, 700));
+    ombra::HudPanel how = b.screen.Edit().Get(0);
+    CHECK(how.spot == "bottom_left");
+    CHECK(how.display == R"(\\?\DISPLAY#BBB0002#2)");
+    CHECK(how.display_name == "Side");
+    CHECK_FALSE(how.display_alike);
+    CHECK(b.Middle("one").x > 1280);
+    CHECK(b.Middle("one").x < 1500);
+    CHECK(b.Middle("one").y > 600);
+
+    b.Drop("one", D2D1::Point2F(1270, 20));
+    how = b.screen.Edit().Get(0);
+    CHECK(how.spot == "top_right");
+    CHECK(how.display.empty());
+    CHECK(how.display_name.empty());
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Only the display changes: the same spot across.
+    b.Drop("one", D2D1::Point2F(2550, 20));
+    CHECK(b.screen.Edit().Get(0).spot == "top_right");
+    CHECK(b.screen.Edit().Get(0).display_name == "Side");
+}
+
+TEST_CASE("hud screen: with the game on another display, panels that name none are arranged there") {
+    HudSidesBench b;
+    b.game = 1;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 1280);
+    CHECK(b.screen.ToastRect()->left >= 1280);
+    b.Drop("one", D2D1::Point2F(10, 10));
+    CHECK(b.screen.Edit().Get(0).display_name == "Desk");
+    CHECK(b.Middle("one").x < 1280);
+}
+
+TEST_CASE("hud screen: a panel whose display is off stands last on the game's and keeps its own") {
+    HudSidesBench b;
+    b.one = true;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[
+        {"addon":"a.x","id":"one","spot":"top_right","display":"\\\\?\\DISPLAY#BBB0002#2","display_name":"Side"},
+        {"addon":"a.x","id":"two","spot":"top_right"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x < 1280);
+    CHECK(b.Middle("one").y > b.Middle("two").y);
+
+    b.Drop("one", D2D1::Point2F(1270, 710));
+    CHECK(b.screen.Edit().Get(0).spot == "bottom_right");
+    CHECK(b.screen.Edit().Get(0).display_name == "Side");
+
+    // It is back: there at once.
+    b.one = false;
+    b.Draw();
+    CHECK(b.Middle("one").x > 1280);
+}
+
+TEST_CASE("hud screen: another display of the same model as the one a panel is put on is remembered") {
+    HudSidesBench b;
+    b.on = {{R"(\\?\DISPLAY#AAA0001#1)", "Desk", "first", false, {}}, {R"(\\?\DISPLAY#AAA0001#2)", "Desk", "second", false, {}}};
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    b.Drop("one", D2D1::Point2F(1300, 700));
+    CHECK(b.screen.Edit().Get(0).display_alike);
+}
+
 TEST_CASE("hud screen: a dragged panel lands in the spot and place it is let go over") {
     HudBench b;
     REQUIRE(b.h.ok);

@@ -396,7 +396,8 @@
 //                      "dev", "folder" and "error"; no switch, its id may be an installed add-on's).
 //                      The values are config's "addons".
 //   addon_panels    -> {}   (arranging the on-screen panels)
-//                   <- {"ok":true, "game"?:{"exe", "name"} (the one running),
+//                   <- {"ok":true, "game"?:{"exe", "name", "window"? (its HWND, while
+//                       it is on screen)} (the one running),
 //                       "panels":[{"addon", "id", "name" (the add-on's), "title"? (when its
 //                       manifest lists it), "folder" (its pictures'), "up":bool,
 //                       "panel"? (as `panel` takes it: what it holds now, else its sample)}]}

@@ -1600,6 +1600,32 @@ msgid "Bottom right"
 msgstr "Inferior direito"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Laptop screen"
+msgstr "Tela do notebook"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display {0}"
+msgstr "Tela {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Game's display"
+msgstr "Tela do jogo"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Another display"
+msgstr "Outra tela"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Its display is off. Shown on the game's display for now."
+msgstr "A tela dele está desligada. Por enquanto, aparece na tela do jogo."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "{0} is off. Shown on the game's display for now."
+msgstr "{0} está desligada. Por enquanto, aparece na tela do jogo."
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "No spot has room for it. Hide another panel first."
 msgstr "Nenhum lugar tem espaço para ele. Oculte outro painel primeiro."
 
@@ -1782,6 +1808,10 @@ msgstr "Configurações do complemento"
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "Não aparece: não há espaço no lugar dele."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display"
+msgstr "Tela"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Small"
@@ -4989,10 +5019,3 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "It can be arranged once it has shown something over a game."
-#~ msgstr "Você poderá organizá-lo depois que ele mostrar algo sobre um jogo."
-
-#. {0}, {1}... are filled in; keep them, in any order
-#~ msgid "It shows nothing in {0}: it isn't made for it, or it's turned off for it."
-#~ msgstr "Ele não mostra nada em {0}: não foi feito para esse jogo ou está desativado nele."

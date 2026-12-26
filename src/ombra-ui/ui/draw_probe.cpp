@@ -68,6 +68,13 @@ void DrawProbe::Occlude(ID2D1RenderTarget* rt, const D2D1_RECT_F& r) {
     }
 }
 
+void DrawProbe::MoveSince(size_t first, float x, float y) {
+    for (size_t i = first; i < texts.size(); ++i) {
+        D2D1_RECT_F& r = texts[i].rect;
+        r = D2D1::RectF(r.left + x, r.top + y, r.right + x, r.bottom + y);
+    }
+}
+
 void DrawProbe::ClipSince(size_t first, ID2D1RenderTarget* rt, const D2D1_RECT_F& r) {
     const D2D1_RECT_F v = ToView(rt, r);
     for (size_t i = first; i < texts.size(); ++i) {

@@ -11,6 +11,7 @@
 #include "ombra/util.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <utility>
 
@@ -57,6 +58,9 @@ constexpr const char* kToastKeys[] = {"ui.toast_position", "ui.toast_attach", "u
 float Width(const D2D1_RECT_F& r) { return r.right - r.left; }
 float Height(const D2D1_RECT_F& r) { return r.bottom - r.top; }
 RECT  Rounded(const D2D1_RECT_F& r) { return {std::lround(r.left), std::lround(r.top), std::lround(r.right), std::lround(r.bottom)}; }
+bool  SameArea(const D2D1_RECT_F& a, const D2D1_RECT_F& b) {
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
 bool  Overlap(const D2D1_RECT_F& a, const D2D1_RECT_F& b) {
     return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
@@ -132,6 +136,9 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
     game_      = game ? Str(*game, "exe") : std::string();
     game_name_ = game ? ombra::WideFromUtf8(Str(*game, "name")) : std::wstring();
     if (game_name_.empty()) game_name_ = ombra::WideFromUtf8(game_);
+    const JsonValue* window = game ? game->Find("window") : nullptr;
+    game_window_ = window && window->type == JsonValue::Type::Number
+                       ? reinterpret_cast<HWND>(static_cast<uintptr_t>(window->num)) : nullptr;
     target_ = Str(*config, "capture.target");
     const JsonValue defaults = ombra::SerializeConfigFlat(ombra::Config{});
     const auto      setting  = [&](const char* key) {
@@ -166,6 +173,7 @@ void HudScreen::Close() {
     saving_ = leaving_ = false;
     problem_.clear();
     drag_.reset();
+    aimed_.reset();
     to_room_.reset();
     selected_.reset();
     focused_.reset();
@@ -181,6 +189,102 @@ void HudScreen::Close() {
 
 ToastSpot HudScreen::SpotOf(const ombra::HudPanel& how) const {
     return how.spot.empty() ? DefaultSpot() : ParseToastSpot(how.spot);
+}
+
+HudScreen::Where HudScreen::WhereOf(const ombra::HudPanel& how) const {
+    if (how.display.empty() || shows_.on.empty()) return {shows_.game, false};
+    const int at = ombra::FindDisplay(shows_.on, how.display, how.display_alike);
+    if (at < 0) return {shows_.game, true};
+    for (size_t i = 0; i < shows_.sides.size(); ++i)
+        if (shows_.sides[i].device == shows_.on[static_cast<size_t>(at)].device) return {i, false};
+    return {shows_.game, false};  // on, but nothing could be put on it to arrange panels on
+}
+
+size_t HudScreen::SideAt(D2D1_POINT_2F pt) const {
+    size_t nearest = 0;
+    float  least   = FLT_MAX;
+    for (size_t i = 0; i < shows_.sides.size(); ++i) {
+        const D2D1_RECT_F& r    = shows_.sides[i].bounds;
+        const float        away = std::hypot((std::max)({r.left - pt.x, 0.0f, pt.x - r.right + 1}),
+                                             (std::max)({r.top - pt.y, 0.0f, pt.y - r.bottom + 1}));
+        if (away < least) {
+            least   = away;
+            nearest = i;
+        }
+    }
+    return nearest;
+}
+
+const ombra::ActiveDisplay* HudScreen::DisplayOf(size_t side) const {
+    for (const ombra::ActiveDisplay& d : shows_.on)
+        if (d.device == shows_.sides[side].device) return &d;
+    return nullptr;
+}
+
+std::wstring HudScreen::DisplayLabel(size_t side) const {
+    const auto name = [&](size_t i) {
+        const ombra::ActiveDisplay* d = DisplayOf(i);
+        return !d ? std::wstring() : !d->name.empty() ? ombra::WideFromUtf8(d->name) : d->internal ? Tr(L"Laptop screen") : std::wstring();
+    };
+    const auto before = [&](size_t a, size_t b) {
+        const D2D1_RECT_F &l = shows_.sides[a].bounds, &r = shows_.sides[b].bounds;
+        return l.left != r.left ? l.left < r.left : l.top < r.top;
+    };
+    const std::wstring own = name(side);
+    size_t             same = 0, place = 1;  // among those of its name, left to right
+    for (size_t i = 0; i < shows_.sides.size(); ++i) {
+        if (name(i) != own) continue;
+        ++same;
+        if (before(i, side)) ++place;
+    }
+    if (own.empty()) return TrF(L"Display {0}", {std::to_wstring(place)});
+    return same > 1 ? own + L" (" + std::to_wstring(place) + L")" : own;
+}
+
+void HudScreen::NameDisplay(ombra::HudPanel& how, size_t side) const {
+    const ombra::ActiveDisplay* d = side == shows_.game ? nullptr : DisplayOf(side);
+    how.display       = d ? d->id : std::string();
+    how.display_alike = d && ombra::HasTwin(shows_.on, d->id);
+    how.display_name  = d ? d->name : std::string();
+}
+
+// Where it is already it goes on as it is: a panel whose own display is off keeps it, moved to another spot.
+void HudScreen::PutOn(HudEdit& edit, size_t panel, size_t side) const {
+    if (WhereOf(edit.Get(panel)).side != side) edit.Change(panel, [&](ombra::HudPanel& how) { NameDisplay(how, side); });
+}
+
+std::vector<HudScreen::DisplayChoice> HudScreen::DisplayChoices(const ombra::HudPanel& how, int& selected) const {
+    const Where at = WhereOf(how);
+    if (shows_.on.empty() || (shows_.sides.size() < 2 && !at.missing)) return {};
+    std::vector<size_t> sides;
+    for (size_t i = 0; i < shows_.sides.size(); ++i) sides.push_back(i);
+    std::sort(sides.begin(), sides.end(), [&](size_t a, size_t b) {
+        const D2D1_RECT_F &l = shows_.sides[a].bounds, &r = shows_.sides[b].bounds;
+        return l.left != r.left ? l.left < r.left : l.top < r.top;
+    });
+    std::vector<DisplayChoice> out;
+    out.push_back({Tr(L"Game's display"), [this](ombra::HudPanel& h) { NameDisplay(h, shows_.game); }});
+    selected = 0;
+    for (size_t side : sides) {
+        const bool here = !how.display.empty() && !at.missing && at.side == side;
+        if (here) selected = static_cast<int>(out.size());
+        // The game's own only for a panel that stays there when the game moves.
+        if (here || side != shows_.game)
+            out.push_back({DisplayLabel(side), here ? std::function<void(ombra::HudPanel&)>([](ombra::HudPanel&) {})
+                                                    : [this, side](ombra::HudPanel& h) { NameDisplay(h, side); }});
+    }
+    if (at.missing) {
+        selected = static_cast<int>(out.size());
+        out.push_back({how.display_name.empty() ? Tr(L"Another display") : ombra::WideFromUtf8(how.display_name), [](ombra::HudPanel&) {}});
+    }
+    return out;
+}
+
+std::wstring HudScreen::MissingNote(const ombra::HudPanel& how) const {
+    if (!WhereOf(how).missing) return {};
+    return how.display_name.empty() ? Tr(L"Its display is off. Shown on the game's display for now.")
+                                    : TrF(L"{0} is off. Shown on the game's display for now.",
+                                          {ombra::WideFromUtf8(how.display_name)});
 }
 
 HudScreen::Edits HudScreen::Unsaved() const {
@@ -243,26 +347,31 @@ void HudScreen::PlaceSample() {
         floats_for_now_ = panel_in_spot_ = false;
         return;
     }
+    // It comes up on the game's display.
+    const HudDisplay& at = shows_.sides[shows_.game];
+    const float       s  = at.scale;
+    theme_->SetFontScale(s);
     std::vector<RECT> panels;
-    for (const StackWindow& w : board_.Windows()) panels.push_back(w.bounds);
+    for (const StackWindow& w : boards_[shows_.game].Windows()) panels.push_back(w.bounds);
     const ToastSpot  spot     = ToastSpotNow();
     const bool       attached = ToastText("ui.toast_attach") == "attached";
     const auto       size     = [&](bool at_edge) -> SIZE {
-        return {static_cast<LONG>(std::ceil(ToastCard::Width(*theme_, s_))),
-                static_cast<LONG>(std::ceil(SampleCard(spot, at_edge).FitHeight(*theme_, s_, true)))};
+        return {static_cast<LONG>(std::ceil(ToastCard::Width(*theme_, s))),
+                static_cast<LONG>(std::ceil(SampleCard(spot, at_edge).FitHeight(*theme_, s, true)))};
     };
     const auto among = [&](const std::vector<RECT>& past) {
-        return StandToast(past, spot, attached, Rounded(area_), Rounded(work_), size, ToastCard::EdgeRadius(*theme_, s_), s_);
+        return StandToast(past, spot, attached, Rounded(at.area), Rounded(at.work), size, ToastCard::EdgeRadius(*theme_, s), s);
     };
     const ToastStand     stand = among(panels);
     const ToastPlacement usual = among({}).at;
     const RECT           place{usual.x, usual.y, usual.x + usual.w, usual.y + usual.h};
-    panel_in_spot_  = std::any_of(panels.begin(), panels.end(), [&](const RECT& p) { return PanelInWay(place, p, s_); });
+    panel_in_spot_  = std::any_of(panels.begin(), panels.end(), [&](const RECT& p) { return PanelInWay(place, p, s); });
     floats_for_now_ = attached && !stand.attached;
     sample_         = SampleCard(spot, stand.attached);
     const D2D1_RECT_F& c  = stand.at.card;
     const float        dx = static_cast<float>(stand.at.x), dy = static_cast<float>(stand.at.y);
     sample_.bounds = D2D1::RectF(dx + c.left, dy + c.top, dx + c.right, dy + c.bottom);
+    theme_->SetFontScale(s_);
 }
 
 std::optional<D2D1_RECT_F> HudScreen::ToastRect() const {
@@ -270,46 +379,63 @@ std::optional<D2D1_RECT_F> HudScreen::ToastRect() const {
 }
 
 std::vector<HudScreen::Shown> HudScreen::Arrange(const HudEdit& edit, std::optional<size_t> ghost, std::optional<size_t> without) {
-    ombra::PanelFeed    feed;
-    std::vector<size_t> order;
-    for (const ombra::HudPlace& place : edit.Places()) {
+    struct Side {
+        ombra::PanelFeed    feed;
+        std::vector<size_t> order;
+    };
+    std::vector<Side>            sides(shows_.sides.size());
+    std::vector<ombra::HudPlace> places = edit.Places();
+    // One whose own display is off comes last, so it can't move those that belong there.
+    std::stable_partition(places.begin(), places.end(), [&](const ombra::HudPlace& p) { return !WhereOf(p.how).missing; });
+    for (const ombra::HudPlace& place : places) {
         if (place.how.hidden || place.panel == without) continue;
         const Panel& p = panels_[place.panel];
         const bool   invisible = place.panel == ghost;
-        feed.panels.push_back({p.addon, p.id, p.dir, kSpots[IndexOf(SpotOf(place.how))].key, place.how.attached, place.how.in_clips,
+        Side&        side = sides[WhereOf(place.how).side];
+        side.feed.panels.push_back({p.addon, p.id, p.dir, kSpots[IndexOf(SpotOf(place.how))].key, place.how.attached, place.how.in_clips,
                                p.panel, ombra::HudScale(place.how.size), invisible ? 0.0 : place.how.opacity,
                                invisible ? 0.0 : place.how.content_opacity});
-        order.push_back(place.panel);
+        side.order.push_back(place.panel);
     }
-    board_.Set(feed);
-    board_.Place(*theme_, Rounded(area_), s_);
     no_room_.clear();
-    for (size_t i : board_.NoRoom()) no_room_.push_back(order[i]);
     std::vector<Shown> out;
-    for (const StackWindow& w : board_.Windows())
-        for (const StackWindow::Item& i : w.items)
-            out.push_back({order[i.panel],
-                           D2D1::RectF(static_cast<float>(w.bounds.left + i.rect.left), static_cast<float>(w.bounds.top + i.rect.top),
-                                       static_cast<float>(w.bounds.left + i.rect.right), static_cast<float>(w.bounds.top + i.rect.bottom)),
-                           w.spot, w.attached});
+    for (size_t n = 0; n < sides.size(); ++n) {
+        const std::vector<size_t>& order = sides[n].order;
+        const HudDisplay&          at    = shows_.sides[n];
+        PanelBoard&                board = boards_[n];
+        theme_->SetFontScale(at.scale);
+        board.Set(sides[n].feed);
+        board.Place(*theme_, Rounded(at.area), at.scale);
+        for (size_t i : board.NoRoom()) no_room_.push_back(order[i]);
+        for (const StackWindow& w : board.Windows())
+            for (const StackWindow::Item& i : w.items)
+                out.push_back({order[i.panel], n,
+                               D2D1::RectF(static_cast<float>(w.bounds.left + i.rect.left), static_cast<float>(w.bounds.top + i.rect.top),
+                                           static_cast<float>(w.bounds.left + i.rect.right), static_cast<float>(w.bounds.top + i.rect.bottom)),
+                               w.spot, w.attached});
+    }
+    theme_->SetFontScale(s_);
     return out;
 }
 
-// Where the dragged panel would land: the spot of the display's sixth the pointer is in, before the
-// first panel there whose middle is further from the edge.
+// Where the dragged panel would land: on the display the pointer is on, the spot of the sixth it is in, before
+// the first panel there whose middle is further from the edge. A notification stays on the game's.
 void HudScreen::Aim() {
     Drag& d = *drag_;
     const bool toast = d.panel == kToast;
     if (!d.others) d.others = toast ? std::vector<Shown>() : Arrange(edit_, std::nullopt, d.panel);
-    const float fx = (mouse_.x - area_.left) / (std::max)(1.0f, Width(area_));
-    const bool  bottom = mouse_.y > (area_.top + area_.bottom) * 0.5f;
+    d.side = toast ? shows_.game : SideAt(mouse_);
+    const D2D1_RECT_F& area = shows_.sides[d.side].area;
+    const float fx = (mouse_.x - area.left) / (std::max)(1.0f, Width(area));
+    const bool  bottom = mouse_.y > (area.top + area.bottom) * 0.5f;
     const Spot& spot = kSpots[(fx < 1.0f / 3 ? 0 : fx < 2.0f / 3 ? 1 : 2) * 2 + (bottom ? 1 : 0)];
     d.spot = spot.key;
     d.before.reset();
     for (const Shown& o : *d.others) {  // nearest the edge first
         const float middle = (o.rect.top + o.rect.bottom) * 0.5f;
-        if (o.spot != spot.spot || (bottom ? mouse_.y <= middle : mouse_.y >= middle)) continue;
-        d.before = o.panel;
+        if (o.side != d.side || o.spot != spot.spot || (bottom ? mouse_.y <= middle : mouse_.y >= middle)) continue;
+        // Those whose own display is off are last whatever the order says.
+        if (!WhereOf(edit_.Get(o.panel)).missing) d.before = o.panel;
         break;
     }
 }
@@ -376,9 +502,9 @@ D2D1_COLOR_F HudScreen::Mark() const {
 }
 
 // An empty spot, or where the dragged panel would land.
-void HudScreen::DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool target) {
-    const Paint p{dc_, *theme_, s_};
-    const float radius = theme_->size.radius_card() * s_;
+void HudScreen::DrawSpot(const D2D1_RECT_F& r, float s, const std::wstring& name, bool target) {
+    const Paint p{dc_, *theme_, s};
+    const float radius = theme_->size.radius_card() * s;
     const D2D1_COLOR_F c = target ? Mark() : theme_->color.on_scrim;
     p.Fill(r, radius, D2D1::ColorF(c.r, c.g, c.b, target ? 0.22f : 0.06f));
     if (target) {
@@ -391,23 +517,37 @@ void HudScreen::DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool ta
         factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
                                                                D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_CUSTOM),
                                    dashes, 2, &dash);
-        dc_->DrawRoundedRectangle(D2D1::RoundedRect(r, radius, radius), p.B(D2D1::ColorF(c.r, c.g, c.b, 0.55f)).Get(), 1.25f * s_,
+        dc_->DrawRoundedRectangle(D2D1::RoundedRect(r, radius, radius), p.B(D2D1::ColorF(c.r, c.g, c.b, 0.55f)).Get(), 1.25f * s,
                                   dash.Get());
     }
     // On its own dark chip: the game shows through the spot.
     const float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f;
-    const float half = p.TextW(name, TypeRole::Caption) * 0.5f + 8 * s_, h = 11 * s_;
+    const float half = p.TextW(name, TypeRole::Caption) * 0.5f + 8 * s, h = 11 * s;
     const D2D1_RECT_F chip = D2D1::RectF(cx - half, cy - h, cx + half, cy + h);
     p.Fill(chip, h, D2D1::ColorF(0, 0, 0, 0.72f));
     p.Text(name, TypeRole::Caption, chip, theme_->color.on_scrim, {TextAlign::Center});
 }
 
 void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, const D2D1_RECT_F& work, float s) {
+    const D2D1_RECT_F all = D2D1::RectF((std::min)(area.left, work.left), (std::min)(area.top, work.top),
+                                        (std::max)(area.right, work.right), (std::max)(area.bottom, work.bottom));
+    Draw(dc, theme, {{{std::string(), all, area, work, s}}, 0, {}});
+}
+
+void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, HudDisplays displays) {
+    if (displays.sides.empty()) return;
+    if (displays.game >= displays.sides.size()) displays.game = 0;
+    // One went or came: what a drag knows about the others is about places that are gone.
+    const auto same = [](const HudDisplay& a, const HudDisplay& b) {
+        return a.device == b.device && a.scale == b.scale && SameArea(a.area, b.area);
+    };
+    if (drag_ && !std::equal(displays.sides.begin(), displays.sides.end(), shows_.sides.begin(), shows_.sides.end(), same)) drag_->others.reset();
     dc_    = dc;
     theme_ = &theme;
-    area_  = area;
-    work_  = work;
-    s_     = s;
+    shows_ = std::move(displays);
+    area_  = shows_.sides[0].area;
+    s_     = shows_.sides[0].scale;
+    std::erase_if(boards_, [&](const auto& b) { return b.first >= shows_.sides.size(); });
     live_.clear();
     view_          = {};
     in_view_first_ = in_view_end_ = 0;
@@ -419,6 +559,7 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
     if (moving && !moving_toast) {
         preview = edit_;
         preview->Move(drag_->panel, drag_->spot, drag_->before);
+        PutOn(*preview, drag_->panel, drag_->side);
     }
     shown_ = Arrange(preview ? *preview : edit_, preview ? std::optional(drag_->panel) : std::nullopt, std::nullopt);
     if (to_room_ && !moving) {
@@ -437,15 +578,71 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
     if (gone(focused_)) focused_.reset();
     PlaceSample();
 
+    aimed_.reset();
+    if (moving) {
+        const bool room = std::none_of(no_room_.begin(), no_room_.end(), [&](size_t i) { return i == drag_->panel; });
+        aimed_ = Target{drag_->side, drag_->spot, room};
+        if (!room) drag_->spot.clear();
+    }
+    if (moving && !moving_toast) {  // as big as it is on the display it is held over
+        const Panel&          p   = panels_[drag_->panel];
+        const ombra::HudPanel how = edit_.Get(drag_->panel);
+        const float           s   = shows_.sides[drag_->side].scale;
+        theme.SetFontScale(s);
+        carried_.Set({0, {{p.addon, p.id, p.dir, "top_left", false, true, p.panel, ombra::HudScale(how.size), how.opacity, how.content_opacity}}});
+        carried_.Place(theme, RECT{0, 0, 1 << 16, 1 << 16}, s);
+        theme.SetFontScale(s_);
+    }
+
+    DrawStage(0, last_card);
+    if (!moving) {
+        DrawCard();
+        // One that went away or off mustn't come back with the keys.
+        for (auto& [name, control] : controls_)
+            if (!control->enabled || std::find(live_.begin(), live_.end(), control.get()) == live_.end()) control->focused = control->focus_visible = false;
+        // The spots were drawn around the card as it was.
+        if (card_.top != last_card.top || card_.bottom != last_card.bottom || card_.left != last_card.left) host_->RequestRepaint();
+    }
+    theme.SetFontScale(s_);
+    dc_    = nullptr;
+    theme_ = nullptr;
+}
+
+void HudScreen::DrawSide(ID2D1DeviceContext* dc, Theme& theme, size_t side) {
+    if (side >= shows_.sides.size()) return;
+    dc_    = dc;
+    theme_ = &theme;
     D2D1::Matrix3x2F base;
     dc->GetTransform(&base);
-    const auto draw = [&](PanelBoard& board, const StackWindow& w, float x, float y) {
+    const D2D1_RECT_F& at = shows_.sides[side].bounds;
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(-at.left, -at.top) * base);
+    DrawStage(side, card_);
+    dc->SetTransform(base);
+    theme.SetFontScale(s_);
+    dc_    = nullptr;
+    theme_ = nullptr;
+}
+
+void HudScreen::DrawStage(size_t side, const D2D1_RECT_F& card) {
+    ID2D1DeviceContext* const dc    = dc_;
+    Theme&                    theme = *theme_;
+    const HudDisplay&         at    = shows_.sides[side];
+    const D2D1_RECT_F&        area  = at.area;
+    const float               s     = at.scale;
+    const bool moving = aimed_.has_value(), moving_toast = moving && drag_ && drag_->panel == kToast;
+    const bool sample = sample_shown_ && side == shows_.game;
+    theme.SetFontScale(s);
+
+    D2D1::Matrix3x2F base;
+    dc->GetTransform(&base);
+    const auto draw = [&](PanelBoard& board, const StackWindow& w, float x, float y, float scale) {
         dc->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * base);
-        board.Draw(dc, theme, s, w);
+        board.Draw(dc, theme, scale, w);
         dc->SetTransform(base);
     };
-    for (const StackWindow& w : board_.Windows()) draw(board_, w, static_cast<float>(w.bounds.left), static_cast<float>(w.bounds.top));
-    if (sample_shown_) {
+    PanelBoard& board = boards_[side];
+    for (const StackWindow& w : board.Windows()) draw(board, w, static_cast<float>(w.bounds.left), static_cast<float>(w.bounds.top), s);
+    if (sample) {
         // Drawn while dragged too, for its shape; then only the outline of where it lands shows.
         if (moving_toast) {
             D2D1_LAYER_PARAMETERS nothing = D2D1::LayerParameters();
@@ -456,8 +653,6 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
         if (moving_toast) dc->PopLayer();
     }
 
-    const std::string target = moving ? drag_->spot : std::string();
-    const bool        lands  = moving && std::none_of(no_room_.begin(), no_room_.end(), [&](size_t i) { return i == drag_->panel; });
     for (const Spot& spot : kSpots) {
         const float edge = kPanelMarginDip * s, w = kSpotW * s, h = kSpotH * s;
         const float x = ToastSpotCenter(spot.spot)  ? (area.left + area.right - w) * 0.5f
@@ -465,25 +660,26 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
                                                     : area.left + edge;
         const float y = ToastSpotTop(spot.spot) ? area.top + edge : area.bottom - edge - h;
         const D2D1_RECT_F r = D2D1::RectF(std::round(x), std::round(y), std::round(x + w), std::round(y + h));
-        if (target == spot.key) {
-            if (!lands) DrawSpot(r, Tr(L"No room here"), true);
+        if (moving && aimed_->side == side && aimed_->spot == spot.key) {
+            if (!aimed_->room) DrawSpot(r, s, Tr(L"No room here"), true);
             continue;
         }
         // Its name under the card (a small display at a high scale) would show in part.
-        if (!moving && Overlap(last_card, D2D1::RectF(r.left, (r.top + r.bottom) * 0.5f - 11 * s, r.right, (r.top + r.bottom) * 0.5f + 11 * s)))
+        if (!moving && Overlap(card, D2D1::RectF(r.left, (r.top + r.bottom) * 0.5f - 11 * s, r.right, (r.top + r.bottom) * 0.5f + 11 * s)))
             continue;
         if (std::none_of(shown_.begin(), shown_.end(), [&](const Shown& o) { return Overlap(o.rect, r); }) &&
-            !(sample_shown_ && Overlap(sample_.Shape(), r)))
-            DrawSpot(r, Tr(spot.name), false);
+            !(sample && Overlap(sample_.Shape(), r)))
+            DrawSpot(r, s, Tr(spot.name), false);
     }
 
     const float radius = theme.size.radius_card() * s;
-    const auto outline = [&](const ToastCard& card, float width) {
-        const D2D1_RECT_F r = card.Shape();
-        Paint{dc, theme, s}.Stroke(r, card.Pill() || theme.size.pill ? Height(r) * 0.5f : radius, Mark(), width);
+    const auto outline = [&](const ToastCard& toast, float width) {
+        const D2D1_RECT_F r = toast.Shape();
+        Paint{dc, theme, s}.Stroke(r, toast.Pill() || theme.size.pill ? Height(r) * 0.5f : radius, Mark(), width);
     };
     if (moving_toast) {
-        DrawSpot(sample_.Shape(), Tr(kSpots[IndexOf(sample_.spot)].name), true);
+        if (!sample) return;
+        DrawSpot(sample_.Shape(), s, Tr(kSpots[IndexOf(sample_.spot)].name), true);
         ToastCard   carried = SampleCard(sample_.spot, false);
         const float w = Width(sample_.bounds), h = Height(sample_.bounds);
         // Held where it was pressed; `grab` is in its shape, which in a pill's bounds stands to a side.
@@ -493,37 +689,28 @@ void HudScreen::Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& ar
         carried.Draw(dc, theme, s);
         outline(carried, 2.0f);
     } else if (moving) {
+        if (!drag_) return;
         for (const Shown& o : shown_)
-            if (o.panel == drag_->panel) DrawSpot(o.rect, Tr(kSpots[IndexOf(o.spot)].name), true);
-        if (!lands) drag_->spot.clear();
-        const Panel&           p   = panels_[drag_->panel];
-        const ombra::HudPanel  how = edit_.Get(drag_->panel);
-        carried_.Set({0, {{p.addon, p.id, p.dir, "top_left", false, true, p.panel, ombra::HudScale(how.size), how.opacity, how.content_opacity}}});
-        carried_.Place(theme, RECT{0, 0, 1 << 16, 1 << 16}, s);
+            if (o.panel == drag_->panel && o.side == side) DrawSpot(o.rect, s, Tr(kSpots[IndexOf(o.spot)].name), true);
+        // Across the edge between two displays each shows its part.
+        const float held = shows_.sides[aimed_->side].scale;
+        theme.SetFontScale(held);
         for (const StackWindow& w : carried_.Windows()) {
             const float pw = static_cast<float>(w.bounds.right - w.bounds.left), ph = static_cast<float>(w.bounds.bottom - w.bounds.top);
             const float x = std::round(mouse_.x - (std::min)(drag_->grab.x, pw)), y = std::round(mouse_.y - (std::min)(drag_->grab.y, ph));
-            draw(carried_, w, x, y);
-            Paint{dc, theme, s}.Stroke(D2D1::RectF(x, y, x + pw, y + ph), radius, Mark(), 2.0f);
+            draw(carried_, w, x, y, held);
+            Paint{dc, theme, held}.Stroke(D2D1::RectF(x, y, x + pw, y + ph), theme.size.radius_card() * held, Mark(), 2.0f);
         }
     } else {
         for (const Shown& o : shown_) {
+            if (o.side != side) continue;
             // Mark for both, not the theme's focus color: it is dark in the light theme, and so is many a game.
             if (o.panel == focused_) Paint{dc, theme, s}.Stroke(o.rect, radius, Mark(), 3.5f);
             else if (o.panel == selected_) Paint{dc, theme, s}.Stroke(o.rect, radius, Mark(), 2.0f);
         }
-        if (sample_shown_ && focused_ == kToast) outline(sample_, 3.5f);
-        else if (sample_shown_ && selected_ == kToast) outline(sample_, 2.0f);
-        DrawCard();
-        // One that went away or off mustn't come back with the keys.
-        for (auto& [name, control] : controls_)
-            if (!control->enabled || std::find(live_.begin(), live_.end(), control.get()) == live_.end()) control->focused = control->focus_visible = false;
-        // The spots were drawn around the card as it was.
-        if (card_.top != last_card.top || card_.bottom != last_card.bottom || card_.left != last_card.left) host_->RequestRepaint();
+        if (sample && focused_ == kToast) outline(sample_, 3.5f);
+        else if (sample && selected_ == kToast) outline(sample_, 2.0f);
     }
-    theme.SetFontScale(s);
-    dc_    = nullptr;
-    theme_ = nullptr;
 }
 
 void HudScreen::DrawCard() {
@@ -539,8 +726,6 @@ void HudScreen::DrawCard() {
             if (p.how.hidden) rows.push_back({p.panel, false});
     }
     const bool  panel = selected_ && *selected_ != kToast;
-    const float note = panel ? ClipsNoteHeight() : 0;
-    const bool  full = panel && std::find(no_room_.begin(), no_room_.end(), *selected_) != no_room_.end();
     const float fixed = kCardTop + kHead + (InGame() && !Alone() ? kGameRow : 0) + kFoot + (problem_.empty() ? 0 : kNote + kAfter);
     const float room  = Height(area_) / s_ - 2 * kPanelMarginDip;
     const size_t max_rows = static_cast<size_t>((std::clamp)((room - fixed - kGap - kListHead - kAfter - kNote) / kListRow, 1.0f, static_cast<float>(kListMax)));
@@ -549,7 +734,7 @@ void HudScreen::DrawCard() {
 
     float h = fixed;
     if (selected_ && !panel) h += ToastOptionsHeight();
-    if (panel) h += kGap + (Configurable(*selected_) ? kTabRow : kNameRow) + kRow * kOptionRows + note + (full ? kListRow : 0) + kAfter;
+    if (panel) h += kGap + (Configurable(*selected_) ? kTabRow : kNameRow) + OptionsHeight(*selected_) + kAfter;
     if (!rows.empty()) h += kGap + kListHead + kListRow * static_cast<float>(rows.size()) + (more ? kNote : 0) + kAfter;
     if (Alone()) h += kNote + kAfter;
 
@@ -730,11 +915,48 @@ std::wstring HudScreen::ClipsNote() const {
     return TrF(L"Not now: Record is set to {0}, which leaves panels out.", {Tr(target_ == "window" ? N_(L"One window") : N_(L"The game"))});
 }
 
-// Two lines where a language needs them.
-float HudScreen::ClipsNoteHeight() const {
-    if (target_ == "monitor") return 0;
+float HudScreen::NoteHeight(const std::wstring& note) const {
+    if (note.empty()) return 0;
     const float scale = card_.right > card_.left ? cs_ : s_;  // what the fonts are at
-    return Paint{dc_, *theme_, scale}.TextW(ClipsNote(), TypeRole::Caption) > (kInner - 4) * scale ? kNote * 2 - 4 : kNote;
+    return Paint{dc_, *theme_, scale}.TextW(note, TypeRole::Caption) > (kInner - 4) * scale ? kNote * 2 - 4 : kNote;
+}
+
+float HudScreen::ClipsNoteHeight() const { return target_ == "monitor" ? 0 : NoteHeight(ClipsNote()); }
+
+void HudScreen::Note(const std::wstring& note, float& y) {
+    const float h = NoteHeight(note);
+    if (h > 0) Paint{dc_, *theme_, cs_}.Text(note, TypeRole::Caption, R(kCardPad, y - 5, kInner, h - 2), theme_->color.text3, {.wrap = true});
+    y += h;
+}
+
+float HudScreen::OptionsHeight(size_t panel) const {
+    const ombra::HudPanel how  = edit_.Get(panel);
+    int                   at   = 0;
+    const bool            full = std::find(no_room_.begin(), no_room_.end(), panel) != no_room_.end();
+    return kRow * static_cast<float>(kOptionRows + (DisplayChoices(how, at).empty() ? 0 : 1)) + NoteHeight(MissingNote(how)) + ClipsNoteHeight() +
+           (full ? kListRow : 0);
+}
+
+Control& HudScreen::Choice(const std::string& name, const std::vector<std::wstring>& options, int selected, bool buttons, float widest,
+                           std::function<void(int)> pick) {
+    auto& seg     = Get<SegmentedControl>(name);
+    seg.options   = options;
+    seg.selected  = selected;
+    seg.on_change = pick;
+    if (buttons && seg.Measure(LayoutConstraints{}, LayoutContext{cs_, theme_}).width <= widest * cs_) return seg;
+    const std::string menu = name + ":menu";
+    auto& select     = Get<SelectControl>(menu);
+    select.options   = options;
+    select.selected  = selected;
+    select.width_dip = 170;
+    select.on_change = std::move(pick);
+    select.on_open   = [this, weak = std::weak_ptr<Control>(controls_[menu])](SelectControl& from_field) {
+        host_->ShowDropdown(from_field.bounds, from_field.options, from_field.selected, from_field.on_change, [this, weak] {
+            if (const auto field = weak.lock()) static_cast<SelectControl*>(field.get())->open = false;
+            host_->RequestRepaint();
+        });
+    };
+    return select;
 }
 
 void HudScreen::DrawOptions(float& y) {
@@ -759,7 +981,7 @@ void HudScreen::DrawOptions(float& y) {
         y += kTabRow;
         if (settings_tab_) {
             // As high as the panel's options, so the tabs stay where they were clicked.
-            const float h = kRow * kOptionRows + ClipsNoteHeight() + (full ? kListRow : 0);
+            const float h = OptionsHeight(i);
             DrawSettings(*a, y, h);
             y += h + kAfter;
             return;
@@ -784,6 +1006,16 @@ void HudScreen::DrawOptions(float& y) {
         y += kRow;
     };
     const auto change = [this, i](auto set) { edit_.Change(i, set); };
+
+    int at = 0;
+    if (const std::vector<DisplayChoice> displays = DisplayChoices(how, at); !displays.empty()) {
+        std::vector<std::wstring> names;
+        for (const DisplayChoice& d : displays) names.push_back(d.label);
+        row(Tr(L"Display"), Choice("display", names, at, names.size() < 3, kInner * 0.72f, [change, displays](int v) {
+                if (v >= 0 && v < static_cast<int>(displays.size())) change(displays[static_cast<size_t>(v)].put);
+            }));
+        Note(MissingNote(how), y);
+    }
 
     auto& size     = Get<SegmentedControl>("size");
     size.options   = {Tr(L"Small"), TrC(L"panel size", L"Medium"), Tr(L"Large")};
@@ -821,11 +1053,7 @@ void HudScreen::DrawOptions(float& y) {
     clips.enabled   = target_ == "monitor";
     clips.on_change = [change](bool on) { change([on](ombra::HudPanel& h) { h.in_clips = on; }); };
     row(Tr(L"Show in clips"), clips);
-    if (!clips.enabled) {
-        const float h = ClipsNoteHeight();
-        Paint{dc_, *theme_, cs_}.Text(ClipsNote(), TypeRole::Caption, R(x, y - 5, kInner, h - 2), c.text3, {.wrap = true});
-        y += h;
-    }
+    if (!clips.enabled) Note(ClipsNote(), y);
     auto& hide  = Button("hide", Tr(L"Hide"), ButtonControl::Kind::Secondary, [this, i] { Hide(i); });
     hide.in_row = true;
     hide.icon   = IconType::EyeOff;
@@ -956,27 +1184,7 @@ void HudScreen::DrawSettings(const AddonView& a, float top, float h) {
                 }
             }
             const int at = static_cast<int>(std::find(from.begin(), from.end(), text) - from.begin());
-            auto&     seg = Get<SegmentedControl>(name);
-            seg.options   = shown;
-            seg.selected  = at;
-            seg.on_change = pick(from);
-            control       = &seg;
-            // Many or long ones go in a menu.
-            if (s->type != "event" && (shown.size() > 3 || seg.Measure(LayoutConstraints{}, ctx).width > kInner * 0.55f * cs_)) {
-                const std::string menu = name + ":menu";
-                auto& select     = Get<SelectControl>(menu);
-                select.options   = shown;
-                select.selected  = at;
-                select.width_dip = 170;
-                select.on_change = pick(from);
-                select.on_open   = [this, weak = std::weak_ptr<Control>(controls_[menu])](SelectControl& from_field) {
-                    host_->ShowDropdown(from_field.bounds, from_field.options, from_field.selected, from_field.on_change, [this, weak] {
-                        if (const auto field = weak.lock()) static_cast<SelectControl*>(field.get())->open = false;
-                        host_->RequestRepaint();
-                    });
-                };
-                control = &select;
-            }
+            control = &Choice(name, shown, at, s->type == "event" || shown.size() <= 3, s->type == "event" ? kInner : kInner * 0.55f, pick(from));
         }
         control->enabled = on;
         const float w = PutRight(*control, right, y + 14);
@@ -1023,6 +1231,7 @@ std::optional<size_t> HudScreen::Neighbour(size_t panel, bool to_edge) const {
     // One without room isn't in the stack: trading places could push out the one that is.
     if (std::find(no_room_.begin(), no_room_.end(), panel) != no_room_.end()) return std::nullopt;
     const ToastSpot       spot = SpotOf(edit_.Get(panel));
+    const Where           at   = WhereOf(edit_.Get(panel));
     std::optional<size_t> last;
     bool                  past = false;
     // Order and spot are the edit's; only who is on screen comes from the last Draw.
@@ -1033,7 +1242,7 @@ std::optional<size_t> HudScreen::Neighbour(size_t panel, bool to_edge) const {
             continue;
         }
         const bool seen = std::any_of(shown_.begin(), shown_.end(), [&](const Shown& o) { return o.panel == p.panel; });
-        if (!seen || p.how.hidden || SpotOf(p.how) != spot) continue;
+        if (!seen || p.how.hidden || SpotOf(p.how) != spot || WhereOf(p.how) != at) continue;
         if (past) return p.panel;
         last = p.panel;
     }
@@ -1117,14 +1326,16 @@ void HudScreen::OnMouseUp(D2D1_POINT_2F pt) {
         return;
     }
     // Put down in the spot it was in, one that names none goes on naming none.
-    const bool same = ParseToastSpot(d.spot) == SpotOf(edit_.Get(d.panel));
+    const bool same_spot = ParseToastSpot(d.spot) == SpotOf(edit_.Get(d.panel));
+    const bool same      = same_spot && WhereOf(edit_.Get(d.panel)).side == d.side;
     HudEdit moved = edit_;
-    moved.Move(d.panel, same ? std::string() : d.spot, d.before);
+    moved.Move(d.panel, same_spot ? std::string() : d.spot, d.before);
+    PutOn(moved, d.panel, d.side);
     // Back where it was isn't an edit, though the list behind the spots may differ.
     const auto in_spot = [&](const HudEdit& edit) {
         std::vector<size_t> order;
         for (const ombra::HudPlace& p : edit.Places())
-            if (!p.how.hidden && SpotOf(p.how) == ParseToastSpot(d.spot)) order.push_back(p.panel);
+            if (!p.how.hidden && SpotOf(p.how) == ParseToastSpot(d.spot) && WhereOf(p.how).side == d.side) order.push_back(p.panel);
         return order;
     };
     if (!same || in_spot(moved) != in_spot(edit_)) edit_ = std::move(moved);

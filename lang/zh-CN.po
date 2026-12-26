@@ -1583,6 +1583,32 @@ msgid "Bottom right"
 msgstr "右下"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Laptop screen"
+msgstr "笔记本屏幕"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display {0}"
+msgstr "显示器 {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Game's display"
+msgstr "游戏所在显示器"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Another display"
+msgstr "另一台显示器"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Its display is off. Shown on the game's display for now."
+msgstr "它所在的显示器已关闭，暂时显示在游戏所在的显示器上。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "{0} is off. Shown on the game's display for now."
+msgstr "{0} 已关闭，暂时显示在游戏所在的显示器上。"
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "No spot has room for it. Hide another panel first."
 msgstr "所有位置都放不下它。请先隐藏其他面板。"
 
@@ -1765,6 +1791,10 @@ msgstr "插件设置"
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "未显示：所在位置放不下。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display"
+msgstr "显示器"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Small"
@@ -4962,10 +4992,3 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
-
-#~ msgid "It can be arranged once it has shown something over a game."
-#~ msgstr "它在游戏上显示过内容后，就可以调整。"
-
-#. {0}, {1}... are filled in; keep them, in any order
-#~ msgid "It shows nothing in {0}: it isn't made for it, or it's turned off for it."
-#~ msgstr "它在 {0} 中不显示任何内容：它不是为该游戏制作的，或已对该游戏关闭。"

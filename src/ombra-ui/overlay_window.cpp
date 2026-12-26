@@ -95,6 +95,7 @@ struct ProcessListResultMsg {
 
 // RequestAudioSessionListAsync's result, same generation-guarded shape.
 constexpr UINT kWmAudioSessionListResult = WM_APP + 6;
+constexpr wchar_t kSideWindowClass[] = L"OmbraOverlaySide";
 constexpr UINT_PTR kStatusTimerId = 1;
 // While a recording shows, get_status at most this often without an event (the space left).
 constexpr uint64_t kRecordingResyncMs = 15000;
@@ -592,7 +593,18 @@ bool OverlayHost::CreateHostWindow(const RECT& monitor_rect) {
 }
 
 bool OverlayHost::CreateSwapchainAndDComp(int width, int height) {
-    if (!dxgi_factory_ || !dcomp_device_ || !hwnd_) return false;
+    Composed made;
+    if (!Compose(hwnd_, width, height, made)) return false;
+    swapchain_         = std::move(made.swapchain);
+    dcomp_target_      = std::move(made.target);
+    dcomp_visual_      = std::move(made.visual);
+    d2d_target_bitmap_ = std::move(made.bitmap);
+    d2d_context_->SetTarget(d2d_target_bitmap_.Get());
+    return true;
+}
+
+bool OverlayHost::Compose(HWND hwnd, int width, int height, Composed& out) {
+    if (!dxgi_factory_ || !dcomp_device_ || !hwnd) return false;
 
     DXGI_SWAP_CHAIN_DESC1 scd{};
     scd.Width = width;
@@ -608,32 +620,32 @@ bool OverlayHost::CreateSwapchainAndDComp(int width, int height) {
     scd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
 
     HRESULT hr = dxgi_factory_->CreateSwapChainForComposition(
-        d3d_device_.Get(), &scd, nullptr, &swapchain_);
+        d3d_device_.Get(), &scd, nullptr, &out.swapchain);
     if (FAILED(hr)) {
         ombra::Log::Error("OverlayHost: CreateSwapChainForComposition failed (0x%08X)", hr);
         return false;
     }
 
-    hr = dcomp_device_->CreateTargetForHwnd(hwnd_, TRUE, &dcomp_target_);
+    hr = dcomp_device_->CreateTargetForHwnd(hwnd, TRUE, &out.target);
     if (FAILED(hr)) {
         ombra::Log::Error("OverlayHost: CreateTargetForHwnd failed (0x%08X)", hr);
         return false;
     }
 
-    hr = dcomp_device_->CreateVisual(&dcomp_visual_);
+    hr = dcomp_device_->CreateVisual(&out.visual);
     if (FAILED(hr)) return false;
 
-    hr = dcomp_visual_->SetContent(swapchain_.Get());
+    hr = out.visual->SetContent(out.swapchain.Get());
     if (FAILED(hr)) return false;
 
-    hr = dcomp_target_->SetRoot(dcomp_visual_.Get());
+    hr = out.target->SetRoot(out.visual.Get());
     if (FAILED(hr)) return false;
 
     hr = dcomp_device_->Commit();
     if (FAILED(hr)) return false;
 
     ComPtr<IDXGISurface> surface;
-    hr = swapchain_->GetBuffer(0, IID_PPV_ARGS(&surface));
+    hr = out.swapchain->GetBuffer(0, IID_PPV_ARGS(&surface));
     if (FAILED(hr)) return false;
 
     // DPI is fixed at 96 here on purpose -- dpi_scale_ (monitor DPI / 96) is the *only* scaling
@@ -645,13 +657,11 @@ bool OverlayHost::CreateSwapchainAndDComp(int width, int height) {
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
         96.0f, 96.0f);
 
-    hr = d2d_context_->CreateBitmapFromDxgiSurface(surface.Get(), &bp, &d2d_target_bitmap_);
+    hr = d2d_context_->CreateBitmapFromDxgiSurface(surface.Get(), &bp, &out.bitmap);
     if (FAILED(hr)) {
         ombra::Log::Error("OverlayHost: CreateBitmapFromDxgiSurface failed (0x%08X)", hr);
         return false;
     }
-
-    d2d_context_->SetTarget(d2d_target_bitmap_.Get());
     return true;
 }
 
@@ -752,6 +762,7 @@ void OverlayHost::ActivateScreen(ActiveScreen screen) {
     active_screen_ = screen;
     if (screen == from) return;
     if (from == ActiveScreen::Hud) hud_screen_->Close();
+    SyncSideWindows();
     if (screen != ActiveScreen::Settings) hud_left_.reset();
     panels_hold_.reset();
     if (screen == ActiveScreen::Hud && client_) panels_hold_ = std::make_unique<PanelsHold>();
@@ -1152,22 +1163,170 @@ bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue
     return true;
 }
 
-// The whole display under a game that covers it, as the live panels have it; else without the taskbar.
-OverlayHost::HudAreas OverlayHost::HudArea() const {
-    RECT area = bounds_, work = bounds_;
-    MONITORINFO mi{sizeof(mi)};
-    if (!headless_tex_ && GetMonitorInfoW(MonitorFromRect(&bounds_, MONITOR_DEFAULTTONEAREST), &mi)) {
-        // One in exclusive fullscreen minimized itself when the overlay opened.
-        const bool covered = hud_screen_->InGame() && prev_foreground_ && IsWindow(prev_foreground_) &&
-                             (IsIconic(prev_foreground_) || CoversMonitor(prev_foreground_, mi.rcMonitor));
-        area = covered ? mi.rcMonitor : mi.rcWork;
-        work = mi.rcWork;
+OverlayHost::SideWindow::~SideWindow() {
+    if (drawn.target) drawn.target->SetRoot(nullptr);
+    drawn = {};
+    if (hwnd) DestroyWindow(hwnd);
+}
+
+namespace {
+ombra::ActiveDisplay DriverSecondDisplay(const RECT& bounds) { return {"\\\\?\\DISPLAY#BBB0002#2", "VG248", "second", false, bounds}; }
+}  // namespace
+
+bool OverlayHost::SyncSideWindows() {
+    const std::vector<ombra::ActiveDisplay> before = displays_;
+    const size_t                            windows = side_windows_.size();
+    bool                                    changed = false;
+    if (active_screen_ != ActiveScreen::Hud || !hwnd_) {
+        side_windows_.clear();
+        displays_.clear();
+        return false;
     }
+    if (headless_tex_) {
+        displays_.resize(1);
+        displays_[0] = {"\\\\?\\DISPLAY#AAA0001#1", "Q27G4", "first", false, bounds_};
+        if (!driver_second_.width) return false;
+        if (!side_windows_.empty()) {
+            displays_.push_back(DriverSecondDisplay(side_windows_[0]->bounds));
+            return false;
+        }
+        auto side = std::make_unique<SideWindow>();
+        side->host   = this;
+        side->device = "second";
+        side->bounds = {bounds_.right, 0, bounds_.right + driver_second_.width, driver_second_.height};
+        side->scale  = driver_second_.scale;
+        if (!MakeHeadlessTarget(driver_second_.width, driver_second_.height, side->headless_tex, side->drawn.bitmap)) return false;
+        displays_.push_back(DriverSecondDisplay(side->bounds));
+        side_windows_.push_back(std::move(side));
+        return true;
+    }
+    displays_ = ombra::ActiveDisplays();
+    MONITORINFOEXW own{};
+    own.cbSize = sizeof(own);
+    if (!GetMonitorInfoW(MonitorFromRect(&bounds_, MONITOR_DEFAULTTONEAREST), &own)) return false;
+    // The overlay's window keeps the place it opened at: once its display has moved or changed size, the others
+    // no longer lie where a drag would look for them.
+    if (!EqualRect(&own.rcMonitor, &bounds_)) {
+        side_windows_.clear();
+        return windows > 0 || displays_ != before;
+    }
+    const std::string own_device = ombra::NarrowUtf8(own.szDevice);
+    std::erase_if(side_windows_, [&](const std::unique_ptr<SideWindow>& w) {
+        return w->device == own_device || std::none_of(displays_.begin(), displays_.end(), [&](const ombra::ActiveDisplay& d) {
+            return d.device == w->device && EqualRect(&d.bounds, &w->bounds);
+        });
+    });
+    for (const std::unique_ptr<SideWindow>& w : side_windows_)
+        if (const float scale = static_cast<float>(GetDpiForWindow(w->hwnd)) / 96.0f; scale != w->scale) {
+            w->scale = scale;
+            changed  = true;
+        }
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = OverlayHost::SideWndProc;
+    wc.hInstance     = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kSideWindowClass;
+    RegisterClassExW(&wc);
+    for (const ombra::ActiveDisplay& d : displays_) {
+        if (d.device == own_device || std::any_of(side_windows_.begin(), side_windows_.end(),
+                                                  [&](const std::unique_ptr<SideWindow>& w) { return w->device == d.device; }))
+            continue;
+        const int w = d.bounds.right - d.bounds.left, h = d.bounds.bottom - d.bounds.top;
+        auto side = std::make_unique<SideWindow>();
+        side->host   = this;
+        side->device = d.device;
+        side->bounds = d.bounds;
+        // Never activated: the keys stay with the overlay's own window.
+        side->hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kSideWindowClass,
+                                     L"" OMBRA_PRODUCT_NAME " Overlay", WS_POPUP, d.bounds.left, d.bounds.top, w, h, nullptr, nullptr,
+                                     wc.hInstance, side.get());
+        if (!side->hwnd || !Compose(side->hwnd, w, h, side->drawn)) {
+            ombra::Log::Warn("overlay: no window on %s to arrange panels on (%lu)", d.device.c_str(), GetLastError());
+            continue;
+        }
+        side->scale = static_cast<float>(GetDpiForWindow(side->hwnd)) / 96.0f;
+        ShowWindow(side->hwnd, SW_SHOWNOACTIVATE);
+        side_windows_.push_back(std::move(side));
+        changed = true;
+    }
+    return changed || side_windows_.size() != windows || displays_ != before;
+}
+
+LRESULT CALLBACK OverlayHost::SideWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE)
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+    const auto* side = reinterpret_cast<const SideWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    OverlayHost* host = side ? side->host : nullptr;
+    if (!host || !host->hwnd_) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+        case WM_CLOSE:         return 0;
+        case WM_SETCURSOR:     return host->HandleMessage(host->hwnd_, msg, wp, lp);
+        case WM_MOUSEWHEEL:
+        case WM_CONTEXTMENU:   return host->HandleMessage(host->hwnd_, msg, wp, lp);  // in the screen's coordinates
+        default: break;
+    }
+    if (msg < WM_MOUSEFIRST || msg > WM_MOUSELAST) return DefWindowProcW(hwnd, msg, wp, lp);
+    // After the user went to another app and came back with a click here.
+    if (msg == WM_LBUTTONDOWN && GetForegroundWindow() != host->hwnd_) SetForegroundWindow(host->hwnd_);
+    const int x = static_cast<short>(LOWORD(lp)) + side->bounds.left - host->bounds_.left;
+    const int y = static_cast<short>(HIWORD(lp)) + side->bounds.top - host->bounds_.top;
+    return host->HandleMessage(host->hwnd_, msg, wp, MAKELPARAM(x, y));  // may close this window
+}
+
+HRESULT OverlayHost::DrawSideWindows() {
+    HRESULT hr = S_OK;
+    for (size_t i = 0; i < side_windows_.size() && SUCCEEDED(hr); ++i) {
+        SideWindow& side = *side_windows_[i];
+        d2d_context_->SetTarget(side.drawn.bitmap.Get());
+        d2d_context_->BeginDraw();
+        d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+        d2d_context_->Clear(D2D1::ColorF(0, 0, 0, 0));
+        const D2D1_RECT_F all = D2D1::RectF(0, 0, static_cast<float>(side.bounds.right - side.bounds.left),
+                                            static_cast<float>(side.bounds.bottom - side.bounds.top));
+        const paint::Paint p{d2d_context_.Get(), theme_, side.scale};
+        p.Fill(all, 0, theme_.color.scrim);
+        const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
+        hud_screen_->DrawSide(d2d_context_.Get(), theme_, i + 1);  // as ArrangedDisplays lists them
+        if (g_draw_probe) g_draw_probe->MoveSince(probe_first, static_cast<float>(side.bounds.left - bounds_.left),
+                                                  static_cast<float>(side.bounds.top - bounds_.top));
+        if (active_modal_ && active_modal_->visible) p.Fill(all, 0, theme_.color.scrim);
+        hr = d2d_context_->EndDraw();
+        if (SUCCEEDED(hr) && side.drawn.swapchain) hr = side.drawn.swapchain->Present(0, 0);
+    }
+    d2d_context_->SetTarget(d2d_target_bitmap_.Get());
+    return hr;
+}
+
+// The panels' part is the whole display under a game that covers it, as the live ones have it; else without the taskbar.
+HudDisplays OverlayHost::ArrangedDisplays() const {
     const auto here = [&](const RECT& r) {
         return D2D1::RectF(static_cast<float>(r.left - bounds_.left), static_cast<float>(r.top - bounds_.top),
                            static_cast<float>(r.right - bounds_.left), static_cast<float>(r.bottom - bounds_.top));
     };
-    return {here(area), here(work)};
+    HudDisplays out;
+    out.on = displays_;
+    // One in exclusive fullscreen minimized itself when the overlay opened.
+    const HWND known = hud_screen_->GameWindow();
+    const HWND game  = !hud_screen_->InGame() ? nullptr : known && IsWindow(known) ? known : prev_foreground_;
+    const HMONITOR on = game && IsWindow(game) ? MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST) : nullptr;
+    const auto add = [&](const RECT& bounds, const std::string& device, float scale) {
+        HudDisplay d{device, here(bounds), here(bounds), here(bounds), scale};
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        const HMONITOR monitor = headless_tex_ ? nullptr : MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+        if (monitor && GetMonitorInfoW(monitor, &mi)) {
+            const bool covered = monitor == on && (IsIconic(game) || CoversMonitor(game, mi.rcMonitor));
+            d.area = here(covered ? mi.rcMonitor : mi.rcWork);
+            d.work = here(mi.rcWork);
+            if (device.empty()) d.device = ombra::NarrowUtf8(mi.szDevice);
+            if (monitor == on) out.game = out.sides.size();
+        }
+        out.sides.push_back(std::move(d));
+    };
+    add(bounds_, headless_tex_ && !displays_.empty() ? displays_[0].device : std::string(), dpi_scale_);
+    for (const std::unique_ptr<SideWindow>& w : side_windows_) add(w->bounds, w->device, w->scale);
+    return out;
 }
 
 void OverlayHost::ShowModal(const std::wstring& title, const std::wstring& msg, bool is_danger,
@@ -2384,8 +2543,7 @@ void OverlayHost::RenderFrame() {
             DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tooltip_text, tooltip_pos);
         }
     } else if (arranging) {
-        const HudAreas areas = HudArea();
-        hud_screen_->Draw(d2d_context_.Get(), theme_, areas.panels, areas.work, dpi_scale_);
+        hud_screen_->Draw(d2d_context_.Get(), theme_, ArrangedDisplays());
     }
 
     // The header's tooltips, over the screen under it.
@@ -2413,6 +2571,7 @@ void OverlayHost::RenderFrame() {
 
     HRESULT hr = d2d_context_->EndDraw();
     if (SUCCEEDED(hr) && swapchain_) hr = swapchain_->Present(1, 0);
+    if (SUCCEEDED(hr) && arranging) hr = DrawSideWindows();
     if (forced_render_hr_ != S_OK) hr = forced_render_hr_;
     // A driver update or GPU reset. Everything drawn on this device is gone and the window would sit
     // frozen on top of the game, so close: this process ends and the next open starts on a new device.
@@ -2801,6 +2960,7 @@ void OverlayHost::CleanupWindowResources() {
     frame_demand_ = {};
     UpdateFrameClock();
     if (d2d_context_) d2d_context_->SetTarget(nullptr);
+    side_windows_.clear();
     d2d_target_bitmap_.Reset();
     if (dcomp_target_) dcomp_target_->SetRoot(nullptr);
     dcomp_visual_.Reset();
@@ -3288,7 +3448,9 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_LBUTTONDOWN: {
             mouse_pressed_ = true;
             SetCapture(hwnd_);
-            const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(LOWORD(lp)), static_cast<float>(HIWORD(lp)));
+            // Signed: another display's, passed on by SideWndProc, may be left of this one or above it.
+            const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
+                                                   static_cast<float>(static_cast<short>(HIWORD(lp))));
             if (active_modal_ && active_modal_->visible) {
                 if (active_modal_->OnMouseDown(pt)) {
                     ProcessModalResult();
@@ -3454,6 +3616,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == kStatusTimerId) OnStatusTick();
+            if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Hud && SyncSideWindows()) RenderFrame();
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Settings && settings_screen_)
                 settings_screen_->OnStatusTick();
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Clips && clips_screen_) clips_screen_->OnStatusTick();
@@ -3568,10 +3731,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // Headless host for `ombra-ui.exe --drive` (driver.cpp)
 // ---------------------------------------------------------------------------------------------
 
-bool OverlayHost::StartHeadless(int width, int height, float dpi_scale, PipeClient* client) {
-    client_ = client;
-    if (!InitGraphics()) return false;
-
+bool OverlayHost::MakeHeadlessTarget(int width, int height, ComPtr<ID3D11Texture2D>& tex, ComPtr<ID2D1Bitmap1>& bitmap) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = width;
     td.Height = height;
@@ -3581,15 +3741,22 @@ bool OverlayHost::StartHeadless(int width, int height, float dpi_scale, PipeClie
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    headless_tex_.Reset();
-    if (FAILED(d3d_device_->CreateTexture2D(&td, nullptr, &headless_tex_))) return false;
+    tex.Reset();
+    if (FAILED(d3d_device_->CreateTexture2D(&td, nullptr, &tex))) return false;
     ComPtr<IDXGISurface> surface;
-    if (FAILED(headless_tex_.As(&surface))) return false;
+    if (FAILED(tex.As(&surface))) return false;
     const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
-    d2d_target_bitmap_.Reset();
-    if (FAILED(d2d_context_->CreateBitmapFromDxgiSurface(surface.Get(), &bp, &d2d_target_bitmap_))) return false;
+    bitmap.Reset();
+    return SUCCEEDED(d2d_context_->CreateBitmapFromDxgiSurface(surface.Get(), &bp, &bitmap));
+}
+
+bool OverlayHost::StartHeadless(int width, int height, float dpi_scale, PipeClient* client) {
+    client_ = client;
+    if (!InitGraphics()) return false;
+
+    if (!MakeHeadlessTarget(width, height, headless_tex_, d2d_target_bitmap_)) return false;
     d2d_context_->SetTarget(d2d_target_bitmap_.Get());
 
     // Message-only: never shown, can't take focus or the foreground. It exists so the async
@@ -3635,16 +3802,17 @@ void OverlayHost::DispatchForDriver(UINT msg, WPARAM wp, LPARAM lp) {
     if (hwnd_) HandleMessage(hwnd_, msg, wp, lp);
 }
 
-bool OverlayHost::ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height) {
-    if (!headless_tex_) return false;
+bool OverlayHost::ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height, bool second) {
+    ID3D11Texture2D* const from = !second ? headless_tex_.Get() : side_windows_.empty() ? nullptr : side_windows_[0]->headless_tex.Get();
+    if (!from) return false;
     D3D11_TEXTURE2D_DESC td{};
-    headless_tex_->GetDesc(&td);
+    from->GetDesc(&td);
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
     td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging;
     if (FAILED(d3d_device_->CreateTexture2D(&td, nullptr, &staging))) return false;
-    d3d_context_->CopyResource(staging.Get(), headless_tex_.Get());
+    d3d_context_->CopyResource(staging.Get(), from);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(d3d_context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
     width  = static_cast<int>(td.Width);

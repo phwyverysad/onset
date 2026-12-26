@@ -37,6 +37,9 @@ public:
     // the clip cuts keeps only its visible rows.
     void ClipSince(size_t first, ID2D1RenderTarget* rt, const D2D1_RECT_F& r);
 
+    // Text recorded since `first` was drawn on another display, `x`, `y` from this one.
+    void MoveSince(size_t first, float x, float y);
+
     std::vector<DrawnText> texts;
 
 private:

@@ -237,6 +237,7 @@ struct AddonPanelList {
     };
     std::string       game;       // the running game's exe, as ui.hud_layout names it; empty: none
     std::string       game_name;
+    uint64_t          game_window = 0;  // its HWND; 0: none is on screen
     std::vector<Item> panels;     // by add-on and id, as ArrangeHud is given the ones that are up
 };
 

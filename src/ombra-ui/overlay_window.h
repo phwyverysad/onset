@@ -78,7 +78,9 @@ public:
     // One input message through the live window's own handler.
     void DispatchForDriver(UINT msg, WPARAM wp, LPARAM lp);
     // The last rendered frame, premultiplied BGRA, tightly packed.
-    bool ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height);
+    bool ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height, bool second = false);
+    // A second display to the right of it, for arranging the panels. Before StartHeadless.
+    void SetSecondDisplayForDriver(int width, int height, float scale) { driver_second_ = {width, height, scale}; }
     void RenderForDriver() { RenderFrame(); }
     void ForceRenderResultForTest(HRESULT hr) { forced_render_hr_ = hr; }
     bool MousePressedForTest() const { return mouse_pressed_; }
@@ -180,6 +182,15 @@ private:
 
     bool CreateHostWindow(const RECT& monitor_rect);
     bool CreateSwapchainAndDComp(int width, int height);
+    // What a window of ours is drawn through.
+    struct Composed {
+        ComPtr<IDXGISwapChain1>     swapchain;
+        ComPtr<IDCompositionTarget> target;
+        ComPtr<IDCompositionVisual> visual;
+        ComPtr<ID2D1Bitmap1>        bitmap;
+    };
+    bool Compose(HWND hwnd, int width, int height, Composed& out);
+    bool MakeHeadlessTarget(int width, int height, ComPtr<ID3D11Texture2D>& tex, ComPtr<ID2D1Bitmap1>& bitmap);
     void RenderFrame();
     void CleanupWindowResources();
     void LoadFromEngine();
@@ -433,11 +444,28 @@ private:
     // While it lives the engine keeps the live panels hidden: this process draws them itself.
     class PanelsHold;
     std::unique_ptr<PanelsHold> panels_hold_;
-    // Where panels may stand on this display, and the part without the taskbar; the window's pixels.
-    struct HudAreas {
-        D2D1_RECT_F panels{}, work{};
+    // While the panels are arranged each other display has a window of its own, drawn by this one, which also
+    // gets its mouse input in its own pixels: a drag goes straight across.
+    struct SideWindow {
+        OverlayHost*            host = nullptr;
+        HWND                    hwnd = nullptr;  // null under --drive
+        std::string             device;
+        RECT                    bounds{};
+        float                   scale = 1;
+        Composed                drawn;
+        ComPtr<ID3D11Texture2D> headless_tex;
+        ~SideWindow();
     };
-    HudAreas HudArea() const;
+    std::vector<std::unique_ptr<SideWindow>> side_windows_;
+    std::vector<ombra::ActiveDisplay>        displays_;  // that are on; while arranging
+    struct DriverSecond {
+        int   width = 0, height = 0;  // 0: none
+        float scale = 1;
+    } driver_second_;
+    static LRESULT CALLBACK SideWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    bool        SyncSideWindows();  // to the displays that are on; whether anything changed
+    HRESULT     DrawSideWindows();
+    HudDisplays ArrangedDisplays() const;
     bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }
     bool HudEditShown() const { return active_screen_ == ActiveScreen::Home && hud_editable_; }
     void HideHud();       // no engine to ask

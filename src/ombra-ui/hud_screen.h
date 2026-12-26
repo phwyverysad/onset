@@ -13,6 +13,7 @@
 #include "ombra-ui/ui/controls.h"
 #include "ombra-ui/ui/scroll_bar.h"
 #include "ombra-ui/ui/theme.h"
+#include "ombra/display_id.h"
 #include "ombra/json.h"
 
 #include <d2d1_1.h>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,6 +29,21 @@
 #include <vector>
 
 namespace ombra_ui {
+
+// The displays the panels are arranged on, in the window's pixels: its own starts at 0,0, the others lie beside it
+// as they do on the desktop.
+struct HudDisplay {
+    std::string device;  // ActiveDisplay::device
+    D2D1_RECT_F bounds{};
+    D2D1_RECT_F area{};  // the part panels may use
+    D2D1_RECT_F work{};  // the part without the taskbar, where a floating notification stands
+    float       scale = 1;
+};
+struct HudDisplays {
+    std::vector<HudDisplay>           sides;     // the window's own first
+    size_t                            game = 0;  // the one the game is on; without a game, the window's own
+    std::vector<ombra::ActiveDisplay> on;        // who they are; empty: not known
+};
 
 class HudScreen {
 public:
@@ -39,8 +56,11 @@ public:
     void Close();
     bool InGame() const { return !game_.empty(); }
 
-    // `area`: the part of the display panels may use, in the window's pixels; `work`: the part without the
-    // taskbar, where a floating notification stands. Gives the theme its font scale back.
+    // The window's own display, the card on it. Gives the theme its font scale back.
+    void Draw(ID2D1DeviceContext* dc, Theme& theme, HudDisplays displays);
+    // Then each other one, as that Draw laid it out, on a target of its own.
+    void DrawSide(ID2D1DeviceContext* dc, Theme& theme, size_t side);
+    // With one display only.
     void Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, const D2D1_RECT_F& work, float s);
 
     // What was changed and not saved, to leave for the notification settings and come back to: Open, then Resume.
@@ -57,6 +77,7 @@ public:
     bool Has(const std::string& addon) const;  // one of its panels can be arranged
     void SelectAddon(const std::string& addon);  // its first panel that shows
     const std::wstring& GameName() const { return game_name_; }  // empty: no game runs
+    HWND                GameWindow() const { return game_window_; }  // null: not known
 
     bool       OnMouseMove(D2D1_POINT_2F pt);
     bool       OnMouseDown(D2D1_POINT_2F pt);
@@ -96,6 +117,7 @@ private:
     };
     struct Shown {
         size_t      panel = 0;
+        size_t      side  = 0;  // in shows_.sides
         D2D1_RECT_F rect{};
         ToastSpot   spot     = ToastSpot::TopLeft;
         bool        attached = false;
@@ -105,12 +127,33 @@ private:
         D2D1_POINT_2F from{}, grab{};  // where it was pressed: in the window, and in the panel
         bool          moving = false;
         std::optional<std::vector<Shown>> others;  // where they stand without it, so the target can't flicker
+        size_t                side = 0;            // the display the pointer is on
         std::string           spot;                // where it would land; empty: nowhere has room for it
         std::optional<size_t> before;
     };
 
     const std::wstring& Title(size_t panel) const { return panels_[panel].title.empty() ? panels_[panel].name : panels_[panel].title; }
     ToastSpot           SpotOf(const ombra::HudPanel& how) const;
+    // Where a panel is: `missing` while it is on the game's display because its own is off.
+    struct Where {
+        size_t side    = 0;
+        bool   missing = false;
+        bool   operator==(const Where&) const = default;
+    };
+    Where               WhereOf(const ombra::HudPanel& how) const;
+    size_t              SideAt(D2D1_POINT_2F pt) const;
+    // Has the panel's options name a display; the game's: none, it follows the game.
+    void                NameDisplay(ombra::HudPanel& how, size_t side) const;
+    void                PutOn(HudEdit& edit, size_t panel, size_t side) const;
+    const ombra::ActiveDisplay* DisplayOf(size_t side) const;
+    std::wstring        DisplayLabel(size_t side) const;
+    // What the card's Display row offers; empty: no row.
+    struct DisplayChoice {
+        std::wstring                          label;
+        std::function<void(ombra::HudPanel&)> put;
+    };
+    std::vector<DisplayChoice> DisplayChoices(const ombra::HudPanel& how, int& selected) const;
+    std::wstring        MissingNote(const ombra::HudPanel& how) const;
     // Of a panel that names none: the corner the notifications don't use, as the engine places them.
     ToastSpot           DefaultSpot() const { return ToastSpotNow() == ToastSpot::TopLeft ? ToastSpot::TopRight : ToastSpot::TopLeft; }
     ToastSpot           ToastSpotNow() const;  // where the drag has it, else as edited
@@ -125,7 +168,7 @@ private:
     float               ToastOptionsHeight() const;
     bool                Alone() const { return panels_.empty(); }
     bool                ForOneGame() const { return !Alone() && edit_.OnlyThisGame(); }
-    // Puts the panels of `edit` on the board. `ghost` keeps its place but draws nothing; `without` isn't there.
+    // Puts the panels of `edit` on the boards. `ghost` keeps its place but draws nothing; `without` isn't there.
     std::vector<Shown>  Arrange(const HudEdit& edit, std::optional<size_t> ghost, std::optional<size_t> without);
     void                Aim();
     std::optional<std::string> SpotWithRoom(size_t panel);
@@ -143,10 +186,16 @@ private:
     void        Text(const std::wstring& text, TypeRole role, float x, float y, float w, float h, const D2D1_COLOR_F& colour);
     void        Divider(float y);
     ButtonControl& Button(const std::string& name, const std::wstring& label, ButtonControl::Kind kind, std::function<void()> fn);
-    void DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool target);
+    void DrawStage(size_t side, const D2D1_RECT_F& card);  // all but the card, which covers `card`
+    void DrawSpot(const D2D1_RECT_F& r, float s, const std::wstring& name, bool target);
     void DrawCard();
     void DrawOptions(float& y);
     void DrawSettings(const AddonView& a, float top, float h);
+    // The panel's options under its name.
+    float OptionsHeight(size_t panel) const;
+    // As buttons side by side, or as a menu where there are many or long ones.
+    Control& Choice(const std::string& name, const std::vector<std::wstring>& options, int selected, bool buttons, float widest,
+                    std::function<void(int)> pick);
     // What the "Add-on settings" tab lists: the settings of no game in particular, and the running game's own.
     std::vector<const AddonView::Setting*> SettingsHere(const AddonView& a) const;
     const AddonView*  Configurable(size_t panel) const;  // its add-on, when that has such settings
@@ -155,6 +204,8 @@ private:
     TextFieldControl* Typing() const;
     std::wstring ClipsNote() const;  // why "Show in clips" does nothing now
     float        ClipsNoteHeight() const;
+    float        NoteHeight(const std::wstring& note) const;  // two lines where a language needs them
+    void         Note(const std::wstring& note, float& y);
     D2D1_COLOR_F Mark() const;
 
     ScreenHost*        host_ = nullptr;
@@ -163,6 +214,7 @@ private:
     std::vector<Panel> panels_;
     std::string        game_;
     std::wstring       game_name_;
+    HWND               game_window_ = nullptr;
     std::string        target_;  // capture.target
     // The notification: a sample of it, moved and styled like a panel, though its keys hold for every game.
     ombra::JsonValue   toast_ = ombra::JsonValue::MakeObject(), toast_saved_ = toast_;
@@ -178,15 +230,24 @@ private:
     std::wstring          problem_;
     uint64_t              opened_ = 0;  // an answer for an earlier opening is dropped
 
-    PanelBoard          board_, carried_;
+    HudDisplays         shows_;
+    std::map<size_t, PanelBoard> boards_;  // by side
+    PanelBoard          carried_;
+    // Where the last Draw had the dragged one land; DrawSide draws it too.
+    struct Target {
+        size_t      side = 0;
+        std::string spot;
+        bool        room = false;
+    };
+    std::optional<Target> aimed_;
     std::vector<Shown>  shown_;    // on screen, as last drawn
     std::vector<size_t> no_room_;  // of the last Arrange
 
     // Only during Draw.
     ID2D1DeviceContext* dc_    = nullptr;
     Theme*              theme_ = nullptr;
-    D2D1_RECT_F         area_{}, work_{};
-    float               s_ = 1, cs_ = 1;  // the panels' scale; the card's, smaller where it wouldn't fit
+    D2D1_RECT_F         area_{};          // of the window's own display
+    float               s_ = 1, cs_ = 1;  // its scale; the card's, smaller where it wouldn't fit
 
     D2D1_RECT_F   card_{};  // pixels; empty while dragging
     SoftShadow    card_shadow_;

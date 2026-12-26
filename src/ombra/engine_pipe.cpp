@@ -2077,6 +2077,7 @@ JsonValue PipeRequest::OnAddonPanels() {
         JsonValue game = JsonValue::MakeObject();
         game.Set("exe", JsonValue::MakeStr(std::move(found.game)));
         game.Set("name", JsonValue::MakeStr(std::move(found.game_name)));
+        if (found.game_window) game.Set("window", JsonValue::MakeNum(static_cast<double>(found.game_window)));
         resp.Set("game", std::move(game));
     }
     resp.Set("panels", std::move(list));

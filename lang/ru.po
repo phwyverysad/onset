@@ -1617,6 +1617,32 @@ msgid "Bottom right"
 msgstr "Справа снизу"
 
 #: src/ombra-ui/hud_screen.cpp
+msgid "Laptop screen"
+msgstr "Экран ноутбука"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display {0}"
+msgstr "Дисплей {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Game's display"
+msgstr "Дисплей игры"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Another display"
+msgstr "Другой дисплей"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Its display is off. Shown on the game's display for now."
+msgstr "Его дисплей отключён. Пока показывается на дисплее игры."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "{0} is off. Shown on the game's display for now."
+msgstr "{0} отключён. Пока показывается на дисплее игры."
+
+#: src/ombra-ui/hud_screen.cpp
 msgid "No spot has room for it. Hide another panel first."
 msgstr "Для неё нигде нет места. Сначала скройте другую панель."
 
@@ -1799,6 +1825,10 @@ msgstr "Настройки дополнения"
 #: src/ombra-ui/hud_screen.cpp
 msgid "Not shown: its spot has no room for it."
 msgstr "Не показана: на её месте не хватает места."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display"
+msgstr "Дисплей"
 
 #: src/ombra-ui/hud_screen.cpp
 msgid "Small"
@@ -5016,10 +5046,3 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-#~ msgid "It can be arranged once it has shown something over a game."
-#~ msgstr "Расположить можно будет после того, как дополнение что-то покажет поверх игры."
-
-#. {0}, {1}... are filled in; keep them, in any order
-#~ msgid "It shows nothing in {0}: it isn't made for it, or it's turned off for it."
-#~ msgstr "В {0} ничего не показывается: дополнение не для этой игры или выключено для неё."
