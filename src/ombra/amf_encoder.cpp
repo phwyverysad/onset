@@ -269,7 +269,7 @@ std::vector<AmfProp> AvcProps(uint32_t w, uint32_t h, uint32_t fps, uint32_t key
         {AMF_VIDEO_ENCODER_DE_BLOCKING_FILTER, amf::AMFVariant(true)},
         {AMF_VIDEO_ENCODER_ENFORCE_HRD, amf::AMFVariant(true)},
         {AMF_VIDEO_ENCODER_HIGH_MOTION_QUALITY_BOOST_ENABLE, amf::AMFVariant(false), kOptional},
-        // BGRA in, BT.709 limited out, and say so in the VUI (same as NvencEncoder).
+        // BGRA in, BT.709 limited out, and say so in the VUI.
         {AMF_VIDEO_ENCODER_OUTPUT_COLOR_PROFILE, amf::AMFVariant(amf_int64(AMF_VIDEO_CONVERTER_COLOR_PROFILE_709))},
         {AMF_VIDEO_ENCODER_OUTPUT_TRANSFER_CHARACTERISTIC, amf::AMFVariant(amf_int64(AMF_COLOR_TRANSFER_CHARACTERISTIC_BT709))},
         {AMF_VIDEO_ENCODER_OUTPUT_COLOR_PRIMARIES, amf::AMFVariant(amf_int64(AMF_COLOR_PRIMARIES_BT709))},

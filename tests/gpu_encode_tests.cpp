@@ -593,6 +593,56 @@ TEST_CASE("gpu: a closed NVENC encoder lets go of the driver's library" * doctes
     CHECK_FALSE(loaded());
 }
 
+// Every slot is converted into one shared NVENC input, so a slot encoded late or twice in a row must
+// still give its own picture.
+TEST_CASE("gpu: NVENC encodes the slot it is given, in any order" * doctest::test_suite("gpu")) {
+    const EncodeAdapter                 adapter = NvidiaAdapter();
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(adapter.luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    constexpr uint32_t   kW = 320, kH = 180;
+    const Colour         slots[] = {{"red", 255, 0, 0}, {"green", 0, 255, 0}, {"blue", 0, 0, 255}};
+    D3D11_TEXTURE2D_DESC td{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+
+    const auto encoder = CreateVideoEncoder(adapter.backend);
+    REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 8000, 1, {}), encoder->FaultReason());
+    for (const Colour& c : slots) {
+        winrt::com_ptr<ID3D11Texture2D>        texture;
+        winrt::com_ptr<ID3D11RenderTargetView> rtv;
+        REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+        REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.get(), nullptr, rtv.put())));
+        const float rgba[4] = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f};
+        context->ClearRenderTargetView(rtv.get(), rgba);
+        REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
+    }
+
+    const uint32_t       order[] = {2, 0, 1, 1, 0, 2, 1, 2, 0, 0};
+    std::vector<uint8_t> stream;
+    for (size_t i = 0; i < std::size(order); ++i) {
+        const auto au = encoder->EncodeSlot(order[i], kW, kH, i);
+        REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
+        stream.insert(stream.end(), au.data, au.data + au.size);
+        encoder->UnlockLast();
+    }
+    CHECK_FALSE(encoder->EncodeSlot(3, kW, kH, std::size(order)).ok);  // never registered
+    encoder->Close();
+
+    const std::wstring file = TestOutputPath(L"gpu\\nvenc_slots.h264");
+    REQUIRE(WriteFileBytes(file, stream));
+    const VideoBgra decoded = DecodeVideoBgra(file);
+    REQUIRE(decoded.FrameCount() == std::size(order));
+    for (size_t i = 0; i < std::size(order); ++i) {
+        const Colour& c = slots[order[i]];
+        CAPTURE(i);
+        CHECK(std::abs(CentreMean(decoded, i, 2) - c.r) <= 12);
+        CHECK(std::abs(CentreMean(decoded, i, 1) - c.g) <= 12);
+        CHECK(std::abs(CentreMean(decoded, i, 0) - c.b) <= 12);
+    }
+}
+
 // Settings offers all seven. H.264's p6 and p7 turn lookahead on in their own config, so every
 // frame faulted with NV_ENC_ERR_NEED_MORE_INPUT (found 2026-11-03).
 TEST_CASE("gpu: every NVENC preset gives one frame out for one frame in" * doctest::test_suite("gpu")) {
