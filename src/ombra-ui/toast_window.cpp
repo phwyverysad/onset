@@ -353,12 +353,13 @@ public:
     void SetDetails(bool on) { details_ = on; }    // ui.toast_details
     void SetTimeBar(bool on) { time_bar_ = on; }   // ui.toast_time_bar
     void SetInCaptures(bool on) { in_captures_ = on; }  // ui.toast_in_captures; before InitGraphics
+    void SetAnimate(bool on) { animate_ = on; }    // ui.toast_animate
     // ui.toast_with_panel "replace", with the window at its place: panels in its way make way until it
-    // leaves. `any`: there are some now, which get a head start.
+    // leaves. `any`: there are some now, which get a head start if they slide.
     void TakePlace(bool any) {
         SetPropW(hwnd_, kTakesPlaceProp, reinterpret_cast<HANDLE>(1));
         TellPanels();
-        if (any) enter_at_ = GetTickCount64() + kPanelsLeadMs;
+        if (any && animate_) enter_at_ = GetTickCount64() + kPanelsLeadMs;
     }
     void SetHoldMs(ULONGLONG ms) { hold_ms_ = ms; }  // ui.toast_duration
     // The live toast's sound: `event`'s as the card shows (a pending save's comes with its result),
@@ -381,6 +382,7 @@ private:
     // true if the card needs drawing again.
     bool RefreshPending(bool changed);
     bool Animate(bool enter) { return SlidePopup(gfx_, surface_, spot_, attached_, enter, dpi_scale); }
+    ULONGLONG EnterMs() const { return animate_ ? kEnterMs : 0; }
     // The time bar's fill as a child visual whose clip DWM drains over the hold, after `delay_sec`
     // (what is left of the enter): no frame drawn in this process while it runs.
     bool StartBar(double delay_sec);
@@ -398,6 +400,7 @@ private:
     bool compact_ = false;
     bool details_ = true;
     bool time_bar_ = true;
+    bool animate_ = true;
     bool in_captures_ = true;
     ULONGLONG hold_ms_ = 3000;
     bool pending_ = false;
@@ -438,7 +441,7 @@ bool ToastWindow::CreateHostWindow(int x, int y, int width, int height) {
     return true;
 }
 
-// The visual tree isn't committed here: Animate() commits it together with the first animation, so
+// The visual tree isn't committed here: RunLoop does, with the first animation if there is one, so
 // the window never composes a frame of the card at rest before the enter animation starts.
 bool ToastWindow::CreateSwapchainAndDComp(int width, int height) {
     return hwnd_ && surface_.Create(gfx_, hwnd_, width, height);
@@ -768,9 +771,10 @@ void ToastWindow::RunLoop() {
     const ULONGLONG ready = GetTickCount64();
     if (ready < enter_at_) Sleep(static_cast<DWORD>(enter_at_ - ready));
     start_tick_ = GetTickCount64();
-    Animate(/*enter=*/true);
+    if (animate_) Animate(/*enter=*/true);
+    else gfx_.dcomp->Commit();  // the visual is at rest from the start
     if (!pending_) {
-        StartBar(static_cast<double>(kEnterMs) / 1000.0);
+        StartBar(static_cast<double>(EnterMs()) / 1000.0);
         PlayCardSound();  // with the card's first frame; a pending save's waits for its result
     }
 
@@ -789,13 +793,19 @@ void ToastWindow::RunLoop() {
 
     // No timers: block on the save handles (while pending) and the message queue, with the next
     // phase deadline as the timeout. Deadlines only need ~16 ms precision; DWM owns the motion.
-    ULONGLONG leave_at = pending_ ? 0 : start_tick_ + kEnterMs + hold_ms_;
+    ULONGLONG leave_at = pending_ ? 0 : start_tick_ + EnterMs() + hold_ms_;
     ULONGLONG close_at = 0;
     while (IsOpen()) {
         const ULONGLONG t = GetTickCount64();
         if (close_at) {
             if (t >= close_at) { Close(); break; }
         } else if (!pending_ && t >= leave_at) {
+            if (!animate_) {
+                const bool took = RemovePropW(hwnd_, kTakesPlaceProp) != nullptr;
+                Close();
+                if (took) TellPanels();  // its place is free now
+                break;
+            }
             Animate(/*enter=*/false);
             if (RemovePropW(hwnd_, kTakesPlaceProp)) TellPanels();
             close_at = t + kLeaveMs;
@@ -821,7 +831,7 @@ void ToastWindow::RunLoop() {
 
         if (PollSaveResult()) {
             RenderCard();  // swap "Saving clip…" for the result in place; the card is already in view
-            const ULONGLONG tick = GetTickCount64(), hold_from = (std::max)(tick, start_tick_ + kEnterMs);
+            const ULONGLONG tick = GetTickCount64(), hold_from = (std::max)(tick, start_tick_ + EnterMs());
             leave_at = hold_from + hold_ms_;
             StartBar(static_cast<double>(hold_from - tick) / 1000.0);
             PlayCardSound();
@@ -1062,6 +1072,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     toast.SetDetails(cfg.ui_toast_details);
     toast.SetTimeBar(cfg.ui_toast_time_bar);
     toast.SetInCaptures(cfg.ui_toast_in_captures);
+    toast.SetAnimate(cfg.ui_toast_animate);
     toast.SetHoldMs(static_cast<ULONGLONG>((std::clamp)(static_cast<int>(cfg.ui_toast_duration), 1, 15)) * 1000);
     toast.SetSound(&cfg, event);  // a pending save's becomes its result's
     if (!toast.InitGraphics(/*warp=*/false, mon)) return 1;

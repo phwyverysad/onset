@@ -1724,8 +1724,8 @@ msgid "Take its place"
 msgstr "Вместо неё"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "In a game the panel slides away until the notification is gone."
-msgstr "В игре панель уезжает, пока видно уведомление."
+msgid "In a game the panel makes way until the notification is gone."
+msgstr "В игре панель уступает место, пока видно уведомление."
 
 #: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
@@ -2941,6 +2941,14 @@ msgstr "«У края» вырастает из края экрана. «Отд�
 #: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "Карточка или плашка по ширине текста."
+
+#: src/ombra-ui/screens.cpp
+msgid "Animate notifications"
+msgstr "Анимация уведомлений"
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
+msgstr "Уведомления выезжают и уезжают, а панель на их месте плавно уступает им место."
 
 #: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."

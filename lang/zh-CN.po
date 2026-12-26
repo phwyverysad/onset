@@ -1690,8 +1690,8 @@ msgid "Take its place"
 msgstr "取代面板"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "In a game the panel slides away until the notification is gone."
-msgstr "在游戏中，面板会滑出，通知消失后再回来。"
+msgid "In a game the panel makes way until the notification is gone."
+msgstr "在游戏中，面板会让开，通知消失后再回来。"
 
 #: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
@@ -2899,6 +2899,14 @@ msgstr "“贴边”从屏幕边缘伸出，“悬浮”则位于边缘内侧。
 #: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "卡片，或与文字等宽的胶囊形。"
+
+#: src/ombra-ui/screens.cpp
+msgid "Animate notifications"
+msgstr "通知动画"
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
+msgstr "通知滑入滑出，占着该位置的面板会平滑让开。"
 
 #: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."

@@ -703,7 +703,7 @@ void HudScreen::DrawToastOptions(float& y) {
     if (floats_for_now_ && !TakesPlace()) note(Tr(L"Floating for now: a panel is at this edge."));
     if (panel_in_spot_)
         row(Tr(L"With a panel in this spot"), choice("ui.toast_with_panel", "beside", "replace", Tr(L"Beside it"), Tr(L"Take its place")));
-    if (TakesPlace()) note(Tr(L"In a game the panel slides away until the notification is gone."));
+    if (TakesPlace()) note(Tr(L"In a game the panel makes way until the notification is gone."));
     row(Tr(L"Style"), choice("ui.toast_style", "card", "compact", Tr(L"Card"), Tr(L"Compact")));
     row(Tr(L"Details line"), flag("ui.toast_details"));
     Control& bar = flag("ui.toast_time_bar");

@@ -73,7 +73,7 @@ public:
     bool Gone() const { return to_ > 0; }  // or on its way out
     // Turned round midway, it goes on from where it is. `now`: seconds on any steady clock.
     bool Go(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away, double now);
-    // At once, for a surface that is new or has another size.
+    // At once: for a surface that is new or has another size, or without ui.toast_animate.
     bool Put(const PopupGraphics& g, const PopupSurface& surface, ToastSpot spot, bool attached, bool away);
     float At(double now) const;  // 0: in its place, 1: gone
 

@@ -118,6 +118,10 @@ struct SettingMeta {
     X(ui_toast_time_bar, "ui.toast_time_bar", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Time bar", "A thin bar along the popup's foot that runs down until it leaves.", "") \
+    X(ui_toast_animate, "ui.toast_animate", true, Tier::Common, "Notifications", \
+      "", "", ApplyTier::Free, true, \
+      "Animate notifications", "Popups slide in and out, and a panel in their spot makes way smoothly.", \
+      "Off shows and hides them at once. The time bar still runs down. Windows' animation setting doesn't matter.") \
     /* On by default: a popup seen in streams, screen shares and later clips shows what Ombra did.
        A buffer save never holds its own popup (it saves what came before); a recording's start
        and a clip still recording (--after) do. The overlay stays hidden. */ \
@@ -411,7 +415,7 @@ struct SettingMeta {
       "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", Tier::Common, "Notifications", \
       "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", "", ApplyTier::Free, true, \
       "Notification position", "Where save/buffer popups appear on screen.", \
-      "Toasts slide in from the screen edge nearest their place.") \
+      "Toasts come in from the screen edge nearest their place.") \
     X(ui_toast_attach, "ui.toast_attach", "attached", "floating|attached", Tier::Common, "Notifications", \
       "floating|attached", "", ApplyTier::Free, true, \
       "Notification edge", "Attached: popups grow out of the screen's edge. Floating: just inside it.", "") \

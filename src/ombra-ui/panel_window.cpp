@@ -263,6 +263,7 @@ public:
         for (Live& l : live_) {
             if (l.hwnd != hwnd) continue;
             l.back_at = 0;  // as this toast says, whatever was waited for
+            FollowSettings();  // it has read them just now: both slide, or neither
             return MakeWay(l);
         }
         return true;
@@ -279,7 +280,7 @@ public:
         for (Live& l : live_) {
             if (l.back_at <= 0 || Now() < l.back_at) continue;
             l.back_at = 0;
-            if (!l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/false, Now())) return false;
+            if (!Move(l, /*away=*/false)) return false;
         }
         return true;
     }
@@ -303,14 +304,18 @@ private:
         toast_pid_ = toast_ ? pid : 0;
     }
 
+    bool Move(Live& l, bool away) {
+        return animate_ ? l.away.Go(gfx_, l.surface, l.spot, l.attached, away, Now()) : l.away.Put(gfx_, l.surface, l.spot, l.attached, away);
+    }
+
     bool MakeWay(Live& l) {
         if (const DWORD pid = ToastInPlaceOf(l.bounds)) {
             Follow(pid);
             l.back_at = toast_ ? 0 : Now() + kEndedSec;  // it can't be waited for
-            return l.away.Gone() || l.away.Go(gfx_, l.surface, l.spot, l.attached, /*away=*/true, Now());
+            return l.away.Gone() || Move(l, /*away=*/true);
         }
         // One already on its way back isn't put off: a panel may change its size with every feed.
-        if (l.away.Gone() && l.back_at <= 0) l.back_at = Now() + kBackSec;
+        if (l.away.Gone() && l.back_at <= 0) l.back_at = Now() + (animate_ ? kBackSec : 0);
         return true;
     }
 
@@ -362,6 +367,7 @@ private:
         themed_ = true;
         if (!loaded.unreadable) config_saved_ = saved;
         light_        = light;
+        animate_      = loaded.config.ui_toast_animate;
         ApplyPopupTheme(theme_, loaded);
         for (Live& l : live_) l.look.clear();
         placed_ = false;
@@ -458,6 +464,7 @@ private:
     bool                 any_          = false;  // the last feed has panels
     uint64_t             config_saved_ = 0;      // the settings the theme is of
     bool                 light_        = false, themed_ = false;
+    bool                 animate_   = true;     // ui.toast_animate, for making way
     HANDLE               toast_     = nullptr;  // the process panels are away for
     DWORD                toast_pid_ = 0;
     std::optional<Where> where_;

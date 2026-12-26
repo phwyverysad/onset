@@ -1707,7 +1707,7 @@ msgid "Take its place"
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "In a game the panel slides away until the notification is gone."
+msgid "In a game the panel makes way until the notification is gone."
 msgstr ""
 
 #: src/ombra-ui/hud_screen.cpp
@@ -2911,6 +2911,14 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Animate notifications"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

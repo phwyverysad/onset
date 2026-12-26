@@ -1707,7 +1707,7 @@ msgid "Take its place"
 msgstr "No lugar dele"
 
 #: src/ombra-ui/hud_screen.cpp
-msgid "In a game the panel slides away until the notification is gone."
+msgid "In a game the panel makes way until the notification is gone."
 msgstr "No jogo, o painel sai de cena até a notificação sumir."
 
 #: src/ombra-ui/hud_screen.cpp
@@ -2920,6 +2920,14 @@ msgstr "Encaixado sai da borda da tela. Flutuante fica logo ao lado dela."
 #: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "Um cartão, ou uma pílula da largura do texto."
+
+#: src/ombra-ui/screens.cpp
+msgid "Animate notifications"
+msgstr "Animar notificações"
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
+msgstr "As notificações deslizam ao entrar e sair, e um painel no lugar delas abre espaço suavemente."
 
 #: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."

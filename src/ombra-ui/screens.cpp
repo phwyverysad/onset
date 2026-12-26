@@ -305,6 +305,7 @@ const FieldFormEntry kFieldForms[] = {
     { "ui.toast_style",            FieldForm::Custom },
     { "ui.toast_details",          FieldForm::Custom },
     { "ui.toast_time_bar",         FieldForm::Custom },
+    { "ui.toast_animate",          FieldForm::Custom },
     { "ui.toast_duration",         FieldForm::Custom },
     { "ui.toast_in_captures",      FieldForm::Custom },
     // Advanced
@@ -3208,6 +3209,9 @@ void SettingsScreen::BuildAppearanceNotificationsPage() {
         if (const FieldSpec* s = FindSpec("ui.toast_style"))
             AddRow(*card, AppearanceRow(L"Style", L"A card, or a pill as wide as its text.",
                                         MakeSegmented(*s, [k = s->key](const std::string& v) { return OptionLabelFor(k, v); })));
+        if (const FieldSpec* s = FindSpec("ui.toast_animate"))
+            AddRow(*card, AppearanceRow(L"Animate notifications", L"Popups slide in and out, and a panel in their spot makes way smoothly.",
+                                        MakeSwitch(*s)));
         if (const FieldSpec* s = FindSpec("ui.toast_details"))
             AddRow(*card, AppearanceRow(L"Details line", L"A second line: the clip's length and game, or why it failed.",
                                         MakeSwitch(*s)));

@@ -33,7 +33,7 @@ ToastCard SampleToastCard(const std::function<const ombra::JsonValue*(const char
 std::vector<std::wstring> ToastEventNames();
 
 // Real entry point: creates a small, click-through, non-activating popup window near the corner of
-// the foreground app's monitor, slides/fades it in, holds, slides/fades it out, and returns once the window is
+// the foreground app's monitor, slides/fades it in, holds, slides/fades it out (at once without ui.toast_animate), and returns once the window is
 // gone. `event` is one of ToastEventNames(); an unrecognized event logs and returns 1 without creating any window. "save" is spawned at the
 // hotkey press with `save_waits` = inherited {ok, nothing_new, failed, engine process, elsewhere}
 // handles: it shows "Saving clip…" until one is signalled, then the matching result. `save_info`
