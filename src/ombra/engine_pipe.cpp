@@ -510,6 +510,7 @@ struct PipeRequest {
     JsonValue OnAddonList();
     JsonValue OnAddonPanels();
     JsonValue OnPanelsHold();
+    JsonValue OnPanelPress();
     JsonValue OnAddonSetEnabled();
     JsonValue OnAddonUnlink();
     JsonValue OnAddonSetUpdates();
@@ -2108,6 +2109,16 @@ JsonValue PipeRequest::OnPanelsHold() {
     return InternalResult(true, nullptr);
 }
 
+JsonValue PipeRequest::OnPanelPress() {
+    if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
+    const JsonValue *addon = req.Find("addon"), *panel = req.Find("panel"), *button = req.Find("button");
+    for (const JsonValue* v : {addon, panel, button})
+        if (!v || v->type != JsonValue::Type::String)
+            return InternalResult(false, "expected {\"addon\":string, \"panel\":string, \"button\":string}");
+    const bool ok = api->addons->PressPanelButton(addon->str, panel->str, button->str);
+    return InternalResult(ok, ok ? nullptr : "no such button to press now");
+}
+
 JsonValue PipeRequest::OnAddonSetEnabled() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon   = req.Find("addon");
@@ -2978,6 +2989,7 @@ constexpr PipeCommand kPipeCommands[] = {
     {"addon_list",                false, &PipeRequest::OnAddonList},
     {"addon_panels",              false, &PipeRequest::OnAddonPanels},
     {"panels_hold",               false, &PipeRequest::OnPanelsHold},
+    {"panel_press",               false, &PipeRequest::OnPanelPress},
     {"addon_set_enabled",         false, &PipeRequest::OnAddonSetEnabled},
     {"addon_unlink",              false, &PipeRequest::OnAddonUnlink},
     {"addon_set_updates",         false, &PipeRequest::OnAddonSetUpdates},

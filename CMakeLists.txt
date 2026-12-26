@@ -282,6 +282,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/ui/draw_probe.cpp
     src/ombra-ui/ui/attached_panel.cpp
     src/ombra-ui/ui/panel_view.cpp
+    src/ombra-ui/panel_buttons.cpp
     src/ombra-ui/ui/flex.cpp
     src/ombra-ui/ui/disk_location.cpp
     src/ombra-ui/ui/file_icon.cpp
@@ -331,6 +332,7 @@ add_executable(ombra-tests
     tests/panel_visibility_tests.cpp
     tests/panel_watch_tests.cpp
     tests/panel_window_tests.cpp
+    tests/panel_buttons_tests.cpp
     tests/perf_feed_tests.cpp
     tests/events_tests.cpp
     tests/log_tests.cpp

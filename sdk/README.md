@@ -400,7 +400,7 @@ theirs; the reply's `unreadable` names those right away.
 ### On-screen panels
 
 With the `panels` scope, a game run or a [desktop run](#a-desktop-run) can show up to 4 small panels, over the game or on the
-desktop. You say what is in one; Ombra draws it, places it and lets clicks through, so you need no window and no `window` scope.
+desktop. You say what is in one; Ombra draws it and places it. Clicks go through it, except on its buttons, so you need no window and no `window` scope.
 
 ```cpp
 using ombra::Json;
@@ -442,6 +442,9 @@ row.Push(Json::Object().Set("button", "next").Set("icon", "next"));
 // ...
 if (event["event"].String() == "panel_button" && event["button"].String() == "next") Skip();
 ```
+
+Buttons can be pressed on the desktop, and on another display than the game's while one runs. Pressing one leaves
+the focus where it was. Over the game they can't: there every click is the game's.
 
 You can list your panels in the manifest, at most 32, each with a sample. The user arranges their
 panels in the overlay, where the sample stands in while your add-on isn't running, or its name in a plain box without one.

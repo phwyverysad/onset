@@ -1,0 +1,132 @@
+// The windows that take the clicks for on-screen panels' buttons (ombra-ui/panel_buttons.h). They lie off
+// every display and get their messages from here, so the real pointer has no part in it.
+
+#include <doctest/doctest.h>
+
+#include "ombra-ui/panel_buttons.h"
+
+#include <vector>
+
+using namespace ombra_ui;
+
+namespace {
+
+constexpr LONG kFar = -20000;
+
+PanelButtonAt At(const char* button, LONG x, HWND over = nullptr) {
+    return {{"player", "bar", button}, RECT{kFar + x, kFar, kFar + x + 28, kFar + 28}, over};
+}
+
+struct Rig {
+    std::vector<std::string> pressed;
+    PanelButtons             buttons{[this](const PanelButtonId& id) { pressed.push_back(id.button); }};
+    HWND                     next = nullptr;
+
+    Rig() {
+        buttons.Set({At("play", 0), At("next", 40)});
+        next = Window("next");
+    }
+    HWND Window(const char* button) {
+        const HWND hwnd = buttons.WindowOf({"player", "bar", button});
+        REQUIRE(hwnd);
+        return hwnd;
+    }
+    static void Mouse(HWND hwnd, UINT msg, int x = 5, WPARAM held = MK_LBUTTON) {
+        SendMessageW(hwnd, msg, held, MAKELPARAM(x, 5));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("panel buttons: a press counts when it is let go where it began") {
+    Rig r;
+    Rig::Mouse(r.next, WM_MOUSEMOVE);
+    CHECK(r.buttons.Pointed().button == "next");
+    CHECK_FALSE(r.buttons.Down());
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    CHECK(r.buttons.Down());
+    Rig::Mouse(r.next, WM_LBUTTONUP);
+    CHECK(r.pressed == std::vector<std::string>{"next"});
+    CHECK_FALSE(r.buttons.Down());
+    CHECK(r.buttons.Pointed().button == "next");
+
+    // Dragged off it, and let go there: nothing. Back on it before that: a press.
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    Rig::Mouse(r.next, WM_MOUSEMOVE, 50);
+    CHECK(r.buttons.Pointed().None());
+    CHECK_FALSE(r.buttons.Down());
+    Rig::Mouse(r.next, WM_LBUTTONUP, 50);
+    CHECK(r.pressed.size() == 1);
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    Rig::Mouse(r.next, WM_MOUSEMOVE, 50);
+    Rig::Mouse(r.next, WM_MOUSEMOVE);
+    CHECK(r.buttons.Down());
+    Rig::Mouse(r.next, WM_LBUTTONUP);
+    CHECK(r.pressed.size() == 2);
+    // Its release missed: moving there again doesn't hold it down.
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    Rig::Mouse(r.next, WM_MOUSEMOVE, 5, 0);
+    CHECK_FALSE(r.buttons.Down());
+    // Let go over it without having begun there.
+    Rig::Mouse(r.next, WM_LBUTTONUP);
+    CHECK(r.pressed.size() == 2);
+}
+
+TEST_CASE("panel buttons: one that stays keeps its window and its press, one that goes loses both") {
+    Rig r;
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    r.buttons.Set({At("next", 80)});
+    CHECK(r.Window("next") == r.next);
+    CHECK(r.buttons.WindowOf({"player", "bar", "play"}) == nullptr);
+    RECT at{};
+    GetWindowRect(r.next, &at);
+    CHECK(at.left == kFar + 80);
+    CHECK(r.buttons.Down());
+    Rig::Mouse(r.next, WM_LBUTTONUP);
+    CHECK(r.pressed.size() == 1);
+
+    Rig::Mouse(r.next, WM_LBUTTONDOWN);
+    r.buttons.Set({});
+    CHECK(r.buttons.Empty());
+    CHECK(r.buttons.Pointed().None());
+    CHECK_FALSE(r.buttons.Down());
+    CHECK_FALSE(IsWindow(r.next));
+    CHECK(r.pressed.size() == 1);
+}
+
+TEST_CASE("panel buttons: they take clicks but never the focus, right above their panel") {
+    const auto window = [] {
+        return CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, kFar, kFar, 100, 50, nullptr,
+                               nullptr, nullptr, nullptr);
+    };
+    const HWND panel = window(), over = window();  // the later one lies above
+    REQUIRE(panel);
+    REQUIRE(over);
+    PanelButtons buttons([](const PanelButtonId&) {});
+    const auto   above = [](HWND a, HWND b) {
+        for (HWND h = GetWindow(b, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV))
+            if (h == a) return true;
+        return false;
+    };
+    const std::vector<PanelButtonAt> both{At("play", 0, panel), At("next", 40, panel)};
+    buttons.Set(both);
+    const HWND play = buttons.WindowOf(both[0].id), next = buttons.WindowOf(both[1].id);
+    REQUIRE(play);
+    REQUIRE(next);
+    for (const HWND h : {play, next}) {
+        CHECK(above(h, panel));
+        CHECK(above(over, h));
+        CHECK(SendMessageW(h, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
+        const LONG_PTR style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        CHECK((style & WS_EX_NOACTIVATE) != 0);
+        CHECK((style & WS_EX_TRANSPARENT) == 0);
+    }
+    // The panel raised, they follow.
+    SetWindowPos(panel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    CHECK(above(panel, play));
+    buttons.Set(both);
+    CHECK(above(play, panel));
+    CHECK(above(next, panel));
+    DestroyWindow(panel);
+    DestroyWindow(over);
+}

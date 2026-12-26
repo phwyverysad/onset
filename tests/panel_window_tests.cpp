@@ -94,6 +94,43 @@ TEST_CASE("only the window whose panel changed looks different") {
     CHECK(board.Look(board.Windows()[1]) == hp);
 }
 
+TEST_CASE("a panel's buttons are found on the desktop, and the pointer stays on one through a new feed") {
+    Fonts      fonts;
+    PanelBoard board;
+    const auto player = [](const char* icon) {
+        PanelFeed::Item item = Item("player", "", "bottom_right");
+        item.panel = ParseJson(std::string(R"({"panel":"player","pad":10,"layout":{"row":[{"button":"play","icon":")") + icon +
+                               R"("},{"button":"next","icon":"next"}],"gap":4}})");
+        return item;
+    };
+    const auto place = [&](const char* icon) {
+        board.Set(Feed({player(icon)}));
+        board.Place(fonts.theme, kArea, 1.0f);
+        REQUIRE(board.Windows().size() == 1);
+        return board.Look(board.Windows()[0]);
+    };
+    place("play");
+    const RECT window  = board.Windows()[0].bounds;
+    const auto buttons = board.Buttons(fonts.theme, 1.0f, board.Windows()[0]);
+    REQUIRE(buttons.size() == 2);
+    CHECK(buttons[0].id == PanelButtonId{"an-addon", "player", "play"});
+    CHECK(buttons[0].at.left == window.left + 10);
+    CHECK(buttons[1].at.left == window.left + 42);
+    CHECK(buttons[1].at.right == window.right - 10);
+    CHECK(buttons[1].at.top == window.top + 10);
+
+    const auto rest = board.Look(board.Windows()[0]);
+    board.Point({"other", "player", "play"}, false);
+    CHECK(board.Look(board.Windows()[0]) == rest);
+    board.Point(buttons[0].id, true);
+    CHECK(board.Look(board.Windows()[0]) != rest);
+    const auto pause = place("pause");
+    board.Point(buttons[0].id, true);  // it is so already
+    CHECK(board.Look(board.Windows()[0]) == pause);
+    board.Point({}, false);
+    CHECK(board.Look(board.Windows()[0]) != pause);
+}
+
 TEST_CASE("the user's size and opacity for a panel redraw it, and its size changes its card") {
     Fonts      fonts;
     PanelBoard board;

@@ -5,9 +5,11 @@
 #include "ombra/addon_path.h"
 #include "ombra/brand.h"
 #include "ombra/config.h"
+#include "ombra/display_id.h"
 #include "ombra/log.h"
 #include "ombra/panel_visibility.h"
 #include "ombra/util.h"
+#include "ombra/window_target.h"
 
 #include <shellscalingapi.h>
 
@@ -24,6 +26,7 @@ namespace {
 constexpr UINT  kPicturePx   = 256;   // the long side a picture is kept at
 constexpr size_t kRefusedMax = 64;
 constexpr DWORD kFollowMs    = 1000;  // how often the game's window is looked at
+constexpr DWORD kCoveredMs   = 500;   // how often a display a program fills is looked at
 constexpr DWORD kHungMs      = 10000; // a line not taken by then: the drawing hangs
 constexpr wchar_t kPanelWindowClass[] = L"OmbraPanelWindow";
 constexpr double kBackSec   = 0.12;  // from a toast's leaving to the panel's return: it is nearly out
@@ -90,7 +93,7 @@ std::shared_ptr<const FileIcon> PanelBoard::Load(const std::wstring& path) {
 void PanelBoard::Set(const ombra::PanelFeed& feed) {
     std::vector<Panel> next;
     for (const ombra::PanelFeed::Item& item : feed.panels) {
-        const auto old = std::find_if(panels_.begin(), panels_.end(), [&](const Panel& p) {
+        auto old = std::find_if(panels_.begin(), panels_.end(), [&](const Panel& p) {
             return p.view && p.item.addon == item.addon && p.item.id == item.id;
         });
         Panel panel;
@@ -107,7 +110,8 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
             }
             if (item.opacity) SetCardOpacity(*layout, *item.opacity);
             if (item.content_opacity) layout->root.opacity = *item.content_opacity;
-            panel.view = std::make_unique<PanelView>();
+            // The same view: a button stays under the pointer.
+            panel.view = old != panels_.end() ? std::move(old->view) : std::make_unique<PanelView>();
             panel.view->Set(std::move(*layout), [&](const std::string& path) {
                 return Load(item.dir + L"\\" + ombra::WideFromUtf8(path));
             });
@@ -152,6 +156,34 @@ void PanelBoard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const Sta
         const Panel& p = panels_[i.panel];
         p.view->Draw(dc, t, s * static_cast<float>(p.item.scale), rect(i.rect), shape.Get());
     }
+}
+
+std::vector<PanelButtonAt> PanelBoard::Buttons(const Theme& t, float s, const StackWindow& w) {
+    std::vector<PanelButtonAt> out;
+    for (const StackWindow::Item& i : w.items) {
+        const Panel&      p    = panels_[i.panel];
+        const D2D1_RECT_F card = D2D1::RectF(static_cast<float>(i.rect.left), static_cast<float>(i.rect.top),
+                                             static_cast<float>(i.rect.right), static_cast<float>(i.rect.bottom));
+        for (PanelView::Button& b : p.view->Buttons(t, s * static_cast<float>(p.item.scale), card)) {
+            RECT at{static_cast<LONG>(std::lround(b.rect.left)), static_cast<LONG>(std::lround(b.rect.top)),
+                    static_cast<LONG>(std::lround(b.rect.right)), static_cast<LONG>(std::lround(b.rect.bottom))};
+            OffsetRect(&at, w.bounds.left, w.bounds.top);
+            if (!IsRectEmpty(&at)) out.push_back({{p.item.addon, p.item.id, std::move(b.id)}, at});
+        }
+    }
+    return out;
+}
+
+bool PanelBoard::Point(const PanelButtonId& pointed, bool down) {
+    bool changed = false;
+    for (Panel& p : panels_) {
+        const bool here = !pointed.None() && p.item.addon == pointed.addon && p.item.id == pointed.panel;
+        if (p.view->Point(here ? pointed.button : std::string(), here && down)) {
+            p.revision = ++revisions_;
+            changed    = true;
+        }
+    }
+    return changed;
 }
 
 std::vector<int64_t> PanelBoard::Look(const StackWindow& w) const {
@@ -222,6 +254,7 @@ public:
         return true;
     }
     ~PanelWindows() {
+        WatchFront(false);
         while (!live_.empty()) Drop(live_.size() - 1);
         Follow(0);
     }
@@ -253,6 +286,18 @@ public:
         const bool ok = Arrange();
         if (look) StayAbove();
         return ok;
+    }
+
+    // Which buttons can be pressed now, and what the pointer does to them. After anything else changed.
+    bool Settle() {
+        SetButtons();
+        bool changed = false;
+        for (auto& [device, side] : sides_) changed |= side.board.Point(buttons_.Pointed(), buttons_.Down());
+        if (!changed) return true;
+        placed_ = false;
+        if (!Arrange()) return false;
+        SetButtons();
+        return true;
     }
 
     // Until the game is to be looked at again, or a panel comes back.
@@ -308,7 +353,61 @@ private:
         PopupSurface         surface{};
         PopupAway            away{};         // out of a toast's place; its window stays
         double               back_at = 0;    // when it returns; 0: not yet known, or not away
+        std::vector<PanelButtonAt> buttons{};
     };
+
+    // Over the game, clicks are the game's. Where the engine says a panel is on a display instead, the game
+    // isn't what that one shows; but it may just have come back there.
+    bool GameInFrontOn(const std::string& device) const {
+        DWORD      pid   = 0;
+        const HWND front = GetForegroundWindow();
+        if (!pid_ || !front || !GetWindowThreadProcessId(front, &pid) || pid != pid_) return false;
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        return GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mi) && ombra::WideFromUtf8(device) == mi.szDevice;
+    }
+
+    // The displays a program fills. The engine takes their panels down, but looks only once a second: its
+    // rule, at the moment something comes to the front.
+    const std::vector<std::string>& Covered() {
+        const HWND      front = GetForegroundWindow();
+        const ULONGLONG now   = GetTickCount64();
+        if (front != covered_front_ || (!covered_.empty() && now >= covered_at_)) {
+            covered_front_ = front;
+            covered_at_    = now + kCoveredMs;
+            covered_       = ombra::CoveredDisplays(ombra::SnapshotTargetWindows(), ombra::ActiveDisplays(), 0);
+        }
+        return covered_;
+    }
+
+    void SetButtons() {
+        std::vector<PanelButtonAt> now;
+        bool                       any = false;
+        for (const Live& l : live_) {
+            if (l.buttons.empty()) continue;
+            any = true;
+            if (l.away.Gone() || GameInFrontOn(l.device)) continue;
+            const std::vector<std::string>& covered = Covered();
+            if (std::find(covered.begin(), covered.end(), l.device) != covered.end()) continue;
+            for (const PanelButtonAt& b : l.buttons) now.push_back({b.id, b.at, l.hwnd});
+        }
+        WatchFront(any);
+        if (now.empty() && buttons_.Empty()) return;
+        buttons_.Set(now);
+    }
+
+    void WatchFront(bool on) {
+        if (on == (front_hook_ != nullptr)) return;
+        if (on) {
+            // Its call comes with this thread's messages and so wakes it: that is all it is for.
+            front_hook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                          [](HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0); },
+                                          0, 0, WINEVENT_OUTOFCONTEXT);
+        } else {
+            UnhookWinEvent(front_hook_);
+            front_hook_ = nullptr;
+        }
+    }
 
     void Follow(DWORD pid) {
         if (pid && pid == toast_pid_) return;
@@ -362,6 +461,8 @@ private:
                 if (old != before.end()) std::swap(live, *old);
                 live_.push_back(std::move(live));
                 if (!(ok = Show(live_.back(), side, w))) break;
+                live_.back().buttons.clear();
+                if (!device.empty()) live_.back().buttons = side.board.Buttons(side.theme, side.where->scale, w);
             }
             if (!ok) break;
         }
@@ -495,6 +596,11 @@ private:
     }
 
     PopupGraphics        gfx_;
+    PanelButtons         buttons_{SendPanelPress};
+    std::vector<std::string> covered_;
+    HWND                 covered_front_ = nullptr;
+    ULONGLONG            covered_at_    = 0;
+    HWINEVENTHOOK        front_hook_ = nullptr;  // while a panel has a button that may be pressed
     Theme                theme_;
     std::map<std::string, Side> sides_;  // by PanelFeed::Item::device
     std::vector<Live>    live_;
@@ -514,7 +620,7 @@ int Pump(FeedReader& reader) {
     PanelWindows windows;
     if (!windows.Init()) return 1;
     for (;;) {
-        if (!windows.ComeBack()) return 1;
+        if (!windows.ComeBack() || !windows.Settle()) return 1;
         const DWORD  toast   = windows.ToastPid();
         const HANDLE waits[] = {reader.news, windows.Toast()};
         const DWORD  count   = waits[1] ? 2 : 1;

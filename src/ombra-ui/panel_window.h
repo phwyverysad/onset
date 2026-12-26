@@ -2,6 +2,7 @@
 // lives only while one is up over a game. PanelBoard is what it draws, without a window.
 #pragma once
 
+#include "ombra-ui/panel_buttons.h"
 #include "ombra-ui/panel_stack.h"
 #include "ombra-ui/ui/panel_view.h"
 #include "ombra/panel_feed.h"
@@ -24,6 +25,11 @@ public:
     // Those the last Place found no room for, by their place in the feed.
     const std::vector<size_t>& NoRoom() const { return no_room_; }
     void Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const StackWindow& w);
+    // The buttons in `w` that can be pressed, on the desktop.
+    std::vector<PanelButtonAt> Buttons(const Theme& t, float s, const StackWindow& w);
+    // The button the pointer is over, if it is in one of these, and whether it is held down there.
+    // False: it looked so already.
+    bool Point(const PanelButtonId& pointed, bool down);
     // Differs from another window's, or the same one's before, if it would be drawn differently.
     // Of one scale and theme.
     std::vector<int64_t> Look(const StackWindow& w) const;

@@ -419,6 +419,10 @@
 //                      On, none are drawn over the game until off or this connection's end, so clips of
 //                      that time lack them too. They go just after the reply. Add-ons aren't told:
 //                      their "panels" event still says shown. Keep the connection open.
+//   panel_press     -> {"addon":string, "panel":string, "button":string}   (the user pressed it)
+//                   <- {"ok":true} | {"ok":false, "error":string}
+//                      The add-on hears "panel_button". Refused if that panel has no such button to
+//                      press as it is now: it may have changed since it was drawn.
 //   addon_set_enabled -> {"addon":string, "enabled":bool}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      An allowed add-on's switch; on also undoes "crashed". Allows nothing.
