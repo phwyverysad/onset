@@ -11020,6 +11020,69 @@ TEST_CASE("hud screen: add-on settings are saved whole, on their own key, and un
     CHECK(now[0].first == "ui.hud_layout");
 }
 
+TEST_CASE("hud screen: a panel is drawn anew once its add-on's settings are saved") {
+    HudSetsBench b;
+    const auto   ask = [&] {
+        b.host.answer = nullptr;
+        b.screen.OnStatusTick();
+        return static_cast<bool>(b.host.answer);
+    };
+    const auto width = [&] {
+        b.Draw();
+        const auto r = b.screen.PanelRect("one");
+        REQUIRE(r);
+        return r->right - r->left;
+    };
+    const auto one = [](const std::string& text) {
+        return R"({"ok":true,"panels":[{"addon":"a.x","id":"one","name":"Ex","folder":"","up":true,"panel":{"panel":"one","layout":{"text":")" + text +
+               R"("}}}]})";
+    };
+    const std::string wide = one("A much longer line than it had before"), narrow = one("i");
+    b.Draw();
+    // Settings may have been saved just before it opened; then it stops asking.
+    int looks = 0;
+    for (; looks < 100 && ask(); ++looks) b.Answer(R"({"ok":true,"panels":[]})");
+    CHECK(looks > 0);
+    CHECK(looks < 100);
+
+    b.Tab();
+    b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox")));
+    b.Click(HudSetsBench::Centre(b.At("save")));
+    REQUIRE(b.host.answer);
+    b.Answer(R"({"ok":true,"rejected":[]})");
+    const float before = width();
+    REQUIRE(ask());
+    const auto first = b.host.answer;
+    CHECK_FALSE(ask());  // one question at a time
+    first(ombra::ParseJson(wide));
+    const float after = width();
+    CHECK(after > before + 50);
+    CHECK(b.screen.PanelRect("two"));  // one the answer leaves out stays
+    CHECK_FALSE(b.screen.Dirty());
+
+    // Unanswered, or answered while a panel is held: asked again, however often.
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(ask());
+        b.host.answer(std::nullopt);
+    }
+    REQUIRE(ask());
+    const auto held = b.host.answer;
+    const auto at   = b.Middle("one");
+    b.screen.OnMouseDown(at);
+    held(ombra::ParseJson(narrow));
+    CHECK(width() == after);
+    b.screen.OnMouseUp(at);
+    REQUIRE(ask());
+
+    // An answer from before the screen was left and opened again changes nothing.
+    const auto late = b.host.answer;
+    b.screen.Close();
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    const float reopened = width();
+    late(ombra::ParseJson(wide));
+    CHECK(width() == reopened);
+}
+
 TEST_CASE("hud screen: the settings tab scrolls, and what is scrolled out takes no click") {
     HudSetsBench b(R"(,"game":{"exe":"cs2.exe","name":"CS"})");
     b.Tab();

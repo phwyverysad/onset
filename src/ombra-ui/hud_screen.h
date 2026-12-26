@@ -54,6 +54,9 @@ public:
     bool Open(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr);
     // The screen is left: a drag or an answer on its way changes nothing any more.
     void Close();
+    // Once a second while the screen shows: for a while after opening and after a save,
+    // whether add-ons have redrawn their panels as their settings want.
+    void OnStatusTick();
     bool InGame() const { return !game_.empty(); }
 
     // The window's own display, the card on it. Gives the theme its font scale back.
@@ -132,6 +135,11 @@ private:
         std::string           spot;                // where it would land; empty: nowhere has room for it
         std::optional<size_t> before;
     };
+
+    // What a panel of addon_panels' answer holds, with the add-on's own background and opacity. False: nothing usable.
+    static bool ReadContent(const ombra::JsonValue& entry, Panel& panel);
+    // The panels as they are now, from a newer answer: which ones there are stays.
+    void        TakeContent(const ombra::JsonValue& reply);
 
     const std::wstring& Title(size_t panel) const { return panels_[panel].title.empty() ? panels_[panel].name : panels_[panel].title; }
     ToastSpot           SpotOf(const ombra::HudPanel& how) const;
@@ -238,6 +246,8 @@ private:
     std::optional<size_t> selected_, focused_, to_room_;
     std::optional<Drag>   drag_;
     bool                  saving_ = false, leaving_ = false;  // leaving_: once the save is answered
+    int                   looks_left_ = 0;  // for what add-ons make of settings just saved
+    bool                  looking_ = false;  // one at a time, so an older answer can't come last
     std::wstring          problem_;
     uint64_t              opened_ = 0;  // an answer for an earlier opening is dropped
 

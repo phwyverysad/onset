@@ -84,7 +84,60 @@ JsonValue NameBox(const std::string& id, const std::string& name) {
     return panel;
 }
 
+// An add-on hears of its settings when it next looks, which may take it a second or two.
+constexpr int kLooks = 10;
+
 }  // namespace
+
+bool HudScreen::ReadContent(const JsonValue& entry, Panel& panel) {
+    std::string      error;
+    const JsonValue* holds  = entry.Find("panel");
+    auto             parsed = holds ? ombra::ParsePanelLayout(*holds, error) : std::nullopt;
+    if (parsed) {
+        panel.panel = *holds;
+    } else {
+        panel.panel = NameBox(panel.id, Str(entry, "name"));
+        parsed      = ombra::ParsePanelLayout(panel.panel, error);
+    }
+    if (!parsed) {
+        ombra::Log::Warn("hud: %s/%s can't be arranged: %s", panel.addon.c_str(), panel.id.c_str(), error.c_str());
+        return false;
+    }
+    const double card = parsed->background ? (parsed->background->rgba & 0xFF) / 255.0 : 1.0;
+    panel.own_background = std::round(100 * parsed->opacity * card);
+    panel.own_opacity    = std::round(100 * (std::max)(ombra::kHudContentOpacityMin, parsed->root.opacity));
+    return true;
+}
+
+void HudScreen::TakeContent(const JsonValue& reply) {
+    const JsonValue* list = reply.Find("panels");
+    if (!list || list->type != JsonValue::Type::Array) return;
+    bool changed = false;
+    for (const JsonValue& entry : list->arr) {
+        const auto it = std::find_if(panels_.begin(), panels_.end(), [&](const Panel& p) { return p.addon == Str(entry, "addon") && p.id == Str(entry, "id"); });
+        if (it == panels_.end()) continue;
+        Panel now = *it;
+        now.dir   = ombra::WideFromUtf8(Str(entry, "folder"));
+        if (!entry.Find("panel") || !ReadContent(entry, now) || (now.dir == it->dir && ombra::JsonEquals(now.panel, it->panel))) continue;
+        *it     = std::move(now);
+        changed = true;
+    }
+    if (changed) host_->RequestRepaint();
+}
+
+void HudScreen::OnStatusTick() {
+    if (looks_left_ <= 0 || looking_ || drag_) return;  // a panel being dragged keeps its size
+    looking_ = true;
+    JsonValue req = JsonValue::MakeObject();
+    req.Set("type", JsonValue::MakeStr("addon_panels"));
+    host_->RequestAsync(std::move(req), 1000, [this, opened = opened_](std::optional<JsonValue> reply) {
+        if (opened != opened_) return;
+        looking_ = false;
+        if (!reply || drag_) return;  // the next tick asks again
+        --looks_left_;
+        TakeContent(*reply);
+    });
+}
 
 bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, const JsonValue* addons_reply) {
     const JsonValue* list   = reply.Find("panels");
@@ -105,6 +158,7 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
     }
 
     Close();
+    looks_left_ = kLooks;  // settings may have been saved just before
     panels_.clear();
     std::vector<HudEdit::Name> names;
     for (const JsonValue& p : list->arr) {
@@ -116,21 +170,7 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
         panel.dir   = ombra::WideFromUtf8(Str(p, "folder"));
         const JsonValue* desktop = p.Find("desktop");
         panel.desktop = desktop && desktop->type == JsonValue::Type::Bool && desktop->b;
-        const JsonValue* holds = p.Find("panel");
-        auto parsed = holds ? ombra::ParsePanelLayout(*holds, error) : std::nullopt;
-        if (parsed) {
-            panel.panel = *holds;
-        } else {
-            panel.panel = NameBox(panel.id, Str(p, "name"));
-            parsed      = ombra::ParsePanelLayout(panel.panel, error);
-        }
-        if (!parsed) {
-            ombra::Log::Warn("hud: %s/%s can't be arranged: %s", panel.addon.c_str(), panel.id.c_str(), error.c_str());
-            continue;
-        }
-        const double card = parsed->background ? (parsed->background->rgba & 0xFF) / 255.0 : 1.0;
-        panel.own_background = std::round(100 * parsed->opacity * card);
-        panel.own_opacity    = std::round(100 * (std::max)(ombra::kHudContentOpacityMin, parsed->root.opacity));
+        if (!ReadContent(p, panel)) continue;
         names.emplace_back(panel.addon, panel.id);
         panels_.push_back(std::move(panel));
     }
@@ -173,6 +213,8 @@ bool HudScreen::Open(const JsonValue& reply, const JsonValue& config_reply, cons
 void HudScreen::Close() {
     ++opened_;
     saving_ = leaving_ = false;
+    looks_left_ = 0;
+    looking_ = false;
     problem_.clear();
     drag_.reset();
     aimed_.reset();
@@ -1490,7 +1532,10 @@ void HudScreen::Save() {
         saving_ = false;
         const bool leave = std::exchange(leaving_, false);
         if (layout_saved) edit_.Saved(sent);
-        if (settings_saved) settings_.Saved(settings);
+        if (settings_saved) {
+            settings_.Saved(settings);
+            looks_left_ = kLooks;
+        }
         if (!saved)
             problem_ = layout_failed + settings_failed + toast_failed > 1 ? Tr(L"Your changes couldn't be saved. Try again.")
                        : layout_failed   ? Tr(L"The layout couldn't be saved. Try again.")

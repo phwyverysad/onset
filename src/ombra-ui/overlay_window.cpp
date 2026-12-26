@@ -3725,7 +3725,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kStatusTimerId) OnStatusTick();
             // Buttons whose process ended said nothing.
             if (wp == kStatusTimerId && !bright_.empty() && CardsToPress() != bright_) RenderFrame();
-            if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Hud && SyncSideWindows()) RenderFrame();
+            if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Hud) {
+                if (SyncSideWindows()) RenderFrame();
+                hud_screen_->OnStatusTick();
+            }
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Settings && settings_screen_)
                 settings_screen_->OnStatusTick();
             if (wp == kStatusTimerId && active_screen_ == ActiveScreen::Clips && clips_screen_) clips_screen_->OnStatusTick();
