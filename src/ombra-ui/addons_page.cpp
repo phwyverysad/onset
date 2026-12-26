@@ -669,7 +669,7 @@ AccessCard::Line ScopeLine(const std::string& scope, bool on_save, bool in_menu)
     if (scope == "window") return {IconType::AppWindow, Tr(L"Show its own windows. While it runs, it can see your screen")};
     if (scope == "performance") return {IconType::Eye, Tr(L"Read your game's fps and GPU stats")};
     if (scope == "panels") return {IconType::Monitor, Tr(L"Show things over your game")};
-    if (scope == "media") return {IconType::Music, Tr(L"See what music or video is playing, and control it")};
+    if (scope == "media") return {IconType::Music, Tr(L"See and control media playback (music/video)")};
     return {IconType::Alert, ombra::WideFromUtf8(scope)};  // a newer engine's scope: its name, not nothing
 }
 

@@ -668,8 +668,8 @@ msgid "Show things over your game"
 msgstr "Показывать информацию поверх игры"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "See what music or video is playing, and control it"
-msgstr "Видеть, какая музыка или видео играет, и управлять воспроизведением"
+msgid "See and control media playback (music/video)"
+msgstr "Видеть воспроизведение медиа (музыка/видео) и управлять им"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Kept apart: it can't open your other files, programs or games."
