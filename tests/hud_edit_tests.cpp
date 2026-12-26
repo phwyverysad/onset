@@ -92,7 +92,7 @@ TEST_CASE("hud edit: a layout for one game starts as the one for all, then goes 
     CHECK_FALSE(e.Dirty());
     e.SetOnlyThisGame(true);  // a look at the other one loses nothing
     CHECK(e.Get(1).hidden);
-    e.Saved();
+    e.Saved(e.Layout());
     CHECK_FALSE(e.Dirty());
     e.SetOnlyThisGame(false);
     CHECK(e.Dirty());

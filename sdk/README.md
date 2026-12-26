@@ -410,8 +410,8 @@ third argument of `ShowPanel` changes the card around the layout: `background`, 
 yours is drawn as given. A user's own choice of opacity replaces the card's, and that of the layout's outermost
 item: to fade something as your data changes, set it on an item inside. A mistake is refused with `bad_request` and a sentence that names its place.
 
-You can list your panels in the manifest, at most 32, each with a sample. Nothing shows the samples yet: they
-are for a coming way to arrange panels while your add-on isn't running.
+You can list your panels in the manifest, at most 32, each with a sample. The user arranges their
+panels in the overlay, where the sample stands in while your add-on isn't running, or its name in a plain box without one.
 
 ```json
 "panels": [

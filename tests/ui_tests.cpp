@@ -11,6 +11,7 @@
 
 #include <cmath>
 
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/clips_screen.h"
 #include "ombra-ui/marker_icon.h"
 #include "ombra-ui/overlay_window.h"
@@ -8159,8 +8160,9 @@ TEST_CASE("overlay: the header's eye shows while an add-on has panels, and turns
     CHECK(host.HudBounds().right == 0);
     status(R"({"panels":{"on":true}})");
     CHECK(host.HudOnForTest() == true);
-    CHECK(host.HeaderStopsForTest().size() == without + 1);
-    CHECK(host.HudBounds().right < host.BellBounds().left);
+    CHECK(host.HeaderStopsForTest().size() == without + 2);
+    CHECK(host.HudBounds().right <= host.HudEditBounds().left);
+    CHECK(host.HudEditBounds().right < host.BellBounds().left);
     ClickAt(host, host.HudBounds());
     CHECK(host.HudOnForTest() == false);
     ClickAt(host, host.HudBounds());
@@ -10004,6 +10006,280 @@ TEST_CASE("overlay: the user's switch closes it, an app's steal does not") {
     CHECK(UserMovedForeground(wrap));
     wrap.system_input_ms = 0xFFFFFE00u;  // before the show
     CHECK_FALSE(UserMovedForeground(wrap));
+}
+
+// ---- Arranging the on-screen panels (hud_screen.h) ----
+
+namespace {
+struct HudHost : FakeScreenHost {
+    ActiveScreen went = ActiveScreen::Hud;
+    void SwitchScreen(ActiveScreen s) override { went = s; }
+    JsonValue patch;
+    std::function<void(std::optional<JsonValue>)> answer;
+    void RequestAsync(JsonValue req, DWORD, std::function<void(std::optional<JsonValue>)> on_result) override {
+        if (const JsonValue* p = req.Find("config")) patch = *p;
+        answer = std::move(on_result);
+    }
+};
+
+struct HudBench {
+    HeadlessDraw h{1280, 720};
+    HudHost      host;
+    HudScreen    screen{&host};
+    D2D1_RECT_F  area = D2D1::RectF(0, 0, 1280, 720);
+    float        scale = 1;
+
+    static JsonValue Panels(const char* game = "") {
+        return ombra::ParseJson(std::string(R"({"panels":[
+            {"addon":"a.x","id":"one","name":"Ex","title":"One","folder":"","up":false,"panel":{"panel":"one","layout":{"text":"13 : 9"}}},
+            {"addon":"a.x","id":"two","name":"Ex","title":"Two","folder":"","up":false,"panel":{"panel":"two","layout":{"text":"Kills"}}},
+            {"addon":"b.y","id":"bare","name":"Why","folder":"","up":false}])") + game + "}");
+    }
+    static JsonValue Config(const char* layout) {
+        return ombra::ParseJson(std::string(R"({"config":{"ui.toast_position":"top_left","capture.target":"monitor","ui.hud_layout":)") + layout + "}}");
+    }
+    void Draw() {
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        h.theme.SetFontScale(scale);
+        screen.Draw(h.dc.Get(), h.theme, area, scale);
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+    }
+    D2D1_POINT_2F Middle(const char* id) {
+        const auto r = screen.PanelRect(id);
+        REQUIRE(r);
+        return D2D1::Point2F((r->left + r->right) / 2, (r->top + r->bottom) / 2);
+    }
+    void Click(D2D1_POINT_2F at) {
+        screen.OnMouseMove(at);
+        screen.OnMouseDown(at);
+        screen.OnMouseUp(at);
+        Draw();
+    }
+    void Drag(D2D1_POINT_2F from, D2D1_POINT_2F to) {
+        screen.OnMouseMove(from);
+        screen.OnMouseDown(from);
+        screen.OnMouseMove(to);
+        Draw();
+    }
+};
+}  // namespace
+
+TEST_CASE("hud screen: a dragged panel lands in the spot and place it is let go over") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    // The one that names no spot goes to the corner the notifications don't use.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"two","spot":"bottom_left"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+    CHECK(b.Middle("one").y < 360);
+    CHECK(b.Middle("bare").x > 640);  // its add-on's name stands in for it
+    CHECK(b.Middle("two").x < 640);
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    b.Drag(b.Middle("two"), D2D1::Point2F(640, 700));
+    CHECK(b.screen.Dragging());
+    CHECK_FALSE(b.screen.Edit().Dirty());  // not before it is let go
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    CHECK(b.screen.Edit().Get(1).spot == "bottom_center");
+    CHECK(b.screen.Selected() == 1);
+
+    // Above another in its spot: before it.
+    const auto one = *b.screen.PanelRect("one");
+    b.Drag(b.Middle("two"), D2D1::Point2F(1200, one.top + 1));
+    b.screen.OnMouseUp(D2D1::Point2F(1200, one.top + 1));
+    b.Draw();
+    CHECK(b.Middle("two").y < b.Middle("one").y);
+
+    // Taken away mid-drag, or Esc: it stays where it was.
+    b.screen.Escape();
+    const auto before = b.screen.Edit().Get(0).spot;
+    b.Drag(b.Middle("one"), D2D1::Point2F(100, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(-1, -1));
+    CHECK(b.screen.Edit().Get(0).spot == before);
+    b.Draw();
+    b.Drag(b.Middle("one"), D2D1::Point2F(100, 700));
+    b.screen.Escape();
+    CHECK_FALSE(b.screen.Dragging());
+    b.screen.OnMouseUp(D2D1::Point2F(100, 700));
+    CHECK(b.screen.Edit().Get(0).spot == before);
+}
+
+TEST_CASE("hud screen: Save sends the whole layout, and leaving with changes asks first") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const char* saved = R"([{"game":"","panels":[{"addon":"off.z","id":"kept","spot":"top_left"}]},{"game":"other.exe","panels":[]}])";
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(saved)));
+    b.Draw();
+    b.screen.Escape();
+    CHECK(b.host.went == ActiveScreen::Home);
+    CHECK(b.host.modal_count == 0);
+
+    std::optional<JsonValue> now;
+    b.screen.on_saved = [&](const JsonValue& v) { now = v; };
+    b.screen.MoveFocus(false);
+    b.Draw();
+    REQUIRE(b.screen.OnKeyDown(VK_DELETE));  // the first panel, hidden by key
+    b.Draw();
+    CHECK(b.screen.Edit().Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+
+    const auto save = [&] {
+        for (int i = 0; i < 40 && !b.host.answer; ++i) {
+            b.screen.MoveFocus(false);
+            Control* c = b.screen.FocusedForTest();
+            const auto* button = dynamic_cast<ButtonControl*>(c);
+            if (button && button->kind == ButtonControl::Kind::Primary) b.screen.OnKeyDown(VK_RETURN);
+        }
+        REQUIRE(b.host.answer);
+    };
+    save();
+    const JsonValue* sent = b.host.patch.Find("ui.hud_layout");
+    REQUIRE(sent);
+    std::string err;
+    CHECK(ombra::ValidateHudLayout(*sent, err));
+    const auto layout = ombra::ParseHudLayout(*sent);
+    REQUIRE(layout.size() == 2);  // the other game's is still there
+    CHECK(std::any_of(layout[0].panels.begin(), layout[0].panels.end(), [](const auto& p) { return p.addon == "off.z"; }));
+
+    std::exchange(b.host.answer, nullptr)(std::nullopt);  // refused: the edits stay
+    CHECK(b.screen.Edit().Dirty());
+    CHECK_FALSE(now);
+    b.Draw();
+    save();
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(now);
+
+    // An answer that comes after the screen was opened again is not that opening's.
+    b.Draw();
+    b.screen.MoveFocus(false);
+    b.screen.OnKeyDown(VK_DELETE);
+    b.Draw();
+    save();
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    std::exchange(b.host.answer, nullptr)(std::nullopt);
+    b.Draw();
+    CHECK_FALSE(b.screen.Edit().Dirty());
+}
+
+TEST_CASE("hud screen: a drop back in place, Discard and a pressed button leave nothing behind") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"},
+        {"addon":"a.x","id":"two","spot":"bottom_right"},{"addon":"b.y","id":"bare","spot":"top_right","hidden":true}]}])")));
+    b.Draw();
+    const auto one = b.Middle("one");
+    b.Drag(one, D2D1::Point2F(one.x + 20, one.y));
+    REQUIRE(b.screen.Dragging());
+    b.screen.OnMouseUp(D2D1::Point2F(one.x + 20, one.y));
+    b.Draw();
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Hidden by a button that had the keys: they are gone when it shows for the next panel.
+    b.Click(b.Middle("one"));
+    const auto press = [&](const wchar_t* label) {
+        for (int i = 0; i < 40; ++i) {
+            b.screen.MoveFocus(false);
+            const auto* button = dynamic_cast<ButtonControl*>(b.screen.FocusedForTest());
+            if (!button || button->label != label) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            return true;
+        }
+        return false;
+    };
+    REQUIRE(press(L"Hide"));
+    CHECK_FALSE(b.screen.PanelRect("one"));
+    b.Click(b.Middle("two"));
+    CHECK_FALSE(b.screen.FocusedForTest());
+    b.screen.OnKeyDown(VK_RETURN);
+    b.Draw();
+    CHECK(b.screen.PanelRect("two"));
+
+    // Shown, which selects it, then discarded: the hidden list is back.
+    REQUIRE(press(L"Discard"));
+    b.screen.OnMouseDown(D2D1::Point2F(640, 40));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 40));
+    b.Draw();
+    REQUIRE(press(L"Show"));
+    REQUIRE(b.screen.Selected());
+    REQUIRE(press(L"Discard"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK_FALSE(b.screen.Selected());
+    CHECK_FALSE(b.screen.PanelRect("bare"));
+
+    // Esc while a save is on its way waits for the answer.
+    b.Click(b.Middle("two"));
+    REQUIRE(press(L"Hide"));
+    REQUIRE(press(L"Save"));
+    REQUIRE(b.host.answer);
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 0);
+    CHECK(b.host.went == ActiveScreen::Hud);
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK(b.host.went == ActiveScreen::Home);
+}
+
+TEST_CASE("hud screen: it opens only on answers it can use") {
+    HudBench b;
+    CHECK_FALSE(b.screen.Open(ombra::ParseJson(R"({"ok":false})"), HudBench::Config("[]")));
+    CHECK_FALSE(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"ok":false})")));
+    CHECK(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{}})")));  // nothing saved yet
+    CHECK_FALSE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":3}])")));
+    CHECK(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    CHECK_FALSE(b.screen.InGame());
+    CHECK(b.screen.Open(HudBench::Panels(R"(,"game":{"exe":"cs2.exe","name":""})"), HudBench::Config("[]")));
+    CHECK(b.screen.InGame());
+}
+
+TEST_CASE("hud screen: panels with no room are offered another spot") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    b.area = D2D1::RectF(0, 0, 1280, 110);  // one panel to a spot
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    const bool two = b.screen.PanelRect("two").has_value(), bare = b.screen.PanelRect("bare").has_value();
+    REQUIRE_FALSE((two && bare));
+    const int hidden = two ? 2 : 1;
+    b.area.bottom = 720;
+    b.Draw();
+    CHECK(b.screen.PanelRect("bare"));  // with room they're all back
+    b.area.bottom = 110;
+    b.Draw();
+    for (int i = 0; i < 20 && !b.screen.Selected(); ++i) {
+        b.screen.MoveFocus(false);
+        if (dynamic_cast<ButtonControl*>(b.screen.FocusedForTest())) b.screen.OnKeyDown(VK_RETURN);
+        b.Draw();
+    }
+    REQUIRE(b.screen.Selected());
+    CHECK((*b.screen.Selected() == static_cast<size_t>(hidden) || *b.screen.Selected() == 2));
+    CHECK_FALSE(b.screen.Edit().Get(*b.screen.Selected()).spot.empty());
+}
+
+TEST_CASE("overlay: the button by the eye opens the arranging, and Esc goes back to it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":{"on":false}})"));
+    host.RenderForDriver();
+    ClickAt(host, host.HudEditBounds());
+    CHECK(host.ModalOpen());  // no engine to ask: it says so
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+    PressKey(host, VK_ESCAPE);
+    REQUIRE_FALSE(host.ModalOpen());
+
+    REQUIRE(host.OpenHud(HudBench::Panels(), HudBench::Config("[]")));
+    host.RenderForDriver();
+    CHECK(host.HeaderStopsForTest().empty());
+    CHECK(host.HudEditBounds().right == 0);
+    PressKey(host, VK_ESCAPE);
+    CHECK(host.HeadlessOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    CHECK(host.HudEditBounds().right > 0);
 }
 
 }  // namespace ombra_ui::test

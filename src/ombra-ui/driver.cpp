@@ -17,7 +17,7 @@
 //
 // A target is "text" (exact match, else prefix; "text"#2 = second match in draw order, default
 // the top-most; "text" in "row" = the match level with another text, as "Its settings" in "Game
-// events"), key:<setting.key>, x,y, gear, back, close, bell or hud. Commands (one per line, # comments):
+// events"), key:<setting.key>, x,y, gear, back, close, bell, hud, hudedit or panel:ID (one being arranged). Commands (one per line, # comments):
 //   home | settings | clips | setup | rail NAME|N | tab N|"label"
 //   seedclips N [SECONDS]: N short cuts of the user's newest clips into the sandbox's clips folder
 //     (the only folder the Clips screen lists in an isolated instance); the originals are only read
@@ -84,6 +84,8 @@
 //     with LEFT s of space left, APPS (0-5) sample apps' recordings as header pills, KEYS the record hotkey
 //   fixture hud on|off|-: an add-on has panels, switched on or off (- = none has): the header's eye.
 //     Click it as `hud`; `fixture rec` keeps it
+//   fixture arrange [game] [none] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
+//     with a game running (none: no panels at all; target: capture.target)
 //   fixture run GAME|"GAME"|- TARGET MODE [off]: the status Capture > Video reads (- = no game running)
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
@@ -106,6 +108,7 @@
 // "hidden": `text` marks it, and find-by-text, overflow and overlap checks skip it.
 #include "ombra-ui/overlay_window.h"
 #include "ombra/brand.h"
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
@@ -497,7 +500,17 @@ private:
         }
         if (spec == "gear" || spec == "back" || spec == "close") return Hit{host_.HeaderButtonBounds(spec == "close"), spec};
         if (spec == "bell") return Hit{host_.BellBounds(), spec};
-        if (spec == "hud") return Hit{host_.HudBounds(), spec};
+        if (spec == "hud" || spec == "hudedit") {
+            const D2D1_RECT_F r = spec == "hud" ? host_.HudBounds() : host_.HudEditBounds();
+            if (r.right > r.left) return Hit{r, spec};
+            std::printf("  no add-on has panels, so %s doesn't show\n", spec.c_str());
+            return std::nullopt;
+        }
+        if (spec.rfind("panel:", 0) == 0) {
+            if (const auto r = host_.GetHudScreen()->PanelRect(spec.substr(6))) return Hit{*r, spec};
+            std::printf("  no such panel on screen: %s\n", spec.c_str());
+            return std::nullopt;
+        }
         float x = 0, y = 0, w = 0, h = 0;
         if (sscanf_s(spec.c_str(), "%f,%f,%f,%f", &x, &y, &w, &h) == 4) return Hit{D2D1::RectF(x, y, x + w, y + h), spec};
         if (sscanf_s(spec.c_str(), "%f,%f", &x, &y) == 2) return Hit{D2D1::RectF(x, y, x + 1, y + 1), spec};
@@ -557,6 +570,10 @@ private:
                 status.Set("panels", std::move(panels));
                 host_.ApplyStatusForTest(status);
                 return Settle();
+            }
+            if (arg(1) == "arrange") {
+                const auto has = [&](const char* word) { return std::find(w.begin() + 2, w.end(), word) != w.end(); };
+                return ArrangeFixture(has("game"), has("none"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
             }
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
@@ -1629,11 +1646,37 @@ private:
         }
     }
 
+    void ArrangeFixture(bool game, bool none, const char* target) {
+        const auto panels = ombra::ParseJson(none ? R"({"panels":[]})" : R"({"panels":[
+            {"addon":"example.score","id":"score","name":"Match stats","title":"Score","folder":"","up":false,"panel":{"panel":"score","layout":{"column":[
+                {"text":"Match point","size":12},{"text":"13 : 9","size":22}]}}},
+            {"addon":"example.score","id":"feed","name":"Match stats","title":"Kill feed","folder":"","up":false,"panel":{"panel":"feed","layout":{"column":[
+                {"text":"Double kill"},{"text":"Headshot, 34 m"},{"text":"Round won"}]}}},
+            {"addon":"example.timer","id":"timer","name":"Round timer","title":"Timer","folder":"","up":false,"panel":{"panel":"timer","layout":{"column":[
+                {"text":"1:24","size":22}]}}},
+            {"addon":"example.plain","id":"plain","name":"Crosshair tips","folder":"","up":false}]})");
+        const auto layout = ombra::ParseJson(R"([{"game":"","panels":[{"addon":"example.score","id":"score","spot":"top_left"},
+            {"addon":"example.score","id":"feed","spot":"top_right"},{"addon":"example.timer","id":"timer","spot":"top_center","hidden":true},
+            {"addon":"example.plain","id":"plain","spot":"bottom_left"}]}])");
+        ombra::JsonValue reply = panels, config = ombra::JsonValue::MakeObject(), flat = ombra::SerializeConfigFlat(ombra::Config{});
+        if (game) {
+            ombra::JsonValue g = ombra::JsonValue::MakeObject();
+            g.Set("exe", ombra::JsonValue::MakeStr("cs2.exe"));
+            g.Set("name", ombra::JsonValue::MakeStr("Counter-Strike 2"));
+            reply.Set("game", std::move(g));
+        }
+        flat.Set("ui.hud_layout", layout);
+        flat.Set("capture.target", ombra::JsonValue::MakeStr(target));
+        config.Set("config", std::move(flat));
+        if (!host_.OpenHud(reply, config)) return Fail("fixture arrange: not opened");
+        Settle();
+    }
+
     void Status() {
         Frame();
         const ActiveScreen s = host_.ActiveScreenForDriver();
         std::printf("  screen %s%s%s, %zu text items\n",
-                    s == ActiveScreen::Home ? "home" : s == ActiveScreen::Settings ? "settings" : s == ActiveScreen::Setup ? "setup" : "clips",
+                    s == ActiveScreen::Home ? "home" : s == ActiveScreen::Settings ? "settings" : s == ActiveScreen::Setup ? "setup" : s == ActiveScreen::Hud ? "arrange" : "clips",
                     host_.ModalOpen() ? ", modal open" : "", host_.PopupOpen() ? ", popup open" : "",
                     probe_->texts.size());
     }

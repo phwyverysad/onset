@@ -36,6 +36,8 @@ namespace ombra_ui {
 
 using Microsoft::WRL::ComPtr;
 
+class HudScreen;
+
 class OverlayHost : public ScreenHost {
 public:
     OverlayHost();
@@ -92,6 +94,10 @@ public:
     D2D1_RECT_F HeaderButtonBounds(bool close) const;  // gear (Home) / back (Settings), or close
     D2D1_RECT_F BellBounds() const { return bell_btn_.bounds; }  // empty off Home
     D2D1_RECT_F HudBounds() const { return hud_btn_.bounds; }    // empty while it doesn't show
+    D2D1_RECT_F HudEditBounds() const { return hud_edit_btn_.bounds; }
+    HudScreen*  GetHudScreen() { return hud_screen_.get(); }
+    // Shows the screen that arranges the panels, from the engine's answers. False: they weren't usable.
+    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config);
     std::optional<bool> HudOnForTest() const { return hud_on_; }
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
     void PasteText(const std::wstring& text);  // into the field in use, if any
@@ -363,6 +369,7 @@ private:
     std::unique_ptr<SettingsScreen> settings_screen_;
     std::unique_ptr<ClipsScreen>    clips_screen_;
     std::unique_ptr<SetupScreen>    setup_screen_;
+    std::unique_ptr<HudScreen>      hud_screen_;
     std::unique_ptr<ModalDialog>    active_modal_;
     std::unique_ptr<Popup> active_popup_;  // a menu or the colour editor, above everything but a modal
     void ReapClosedPopup();
@@ -412,6 +419,11 @@ private:
     bool     hud_wanted_ = false;     // the last click's, also while a failed status hides the eye
     std::shared_ptr<RequestTail> hud_tail_;  // of the request on its way
     uint64_t hud_settled_ms_ = 0;     // the engine's last answer to a click
+    IconButtonControl hud_edit_btn_;  // right of the eye: arranges the panels
+    // While it lives the engine keeps the live panels hidden: this process draws them itself.
+    class PanelsHold;
+    std::unique_ptr<PanelsHold> panels_hold_;
+    D2D1_RECT_F HudArea() const;  // where panels may stand on this display, in the window's pixels
     bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }
     void UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms);
     void SetHudOn(std::optional<bool> on);

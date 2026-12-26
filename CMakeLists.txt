@@ -262,6 +262,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/frame_clock.cpp
     src/ombra-ui/overlay_window.cpp
     src/ombra-ui/hud_edit.cpp
+    src/ombra-ui/hud_screen.cpp
     src/ombra-ui/panel_stack.cpp
     src/ombra-ui/panel_window.cpp
     src/ombra-ui/popup_window.cpp

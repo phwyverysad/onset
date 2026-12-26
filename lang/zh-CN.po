@@ -1534,6 +1534,200 @@ msgid "+{0} more"
 msgid_plural "+{0} more"
 msgstr[0] "+{0} 项"
 
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top left"
+msgstr "左上"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom left"
+msgstr "左下"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Top middle"
+msgstr "顶部中间"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Bottom middle"
+msgstr "底部中间"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top right"
+msgstr "右上"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom right"
+msgstr "右下"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No spot has room for it. Hide another panel first."
+msgstr "所有位置都放不下它。请先隐藏其他面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room here"
+msgstr "此处放不下"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Arrange your HUD"
+msgstr "调整 HUD 布局"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Drag a panel to another spot, or click it to change it."
+msgstr "将面板拖到其他位置，或点击面板进行修改。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Layout for"
+msgstr "布局适用于"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "All games"
+msgstr "所有游戏"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Only {0}"
+msgstr "仅 {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "None of your add-ons has a panel for this game."
+msgstr "你的插件都没有适用于此游戏的面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "None of your add-ons has a panel."
+msgstr "你的插件都没有面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hidden"
+msgstr "已隐藏"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Move"
+msgstr "移动"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Show"
+msgstr "显示"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room in its spot"
+msgstr "所在位置放不下"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "And {0} more"
+msgstr "还有 {0} 个"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Reset layout"
+msgstr "重置布局"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Discard"
+msgstr "放弃更改"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Save"
+msgstr "保存"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not now: Record is set to {0}, which leaves panels out."
+msgstr "当前不会：录制对象为“{0}”，不包含面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "One window"
+msgstr "单个窗口"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "The game"
+msgstr "游戏窗口"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not shown: its spot has no room for it."
+msgstr "未显示：所在位置放不下。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Small"
+msgstr "小"
+
+#: src/ombra-ui/hud_screen.cpp
+msgctxt "panel size"
+msgid "Medium"
+msgstr "中"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Large"
+msgstr "大"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Size"
+msgstr "大小"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "贴边"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "悬浮"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "视觉风格"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Background"
+msgstr "背景"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Opacity"
+msgstr "不透明度"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Show in clips"
+msgstr "在片段中显示"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hide"
+msgstr "隐藏"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Take off the screen"
+msgstr "从屏幕上移除"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Leave without saving?"
+msgstr "不保存就离开？"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes to the layout will be lost."
+msgstr "对布局的更改将丢失。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Leave"
+msgstr "离开"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Keep editing"
+msgstr "继续编辑"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The layout couldn't be saved. Try again."
+msgstr "无法保存布局，请重试。"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Last {0} min"
@@ -1678,6 +1872,18 @@ msgid "Keep recording"
 msgstr "继续录制"
 
 #: src/ombra-ui/overlay_window.cpp
+msgid "Your HUD can't be arranged right now"
+msgstr "暂时无法调整 HUD 布局"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "The saved layout couldn't be read. Ombra's log says why."
+msgstr "无法读取已保存的布局。原因见 Ombra 的日志。"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Ombra didn't answer. Try again in a moment."
+msgstr "Ombra 没有响应，请稍后再试。"
+
+#: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
 msgstr "自动调优失败"
 
@@ -1776,10 +1982,6 @@ msgid "Appearance"
 msgstr "外观"
 
 #: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "视觉风格"
-
-#: src/ombra-ui/screens.cpp
 msgid "Layout"
 msgstr "布局"
 
@@ -1813,14 +2015,6 @@ msgstr "仅游戏中"
 #: src/ombra-ui/screens.cpp
 msgid "Displays"
 msgstr "显示器"
-
-#: src/ombra-ui/screens.cpp
-msgid "The game"
-msgstr "游戏窗口"
-
-#: src/ombra-ui/screens.cpp
-msgid "One window"
-msgstr "单个窗口"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -1869,14 +2063,6 @@ msgid "Round"
 msgstr "圆角"
 
 #: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "悬浮"
-
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "贴边"
-
-#: src/ombra-ui/screens.cpp
 msgid "Center"
 msgstr "居中"
 
@@ -1915,22 +2101,6 @@ msgstr "对比度"
 #: src/ombra-ui/screens.cpp
 msgid "Accent"
 msgstr "强调色"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top right"
-msgstr "右上"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom right"
-msgstr "右下"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top left"
-msgstr "左上"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom left"
-msgstr "左下"
 
 #: src/ombra-ui/screens.cpp
 msgid "Top center"
@@ -3651,10 +3821,6 @@ msgid "While no game is open"
 msgstr "未打开游戏时"
 
 #: src/ombra-ui/screens.cpp
-msgid "Show"
-msgstr "显示"
-
-#: src/ombra-ui/screens.cpp
 msgid "Hidden from this list."
 msgstr "已从此列表中隐藏。"
 
@@ -4541,10 +4707,6 @@ msgid "Close to the red Ombra uses for errors"
 msgstr "接近 Ombra 用于表示错误的红色"
 
 #: src/ombra-ui/ui/controls.cpp
-msgid "Background"
-msgstr "背景"
-
-#: src/ombra-ui/ui/controls.cpp
 msgid "Cards"
 msgstr "卡片"
 
@@ -4626,14 +4788,6 @@ msgstr "缓冲文件 {0} · 可用 {1}"
 #: src/ombra-ui/ui/disk_location.cpp
 msgid "Default folder · {0}"
 msgstr "默认文件夹 · {0}"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Discard"
-msgstr "放弃更改"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Save"
-msgstr "保存"
 
 #: src/ombra-ui/ui/widget.cpp
 msgid "Jan"

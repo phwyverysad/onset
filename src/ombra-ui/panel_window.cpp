@@ -106,6 +106,7 @@ void PanelBoard::Set(const ombra::PanelFeed& feed) {
     }
     panels_ = std::move(next);
     windows_.clear();  // they index the panels before
+    no_room_.clear();
     // What no panel shows any more goes; a refused one is remembered, up to a point, to be logged once.
     std::erase_if(pictures_, [&](const auto& p) { return p.second.icon ? p.second.icon.use_count() == 1 : pictures_.size() > kRefusedMax; });
 }
@@ -117,7 +118,9 @@ void PanelBoard::Place(const Theme& t, const RECT& area, float s) {
         stack.push_back({ParseToastSpot(p.item.spot), p.item.attached, p.item.in_clips, static_cast<int>(size.width),
                          static_cast<int>(size.height)});
     }
-    windows_ = StackPanels(stack, area, ToastCard::EdgeRadius(t, s), s).windows;
+    StackResult placed = StackPanels(stack, area, ToastCard::EdgeRadius(t, s), s);
+    windows_ = std::move(placed.windows);
+    no_room_ = std::move(placed.hidden);
 }
 
 void PanelBoard::Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const StackWindow& w) {

@@ -43,8 +43,8 @@ public:
     // Back to what was saved.
     void Discard();
     const ombra::HudLayout& Layout() const { return layout_; }
-    // `Layout()` is saved now.
-    void Saved() { saved_ = layout_; }
+    // `layout` is what is saved now; the edits may have gone on meanwhile.
+    void Saved(ombra::HudLayout layout) { saved_ = std::move(layout); }
 
 private:
     const ombra::HudGame*         FindOwn(const ombra::HudLayout& layout) const;

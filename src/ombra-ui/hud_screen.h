@@ -1,0 +1,136 @@
+#pragma once
+
+// Arranging the add-ons' on-screen panels ("Arrange your HUD"): they stand over the dimmed game as they
+// would in it, are dragged from spot to spot, and a card in the middle holds the selected one's options,
+// or with none selected the hidden ones. Nothing reaches the engine until Save.
+//
+// Immediate style, as SetupScreen: Draw lays out, paints and records what can be hit. Controls persist by name.
+
+#include "ombra-ui/hud_edit.h"
+#include "ombra-ui/panel_window.h"
+#include "ombra-ui/screens.h"
+#include "ombra-ui/ui/controls.h"
+#include "ombra-ui/ui/theme.h"
+#include "ombra/json.h"
+
+#include <d2d1_1.h>
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace ombra_ui {
+
+class HudScreen {
+public:
+    explicit HudScreen(ScreenHost* host) : host_(host) {}
+
+    // From the engine's answers to addon_panels and get_config. False, and nothing changes: not usable answers.
+    bool Open(const ombra::JsonValue& panels, const ombra::JsonValue& config);
+    // The screen is left: a drag or an answer on its way changes nothing any more.
+    void Close();
+    bool InGame() const { return !game_.empty(); }
+
+    // `area`: the part of the display panels may use, in the window's pixels. Gives the theme its font
+    // scale back.
+    void Draw(ID2D1DeviceContext* dc, Theme& theme, const D2D1_RECT_F& area, float s);
+
+    bool       OnMouseMove(D2D1_POINT_2F pt);
+    bool       OnMouseDown(D2D1_POINT_2F pt);
+    void       OnMouseUp(D2D1_POINT_2F pt);  // (-1,-1): the mouse was taken away, so a drag is off
+    CursorKind CursorAt(D2D1_POINT_2F pt) const;
+    void       Escape();  // ends a drag, else leaves; asks first with changes unsaved
+    bool       OnKeyDown(UINT vk);
+    void       MoveFocus(bool back);  // panels, then the card's controls, round
+
+    // Saved: the value `ui.hud_layout` now has.
+    std::function<void(const ombra::JsonValue&)> on_saved;
+
+    const HudEdit&             Edit() const { return edit_; }
+    std::optional<size_t>      Selected() const { return selected_; }
+    bool                       Dragging() const { return drag_ && drag_->moving; }
+    std::optional<D2D1_RECT_F> PanelRect(const std::string& id) const;  // as last drawn; none: not on screen
+    Control*                   FocusedForTest() const;
+
+private:
+    struct Panel {
+        std::string      addon, id;
+        std::wstring     name, title, dir;  // the add-on's name; the panel's, empty when it isn't listed
+        ombra::JsonValue panel;             // what it holds, or its add-on's name in a plain box
+        double           own_background = 100, own_opacity = 100;  // the add-on's, in percent
+    };
+    struct Shown {
+        size_t      panel = 0;
+        D2D1_RECT_F rect{};
+        ToastSpot   spot     = ToastSpot::TopLeft;
+        bool        attached = false;
+    };
+    struct Drag {
+        size_t        panel = 0;
+        D2D1_POINT_2F from{}, grab{};  // where it was pressed: in the window, and in the panel
+        bool          moving = false;
+        std::optional<std::vector<Shown>> others;  // where they stand without it, so the target can't flicker
+        std::string           spot;                // where it would land; empty: nowhere has room for it
+        std::optional<size_t> before;
+    };
+
+    const std::wstring& Title(size_t panel) const { return panels_[panel].title.empty() ? panels_[panel].name : panels_[panel].title; }
+    ToastSpot           SpotOf(const ombra::HudPanel& how) const;
+    // Puts the panels of `edit` on the board. `ghost` keeps its place but draws nothing; `without` isn't there.
+    std::vector<Shown>  Arrange(const HudEdit& edit, std::optional<size_t> ghost, std::optional<size_t> without);
+    void                Aim();
+    std::optional<std::string> SpotWithRoom(size_t panel);
+    void                Leave();
+    void                Save();
+    void                Select(std::optional<size_t> panel);
+    void                Hide(size_t panel);
+
+    template <class T> T& Get(const std::string& name);
+    D2D1_RECT_F R(float x, float y, float w, float h) const;  // DIPs in the card
+    float       PutLeft(Control& c, float x, float cy);       // centred on cy; both return its width in DIPs
+    float       PutRight(Control& c, float right, float cy);
+    void        Text(const std::wstring& text, TypeRole role, float x, float y, float w, float h, const D2D1_COLOR_F& colour);
+    void        Divider(float y);
+    ButtonControl& Button(const std::string& name, const std::wstring& label, ButtonControl::Kind kind, std::function<void()> fn);
+    void DrawSpot(const D2D1_RECT_F& r, const std::wstring& name, bool target);
+    void DrawCard();
+    void DrawOptions(float& y);
+    std::wstring ClipsNote() const;  // why "Show in clips" does nothing now
+    float        ClipsNoteHeight() const;
+    D2D1_COLOR_F Mark() const;
+
+    ScreenHost*        host_ = nullptr;
+    HudEdit            edit_;
+    std::vector<Panel> panels_;
+    std::string        game_;
+    std::wstring       game_name_;
+    std::string        target_;  // capture.target
+    ToastSpot          default_spot_ = ToastSpot::TopLeft;  // of a panel that names none
+    std::optional<size_t> selected_, focused_, to_room_;
+    std::optional<Drag>   drag_;
+    bool                  saving_ = false, leaving_ = false;  // leaving_: once the save is answered
+    std::wstring          problem_;
+    uint64_t              opened_ = 0;  // an answer for an earlier opening is dropped
+
+    PanelBoard          board_, carried_;
+    std::vector<Shown>  shown_;    // on screen, as last drawn
+    std::vector<size_t> no_room_;  // of the last Arrange
+
+    // Only during Draw.
+    ID2D1DeviceContext* dc_    = nullptr;
+    Theme*              theme_ = nullptr;
+    D2D1_RECT_F         area_{};
+    float               s_ = 1, cs_ = 1;  // the panels' scale; the card's, smaller where it wouldn't fit
+
+    D2D1_RECT_F   card_{};  // pixels; empty while dragging
+    SoftShadow    card_shadow_;
+    D2D1_POINT_2F mouse_{-1.0f, -1.0f};
+    std::unordered_map<std::string, std::shared_ptr<Control>> controls_;
+    std::vector<Control*> live_;  // drawn last, in order
+};
+
+}  // namespace ombra_ui

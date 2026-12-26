@@ -1568,6 +1568,200 @@ msgstr[0] "ещё {0}"
 msgstr[1] "ещё {0}"
 msgstr[2] "ещё {0}"
 
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top left"
+msgstr "Слева сверху"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom left"
+msgstr "Слева снизу"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Top middle"
+msgstr "Сверху по центру"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Bottom middle"
+msgstr "Снизу по центру"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top right"
+msgstr "Справа сверху"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom right"
+msgstr "Справа снизу"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No spot has room for it. Hide another panel first."
+msgstr "Для неё нигде нет места. Сначала скройте другую панель."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room here"
+msgstr "Здесь нет места"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Arrange your HUD"
+msgstr "Настроить расположение HUD"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Drag a panel to another spot, or click it to change it."
+msgstr "Перетащите панель или щёлкните, чтобы изменить её."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Layout for"
+msgstr "Расположение для"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "All games"
+msgstr "Все игры"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Only {0}"
+msgstr "Только {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "None of your add-ons has a panel for this game."
+msgstr "Ни у одного из ваших дополнений нет панели для этой игры."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "None of your add-ons has a panel."
+msgstr "Ни у одного из ваших дополнений нет панели."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hidden"
+msgstr "Скрытые"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Move"
+msgstr "Переместить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Show"
+msgstr "Показать"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room in its spot"
+msgstr "На её месте не хватает места"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "And {0} more"
+msgstr "И ещё {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Reset layout"
+msgstr "Сбросить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Discard"
+msgstr "Отменить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Save"
+msgstr "Сохранить"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not now: Record is set to {0}, which leaves panels out."
+msgstr "Сейчас нет: при записи «{0}» панели не попадают в клип."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "One window"
+msgstr "Одно окно"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "The game"
+msgstr "Игра"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not shown: its spot has no room for it."
+msgstr "Не показана: на её месте не хватает места."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Small"
+msgstr "Маленький"
+
+#: src/ombra-ui/hud_screen.cpp
+msgctxt "panel size"
+msgid "Medium"
+msgstr "Средний"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Large"
+msgstr "Большой"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Size"
+msgstr "Размер"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "У края"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "Отдельно"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "Вид"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Background"
+msgstr "Фон"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Opacity"
+msgstr "Непрозрачность"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Show in clips"
+msgstr "Показывать в клипах"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hide"
+msgstr "Скрыть"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Take off the screen"
+msgstr "Убрать с экрана"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Leave without saving?"
+msgstr "Выйти без сохранения?"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes to the layout will be lost."
+msgstr "Изменения расположения будут потеряны."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Leave"
+msgstr "Выйти"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Keep editing"
+msgstr "Продолжить"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The layout couldn't be saved. Try again."
+msgstr "Не удалось сохранить расположение. Попробуйте ещё раз."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Last {0} min"
@@ -1712,6 +1906,18 @@ msgid "Keep recording"
 msgstr "Продолжить запись"
 
 #: src/ombra-ui/overlay_window.cpp
+msgid "Your HUD can't be arranged right now"
+msgstr "Сейчас нельзя изменить расположение HUD"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "The saved layout couldn't be read. Ombra's log says why."
+msgstr "Не удалось прочитать сохранённое расположение. Причина указана в журнале Ombra."
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Ombra didn't answer. Try again in a moment."
+msgstr "Ombra не отвечает. Попробуйте чуть позже."
+
+#: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
 msgstr "Автонастройка не удалась"
 
@@ -1810,10 +2016,6 @@ msgid "Appearance"
 msgstr "Оформление"
 
 #: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "Вид"
-
-#: src/ombra-ui/screens.cpp
 msgid "Layout"
 msgstr "Расположение"
 
@@ -1847,14 +2049,6 @@ msgstr "Только в играх"
 #: src/ombra-ui/screens.cpp
 msgid "Displays"
 msgstr "Дисплеи"
-
-#: src/ombra-ui/screens.cpp
-msgid "The game"
-msgstr "Игра"
-
-#: src/ombra-ui/screens.cpp
-msgid "One window"
-msgstr "Одно окно"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -1903,14 +2097,6 @@ msgid "Round"
 msgstr "Круглые"
 
 #: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "Отдельно"
-
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "У края"
-
-#: src/ombra-ui/screens.cpp
 msgid "Center"
 msgstr "По центру"
 
@@ -1949,22 +2135,6 @@ msgstr "Контраст"
 #: src/ombra-ui/screens.cpp
 msgid "Accent"
 msgstr "Акцент"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top right"
-msgstr "Справа сверху"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom right"
-msgstr "Справа снизу"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top left"
-msgstr "Слева сверху"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom left"
-msgstr "Слева снизу"
 
 #: src/ombra-ui/screens.cpp
 msgid "Top center"
@@ -3695,10 +3865,6 @@ msgid "While no game is open"
 msgstr "Пока игры нет"
 
 #: src/ombra-ui/screens.cpp
-msgid "Show"
-msgstr "Показать"
-
-#: src/ombra-ui/screens.cpp
 msgid "Hidden from this list."
 msgstr "Скрыт из этого списка."
 
@@ -4595,10 +4761,6 @@ msgid "Close to the red Ombra uses for errors"
 msgstr "Похож на красный, которым Ombra отмечает ошибки"
 
 #: src/ombra-ui/ui/controls.cpp
-msgid "Background"
-msgstr "Фон"
-
-#: src/ombra-ui/ui/controls.cpp
 msgid "Cards"
 msgstr "Карточки"
 
@@ -4680,14 +4842,6 @@ msgstr "Файл буфера {0} · свободно {1}"
 #: src/ombra-ui/ui/disk_location.cpp
 msgid "Default folder · {0}"
 msgstr "Папка по умолчанию · {0}"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Discard"
-msgstr "Отменить"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Save"
-msgstr "Сохранить"
 
 #: src/ombra-ui/ui/widget.cpp
 msgid "Jan"

@@ -1224,7 +1224,7 @@ D2D1_SIZE_F SliderControl::Measure(const LayoutConstraints&, const LayoutContext
     const float s = ctx.dpi_scale;
     // One value column for every slider, so tracks on a page end level whatever their numbers.
     float vw = t.MeasureText(t.Font(TypeRole::Body), L"00.00").width;
-    for (double v : {min, max}) vw = (std::max)(vw, t.MeasureText(t.Font(TypeRole::Body), Format(v)).width);
+    for (double v : {min, max}) vw = (std::max)(vw, t.MeasureText(t.Font(TypeRole::Body), Format(v) + suffix).width);
     return D2D1::SizeF((width_dip + t.size.space_md()) * s + std::ceil(vw), t.size.control_sm() * s);
 }
 
@@ -1237,6 +1237,7 @@ void SliderControl::SetFromX(float x) {
     const D2D1_RECT_F tr = Track();
     const double f = (std::clamp)((x - tr.left) / (std::max)(1.0f, tr.right - tr.left), 0.0f, 1.0f);
     value = Snap(min + f * (max - min));
+    if (mark && std::fabs(value - *mark) <= 0.02 * (max - min)) value = *mark;
 }
 
 void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
@@ -1247,6 +1248,10 @@ void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const D2D1_RECT_F tr = Track();
     const float f = max > min ? static_cast<float>((value - min) / (max - min)) : 0.0f;
     const float x = tr.left + f * (tr.right - tr.left), h = 4 * s, r = 7 * s;
+    if (mark && max > min) {
+        const float mx = tr.left + static_cast<float>((*mark - min) / (max - min)) * (tr.right - tr.left);
+        p.Fill(D2D1::RectF(mx - s, tr.top + 9 * s, mx + s, tr.top + 13 * s), 0, c.text3);
+    }
     p.Fill(D2D1::RectF(tr.left, tr.top - h * 0.5f, tr.right, tr.top + h * 0.5f), h * 0.5f, c.line_strong);
     p.Fill(D2D1::RectF(tr.left, tr.top - h * 0.5f, x, tr.top + h * 0.5f), h * 0.5f, c.accent);
     const float hr = r + 4 * s * (pressed ? 1.0f : Hover());
@@ -1255,13 +1260,14 @@ void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Stroke(D2D1::RectF(x - r, tr.top - r, x + r, tr.top + r), r, c.line_strong);
     if (focus_visible) p.Focus(D2D1::RectF(x - r, tr.top - r, x + r, tr.top + r), r);
     const float vx = bounds.left + (width_dip + t.size.space_md()) * s;
-    p.Text(Format(value), TypeRole::Body, D2D1::RectF(vx, bounds.top, bounds.right, bounds.bottom), c.text,
+    p.Text(Format(value) + suffix, TypeRole::Body, D2D1::RectF(vx, bounds.top, bounds.right, bounds.bottom), c.text,
            {TextAlign::Trailing, false, true});
 }
 
 void SliderControl::Press(D2D1_POINT_2F pt) {
     pressed_value_ = value;
     SetFromX(pt.x);
+    if (live && value != pressed_value_ && on_change) on_change(value);
 }
 
 bool SliderControl::OnMouseMove(D2D1_POINT_2F pt) {
@@ -1269,6 +1275,7 @@ bool SliderControl::OnMouseMove(D2D1_POINT_2F pt) {
     if (!pressed) return rep;
     const double was = value;
     SetFromX(pt.x);
+    if (live && value != was && on_change) on_change(value);
     return rep || value != was;
 }
 

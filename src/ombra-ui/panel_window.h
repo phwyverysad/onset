@@ -21,6 +21,8 @@ public:
     // Measures them and places them in `area`, on the desktop. The theme's font scale must be `s`.
     void Place(const Theme& t, const RECT& area, float s);
     const std::vector<StackWindow>& Windows() const { return windows_; }
+    // Those the last Place found no room for, by their place in the feed.
+    const std::vector<size_t>& NoRoom() const { return no_room_; }
     void Draw(ID2D1DeviceContext* dc, const Theme& t, float s, const StackWindow& w);
     // Differs from another window's, or the same one's before, if it would be drawn differently.
     // Of one scale and theme.
@@ -41,6 +43,7 @@ private:
 
     std::vector<Panel>       panels_;
     std::vector<StackWindow> windows_;
+    std::vector<size_t>      no_room_;
     int64_t                  revisions_ = 0;
     std::map<std::wstring, Picture> pictures_;  // by file
 };

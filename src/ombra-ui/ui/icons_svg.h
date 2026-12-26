@@ -125,6 +125,10 @@ inline constexpr const char* kIconSvgEye =
 inline constexpr const char* kIconSvgEyeOff =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></svg>)svg";
 
+// IconType::Layout -- the header's button to arrange the panels (lucide-static "layout-dashboard").
+inline constexpr const char* kIconSvgLayout =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>)svg";
+
 // IconType::Mic -- Audio panel's Simple-mode Mic square tile (lucide-static "mic").
 inline constexpr const char* kIconSvgMic =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>)svg";
@@ -241,6 +245,7 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Save:     return kIconSvgSave;
         case IconType::Eye:      return kIconSvgEye;
         case IconType::EyeOff:   return kIconSvgEyeOff;
+        case IconType::Layout:   return kIconSvgLayout;
         case IconType::Replay:   return kIconSvgReplay;
         case IconType::Camera:   return kIconSvgCamera;
         case IconType::Folder:   return kIconSvgFolder;

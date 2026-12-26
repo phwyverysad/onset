@@ -35,7 +35,8 @@ enum class ActiveScreen {
     Home,
     Settings,
     Clips,
-    Setup
+    Setup,
+    Hud  // arranging the add-ons' panels (hud_screen.h)
 };
 
 // While set, the UI opens no native window (folder pickers, Explorer) and tells the sink what it

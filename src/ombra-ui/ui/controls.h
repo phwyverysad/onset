@@ -433,6 +433,9 @@ class SliderControl : public Control {
 public:
     double value = 0, min = 0, max = 1, step = 0;  // step 0: continuous, shown to two places
     float width_dip = 200.0f;                       // the track
+    std::wstring suffix;             // after the number ("%")
+    std::optional<double> mark;      // a value to find back to: a tick under it, where a drag catches
+    bool live = false;               // on_change during a drag too, not only at its end
     std::function<void(double)> on_change;
     std::wstring Format(double v) const;
     double Snap(double v) const;  // clamped to min..max, on the step, rounded to the step's places

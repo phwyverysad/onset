@@ -1,4 +1,6 @@
 #include "ombra-ui/overlay_window.h"
+#include "ombra-ui/popup_window.h"
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/monitor_adapter.h"
 #include "ombra-ui/open_timing.h"
 #include "ombra-ui/ui/motion.h"
@@ -280,6 +282,41 @@ bool DecodeThumbnailPng(const std::wstring& path, UINT& out_w, UINT& out_h, std:
     return DecodePngToBgraLocal(path, out_w, out_h, out_bgra);
 }
 
+// A connection of its own, open for as long as this lives: the engine shows the panels again when it
+// ends, also if this process dies.
+class OverlayHost::PanelsHold {
+public:
+    PanelsHold() {
+        std::thread([state = state_] {
+            ombra::Log::SetThreadName("panels-hold");
+            PipeClient client;
+            if (!client.Connect(1500) || !client.Hello(1500)) return;
+            ombra::JsonValue req = ombra::JsonValue::MakeObject();
+            req.Set("type", ombra::JsonValue::MakeStr("panels_hold"));
+            req.Set("on", ombra::JsonValue::MakeBool(true));
+            client.Request(std::move(req), 3000);
+            std::unique_lock<std::mutex> lock(state->mutex);
+            state->ended.wait(lock, [&] { return state->over; });
+            client.Close();
+        }).detach();
+    }
+    ~PanelsHold() {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        state_->over = true;
+        state_->ended.notify_one();
+    }
+    PanelsHold(const PanelsHold&) = delete;
+    PanelsHold& operator=(const PanelsHold&) = delete;
+
+private:
+    struct State {
+        std::mutex              mutex;
+        std::condition_variable ended;
+        bool                    over = false;
+    };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+};
+
 OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
@@ -289,8 +326,12 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
     settings_screen_ = std::make_unique<SettingsScreen>(this);
     clips_screen_ = std::make_unique<ClipsScreen>(this);
     setup_screen_ = std::make_unique<SetupScreen>(this);
+    hud_screen_ = std::make_unique<HudScreen>(this);
+    hud_screen_->on_saved = [this](const ombra::JsonValue& layout) {
+        if (settings_screen_) settings_screen_->AdoptSavedValue("ui.hud_layout", layout);
+    };
 
-    for (IconButtonControl* b : {&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
+    for (IconButtonControl* b : {&hud_btn_, &hud_edit_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) {
         b->glyph = IconButtonControl::Glyph::Icon;
         b->ring_inside = true;
     }
@@ -298,6 +339,11 @@ OverlayHost::OverlayHost() : frame_clock_(kWmFrameTick) {
         if (!HudShown()) return;
         SetHudOn(hud_wanted_ = !*hud_on_);
         if (!hud_sending_) SendHudOn();
+    };
+    hud_edit_btn_.icon = IconType::Layout;
+    hud_edit_btn_.tooltip = ombra::Tr(L"Arrange your HUD");
+    hud_edit_btn_.on_click = [this]() {
+        if (HudShown()) SwitchScreen(ActiveScreen::Hud);
     };
     bell_btn_.icon = IconType::Bell;
     bell_btn_.tooltip = ombra::Tr(L"Notifications");
@@ -703,6 +749,9 @@ void OverlayHost::ActivateScreen(ActiveScreen screen) {
     const ActiveScreen from = active_screen_;
     active_screen_ = screen;
     if (screen == from) return;
+    if (from == ActiveScreen::Hud) hud_screen_->Close();
+    panels_hold_.reset();
+    if (screen == ActiveScreen::Hud && client_) panels_hold_ = std::make_unique<PanelsHold>();
     ClearHeaderFocus();
     ClearScreenFocus();
     if (in_key_down_) FocusAfterSwitch(from);
@@ -710,9 +759,9 @@ void OverlayHost::ActivateScreen(ActiveScreen screen) {
 
 std::vector<Control*> OverlayHost::HeaderStops() {
     std::vector<Control*> stops;
-    if (active_screen_ == ActiveScreen::Setup) return stops;
+    if (active_screen_ == ActiveScreen::Setup || active_screen_ == ActiveScreen::Hud) return stops;
     rec_pills_.AppendStops(stops);
-    if (HudShown()) stops.push_back(&hud_btn_);
+    if (HudShown()) stops.insert(stops.end(), {&hud_btn_, &hud_edit_btn_});
     if (active_screen_ == ActiveScreen::Home) stops.push_back(&bell_btn_);
     stops.push_back(&NavButton());
     stops.push_back(&close_btn_);
@@ -720,7 +769,7 @@ std::vector<Control*> OverlayHost::HeaderStops() {
 }
 
 void OverlayHost::ClearHeaderFocus() {
-    std::vector<Control*> all{&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_};
+    std::vector<Control*> all{&hud_btn_, &hud_edit_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_};
     rec_pills_.AppendStops(all);
     for (Control* c : all) c->focused = c->focus_visible = false;
     header_place_.reset();
@@ -747,11 +796,16 @@ void OverlayHost::FocusAfterSwitch(ActiveScreen from) {
         FocusHeader(&back_btn_);  // the grid has no stops
     } else if (active_screen_ == ActiveScreen::Home) {  // back on what opened the other screen
         if (from == ActiveScreen::Settings) FocusHeader(&gear_btn_);
+        else if (from == ActiveScreen::Hud) FocusHeader(&hud_edit_btn_);
         else if (from == ActiveScreen::Clips && home_screen_) home_screen_->FocusClipsTile();
     }
 }
 
 bool OverlayHost::MoveKeyFocus(bool back) {
+    if (active_screen_ == ActiveScreen::Hud) {
+        hud_screen_->MoveFocus(back);
+        return true;
+    }
     const std::vector<Control*> stops = HeaderStops();
     if (stops.empty()) return false;
     const auto screen = [&](TabEnds ends) {
@@ -783,7 +837,8 @@ bool OverlayHost::MoveKeyFocus(bool back) {
 // A press takes the keys from wherever Tab left them; the screen clears its own when it gets it.
 bool OverlayHost::HeaderMouseDown(D2D1_POINT_2F pt) {
     ClearHeaderFocus();
-    if (!close_btn_.OnMouseDown(pt) && !hud_btn_.OnMouseDown(pt) && !bell_btn_.OnMouseDown(pt) && !NavButton().OnMouseDown(pt) &&
+    if (active_screen_ == ActiveScreen::Hud) return false;  // it has no header
+    if (!close_btn_.OnMouseDown(pt) && !hud_btn_.OnMouseDown(pt) && !hud_edit_btn_.OnMouseDown(pt) && !bell_btn_.OnMouseDown(pt) && !NavButton().OnMouseDown(pt) &&
         !rec_pills_.OnMouseDown(pt))
         return false;
     ClearScreenFocus();
@@ -836,6 +891,8 @@ void OverlayHost::OnEngineEvent(EngineEvent e) {
         RequestRepaint();
         return;
     }
+    // A new engine doesn't know the panels are to stay hidden.
+    if (e == EngineEvent::kConnected && panels_hold_) panels_hold_ = std::make_unique<PanelsHold>();
     RefreshStatusNow();
 }
 
@@ -896,7 +953,8 @@ void OverlayHost::UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms) {
 
 void OverlayHost::SetHudOn(std::optional<bool> on) {
     hud_on_ = on;
-    if (!on) hud_btn_.hovered = hud_btn_.pressed = false;
+    if (!on)
+        for (IconButtonControl* b : {&hud_btn_, &hud_edit_btn_}) b->hovered = b->pressed = false;
     hud_btn_.icon = on.value_or(true) ? IconType::Eye : IconType::EyeOff;
     hud_btn_.tooltip = on.value_or(true) ? ombra::Tr(L"Turn your HUD off") : ombra::Tr(L"Turn your HUD on");
 }
@@ -975,6 +1033,21 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
         });
         return;
     }
+    if (screen == ActiveScreen::Hud) {
+        const auto failed = [this](bool answered = false) {
+            ShowModal(ombra::Tr(L"Your HUD can't be arranged right now"),
+                      answered ? ombra::Tr(L"The saved layout couldn't be read. Ombra's log says why.")
+                               : ombra::Tr(L"Ombra didn't answer. Try again in a moment."),
+                      false, nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
+        };
+        if (!client_ || !client_->Connected()) return failed();
+        FetchWithGrace({"addon_panels", "get_config"}, [this, gen, failed](EngineReplies replies) {
+            if (gen != switch_generation_) return;
+            if (!replies[0] || !replies[1]) failed();
+            else if (!OpenHud(*replies[0], *replies[1])) failed(true);
+        });
+        return;
+    }
     ActivateScreen(screen);
     if (screen == ActiveScreen::Clips && clips_screen_ && home_screen_) clips_screen_->Open(home_screen_->OutputFolder());
     if (screen == ActiveScreen::Setup && setup_screen_) setup_screen_->Open(nullptr, nullptr);
@@ -1012,6 +1085,27 @@ void OverlayHost::SwitchScreen(ActiveScreen screen) {
     }
 
     RequestRepaint();
+}
+
+bool OverlayHost::OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config) {
+    if (!hud_screen_->Open(panels, config)) return false;
+    ActivateScreen(ActiveScreen::Hud);
+    RequestRepaint();
+    return true;
+}
+
+// The whole display under a game that covers it, as the live panels have it; else without the taskbar.
+D2D1_RECT_F OverlayHost::HudArea() const {
+    RECT area = bounds_;
+    MONITORINFO mi{sizeof(mi)};
+    if (!headless_tex_ && GetMonitorInfoW(MonitorFromRect(&bounds_, MONITOR_DEFAULTTONEAREST), &mi)) {
+        // One in exclusive fullscreen minimized itself when the overlay opened.
+        const bool covered = hud_screen_->InGame() && prev_foreground_ && IsWindow(prev_foreground_) &&
+                             (IsIconic(prev_foreground_) || CoversMonitor(prev_foreground_, mi.rcMonitor));
+        area = covered ? mi.rcMonitor : mi.rcWork;
+    }
+    return D2D1::RectF(static_cast<float>(area.left - bounds_.left), static_cast<float>(area.top - bounds_.top),
+                       static_cast<float>(area.right - bounds_.left), static_cast<float>(area.bottom - bounds_.top));
 }
 
 void OverlayHost::ShowModal(const std::wstring& title, const std::wstring& msg, bool is_danger,
@@ -1790,8 +1884,11 @@ void OverlayHost::UpdateCursor(D2D1_POINT_2F pt) {
         c = active_modal_->CursorAt(pt);
     } else if (active_popup_ && active_popup_->visible) {
         c = active_popup_->CursorAt(pt);
+    } else if (active_screen_ == ActiveScreen::Hud) {
+        c = hud_screen_->CursorAt(pt);
     } else if (close_btn_.CursorAt(pt) != CursorKind::Arrow ||
                hud_btn_.CursorAt(pt) != CursorKind::Arrow ||
+               hud_edit_btn_.CursorAt(pt) != CursorKind::Arrow ||
                bell_btn_.CursorAt(pt) != CursorKind::Arrow ||
                NavButton().CursorAt(pt) != CursorKind::Arrow ||
                rec_pills_.CursorAt(pt) != CursorKind::Arrow) {
@@ -2048,14 +2145,17 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
     float header_left = pill_rect.left;
     if (HudShown()) {
         const float right = pill_rect.left - z.space_sm() * dpi_scale_;
-        const D2D1_RECT_F box = D2D1::RectF(right - btn_sz - pill_pad * 2.0f, pill_rect.top, right, pill_rect.bottom);
+        const D2D1_RECT_F box = D2D1::RectF(right - btn_sz * 2.0f - pill_pad * 3.0f, pill_rect.top, right, pill_rect.bottom);
         p.Fill(box, pill_r, theme_.color.card);
         p.Stroke(box, pill_r, theme_.color.line);
-        hud_btn_.bounds = D2D1::RectF(box.left + pill_pad, by, box.right - pill_pad, by + btn_sz);
+        const float ex = box.left + pill_pad, lx = ex + btn_sz + pill_pad;
+        hud_btn_.bounds = D2D1::RectF(ex, by, ex + btn_sz, by + btn_sz);
         hud_btn_.Draw(d2d_context_.Get(), theme_, dpi_scale_);
+        hud_edit_btn_.bounds = D2D1::RectF(lx, by, lx + btn_sz, by + btn_sz);
+        hud_edit_btn_.Draw(d2d_context_.Get(), theme_, dpi_scale_);
         header_left = box.left;
     } else {
-        hud_btn_.bounds = D2D1::RectF(0, 0, 0, 0);
+        hud_btn_.bounds = hud_edit_btn_.bounds = D2D1::RectF(0, 0, 0, 0);
     }
     if (bell) {
         bell_btn_.bounds = D2D1::RectF(bx, by, bx + btn_sz, by + btn_sz);
@@ -2111,12 +2211,15 @@ void OverlayHost::RenderFrame() {
     }
 
     // Screen frame goes under everything else so the header and panel sit on top of it.
-    DrawScreenFrame(view_w, view_h);
+    // Arranging the panels has neither it nor the header: they'd cover the spots panels stand in.
+    const bool arranging = active_screen_ == ActiveScreen::Hud;
+    if (!arranging) DrawScreenFrame(view_w, view_h);
 
     // Shared floating header (brand + gear/back + close pill) for both screens. Content row sizing
     // is the phase-1 percentage-of-view-width formula (ContentWidth); a visible panel background
     // only exists when ui.panel_attach is on (drawn per screen below).
-    DrawFloatingHeader(view_w, view_h);
+    if (arranging) hud_btn_.bounds = hud_edit_btn_.bounds = {};
+    else DrawFloatingHeader(view_w, view_h);
 
     if (active_screen_ == ActiveScreen::Home && home_screen_) {
         const float pad = PanelPadding();
@@ -2217,6 +2320,8 @@ void OverlayHost::RenderFrame() {
         if (setup_screen_->QueryHoverTooltip(&tooltip_text, &tooltip_pos)) {
             DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tooltip_text, tooltip_pos);
         }
+    } else if (arranging) {
+        hud_screen_->Draw(d2d_context_.Get(), theme_, HudArea(), dpi_scale_);
     }
 
     // The header's tooltips, over the screen under it.
@@ -2224,11 +2329,12 @@ void OverlayHost::RenderFrame() {
         std::wstring tip;
         D2D1_POINT_2F at{};
         const bool covered = (active_modal_ && active_modal_->visible) || (active_popup_ && active_popup_->visible);
-        if (!covered && HudShown() && hud_btn_.hovered) {
-            const D2D1_RECT_F& b = hud_btn_.bounds;
+        const IconButtonControl* hud = hud_btn_.hovered ? &hud_btn_ : hud_edit_btn_.hovered ? &hud_edit_btn_ : nullptr;
+        if (!covered && HudShown() && hud) {
+            const D2D1_RECT_F& b = hud->bounds;
             at = D2D1::Point2F((b.left + b.right) * 0.5f, b.bottom + theme_.size.space_xs() * dpi_scale_);  // the box's edge
-            DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, hud_btn_.tooltip, at, true);
-        } else if (!covered && rec_pills_.QueryTooltip(&tip, &at)) {
+            DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, hud->tooltip, at, true);
+        } else if (!covered && !arranging && rec_pills_.QueryTooltip(&tip, &at)) {
             DrawTooltip(d2d_context_.Get(), theme_, dpi_scale_, tip, at, true);
         }
     }
@@ -2579,6 +2685,8 @@ void OverlayHost::Hide() {
     if (settings_screen_) settings_screen_->StopMeters();
     if (setup_screen_) setup_screen_->CancelShortcutRecording();
     if (clips_screen_) clips_screen_->Leave();
+    if (hud_screen_) hud_screen_->Close();
+    panels_hold_.reset();
     ClearHeaderFocus();  // the controls outlive the window: the next open starts without a ring
     ClearScreenFocus();
     on_external_return_ = nullptr;  // the next window is created topmost anyway
@@ -2956,6 +3064,11 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
+                if (active_screen_ == ActiveScreen::Hud) {
+                    hud_screen_->Escape();
+                    RenderFrame();
+                    return 0;
+                }
                 Hide();
                 return 0;
             }
@@ -3009,6 +3122,12 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
+            } else if (active_screen_ == ActiveScreen::Hud) {
+                if (hud_screen_->OnKeyDown(vk)) {
+                    space_used_ = vk == VK_SPACE;
+                    RenderFrame();
+                    return 0;
+                }
             } else if (active_screen_ == ActiveScreen::Clips && clips_screen_) {
                 if (clips_screen_->OnKeyDown(vk)) {
                     RenderFrame();
@@ -3053,12 +3172,14 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
             bool rep = hud_btn_.OnMouseMove(pt);
+            rep |= hud_edit_btn_.OnMouseMove(pt);
             rep |= bell_btn_.OnMouseMove(pt);
             rep |= gear_btn_.OnMouseMove(pt);
             rep |= back_btn_.OnMouseMove(pt);
             rep |= close_btn_.OnMouseMove(pt);
             // Under a modal or an open flyout the pills don't light.
-            const bool covered = (active_modal_ && active_modal_->visible) || (active_popup_ && active_popup_->visible);
+            const bool covered = (active_modal_ && active_modal_->visible) || (active_popup_ && active_popup_->visible) ||
+                                 active_screen_ == ActiveScreen::Hud;
             rep |= rec_pills_.OnMouseMove(covered ? D2D1::Point2F(-1e6f, -1e6f) : pt);
             if (active_modal_ && active_modal_->visible) {
                 rep |= active_modal_->OnMouseMove(pt);
@@ -3070,6 +3191,8 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 rep |= settings_screen_->OnMouseMove(pt);
             } else if (active_screen_ == ActiveScreen::Setup && setup_screen_) {
                 rep |= setup_screen_->OnMouseMove(pt);
+            } else if (active_screen_ == ActiveScreen::Hud) {
+                rep |= hud_screen_->OnMouseMove(pt);
             } else if (active_screen_ == ActiveScreen::Clips && clips_screen_) {
                 rep |= clips_screen_->OnMouseMove(pt);
             }
@@ -3119,6 +3242,10 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     RenderFrame();
                     return 0;
                 }
+            } else if (active_screen_ == ActiveScreen::Hud) {
+                hud_screen_->OnMouseDown(pt);
+                RenderFrame();
+                return 0;
             } else if (active_screen_ == ActiveScreen::Clips && clips_screen_) {
                 if (clips_screen_->OnMouseDown(pt)) {
                     RenderFrame();
@@ -3166,7 +3293,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const D2D1_POINT_2F pt = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(lp))),
                                                    static_cast<float>(static_cast<short>(HIWORD(lp))));
-            for (IconButtonControl* b : {&hud_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->OnMouseUp(pt);
+            for (IconButtonControl* b : {&hud_btn_, &hud_edit_btn_, &bell_btn_, &gear_btn_, &back_btn_, &close_btn_}) b->OnMouseUp(pt);
             // A pill's Stop opens its confirm here: that release isn't the modal's.
             const bool had_modal = active_modal_ && active_modal_->visible;
             rec_pills_.OnMouseUp(pt);
@@ -3190,6 +3317,9 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 RenderFrame();
             } else if (active_screen_ == ActiveScreen::Setup && setup_screen_) {
                 setup_screen_->OnMouseUp(pt);
+            } else if (active_screen_ == ActiveScreen::Hud) {
+                hud_screen_->OnMouseUp(pt);
+                RenderFrame();
             } else if (active_screen_ == ActiveScreen::Clips && clips_screen_) {
                 clips_screen_->OnMouseUp(pt);
                 RenderFrame();
