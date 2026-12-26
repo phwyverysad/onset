@@ -33,6 +33,9 @@ struct AmfRuntime {
 // nullptr with `error` set when the runtime is missing or refuses the header version.
 const AmfRuntime* LoadAmfRuntime(std::string* error);
 std::string AmfVersionString(uint64_t version);  // "1.4.36"
+// The version LoadAmfRuntime loaded in this process, as AmfVersionString; "none" when its one try
+// failed, empty before that. Never loads it. Any thread.
+std::string LoadedAmfRuntimeVersion();
 
 // Pure helpers, exposed for headless tests.
 // Lowest H.264 level (AMF_H264_LEVEL__*) whose frame size and macroblock rate fit the stream.

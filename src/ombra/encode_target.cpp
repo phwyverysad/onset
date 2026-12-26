@@ -1,5 +1,6 @@
 #include "ombra/encode_target.h"
 
+#include "ombra/amf_encoder.h"
 #include "ombra/die.h"
 #include "ombra/log.h"
 
@@ -212,6 +213,8 @@ namespace {
 std::mutex                g_reprobe_mutex;  // held through a probe: a second pipeline waits for its answer
 std::optional<AmfReprobe> g_amf_reprobe;
 std::optional<QsvReprobe> g_qsv_reprobe;
+std::mutex                g_reprobed_runtime_mutex;
+std::string               g_reprobed_amf_runtime;  // the last AMF reprobe's runtime version
 
 // A new answer replaces any older one for the same adapter.
 template <class Caps>
@@ -236,8 +239,20 @@ void EnableEncoderReprobe() {
     std::lock_guard<std::mutex> lock(g_reprobe_mutex);
     const auto adapters = EnumerateAdapters(nullptr);
     // A GPU back after its driver restarted runs the real probe: same driver, but it just reset.
-    g_amf_reprobe.emplace(adapters, [] { return ProbeAmfOutOfProcess(false); });
+    g_amf_reprobe.emplace(adapters, [] {
+        AmfProbeResult r = ProbeAmfOutOfProcess(false);
+        if (!r.runtime_version.empty()) {
+            std::lock_guard<std::mutex> runtime_lock(g_reprobed_runtime_mutex);
+            g_reprobed_amf_runtime = r.runtime_version;
+        }
+        return r;
+    });
     g_qsv_reprobe.emplace(adapters, [] { return ProbeQsvOutOfProcess(false); });
+}
+
+bool AmfRuntimeReplaced() {
+    std::lock_guard<std::mutex> lock(g_reprobed_runtime_mutex);
+    return AmfRuntimeReplaced(LoadedAmfRuntimeVersion(), g_reprobed_amf_runtime);
 }
 
 std::optional<EncodeAdapter> ResolveEncodeAdapter(std::string_view preference, HMONITOR capture_monitor,

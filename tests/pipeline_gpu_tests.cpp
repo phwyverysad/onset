@@ -1963,6 +1963,100 @@ TEST_CASE("gpu: after a leak, nothing opens until a test encode passes; the rest
     CHECK(calls.load() == 1);  // Stop's teardown (which leaks the healthy one) never asks
 }
 
+// The AMD driver was replaced under a running engine: this process still holds the old runtime, so
+// the engine restarts instead of failing AMF opens and falling back to x264.
+TEST_CASE("gpu: a replaced AMD runtime restarts the engine before AMF opens again" * doctest::test_suite("gpu")) {
+    bool restarts = false;
+    SUBCASE("the restart starts") { restarts = true; }
+    SUBCASE("the restart can't start") {}
+
+    auto gpu = PickEncodeAdapter(EnumerateAdapters(nullptr), "auto", EncoderProbeCapsSnapshot());
+    if (!gpu || gpu->backend == EncoderBackend::X264) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    gpu->backend = EncoderBackend::Amf;  // the encoder is a stand-in, so any GPU will do
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     replaced{false};
+    std::atomic<uint32_t> made{0}, calls{0}, fallbacks{0};
+    PipelineRig rig(L"amf-runtime-replaced");
+    rig.supervisor.SetAdapterResolver([&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return *gpu; }, 500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        ++made;
+        return std::make_unique<LeakingEncoder>(false);
+    });
+    rig.supervisor.SetEncoderFallbackCallback([&](const std::string&) { ++fallbacks; });
+    // Losing the device leaks the stand-in encoder, as a real one does: the test encode passes first.
+    rig.supervisor.SetHealthProbe([](const EncoderHealthRequest&, HANDLE) {
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        return r;
+    });
+    rig.supervisor.SetRuntimeReplacedCheck([&] { return replaced.load(); });
+    rig.supervisor.SetRuntimeReplacedCallback([&](int) {
+        ++calls;
+        return restarts;
+    });
+    rig.Start();
+    REQUIRE(made.load() == 1);
+    CHECK(calls.load() == 0);
+
+    replaced = true;
+    rig.supervisor.TestInjectDeviceRemoved();
+    REQUIRE(WaitFor([&] { return calls.load() > 0; }, 10000ms));
+    if (restarts) {
+        std::this_thread::sleep_for(2500ms);
+        CHECK(made.load() == 1);  // the engine is exiting: no rebuild
+        CHECK_FALSE(rig.supervisor.CurrentOutage());
+    } else {
+        CHECK(WaitFor([&] { return made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::Amf);
+    }
+    rig.supervisor.Stop();
+    CHECK(calls.load() == 1);
+    CHECK(fallbacks.load() == 0);
+}
+
+// That restart costs the buffer, so a return to the AMD GPU asks for it only from the CPU.
+TEST_CASE("gpu: a replaced AMD runtime doesn't restart an engine another GPU records for" * doctest::test_suite("gpu")) {
+    EncoderBackend from = EncoderBackend::Nvenc;
+    SUBCASE("another GPU records") {}
+    SUBCASE("the CPU records") { from = EncoderBackend::X264; }
+
+    auto gpu = PickEncodeAdapter(EnumerateAdapters(nullptr), "auto", EncoderProbeCapsSnapshot());
+    if (!gpu || gpu->backend == EncoderBackend::X264) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    std::atomic<bool>     amd_back{false};
+    std::atomic<uint32_t> made{0}, calls{0};
+    PipelineRig rig(L"amf-runtime-replaced-return");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> {
+            EncodeAdapter a = *gpu;
+            a.backend       = amd_back.load() ? EncoderBackend::Amf : from;
+            return a;
+        },
+        200ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        ++made;
+        return CreateVideoEncoder(EncoderBackend::X264);  // stands in for each
+    });
+    rig.supervisor.SetRuntimeReplacedCheck([] { return true; });
+    rig.supervisor.SetRuntimeReplacedCallback([&](int) { return ++calls, true; });
+    rig.Start();
+    amd_back = true;
+    if (from == EncoderBackend::X264) {
+        CHECK(WaitFor([&] { return calls.load() == 1; }, 8000ms));
+    } else {
+        std::this_thread::sleep_for(2000ms);  // several return checks
+        CHECK(calls.load() == 0);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == from);
+    }
+    CHECK(made.load() == 1);
+    rig.supervisor.Stop();
+}
+
 // A hung GPU can leave the system while its driver resets, so the build resolves to the CPU. The gate
 // holds that build: a GPU that returns records again without x264 in between, one that stays away
 // falls back after kMissingWait. Back later still, it is tested while the CPU goes on recording.

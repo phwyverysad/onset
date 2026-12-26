@@ -1506,6 +1506,7 @@ int RunEngine(int argc, wchar_t** argv) {
     auto audio_gate = std::make_shared<AudioSleepGate>();
     audio_gate->hub = &audio_hub;
     for (auto& mp : pipelines) audio_gate->supervisors.push_back(mp->supervisor.get());
+    auto runtime_restart = std::make_shared<SharedRestart>();
     for (auto& mp : pipelines) {
         if (resident && hwnd)
             mp->supervisor->SetOutageCallback([hwnd] { PostMessageW(hwnd, kOutageMessage, 0, 0); });
@@ -1533,6 +1534,16 @@ int RunEngine(int argc, wchar_t** argv) {
                 }
                 problem(L"engine_restart_gpu_hang");
                 return true;
+            });
+            // Every pipeline on the AMD GPU meets a replaced driver at once.
+            mp->supervisor->SetRuntimeReplacedCallback([runtime_restart](int strikes) {
+                return runtime_restart->Request([strikes] {
+                    Log::Warn("engine            the AMD driver was replaced while running: restarting to load its runtime");
+                    if (strikes > 0) SetEnvironmentVariableW(kHangStrikesEnv, std::to_wstring(strikes).c_str());
+                    if (EngineSelfRestart("amf_runtime_replaced")) return true;
+                    SetEnvironmentVariableW(kHangStrikesEnv, nullptr);
+                    return false;
+                });
             });
         }
         // Rare (a preset change, a verdict held for windows), so the watchdog may raise it.

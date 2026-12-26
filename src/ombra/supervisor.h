@@ -155,6 +155,14 @@ public:
     static constexpr uint32_t kLeakedEncodersBeforeRestart = 3;
     using EncoderLeakCallback = std::function<bool(uint32_t leaked, int strikes)>;
     void SetEncoderLeakCallback(EncoderLeakCallback cb) { encoder_leak_cb_ = std::move(cb); }
+    // AMF is about to open, but the AMD driver was replaced since this process loaded its runtime
+    // (AmfRuntimeReplaced, encode_target.h): called instead of opening it, on the watchdog thread,
+    // with the hang gate's strikes for the successor. Returns whether the engine is restarting;
+    // false opens the encoder anyway. Set before Start().
+    using RuntimeReplacedCallback = std::function<bool(int strikes)>;
+    void SetRuntimeReplacedCallback(RuntimeReplacedCallback cb) { runtime_replaced_cb_ = std::move(cb); }
+    // Unset is AmfRuntimeReplaced; tests stand in for a replaced driver.
+    void SetRuntimeReplacedCheck(std::function<bool()> check) { runtime_replaced_check_ = std::move(check); }
     // The health probe: unset is CheckEncoderHealth. Tests stand in for a GPU that stays hung or
     // comes back. Called on the watchdog thread with an event set on Stop, disarm and reconfigure.
     using HealthProbe = std::function<EncoderHealthResult(const EncoderHealthRequest&, HANDLE stop)>;
@@ -503,11 +511,14 @@ private:
     RingStorageLostCallback  ring_storage_lost_cb_;
     EncoderStateCallback     encoder_state_cb_;
     EncoderLeakCallback      encoder_leak_cb_;
+    RuntimeReplacedCallback  runtime_replaced_cb_;
+    std::function<bool()>    runtime_replaced_check_;
+    bool                     RuntimeReplaced() const;  // and there is a restart to ask for
     HealthProbe              health_probe_;  // see SetHealthProbe(); unset = CheckEncoderHealth
     // Watchdog thread only (and Start/Stop before and after it): see SetEncoderLeakCallback.
     HangGate                 hang_gate_;
     std::atomic<bool>        hang_gated_{false};  // hang_gate_.IsClosed(), for other threads
-    bool                     restarting_ = false;  // the leak restart began: build nothing more
+    bool                     restarting_ = false;  // an engine restart began (a leak, a replaced AMD runtime): build nothing more
     bool                     reported_lingering_ = false;
     // What the last encoder opened with: the probe's request when it leaks. Watchdog thread only.
     EncoderHealthRequest     last_open_;

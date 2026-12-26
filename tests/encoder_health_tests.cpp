@@ -235,6 +235,15 @@ TEST_CASE("hang gate: a missing GPU is waited for a fixed time, however long the
     CHECK(waited(t0 + std::chrono::minutes(22)) == HangGate::kMissingWait);  // a new hang waits again
 }
 
+TEST_CASE("SharedRestart: one start for every asker, and another try when it didn't start") {
+    SharedRestart restart;
+    int           starts = 0;
+    CHECK_FALSE(restart.Request([&] { return ++starts, false; }));
+    CHECK(restart.Request([&] { return ++starts, true; }));
+    CHECK(restart.Request([&] { return ++starts, false; }));  // under way: not asked again
+    CHECK(starts == 2);
+}
+
 // The real child, on each hardware encoder here: a healthy GPU passes.
 TEST_CASE("gpu: the encprobe child passes on a healthy GPU" * doctest::test_suite("gpu")) {
     const auto adapters = EnumerateAdapters(nullptr);

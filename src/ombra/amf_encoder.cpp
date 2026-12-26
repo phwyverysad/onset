@@ -6,6 +6,7 @@
 #include "ombra/util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <mutex>
 
@@ -47,6 +48,17 @@ std::string AmfVersionString(uint64_t v) {
     return buf;
 }
 
+namespace {
+std::atomic<uint64_t> g_loaded_runtime_version{0};
+std::atomic<bool>     g_runtime_load_failed{false};
+}  // namespace
+
+std::string LoadedAmfRuntimeVersion() {
+    const uint64_t v = g_loaded_runtime_version.load();
+    if (v) return AmfVersionString(v);
+    return g_runtime_load_failed.load() ? "none" : std::string{};
+}
+
 const AmfRuntime* LoadAmfRuntime(std::string* error) {
     static std::once_flag once;
     static AmfRuntime     runtime;
@@ -78,6 +90,7 @@ const AmfRuntime* LoadAmfRuntime(std::string* error) {
             return;
         }
         runtime.version = version;
+        g_loaded_runtime_version = version;
         if (runtime.factory->GetTrace(&runtime.trace) == AMF_OK && runtime.trace) {
             runtime.trace->EnableWriter(AMF_TRACE_WRITER_DEBUG_OUTPUT, false);
             runtime.trace->EnableWriter(AMF_TRACE_WRITER_CONSOLE, false);
@@ -86,6 +99,7 @@ const AmfRuntime* LoadAmfRuntime(std::string* error) {
                   AmfVersionString(AMF_FULL_VERSION).c_str());
     });
     if (!runtime.factory) {
+        g_runtime_load_failed = true;
         if (error) *error = load_error;
         return nullptr;
     }

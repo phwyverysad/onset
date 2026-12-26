@@ -238,6 +238,10 @@ std::optional<EncodeAdapter> PipelineSupervisor::ResolveAdapter(const CaptureTar
     return ResolveEncodeAdapter(encoder_opts_.adapter, monitor, exclude, game);
 }
 
+bool PipelineSupervisor::RuntimeReplaced() const {
+    return runtime_replaced_cb_ && (runtime_replaced_check_ ? runtime_replaced_check_() : AmfRuntimeReplaced());
+}
+
 bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
     const auto now = std::chrono::steady_clock::now();
     // A game starting or (after the hold) leaving changes auto's pick: check now and switch on the
@@ -279,7 +283,12 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
         return false;
     }
     const std::optional<EncodeAdapter> picked = ResolveAdapter(EffectiveTarget());
-    const bool differs = picked && (!SameLuid(picked->luid, current.luid) || picked->backend != current.backend);
+    // AMF would need an engine restart (BuildGeneration), which costs the buffer: not worth it while
+    // another GPU records well. The CPU is.
+    const bool restart_only = picked && picked->backend == EncoderBackend::Amf &&
+                              current.backend != EncoderBackend::X264 && RuntimeReplaced();
+    const bool differs = picked && !restart_only &&
+                         (!SameLuid(picked->luid, current.luid) || picked->backend != current.backend);
     // Twice in a row: a driver still installing can list its adapter before it can encode.
     const bool settled = differs && (adapter_differed_ || game_changed);
     return_for_game_ = settled && (game_changed || return_for_game_);  // kept while a gated GPU is tested
@@ -329,7 +338,7 @@ bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
     bool built = try_build();
     if (built) {
         adapter_return_failures_ = 0;
-    } else {
+    } else if (!restarting_) {
         // Each failed try cuts the ring, so they get rarer: 5 minutes, doubling to an hour at the real
         // 15 s recheck. These failures say nothing about the GPU's own fallback count either.
         const int factor = (std::min)(240, 20 << (std::min)(adapter_return_failures_, 4));
@@ -379,6 +388,11 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     // After a leak, nothing opens on that GPU and backend until a test encode passes (PassHangGate).
     // Before capture opens: a gated build holds nothing.
     if (!stay && !PassHangGate(*adapter)) {
+        last_build_gated_ = true;
+        return false;
+    }
+    if (adapter->backend == EncoderBackend::Amf && RuntimeReplaced() && runtime_replaced_cb_(hang_gate_.Strikes())) {
+        restarting_       = true;
         last_build_gated_ = true;
         return false;
     }
@@ -1166,7 +1180,7 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         const bool       polling            = polling_for_target || gated;
         // Waiting for a window that isn't open is the user's choice of target, and waiting for a
         // display is nothing to record yet: neither is a failure.
-        // Nor is the wait for a leak restart (the engine finishing its saves before it exits).
+        // Nor is the wait for an engine restart (the engine finishing its saves before it exits).
         // A display that goes dark only pauses an outage (SetWait): a hung GPU can take it along.
         if (restarting_ || (polling_for_target && wait != TargetWait::NoDisplay)) EndOutage();
         SetWait(wait);
@@ -1245,7 +1259,7 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             return false;
         }
 
-        if (restarting_) continue;  // the engine is exiting for the leak restart: until Stop, build nothing
+        if (restarting_) continue;  // the engine is exiting for its own restart: until Stop, build nothing
 
         // Waiting: look before building, so a target that stays closed or minimized costs one
         // window snapshot a second, and a display that stays dark one walk of DXGI's outputs, not

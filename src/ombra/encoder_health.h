@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -128,7 +129,23 @@ private:
     bool                 restart_pending_ = false;
 };
 
-// Environment variable a leak restart hands its successor: HangGate::Strikes at the restart.
+// An engine restart that several pipelines may ask for at once: the first starts it, the others are
+// told it is under way. One that didn't start may be tried again.
+class SharedRestart {
+public:
+    template <class Start>
+    bool Request(Start&& start) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!begun_) begun_ = start();
+        return begun_;
+    }
+
+private:
+    std::mutex mutex_;
+    bool       begun_ = false;
+};
+
+// Environment variable an engine restart hands its successor: HangGate::Strikes at the restart.
 inline constexpr wchar_t kHangStrikesEnv[] = L"OMBRA_HANG_STRIKES";
 
 }  // namespace ombra

@@ -306,6 +306,15 @@ TEST_CASE("AmfReprobe: an AMD adapter that comes back under a new LUID is probed
     }
 }
 
+TEST_CASE("AmfRuntimeReplaced: only two known, different versions") {
+    CHECK(AmfRuntimeReplaced("1.5.1", "1.4.36"));
+    CHECK(AmfRuntimeReplaced("1.4.36", "1.5.1"));
+    CHECK_FALSE(AmfRuntimeReplaced("1.5.1", "1.5.1"));
+    CHECK(AmfRuntimeReplaced("none", "1.4.36"));    // the load failed here, a new process can
+    CHECK_FALSE(AmfRuntimeReplaced("", "1.4.36"));  // never loaded here: the open loads the new one
+    CHECK_FALSE(AmfRuntimeReplaced("1.5.1", ""));   // no reprobe, or one that never got that far
+}
+
 TEST_CASE("QsvReprobe: an Intel adapter that comes back is probed until H.264 passes, AMD ones never") {
     const QsvReprobe::Clock::time_point t0{};
     int                         probes = 0;

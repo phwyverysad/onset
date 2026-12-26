@@ -183,6 +183,16 @@ struct QsvReprobe : AdapterReprobe<QsvProbeResult> {
 // probes start this executable again (amf_probe.h, qsv_probe.h), which only ombra.exe answers.
 void EnableEncoderReprobe();
 
+// An AMD driver replaced while the engine runs leaves the old amfrt64.dll loaded (LoadAmfRuntime
+// never unloads it), and a different version of it may refuse every encoder on the new driver. Only
+// a new process loads the new one, or tries again after a failed load. `loaded` is this process's runtime version, `probed` the one a
+// probe child loaded after the adapter came back; either is empty when unknown.
+inline bool AmfRuntimeReplaced(std::string_view loaded, std::string_view probed) {
+    return !loaded.empty() && !probed.empty() && loaded != probed;
+}
+// The same for this process and the last AMF reprobe.
+bool AmfRuntimeReplaced();
+
 // Enumerates adapters and picks. Logs a fallback note once per distinct note. `capture_monitor`
 // (nullable) is the monitor being recorded; with none, auto has no owner to prefer. `exclude`
 // (nullable) leaves one adapter out: the next choice after its encoder wouldn't open. `game_gpu`
