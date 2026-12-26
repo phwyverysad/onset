@@ -7,7 +7,7 @@
 //                                   allowed: opening Ombra's pipe by name and reading a user file
 //                                   (the Win32 error of each, 0 for success); whether it can copy
 //                                   the screen, has the variables OMBRA_TEST_SECRET and SystemRoot,
-//                                   and holds the internet capability
+//                                   and holds the internet and the media capability
 //   window                          opens a window; one JSON line with where it is and which messages
 //                                   reached it from itself, then, sent a byte, one with those since
 //   reach <window> <thread>         sends them to another add-on's window, then one line on what it sees
@@ -58,6 +58,8 @@
 
 #include "ombra.h"
 #include "ombra_cs2.h"
+
+#include <sddl.h>
 
 #include <clocale>
 #include <cmath>
@@ -131,23 +133,27 @@ bool SeesScreen() {
 
 bool HasVariable(const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) != 0; }
 
-// Whether this process holds the internet capability (S-1-15-3-1).
-bool HasInternet() {
-    BYTE  sid[SECURITY_MAX_SID_SIZE];
-    DWORD size = sizeof(sid);
-    BYTE  buffer[4096];
+// Whether this process holds this capability: "S-1-15-3-1", the internet's, or globalMediaControl's.
+constexpr wchar_t kInternetSid[] = L"S-1-15-3-1";
+constexpr wchar_t kMediaSid[] =
+    L"S-1-15-3-1024-2090636495-3766770698-2683492325-2447499578-598008548-570169362-643700305-4067185823";
+bool HasCapability(const wchar_t* name) {
+    PSID   sid = nullptr;
+    BYTE   buffer[4096];
     HANDLE token = nullptr;
-    if (!CreateWellKnownSid(WinCapabilityInternetClientSid, nullptr, sid, &size) ||
+    if (!ConvertStringSidToSidW(name, &sid) ||
         !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
         return false;
     DWORD      got  = 0;
     const BOOL read = GetTokenInformation(token, TokenCapabilities, buffer, sizeof(buffer), &got);
     CloseHandle(token);
     if (!read) return false;
+    bool        has    = false;
     const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer);
     for (DWORD i = 0; i < groups->GroupCount; ++i)
-        if (EqualSid(groups->Groups[i].Sid, sid)) return true;
-    return false;
+        has = has || EqualSid(groups->Groups[i].Sid, sid);
+    LocalFree(sid);
+    return has;
 }
 
 void Say(HANDLE pipe, const std::string& line) {
@@ -495,7 +501,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
                                  ",\"screen\":" + (SeesScreen() ? "true" : "false") +
                                  ",\"secret\":" + (HasVariable(L"OMBRA_TEST_SECRET") ? "true" : "false") +
                                  ",\"system_root\":" + (HasVariable(L"SystemRoot") ? "true" : "false") +
-                                 ",\"internet\":" + (HasInternet() ? "true" : "false") + "}\n";
+                                 ",\"internet\":" + (HasCapability(kInternetSid) ? "true" : "false") +
+                                 ",\"media\":" + (HasCapability(kMediaSid) ? "true" : "false") + "}\n";
         DWORD wrote = 0;
         WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
     }

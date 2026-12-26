@@ -7,9 +7,10 @@
 // speaks the public API over it, starting with the hello. Since nothing else can reach that
 // instance, the connection itself says which add-on is talking.
 //
-// A confined add-on (the default) runs in its own AppContainer, named after its id, with no
-// capability but the internet's, given with scope "internet": it can't open Ombra's pipe by name,
-// read the user's files, reach loopback, or open other processes. It runs on a hidden desktop, where
+// A confined add-on (the default) runs in its own AppContainer, named after its id, with at
+// most two capabilities, each given with its scope: the internet's ("internet") and Windows' media
+// sessions' ("media"). It can't open Ombra's pipe by name, read the user's files, reach loopback, or
+// open other processes. It runs on a hidden desktop, where
 // it can't see the screen (shared with the other add-ons started there, closed to other sandboxed
 // programs), unless scope "window" lets it show windows on the user's; its environment holds only
 // what Windows needs. Some of the user's registry stays readable, saved environment variables among

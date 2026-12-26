@@ -126,6 +126,7 @@ IconType PanelIcon(std::string_view name) {
         {"film", IconType::Film},         {"gamepad", IconType::Gamepad2},  {"gauge", IconType::Gauge},
         {"globe", IconType::Globe},       {"highlight", IconType::Highlight}, {"kill", IconType::Kill},
         {"loss", IconType::Loss},         {"mic", IconType::Mic},           {"monitor", IconType::Monitor},
+        {"music", IconType::Music},
         {"next", IconType::SkipForward},  {"objective", IconType::Objective}, {"pause", IconType::Pause},
         {"play", IconType::Play},         {"power", IconType::Power},       {"previous", IconType::SkipBack}, {"record", IconType::Record},     {"replay", IconType::Replay},
         {"stop", IconType::Stop},         {"volume", IconType::Volume},     {"volume_off", IconType::VolumeOff},

@@ -41,6 +41,7 @@ constexpr ScopeName kScopeNames[] = {
     {AddonScope::kProgress, "progress"},    {AddonScope::kCs2Data, "cs2_data"},
     {AddonScope::kInternet, "internet"},    {AddonScope::kWindow, "window"},
     {AddonScope::kPerformance, "performance"}, {AddonScope::kPanels, "panels"},
+    {AddonScope::kMedia, "media"},
 };
 
 struct TriggerName {

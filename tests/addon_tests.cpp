@@ -658,13 +658,17 @@ TEST_CASE("addons: a confined add-on talks only over the connection it was hande
     // 5: ERROR_ACCESS_DENIED
     for (const Case& c : {
              Case{"stub-confined", "", false,
-                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":false})"},
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":false,"media":false})"},
              Case{"stub-internet", R"("internet")", false,
-                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":true})"},
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":true,"media":false})"},
+             Case{"stub-media", R"("media")", false,
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":false,"media":true})"},
+             Case{"stub-media-internet", R"("media","internet")", false,
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":false,"secret":false,"system_root":true,"internet":true,"media":true})"},
              Case{"stub-window", R"("window")", false,
-                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":true,"secret":false,"system_root":true,"internet":false})"},
+                  R"({"type":"probe","pipe_by_name":5,"user_file":5,"screen":true,"secret":false,"system_root":true,"internet":false,"media":false})"},
              Case{"stub-full", "", true,
-                  R"({"type":"probe","pipe_by_name":0,"user_file":0,"screen":true,"secret":true,"system_root":true,"internet":false})"},
+                  R"({"type":"probe","pipe_by_name":0,"user_file":0,"screen":true,"secret":true,"system_root":true,"internet":false,"media":false})"},
          }) {
         CAPTURE(c.id);
         const ContainerCleanup cleanup{c.id};
@@ -1690,7 +1694,7 @@ TEST_CASE("addon manifest: only shows panels") {
     CHECK(with({AddonScope::kPanels}));
     CHECK(with({AddonScope::kPanels, AddonScope::kPerformance, AddonScope::kObserve, AddonScope::kCs2Data}));
     CHECK_FALSE(with({AddonScope::kPerformance}));
-    for (AddonScope other : {AddonScope::kClips, AddonScope::kRecording, AddonScope::kControl, AddonScope::kInternet, AddonScope::kWindow})
+    for (AddonScope other : {AddonScope::kClips, AddonScope::kRecording, AddonScope::kControl, AddonScope::kInternet, AddonScope::kWindow, AddonScope::kMedia})
         CHECK_FALSE(with({AddonScope::kPanels, other}));
     m.access = AddonAccess::kFull;
     CHECK_FALSE(with({AddonScope::kPanels}));

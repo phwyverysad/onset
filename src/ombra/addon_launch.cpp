@@ -341,6 +341,22 @@ std::wstring ConfinedEnvironment() {
     return block;
 }
 
+// The SID of a capability by its name in an app package's manifest, into SECURITY_MAX_SID_SIZE bytes.
+bool CapabilitySid(const wchar_t* name, BYTE* to) {
+    // In no import library of the desktop SDK.
+    static const auto derive = reinterpret_cast<BOOL(WINAPI*)(LPCWSTR, PSID**, DWORD*, PSID**, DWORD*)>(
+        GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "DeriveCapabilitySidsFromName"));
+    PSID *groups = nullptr, *sids = nullptr;
+    DWORD group_count = 0, count = 0;
+    if (!derive || !derive(name, &groups, &group_count, &sids, &count)) return false;
+    const bool ok = count > 0 && CopySid(SECURITY_MAX_SID_SIZE, to, sids[0]);
+    for (DWORD i = 0; i < group_count; ++i) LocalFree(groups[i]);
+    for (DWORD i = 0; i < count; ++i) LocalFree(sids[i]);
+    LocalFree(groups);
+    LocalFree(sids);
+    return ok;
+}
+
 }  // namespace
 
 bool PrepareAddonDesktop() {
@@ -465,17 +481,20 @@ std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::
     // the container's identity when confined.
     SECURITY_CAPABILITIES caps{};
     caps.AppContainerSid = sid.sid;
-    BYTE               internet_sid[SECURITY_MAX_SID_SIZE];
-    DWORD              internet_size = sizeof(internet_sid);
-    SID_AND_ATTRIBUTES internet{internet_sid, SE_GROUP_ENABLED};
-    if (confined && HasScope(m.scopes, AddonScope::kInternet)) {
-        if (!CreateWellKnownSid(WinCapabilityInternetClientSid, nullptr, internet_sid, &internet_size)) {
-            error = "couldn't create the add-on's sandbox";
-            Log::Warn("addons: the internet capability's SID failed (%lu)", GetLastError());
-            return std::nullopt;
+    BYTE               capability_sids[2][SECURITY_MAX_SID_SIZE];
+    SID_AND_ATTRIBUTES capabilities[2]{};
+    if (confined) {
+        for (const auto& [scope, name] : {std::pair{AddonScope::kInternet, L"internetClient"}, std::pair{AddonScope::kMedia, L"globalMediaControl"}}) {
+            if (!HasScope(m.scopes, scope)) continue;
+            BYTE* const to = capability_sids[caps.CapabilityCount];
+            if (!CapabilitySid(name, to)) {
+                error = "couldn't create the add-on's sandbox";
+                Log::Warn("addons: the SID of capability %ls failed (%lu)", name, GetLastError());
+                return std::nullopt;
+            }
+            capabilities[caps.CapabilityCount++] = {to, SE_GROUP_ENABLED};
         }
-        caps.Capabilities    = &internet;
-        caps.CapabilityCount = 1;
+        if (caps.CapabilityCount) caps.Capabilities = capabilities;  // with none, an array fails the launch
     }
     const DWORD attr_count = confined ? 3 : 2;
     SIZE_T      attr_size  = 0;

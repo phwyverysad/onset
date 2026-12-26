@@ -246,6 +246,7 @@ code Ombra shows, for the text your add-on writes itself (progress, a clip's lab
 | `cs2_data` | Reading [a game's live match data](#counter-strike-2). |
 | `performance` | Reading [the game's performance numbers](#performance-numbers). |
 | `panels` | Showing [on-screen panels](#on-screen-panels) over the game or on the desktop (`ShowPanel`). |
+| `media` | Seeing [what music or video plays](#what-is-playing) and controlling it, for a confined add-on. |
 | `internet` | Connecting to the internet, for a confined add-on. |
 | `window` | Showing windows on the user's desktop, for a confined add-on. The user is told it can see their screen. |
 
@@ -490,6 +491,13 @@ ombra::Cs2Data cs2;
 if (!cs2.Open(ombra)) return 1;                    // once per run, after the hello
 ombra::Json state;
 if (cs2.Next(state, 500)) {                        // waits at most 500 ms
+### What is playing
+
+Windows knows what music and video its apps play: the title, the artist, the cover, and whether it can be paused or
+skipped. With the `media` scope a confined add-on may ask it, through `GlobalSystemMediaTransportControlsSessionManager`
+in `Windows.Media.Control` (C++/WinRT); without it Windows answers `E_ACCESSDENIED`. Ombra has no request of its own for this.
+Since such an add-on can do something without a panel, it also runs while the user has their HUD switched off.
+
     const double kills = state["player"]["state"]["round_kills"].Number();
     // ...
 }

@@ -149,6 +149,10 @@ inline constexpr const char* kIconSvgSkipBack =
 inline constexpr const char* kIconSvgSkipForward =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></svg>)svg";
 
+// IconType::Music -- a panel's, for a song without a cover (lucide-static "music").
+inline constexpr const char* kIconSvgMusic =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19" /><circle cx="18" cy="16" r="3" /><circle cx="6" cy="19" r="3" /></svg>)svg";
+
 // IconType::Trash -- Clips: delete to the Recycle Bin (lucide-static "trash-2").
 inline constexpr const char* kIconSvgTrash =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg>)svg";
@@ -277,6 +281,7 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Pause:    return kIconSvgPause;
         case IconType::SkipBack: return kIconSvgSkipBack;
         case IconType::SkipForward: return kIconSvgSkipForward;
+        case IconType::Music:    return kIconSvgMusic;
         case IconType::Trash:    return kIconSvgTrash;
         case IconType::Copy:     return kIconSvgCopy;
         case IconType::Film:     return kIconSvgFilm;

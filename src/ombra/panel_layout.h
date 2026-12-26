@@ -90,7 +90,7 @@ struct PanelLayout {
 // The icons a panel can name.
 inline constexpr std::string_view kPanelIcons[] = {
     "alert", "assist", "bell",  "bookmark", "bug",    "camera", "check",  "death",  "eye",  "film",
-    "gamepad", "gauge", "globe", "highlight", "kill", "loss",   "mic",    "monitor", "next", "objective", "pause",
+    "gamepad", "gauge", "globe", "highlight", "kill", "loss",   "mic",    "monitor", "music", "next", "objective", "pause",
     "play",  "power", "previous", "record", "replay",   "stop",   "volume", "volume_off", "win", "zap",
 };
 

@@ -45,6 +45,7 @@ enum class IconType {
     Pause,
     SkipBack,
     SkipForward,
+    Music,
     Trash,
     Copy,
     Film,
