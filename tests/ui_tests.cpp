@@ -11470,6 +11470,33 @@ TEST_CASE("overlay: the notification settings lead back to the arranging as it w
     CHECK_FALSE(hud->Dirty());
 }
 
+TEST_CASE("overlay: letting go of what is dragged shows at once where it landed") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    REQUIRE(host.OpenHud(HudToastBench::NoPanels(), HudToastBench::With("")));
+    host.RenderForDriver();
+    host.RenderForDriver();
+    REQUIRE(host.FrameResultForTest() == S_OK);
+    HudScreen* hud = host.GetHudScreen();
+    REQUIRE(hud->ToastRect());
+    const D2D1_RECT_F was = *hud->ToastRect();
+    const int  x = static_cast<int>((was.left + was.right) / 2), y = static_cast<int>((was.top + was.bottom) / 2);
+    // Another spot (the other side), then its own again.
+    for (const int to : {1280 - x, x}) {
+        const D2D1_RECT_F at = *hud->ToastRect();
+        const int from = static_cast<int>((at.left + at.right) / 2);
+        host.DispatchForDriver(WM_MOUSEMOVE, 0, MAKELPARAM(from, y));
+        host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(from, y));
+        host.DispatchForDriver(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(640, y + 40));
+        host.DispatchForDriver(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(to, y));
+        REQUIRE(host.FrameResultForTest() == S_OK);
+        host.DispatchForDriver(WM_LBUTTONUP, 0, MAKELPARAM(to, y));
+        CHECK(host.FrameResultForTest() == S_OK);
+        REQUIRE(hud->ToastRect());
+        CHECK((hud->ToastRect()->left > 640) == (to > 640));
+    }
+}
+
 TEST_CASE("overlay: the button by the eye opens the arranging, and Esc goes back to it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));

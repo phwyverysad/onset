@@ -2478,9 +2478,7 @@ void OverlayHost::DrawFloatingHeader(float view_w, float view_h) {
     }
 }
 
-void OverlayHost::RenderFrame() {
-    if (!d2d_context_ || !d2d_target_bitmap_) return;
-
+HRESULT OverlayHost::DrawFrame() {
     d2d_context_->BeginDraw();
     d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d_context_->SetTextRenderingParams(theme_.TextRendering());  // follows ui.font (Theme::TextRendering)
@@ -2642,10 +2640,32 @@ void OverlayHost::RenderFrame() {
     if (POINT at{}; panel_pointer_.Over() && !panel_pointer_.Pressing() && GetCursorPos(&at))
         panel_pointer_.Move(at, OverPanels(D2D1::Point2F(static_cast<float>(at.x - bounds_.left), static_cast<float>(at.y - bounds_.top))));
 
-    HRESULT hr = d2d_context_->EndDraw();
+    return d2d_context_->EndDraw();
+}
+
+void OverlayHost::RenderFrame() {
+    if (!d2d_context_ || !d2d_target_bitmap_) return;
+    // A screen may ask for a repaint while it draws (its layout moved under what it drew first). A
+    // BeginDraw inside another fails both, and neither would show: finish, then draw once more.
+    if (in_frame_) {
+        draw_again_ = true;
+        return;
+    }
+    in_frame_   = true;
+    draw_again_ = false;
+    const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
+    HRESULT      hr          = DrawFrame();
+    if (SUCCEEDED(hr) && draw_again_) {  // once: a screen that always asks would never end
+        if (g_draw_probe) g_draw_probe->texts.resize(probe_first);
+        hr = DrawFrame();
+    }
     if (SUCCEEDED(hr) && swapchain_) hr = swapchain_->Present(1, 0);
-    if (SUCCEEDED(hr) && arranging) hr = DrawSideWindows();
+    if (SUCCEEDED(hr) && active_screen_ == ActiveScreen::Hud) hr = DrawSideWindows();
+    in_frame_ = false;
     if (forced_render_hr_ != S_OK) hr = forced_render_hr_;
+    if (FAILED(hr) && hr != frame_hr_)
+        ombra::Log::Warn("overlay: a frame failed and wasn't shown (0x%08lX)", static_cast<unsigned long>(hr));
+    frame_hr_ = hr;
     // A driver update or GPU reset. Everything drawn on this device is gone and the window would sit
     // frozen on top of the game, so close: this process ends and the next open starts on a new device.
     if (!device_lost_ && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||

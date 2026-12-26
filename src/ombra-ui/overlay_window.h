@@ -84,6 +84,7 @@ public:
     void SetSecondDisplayForDriver(int width, int height, float scale) { driver_second_ = {width, height, scale}; }
     void RenderForDriver() { RenderFrame(); }
     void ForceRenderResultForTest(HRESULT hr) { forced_render_hr_ = hr; }
+    HRESULT FrameResultForTest() const { return frame_hr_; }  // of the last frame drawn; a failed one never shows
     bool MousePressedForTest() const { return mouse_pressed_; }
     void ForegroundElsewhereForTest() { NoteForegroundElsewhere(); }  // what the foreground hook sees
     // Driver fixtures: applies a get_status reply as the poll would, and stops the poll so the
@@ -193,6 +194,7 @@ private:
     bool Compose(HWND hwnd, int width, int height, Composed& out);
     bool MakeHeadlessTarget(int width, int height, ComPtr<ID3D11Texture2D>& tex, ComPtr<ID2D1Bitmap1>& bitmap);
     void RenderFrame();
+    HRESULT DrawFrame();  // RenderFrame's drawing, not shown yet
     void CleanupWindowResources();
     void LoadFromEngine();
     void ApplyEngineState(const std::optional<ombra::JsonValue>& schema_resp,
@@ -522,6 +524,8 @@ private:
     ComPtr<IWICImagingFactory>  wic_factory_;
     ComPtr<ID3D11Texture2D>     headless_tex_;  // StartHeadless's render target
     HRESULT  forced_render_hr_ = S_OK;  // ForceRenderResultForTest
+    HRESULT  frame_hr_ = S_OK;
+    bool     in_frame_ = false, draw_again_ = false;  // RenderFrame's, asked for again while it draws
     bool     device_lost_ = false;
     // What the overlay's own boxes cover, as last drawn; elsewhere a click may be a panel's under it.
     std::vector<D2D1_RECT_F> boxes_;
