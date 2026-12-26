@@ -10223,6 +10223,35 @@ TEST_CASE("hud screen: a drop back in place, Discard and a pressed button leave 
     CHECK(b.host.went == ActiveScreen::Home);
 }
 
+TEST_CASE("hud screen: a change undone while it is being saved is asked about, not left stored") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    const auto press = [&](const wchar_t* label) {
+        for (int i = 0; i < 40; ++i) {
+            b.screen.MoveFocus(false);
+            const auto* button = dynamic_cast<ButtonControl*>(b.screen.FocusedForTest());
+            if (!button || button->label != label) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            return true;
+        }
+        return false;
+    };
+    b.Click(b.Middle("one"));
+    REQUIRE(press(L"Hide"));
+    REQUIRE(press(L"Save"));
+    REQUIRE(b.host.answer);
+    REQUIRE(press(L"Reset layout"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    b.screen.Escape();
+    CHECK(b.host.went == ActiveScreen::Hud);
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK(b.screen.Edit().Dirty());
+    CHECK(b.host.modal_count == 1);  // the fake host confirms it
+}
+
 TEST_CASE("hud screen: it opens only on answers it can use") {
     HudBench b;
     CHECK_FALSE(b.screen.Open(ombra::ParseJson(R"({"ok":false})"), HudBench::Config("[]")));

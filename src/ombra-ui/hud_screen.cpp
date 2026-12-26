@@ -669,11 +669,11 @@ void HudScreen::Escape() {
 }
 
 void HudScreen::Leave() {
-    if (!edit_.Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
-    if (saving_) {  // the answer decides
+    if (saving_) {  // the answer decides, also for a change undone since: it is being stored
         leaving_ = true;
         return;
     }
+    if (!edit_.Dirty()) return host_->SwitchScreen(ActiveScreen::Home);
     host_->ShowModal(Tr(L"Leave without saving?"), Tr(L"Your changes to the layout will be lost."), true,
                      [this] { host_->SwitchScreen(ActiveScreen::Home); }, nullptr, ModalButtons{N_(L"Leave"), N_(L"Keep editing")});
 }
