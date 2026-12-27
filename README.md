@@ -109,7 +109,7 @@ event, from a saved clip to a problem, has its own popup and sound switch.
 - Every monitor (a file each), just the game, or one window; native, 1440p, 1080p or 720p; 30 to
   144 fps or the display's refresh rate
 - NVENC (NVIDIA), AMF (AMD), Quick Sync (Intel) or x264 (CPU); AV1 when the GPU supports it,
-  else H.264
+  else H.264. With optional HEVC.
 - Quality presets from Low to Ultra, or your own bitrate and rate control
 - Gaming laptops: encodes on the NVIDIA GPU while the game runs there, otherwise on the GPU
   driving the display when it can encode. Your GPU settings and MUX switch are never changed
