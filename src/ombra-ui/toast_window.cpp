@@ -142,6 +142,10 @@ const ToastEntry* ToastEntries(size_t* count) {
         {L"record_nothing", I::Alert, N_(L"Nothing to record"), L"", T::Warning, false},
         {L"record_disk_low", I::Alert, N_(L"Recording saved"), N_(L"Disk nearly full"), T::Warning, false},
         {L"record_write_failed", I::Alert, N_(L"Recording cut short"), N_(L"See the log"), T::Danger, false},
+        // An engine restart ended it (recording.h RestartCut).
+        {L"record_ended_driver", I::Alert, N_(L"Recording saved"), N_(L"Ended early: AMD driver changed"), T::Warning, false},
+        {L"record_ended_gpu", I::Alert, N_(L"Recording saved"), N_(L"Ended early: GPU stopped responding"), T::Warning, false},
+        {L"record_ended_displays", I::Record, N_(L"Recording saved"), N_(L"Ended early: displays changed"), T::Warning, false},
         // Recordings a crash left fragmented, made plain at engine start (open_recording.h).
         {L"record_recovered", I::Record, N_(L"Recording recovered"), L"", T::Success, false},
         {L"record_failed", I::Alert, N_(L"Recording not saved"), N_(L"See the log"), T::Danger, false},

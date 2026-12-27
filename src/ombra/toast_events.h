@@ -35,6 +35,8 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"record_started", ToastRow::kRecording, ToastSound::kSuccess},
     {L"record_waiting", ToastRow::kRecording, ToastSound::kNeutral},  // answers the press; the outage has its own
     {L"record_saved", ToastRow::kRecording, ToastSound::kSuccess},
+    // The user changed the displays to record, which restarts the engine: their own doing, no problem.
+    {L"record_ended_displays", ToastRow::kRecording, ToastSound::kNeutral},
     {L"record_nothing", ToastRow::kRecording, ToastSound::kNeutral},
     {L"record_recovered", ToastRow::kRecording, ToastSound::kSuccess},
     // The bookmark hotkey (save.h PlaceBookmark): its own row, so quieting clips keeps its answer.
@@ -53,6 +55,8 @@ inline constexpr ToastEventRow kToastEventRows[] = {
     {L"shot_elsewhere", ToastRow::kProblems, ToastSound::kProblem},
     {L"record_disk_low", ToastRow::kProblems, ToastSound::kProblem},
     {L"record_write_failed", ToastRow::kProblems, ToastSound::kProblem},
+    {L"record_ended_driver", ToastRow::kProblems, ToastSound::kProblem},
+    {L"record_ended_gpu", ToastRow::kProblems, ToastSound::kProblem},
     {L"record_failed", ToastRow::kProblems, ToastSound::kProblem},
     {L"buffer_storage_lost", ToastRow::kProblems, ToastSound::kProblem},
     {L"cpu_encoder", ToastRow::kProblems, ToastSound::kProblem},
@@ -95,7 +99,14 @@ inline bool ToastPopupOn(const Config& c, ToastRow row) {
     }
     return true;
 }
-inline bool ToastPopupOn(const Config& c, std::wstring_view event) { return ToastPopupOn(c, ToastRowFor(event)); }
+// A recording that ended with a problem is still that recording's end: its toast shows with either
+// row on, Recording or Problems, and so does its sound.
+inline bool IsRecordingProblem(std::wstring_view event) {
+    return event.starts_with(L"record_") && ToastRowFor(event) == ToastRow::kProblems;
+}
+inline bool ToastPopupOn(const Config& c, std::wstring_view event) {
+    return ToastPopupOn(c, ToastRowFor(event)) || (IsRecordingProblem(event) && ToastPopupOn(c, ToastRow::kRecording));
+}
 
 // A row's Sound, separate from its Popup; the master switch off silences it too. An app's toast
 // always pops up, but its sound still follows the row.
@@ -112,7 +123,8 @@ inline bool ToastSoundOn(const Config& c, ToastRow row) {
     return true;
 }
 inline bool ToastSoundOn(const Config& c, std::wstring_view event) {
-    return ToastSoundFor(event) != ToastSound::kNone && ToastSoundOn(c, ToastRowFor(event));
+    return ToastSoundFor(event) != ToastSound::kNone &&
+           (ToastSoundOn(c, ToastRowFor(event)) || (IsRecordingProblem(event) && ToastSoundOn(c, ToastRow::kRecording)));
 }
 
 // What a spawn site starts: the popup (which plays its own sound when the row has it on), a

@@ -364,6 +364,11 @@ inline bool LastResortText(std::wstring_view event, const LastResort& last_resor
     if (event == L"save_elsewhere")      title = TrF(L"Clip saved to {0}", {last_resort.folder});
     else if (event == L"shot_elsewhere") title = TrF(L"Screenshot saved to {0}", {last_resort.folder});
     else if (event == L"record_saved")   title = TrF(L"Recording saved to {0}", {last_resort.folder});
+    else if (event.starts_with(L"record_ended_")) {
+        // Why it ended stays the detail; the title says where it is.
+        out->title = TrF(L"Recording saved to {0}", {last_resort.folder});
+        return true;
+    }
     else return false;
     const wchar_t* why = Tr(L"Output folder blocked");
     if (last_resort.reason == FolderRefusal::kFull)          why = Tr(L"Output folder full");

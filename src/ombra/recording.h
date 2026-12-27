@@ -74,6 +74,12 @@ enum class RecordEnd {
 };
 const char* RecordEndName(RecordEnd end);
 
+// Why the engine restarted itself (EngineSelfRestart) and so ended a recording nobody stopped. Apart
+// from RecordEnd, which the pipe reports: there such a recording is still "stopped".
+enum class RestartCut { kNone, kDriverReplaced, kGpuHang, kDisplaysChanged };
+// From EngineSelfRestart's reason; kNone for null (an ordinary exit) or one it doesn't know.
+RestartCut RestartCutFor(const char* self_restart_reason);
+
 // One monitor's recording. Open on any thread; Run on the recording's own; Stop and Seconds from any.
 class RecordingSession {
 public:
@@ -164,11 +170,13 @@ struct RecordingResults {
     // a monitor refused or a write failed (what was written is kept).
     SaveOutcome outcome = SaveOutcome::kNothingNew;
     RecordEnd   end     = RecordEnd::kStopped;  // the first monitor's that wasn't stopped
+    RestartCut  restart_cut = RestartCut::kNone;
     std::vector<RecordingSession::Result> monitors;
     double Seconds() const;  // the longest monitor's
 };
 
 // The toast for a recording's end, as ombra-ui's LookupToastInfo knows it: record_saved,
+// record_ended_* (saved, but an engine restart cut it: RestartCut),
 // record_nothing (no footage), record_disk_low or record_write_failed (stopped early, files kept),
 // record_failed (a monitor wrote nothing it should have).
 const wchar_t* RecordEndToast(const RecordingResults& result);
@@ -186,6 +194,8 @@ public:
     void   Stop();  // every monitor's StopAt now
     // Stop, by the user for the app that started it: the recording then ends kUser.
     void   StopByUser();
+    // Stop, by an engine restart: a recording not stopping already then says why it was cut.
+    void   StopForRestart(RestartCut why);
     double Seconds() const;  // the longest monitor's so far
     // How long the disk lasts with every monitor writing to it (one volume assumed); negative unknown.
     double SecondsLeft() const;
@@ -199,6 +209,7 @@ private:
                                                           std::shared_ptr<void>, RecordFeedback);
     uint64_t                                       id_ = 0;
     std::shared_ptr<std::atomic<bool>>             by_user_ = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<RestartCut>>       restart_cut_ = std::make_shared<std::atomic<RestartCut>>(RestartCut::kNone);
     std::vector<std::shared_ptr<RecordingSession>> sessions_;
     std::shared_future<bool>                       started_;
     std::shared_future<RecordingResults>           done_;
@@ -254,7 +265,8 @@ public:
     // The recordings running now: `app`'s, or with no app every one.
     std::vector<Running> List(const std::string& app = {});
     // Engine exit, before StopClipsAndWait: refuses every start and stops every recording.
-    void Close();
+    // `why`: the restart this exit is part of.
+    void Close(RestartCut why = RestartCut::kNone);
 
     // Recordings an earlier run left unfinished, made plain at this start (open_recording.h), one
     // per recording however many files it had, each numbered from this run's ids. Kept for this

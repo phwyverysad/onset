@@ -566,6 +566,21 @@ void RecordingGroup::StopByUser() {
     Stop();
 }
 
+void RecordingGroup::StopForRestart(RestartCut why) {
+    for (const auto& s : sessions_)
+        if (s->Stopping()) return Stop();
+    restart_cut_->store(why);
+    Stop();
+}
+
+RestartCut RestartCutFor(const char* self_restart_reason) {
+    const std::string_view reason = self_restart_reason ? self_restart_reason : "";
+    if (reason == "amf_runtime_replaced") return RestartCut::kDriverReplaced;
+    if (reason == "encoder_leaks") return RestartCut::kGpuHang;
+    if (reason == "config_change") return RestartCut::kDisplaysChanged;  // only capture.monitors restarts
+    return RestartCut::kNone;
+}
+
 double CombineSecondsLeft(const std::vector<double>& each) {
     // Every monitor writes to the same disk: their rates add up, so the times combine as 1 / sum(1 / t).
     // Not checked yet (negative): no answer from it, the others decide. Ended (infinity): adds nothing.
@@ -592,8 +607,18 @@ const wchar_t* RecordEndToast(const RecordingResults& result) {
     // How it ended first: a recording cut short says why, whatever it kept.
     if (result.end == RecordEnd::kDiskLow) return L"record_disk_low";
     if (result.end == RecordEnd::kWriteFailed) return L"record_write_failed";
-    if (result.end == RecordEnd::kNoFootage || result.outcome == SaveOutcome::kNothingNew) return L"record_nothing";
-    return result.outcome == SaveOutcome::kSaved ? L"record_saved" : L"record_failed";
+    // One display without footage doesn't make nothing of what the others saved.
+    if ((result.end == RecordEnd::kNoFootage && result.outcome != SaveOutcome::kSaved) ||
+        result.outcome == SaveOutcome::kNothingNew)
+        return L"record_nothing";
+    if (result.outcome != SaveOutcome::kSaved) return L"record_failed";
+    switch (result.restart_cut) {
+        case RestartCut::kDriverReplaced:  return L"record_ended_driver";
+        case RestartCut::kGpuHang:         return L"record_ended_gpu";
+        case RestartCut::kDisplaysChanged: return L"record_ended_displays";
+        case RestartCut::kNone:            break;
+    }
+    return L"record_saved";
 }
 
 double RecordingGroup::Seconds() const {
@@ -643,7 +668,8 @@ std::shared_ptr<RecordingGroup> StartRecording(const std::vector<SaveContext*>& 
             op->started.set_value(false);
         }
     };
-    const auto finish = [op, events, app = request.app, id = request.id, by_user = group->by_user_] {
+    const auto finish = [op, events, app = request.app, id = request.id, by_user = group->by_user_,
+                         restart_cut = group->restart_cut_] {
         RecordingResults& r = op->result;
         bool any_saved = false, any_failed = false;
         for (const RecordingSession::Result& m : r.monitors) {
@@ -652,6 +678,7 @@ std::shared_ptr<RecordingGroup> StartRecording(const std::vector<SaveContext*>& 
             if (r.end == RecordEnd::kStopped) r.end = m.end;
         }
         if (r.end == RecordEnd::kStopped && by_user->load()) r.end = RecordEnd::kUser;
+        r.restart_cut = restart_cut->load();
         r.outcome = any_failed ? SaveOutcome::kFailed : any_saved ? SaveOutcome::kSaved : SaveOutcome::kNothingNew;
         if (events)
             events->PublishIfActive("recording_stopped", [&](JsonValue& f, JsonValue& private_fields) {
@@ -821,10 +848,10 @@ std::vector<Recordings::Recovered> Recordings::ListRecovered(const std::string& 
     return out;
 }
 
-void Recordings::Close() {
+void Recordings::Close(RestartCut why) {
     std::lock_guard<std::mutex> lock(mutex_);
     closed_ = true;
-    for (const Entry& e : entries_) e.group->Stop();
+    for (const Entry& e : entries_) e.group->StopForRestart(why);
     entries_.clear();  // each recording's own threads finish it; nothing here outlives the contexts
 }
 

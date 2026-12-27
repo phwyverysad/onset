@@ -812,6 +812,15 @@ TEST_CASE("RecordEndToast: an early end outranks the outcome; a monitor that wro
     RecordingResults r;
     r.outcome = SaveOutcome::kSaved;
     CHECK(std::wstring(RecordEndToast(r)) == L"record_saved");
+    r.restart_cut = RestartCutFor("encoder_leaks");
+    CHECK(std::wstring(RecordEndToast(r)) == L"record_ended_gpu");
+    r.restart_cut = RestartCutFor("config_change");
+    CHECK(std::wstring(RecordEndToast(r)) == L"record_ended_displays");
+    CHECK(RestartCutFor(nullptr) == RestartCut::kNone);
+    r.restart_cut = RestartCutFor("amf_runtime_replaced");  // stays set: every other end outranks it
+    CHECK(std::wstring(RecordEndToast(r)) == L"record_ended_driver");
+    r.end = RecordEnd::kNoFootage;  // one display's; another saved
+    CHECK(std::wstring(RecordEndToast(r)) == L"record_ended_driver");
     r.end = RecordEnd::kDiskLow;
     CHECK(std::wstring(RecordEndToast(r)) == L"record_disk_low");
     r.outcome = SaveOutcome::kFailed;
@@ -959,6 +968,32 @@ TEST_CASE("recordings: the user's takes every app's markers; the user stops an a
     REQUIRE(mine->Done().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
     CHECK(mine->Done().get().end == RecordEnd::kStopped);
     recordings.Close();
+    StopClipsAndWait(&rig.ctx);
+}
+
+TEST_CASE("recordings: an engine restart says why it cut a recording, but not one already stopping") {
+    RecordRig rig(L"registry-restart");
+    rig.ctx.out_path    = L"out\\ombra.mp4";
+    rig.ctx.output_root = NarrowUtf8(TestOutputPath(L"recording\\registry-restart"));
+    rig.EndNow(3.0);
+    rig.FeedTo(180);
+    Recordings recordings;
+    RecordRequest req;
+    req.start_qpc      = QpcNow();
+    req.before_seconds = 2.0;
+    const auto cut     = recordings.Start("tool", {&rig.ctx}, req, {});
+    const auto stopped = recordings.Start("other", {&rig.ctx}, req, {});
+    REQUIRE(cut.group);
+    REQUIRE(stopped.group);
+    REQUIRE(cut.group->Started().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    REQUIRE(stopped.group->Started().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    stopped.group->Stop();
+    recordings.Close(RestartCut::kDriverReplaced);
+    REQUIRE(cut.group->Done().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    REQUIRE(stopped.group->Done().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    CHECK(cut.group->Done().get().restart_cut == RestartCut::kDriverReplaced);
+    CHECK(cut.group->Done().get().end == RecordEnd::kStopped);  // what the pipe reports is unchanged
+    CHECK(stopped.group->Done().get().restart_cut == RestartCut::kNone);
     StopClipsAndWait(&rig.ctx);
 }
 

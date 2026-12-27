@@ -175,6 +175,8 @@ std::map<std::string, std::string> HotkeySpecsFromConfig(const Config& cfg);
 // first call in a process does anything. `reason` goes to telemetry. Resident engine only. True
 // when this call started the successor.
 bool EngineSelfRestart(const char* reason);
+// The reason of the restart this process is exiting for; null when it isn't. Any thread.
+const char* SelfRestartReason();
 // Set in a self-restarted engine's environment to the predecessor's pid: it waits for that process
 // to exit before taking the instance lock.
 inline constexpr wchar_t kSelfRestartEnv[] = L"OMBRA_SELF_RESTARTED";

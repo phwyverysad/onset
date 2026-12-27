@@ -4106,6 +4106,21 @@ TEST_CASE("ui: every toast event sits on exactly one Notifications row, and the 
     c.ui_toast_on_problem = false;
     CHECK_FALSE(ombra::ToastPopupOn(c, L"cpu_encoder"));
     CHECK(ombra::ToastPopupOn(c, L"buffer_on"));
+    // A recording's bad end shows with either row on.
+    for (const wchar_t* e : {L"record_disk_low", L"record_write_failed", L"record_failed", L"record_ended_driver", L"record_ended_gpu"}) {
+        c.ui_toast_on_record = c.ui_toast_sound_on_record = true;
+        c.ui_toast_on_problem = c.ui_toast_sound_on_problem = false;
+        CHECK(ombra::ToastPopupOn(c, e));
+        CHECK(ombra::ToastSoundOn(c, e));
+        c.ui_toast_on_record = c.ui_toast_sound_on_record = false;
+        CHECK_FALSE(ombra::ToastPopupOn(c, e));
+        CHECK_FALSE(ombra::ToastSoundOn(c, e));
+        c.ui_toast_on_problem = true;
+        CHECK(ombra::ToastPopupOn(c, e));
+        c.ui_toast_on_problem = false;
+    }
+    c.ui_toast_on_record = true;
+    CHECK_FALSE(ombra::ToastPopupOn(c, L"recording_down"));  // about the buffer too: Problems alone
     c.ui_toast_enabled = false;  // the master switch silences every row
     CHECK_FALSE(ombra::ToastPopupOn(c, L"buffer_on"));
 }

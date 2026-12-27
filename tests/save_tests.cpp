@@ -357,6 +357,10 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     REQUIRE(LastResortText(L"record_saved", ToastLastResort(elsewhere), &text));
     CHECK(text.title == L"Recording saved to D:\\Ombra");
     CHECK(text.detail == L"Output folder full");
+    ToastText ended{L"Recording saved", L"Why it ended", {}};
+    REQUIRE(LastResortText(L"record_ended_driver", ToastLastResort(elsewhere), &ended));
+    CHECK(ended.title.starts_with(L"Recording saved to "));
+    CHECK(ended.detail == L"Why it ended");
     CHECK_FALSE(LastResortText(L"record_write_failed", ToastLastResort(elsewhere), &text));
 
     CHECK(RecordingSavedText(0).detail.empty());

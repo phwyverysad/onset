@@ -166,6 +166,12 @@ std::vector<std::pair<std::string, std::string>> ListRunningProcessesUtf8() {
 
 }  // namespace
 
+namespace {
+std::atomic<const char*> g_self_restart_reason{nullptr};  // string literals
+}  // namespace
+
+const char* SelfRestartReason() { return g_self_restart_reason.load(); }
+
 // A documented gap ("no live-rebuild path for capture.monitors -- the pipelines
 // vector is built once in wmain") is deliberately not closed by making that vector mutable at
 // runtime: the same area of this codebase already produced one real concurrent-access crash (a
@@ -230,6 +236,7 @@ bool EngineSelfRestart(const char* reason) {
     }
     Log::Info("engine self-restart: %s", reason);
     Telemetry::Event("self_restart", "reason=%s", reason);
+    g_self_restart_reason = reason;  // before the quit: the exit reads it
     PostThreadMessage(pump, WM_QUIT, 0, 0);
     return true;
 }

@@ -2952,8 +2952,8 @@ msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
 msgstr "Salvos, cortados ou recuperados após um travamento, e \"Nada novo para salvar\"."
 
 #: src/ombra-ui/screens.cpp
-msgid "Started, saved, recovered after a crash."
-msgstr "Iniciada, salva, recuperada após um travamento."
+msgid "Started, saved, cut short, recovered after a crash."
+msgstr "Iniciada, salva, interrompida, recuperada após um travamento."
 
 #: src/ombra-ui/screens.cpp
 msgid "Screenshots"
@@ -4737,6 +4737,18 @@ msgid "Recording cut short"
 msgstr "Gravação interrompida"
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Ended early: AMD driver changed"
+msgstr "Terminou antes: o driver da AMD mudou"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: GPU stopped responding"
+msgstr "Terminou antes: a GPU parou de responder"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: displays changed"
+msgstr "Terminou antes: as telas mudaram"
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording not saved"
 msgstr "Gravação não salva"
 
@@ -5049,3 +5061,6 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "Started, saved, recovered after a crash."
+#~ msgstr "Iniciada, salva, recuperada após um travamento."

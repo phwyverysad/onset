@@ -2944,7 +2944,7 @@ msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Started, saved, recovered after a crash."
+msgid "Started, saved, cut short, recovered after a crash."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
@@ -4723,6 +4723,18 @@ msgstr ""
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Recording cut short"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: AMD driver changed"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: GPU stopped responding"
+msgstr ""
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: displays changed"
 msgstr ""
 
 #: src/ombra-ui/toast_window.cpp

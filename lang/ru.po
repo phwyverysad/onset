@@ -2973,8 +2973,8 @@ msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
 msgstr "Сохранение, обрезка, восстановление после сбоя, а также «Нового для сохранения нет»."
 
 #: src/ombra-ui/screens.cpp
-msgid "Started, saved, recovered after a crash."
-msgstr "Начало, сохранение, восстановление после сбоя."
+msgid "Started, saved, cut short, recovered after a crash."
+msgstr "Начало, сохранение, досрочный конец, восстановление после сбоя."
 
 #: src/ombra-ui/screens.cpp
 msgid "Screenshots"
@@ -4764,6 +4764,18 @@ msgid "Recording cut short"
 msgstr "Запись прервана"
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Ended early: AMD driver changed"
+msgstr "Прервана: изменился драйвер AMD"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: GPU stopped responding"
+msgstr "Прервана: GPU перестал отвечать"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: displays changed"
+msgstr "Прервана: изменились дисплеи"
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording not saved"
 msgstr "Запись не сохранена"
 
@@ -5076,3 +5088,6 @@ msgstr "Вчера {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
+#~ msgid "Started, saved, recovered after a crash."
+#~ msgstr "Начало, сохранение, восстановление после сбоя."

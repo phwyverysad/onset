@@ -1526,13 +1526,11 @@ int RunEngine(int argc, wchar_t** argv) {
                 Log::Warn("engine            %u encoder sessions leaked after GPU hangs: restarting to free them", leaked);
                 // The successor's copy of the environment (EngineSelfRestart) carries the schedule.
                 SetEnvironmentVariableW(kHangStrikesEnv, std::to_wstring(strikes).c_str());
-                // Only for the restart that happens: not again on a later leak while this engine
-                // shuts down, nor when no successor started. Its own process: outlives this engine.
+                // Its toast comes from the exit path, before those of the recordings the exit ends.
                 if (!EngineSelfRestart("encoder_leaks")) {
                     SetEnvironmentVariableW(kHangStrikesEnv, nullptr);  // no later child or restart inherits it
                     return false;
                 }
-                problem(L"engine_restart_gpu_hang");
                 return true;
             });
             // Every pipeline on the AMD GPU meets a replaced driver at once.
@@ -2317,8 +2315,15 @@ int RunEngine(int argc, wchar_t** argv) {
     // while the pipe still runs: a client waiting on its clip gets its answer, and the pipe's Stop
     // below never waits out a clip. No clip opens after this. Recordings likewise: each stops now
     // and finishes its files before the wait below returns.
+    const RestartCut restart_cut = RestartCutFor(SelfRestartReason());
+    if (restart_cut == RestartCut::kGpuHang) {
+        // Before the closes: a new popup replaces the last, and a recording's own end must stay.
+        constexpr const wchar_t* kEvent = L"engine_restart_gpu_hang";
+        NoteIfProblem(kEvent);
+        SpawnToast(kEvent, ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, kEvent); }));
+    }
     app_clips.Close();
-    recordings.Close();
+    recordings.Close(restart_cut);
     for (auto& mp : pipelines) StopClipsAndWait(&mp->save_ctx);
     // Every pipeline's save slot is held from here until the pipe server has stopped: a save already
     // writing finishes first, as long as that takes, and one asked for over the pipe after this is
