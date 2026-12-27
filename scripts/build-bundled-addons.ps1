@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 $root   = Split-Path $PSScriptRoot
 $repo   = 'https://github.com/Zyrecx/ombra-addons'
-$commit = 'dab5f303364bc5f9383e3dafe5c6ceb70eda6c02'
+$commit = '423ddda9f137e3042ed1db61df7b90e9fdf9a800'
 $ids    = @('game-events')  # each its CMake target, folder and exe name
 $source = Join-Path $root 'build\ombra-addons'
 $stage  = Join-Path $root 'build\bundled-addons'
