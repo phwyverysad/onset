@@ -5073,11 +5073,17 @@ const wchar_t* ShortcutTitle(const std::string& key) {
     return ombra::Tr(L"another shortcut");
 }
 
-const wchar_t* BackendDisplayName(const std::string& backend) {
-    if (backend == "register_hotkey") return L"RegisterHotKey";
-    if (backend == "ll_hook") return ombra::Tr(L"keyboard hook");
-    if (backend == "poll") return ombra::Tr(L"polling");
-    return ombra::Tr(L"unknown");
+std::wstring BackendDisplayName(const std::string& backend) {
+    // Legs arrive joined with '+' ("ll_hook+register_hotkey+poll"); name each live leg.
+    std::wstring s;
+    const auto add = [&s](const wchar_t* name) {
+        if (!s.empty()) s += L" + ";
+        s += name;
+    };
+    if (backend.find("ll_hook") != std::string::npos) add(ombra::Tr(L"keyboard hook"));
+    if (backend.find("register_hotkey") != std::string::npos) add(L"RegisterHotKey");
+    if (backend.find("poll") != std::string::npos) add(ombra::Tr(L"polling"));
+    return s.empty() ? ombra::Tr(L"unknown") : s;
 }
 
 std::wstring ClipLengthText(double seconds) {
@@ -5199,7 +5205,8 @@ void SettingsScreen::BuildShortcutsPage() {
     };
 
     bool all_shared = !hotkey_status_.bindings.empty();
-    for (const auto& b : hotkey_status_.bindings) all_shared &= b.ok && b.backend == "poll";
+    for (const auto& b : hotkey_status_.bindings)
+        all_shared &= b.ok && b.backend.find("register_hotkey") == std::string::npos;
 
     auto card = std::make_shared<CardContainer>();
     card->title = ombra::Tr(L"Shortcuts");
@@ -5241,7 +5248,8 @@ void SettingsScreen::BuildShortcutsPage() {
         // NVIDIA's and Game Bar's defaults overlap ours. A combo another app actually holds says
         // so, unless every one
         // does: then the method's status line ("via polling") already says it once.
-        if (live && live->ok && live->backend == "poll" && hotkey_status_.policy == "auto" && !all_shared) {
+        if (live && live->ok && live->backend.find("register_hotkey") == std::string::npos &&
+            hotkey_status_.policy == "auto" && !all_shared) {
             row->tag = ombra::Tr(L"Shared");
             row->tag_tooltip = ombra::Tr(L"Another app registered this shortcut first. " OMBRA_PRODUCT_NAME " still hears it by polling the keys.");
         }
@@ -5313,11 +5321,11 @@ void SettingsScreen::BuildShortcutsPage() {
 
     auto trouble = std::make_shared<CardContainer>();
     trouble->title = ombra::Tr(L"Troubleshooting");
-    trouble->help = ombra::Tr(L"Automatic installs a low-level keyboard hook first, so a shortcut fires whatever is in front "
-                              L"(a fullscreen game included), then registers with Windows, then polls as a last resort. The "
-                              L"hook and Windows registration hold the shortcut for " OMBRA_PRODUCT_NAME ", so the app in front "
-                              L"doesn't get the keys; polling only reads them, so it works in games that block the other "
-                              L"methods but an app sharing a shortcut still reacts to it.");
+    trouble->help = ombra::Tr(L"Automatic runs a low-level keyboard hook and a Windows registration together, with "
+                              L"polling as a watchdog, so a shortcut fires whatever is in front (a fullscreen game "
+                              L"included), doesn't reach the app in front, and keeps working if one method is blocked "
+                              L"or the hook is silently removed. Polling on its own can only read the keys, so the app "
+                              L"in front still receives them.");
     auto method = std::make_shared<SettingRow>();
     method->title = ombra::Tr(L"Hotkey method");
     if (const FieldSpec* spec = FindSpecIn(specs_, "hotkeys.backend")) {

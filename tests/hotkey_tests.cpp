@@ -416,10 +416,25 @@ TEST_CASE("hotkey registry: a press during the tray menu's modal loop still fire
 namespace {
 std::atomic<bool> g_fake_combo_down{false};
 std::atomic<int>  g_fake_combo_polls{0};  // one per pass of the poll loop: it reads the key once
+std::atomic<int>  g_fake_vk{VK_F20};
+std::atomic<UINT> g_fake_mods{static_cast<UINT>(MOD_ALT)};
 
 SHORT FakeKeyState(int vk) {
-    if (vk == VK_F20) ++g_fake_combo_polls;
-    return g_fake_combo_down.load() && (vk == VK_MENU || vk == VK_F20) ? static_cast<SHORT>(0x8000) : 0;
+    if (vk == g_fake_vk.load()) ++g_fake_combo_polls;
+    if (!g_fake_combo_down.load()) return 0;
+    const UINT mods = g_fake_mods.load();
+    bool       down = vk == g_fake_vk.load();
+    if (!down && (mods & MOD_ALT) && (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU)) down = true;
+    if (!down && (mods & MOD_CONTROL) && (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL)) down = true;
+    if (!down && (mods & MOD_SHIFT) && (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT)) down = true;
+    if (!down && (mods & MOD_WIN) && (vk == VK_LWIN || vk == VK_RWIN)) down = true;
+    return down ? static_cast<SHORT>(0x8000) : 0;
+}
+
+void ResetFake() {
+    g_fake_combo_down.store(false);
+    g_fake_vk.store(VK_F20);
+    g_fake_mods.store(static_cast<UINT>(MOD_ALT));
 }
 
 // The pump loop's job, until `done` or a timeout far beyond any scheduling delay.
@@ -488,7 +503,8 @@ TEST_CASE("hotkey manager: under auto a combo another registration holds falls b
         const auto result = manager.Register(7, HotkeyBinding{"test", mods, VK_F21, [] {}});
         CHECK(result.ok);
         CHECK(result.via_ll_hook);
-        CHECK_FALSE(result.via_polling);
+        CHECK_FALSE(result.via_register_hotkey);  // the other app really holds it
+        CHECK(result.via_polling);                // ...but the watchdog leg still runs
         manager.UnregisterAll();
 
         HotkeyManager strict(HotkeyPolicy::kRegisterHotKey);
@@ -542,29 +558,50 @@ TEST_CASE("press pairing: one press fires once whichever report comes first or a
         CHECK(p.Delivered(0xFFFFFFF0u));
         CHECK_FALSE(p.Polled(0x10u));
     }
+    {
+        PressPairing p;  // three legs, one press: fires once in any order
+        p.Expect((1u << 0) | (1u << 1) | (1u << 2));
+        CHECK(p.Hooked(1000));
+        CHECK_FALSE(p.Report(HotkeySource::RegisterHotKey, 1010));
+        CHECK_FALSE(p.Report(HotkeySource::Poll, 1020));
+        CHECK(p.Hooked(1030));  // the same leg again: a new press, not an echo
+    }
+    {
+        PressPairing p;  // boundaries in both directions
+        CHECK(p.Polled(1000));
+        CHECK_FALSE(p.Delivered(1000 + static_cast<DWORD>(PressPairing::kPollLeadMs)));
+        PressPairing q;
+        CHECK(q.Delivered(1000));
+        CHECK_FALSE(q.Polled(1000 + static_cast<DWORD>(PressPairing::kPollLagMs)));
+    }
 }
 
-// This fork's auto policy is the LL hook first (hotkeys.h), so a binding under auto is live
-// through WH_KEYBOARD_LL and no poll thread runs for it: the shadow-polling path is only reached
-// when the hook could not be installed at all.
-TEST_CASE("hotkey manager: under auto a binding is live through the LL hook and nothing polls") {
+// Under auto all legs run in parallel (hotkeys.h): the poll thread is the watchdog/detector
+// even when the LL hook is live, and a press only it can see (here: the fake key state, which
+// the real hook never sees) still fires exactly once.
+TEST_CASE("hotkey manager: under auto the poll watchdog runs alongside the hook and fires once") {
     MSG unused;
     PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
     HotkeyManager::SetKeyStateForTest(&FakeKeyState);
-    g_fake_combo_down = false;
+    ResetFake();
     {
+        int fired = 0;
         HotkeyManager manager(HotkeyPolicy::kAuto);
-        const auto result = manager.Register(11, HotkeyBinding{"test", MOD_ALT, VK_F20, [] {}});
+        const auto result = manager.Register(11, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }});
         REQUIRE(result.ok);
         CHECK(result.via_ll_hook);
-        CHECK_FALSE(result.via_polling);
+        CHECK(result.via_polling);
         const int polls_before = g_fake_combo_polls.load();
         g_fake_combo_down = true;
-        PumpUntil(manager, [end = GetTickCount64() + 100] { return GetTickCount64() >= end; });
-        CHECK(g_fake_combo_polls.load() == polls_before);  // the hook backend never polls
+        PumpUntil(manager, [&] { return fired == 1; });
+        CHECK(fired == 1);
+        CHECK(g_fake_combo_polls.load() > polls_before);  // the watchdog really is polling
+        PumpPolls(manager, 5);                            // held: no repeat fire
+        CHECK(fired == 1);
+        g_fake_combo_down = false;
         manager.UnregisterAll();
     }
-    g_fake_combo_down = false;
+    ResetFake();
     HotkeyManager::SetKeyStateForTest(nullptr);
 }
 
@@ -647,8 +684,14 @@ TEST_CASE("hotkey manager: the LL hook consumes a bound combo's key and passes e
 
         // No Alt held: plain F20 is not the combo, so the foreground app keeps it.
         CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) == pass(WM_KEYDOWN, f20));
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, f20) == pass(WM_KEYUP, f20));
 
-        g_fake_combo_down = true;  // FakeKeyState reports Alt + F20 held
+        // Alt arrives (the hook tracks modifiers from the stream), then F20: the combo fires.
+        kb.vkCode = VK_MENU;
+        const LPARAM menu = reinterpret_cast<LPARAM>(&kb);
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_SYSKEYDOWN, menu) == pass(WM_SYSKEYDOWN, menu));
+        kb.vkCode = VK_F20;
+        g_fake_combo_down = true;  // FakeKeyState reports Alt + F20 held (for the poll leg)
         CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) != pass(WM_KEYDOWN, f20));
         PumpUntil(manager, [&] { return fired == 1; });
         CHECK(fired == 1);
@@ -681,6 +724,210 @@ TEST_CASE("hotkey manager: the LL hook consumes a bound combo's key and passes e
         manager.UnregisterAll();
     }
     g_fake_combo_down = false;
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
+// A trigger the foreground app already saw (pressed before its modifiers arrived) must never
+// fire late or be partly consumed: the repeat and the key-up pass, so no stuck key either way.
+TEST_CASE("hotkey manager: a trigger seen with wrong modifiers never fires when they arrive late") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    ResetFake();
+    const auto pass = [](WPARAM msg, LPARAM lparam) { return CallNextHookEx(nullptr, HC_ACTION, msg, lparam); };
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_ll_hook);
+        KBDLLHOOKSTRUCT kb{};
+        const auto send = [&](UINT vk, WPARAM msg) {
+            kb.vkCode = static_cast<WORD>(vk);
+            const LPARAM p = reinterpret_cast<LPARAM>(&kb);
+            return HotkeyManager::LowLevelKeyboardProc(HC_ACTION, msg, p) == pass(msg, p);
+        };
+        CHECK(send(VK_F20, WM_KEYDOWN));  // no Alt: the foreground app sees this press
+        CHECK(send(VK_MENU, WM_SYSKEYDOWN));
+        g_fake_combo_down = true;  // poll sees Alt+F20 now, but the press is passed already
+        CHECK(send(VK_F20, WM_KEYDOWN));  // repeat while arriving modifiers held: still passed
+        PumpPolls(manager, 3);
+        CHECK(fired == 0);
+        CHECK(send(VK_F20, WM_KEYUP));
+        CHECK(send(VK_MENU, WM_SYSKEYUP));
+        g_fake_combo_down = false;
+        PumpPolls(manager, 2);
+        // A fresh press with Alt already down fires and is consumed whole.
+        g_fake_mods = MOD_ALT;
+        CHECK(send(VK_MENU, WM_SYSKEYDOWN));
+        g_fake_combo_down = true;
+        CHECK_FALSE(send(VK_F20, WM_KEYDOWN));
+        PumpUntil(manager, [&] { return fired == 1; });
+        CHECK(fired == 1);
+        CHECK_FALSE(send(VK_F20, WM_KEYUP));
+        CHECK(send(VK_MENU, WM_SYSKEYUP));
+        g_fake_combo_down = false;
+        manager.UnregisterAll();
+    }
+    ResetFake();
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
+// Extra modifiers never match (exact-match like RegisterHotKey), and the press passes whole.
+TEST_CASE("hotkey manager: a superset of modifiers passes the trigger through") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    ResetFake();
+    const auto pass = [](WPARAM msg, LPARAM lparam) { return CallNextHookEx(nullptr, HC_ACTION, msg, lparam); };
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_ll_hook);
+        KBDLLHOOKSTRUCT kb{};
+        const auto send = [&](UINT vk, WPARAM msg) {
+            kb.vkCode = static_cast<WORD>(vk);
+            const LPARAM p = reinterpret_cast<LPARAM>(&kb);
+            return HotkeyManager::LowLevelKeyboardProc(HC_ACTION, msg, p) == pass(msg, p);
+        };
+        CHECK(send(VK_CONTROL, WM_KEYDOWN));
+        CHECK(send(VK_MENU, WM_SYSKEYDOWN));
+        g_fake_mods        = static_cast<UINT>(MOD_ALT | MOD_CONTROL);
+        g_fake_combo_down  = true;
+        CHECK(send(VK_F20, WM_KEYDOWN));  // Ctrl+Alt+F20 is not Alt+F20
+        PumpPolls(manager, 3);
+        CHECK(fired == 0);
+        CHECK(send(VK_F20, WM_KEYUP));
+        CHECK(send(VK_MENU, WM_SYSKEYUP));
+        CHECK(send(VK_CONTROL, WM_KEYUP));
+        g_fake_combo_down = false;
+        manager.UnregisterAll();
+    }
+    ResetFake();
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
+// Held when the binding goes live: no fire and no partial consumption until released+repressed.
+TEST_CASE("hotkey manager: a combo held at register does not fire until it cycles") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    ResetFake();
+    g_fake_combo_down = true;  // Alt+F20 already held before Register
+    const auto pass = [](WPARAM msg, LPARAM lparam) { return CallNextHookEx(nullptr, HC_ACTION, msg, lparam); };
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_ll_hook);
+        KBDLLHOOKSTRUCT kb{};
+        kb.vkCode = VK_F20;
+        const LPARAM f20 = reinterpret_cast<LPARAM>(&kb);
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) == pass(WM_KEYDOWN, f20));
+        PumpPolls(manager, 3);
+        CHECK(fired == 0);
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, f20) == pass(WM_KEYUP, f20));
+        g_fake_combo_down = false;
+        PumpPolls(manager, 2);
+        // Alt is still tracked from the install seed, so the re-press is the combo.
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) != pass(WM_KEYDOWN, f20));
+        PumpUntil(manager, [&] { return fired == 1; });
+        CHECK(fired == 1);
+        manager.UnregisterAll();
+    }
+    ResetFake();
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
+// While Settings records a new combo the gate passes everything at once and drops queued
+// presses, without waiting for ApplyPending to unregister.
+TEST_CASE("hotkey manager: the suspend gate passes keys through and drops queued presses") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    ResetFake();
+    const auto pass = [](WPARAM msg, LPARAM lparam) { return CallNextHookEx(nullptr, HC_ACTION, msg, lparam); };
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_ll_hook);
+        KBDLLHOOKSTRUCT kb{};
+        const auto send = [&](UINT vk, WPARAM msg) {
+            kb.vkCode = static_cast<WORD>(vk);
+            const LPARAM p = reinterpret_cast<LPARAM>(&kb);
+            return HotkeyManager::LowLevelKeyboardProc(HC_ACTION, msg, p) == pass(msg, p);
+        };
+        CHECK(send(VK_MENU, WM_SYSKEYDOWN));
+        g_fake_combo_down = true;
+        manager.SetSuspendGate(true);
+        CHECK(send(VK_F20, WM_KEYDOWN));  // passes: the capture control must see it
+        manager.DispatchWmHotkey(9, HotkeyManager::kHookTag, GetTickCount());
+        CHECK(fired == 0);
+        manager.SetSuspendGate(false);
+        manager.DispatchWmHotkey(9, HotkeyManager::kHookTag, GetTickCount());
+        CHECK(fired == 1);
+        CHECK(send(VK_MENU, WM_SYSKEYUP));
+        g_fake_combo_down = false;
+        manager.UnregisterAll();
+    }
+    ResetFake();
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
+// Windows can silently remove the hook (timeout); the watchdog's reinstall message restores it
+// and the combo fires again through the real hook.
+TEST_CASE("hotkey manager: a silently lost LL hook reinstalls and fires again") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);  // this thread gets its message queue
+    auto send = [](WORD vk, bool down) {
+        INPUT in{};
+        in.type       = INPUT_KEYBOARD;
+        in.ki.wVk     = vk;
+        in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+    };
+    int fired = 0;
+    HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+    REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F19, [&] { ++fired; }}).via_ll_hook);
+    CHECK(manager.HookInstalledForTest());
+    manager.SimulateHookLossForTest();
+    CHECK_FALSE(manager.HookInstalledForTest());
+    manager.DispatchWmHotkey(0, HotkeyManager::kReinstallTag, GetTickCount());
+    CHECK(manager.HookInstalledForTest());
+    send(VK_MENU, true);
+    send(VK_F19, true);
+    PumpUntil(manager, [&] { return fired == 1; });
+    CHECK(fired == 1);
+    send(VK_F19, false);
+    send(VK_MENU, false);
+    manager.UnregisterAll();
+}
+
+// Toggling a modifier while the trigger is held must not re-fire a polled press (the poll edge
+// unlatches only on the trigger's release, like the hook's).
+TEST_CASE("hotkey manager: toggling a modifier while a polled trigger is held does not re-fire") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    ResetFake();
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kPolling);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_polling);
+        g_fake_combo_down = true;
+        PumpUntil(manager, [&] { return fired == 1; });
+        g_fake_mods.store(0);
+        PumpPolls(manager, 4);
+        CHECK(fired == 1);
+        g_fake_mods.store(static_cast<UINT>(MOD_ALT));
+        PumpPolls(manager, 4);
+        CHECK(fired == 1);
+        g_fake_combo_down = false;
+        PumpPolls(manager, 3);
+        g_fake_combo_down = true;
+        PumpUntil(manager, [&] { return fired == 2; });
+        CHECK(fired == 2);
+        g_fake_combo_down = false;
+        manager.UnregisterAll();
+    }
+    ResetFake();
     HotkeyManager::SetKeyStateForTest(nullptr);
 }
 

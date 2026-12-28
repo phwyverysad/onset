@@ -2428,11 +2428,15 @@ int RunEngine(int argc, wchar_t** argv) {
         if (tray) tray->ToggleOverlay();
     }});
     HotkeyRegistry hotkeys(std::move(hotkey_actions), backend_policy);
+    // An isolated instance (OMBRA_HOME) binds no global hotkeys by default: it would answer
+    // Alt+Z/Alt+F10 alongside the real engine. OMBRA_TEST_HOTKEYS=1 opts an isolated instance
+    // (tests, QA) into binding them anyway. Unpublished below, so set_config can't bind them
+    // either way until this runs.
+    const bool bind_hotkeys =
+        !Instance().isolated || GetEnvironmentVariableW(L"OMBRA_TEST_HOTKEYS", nullptr, 0) > 0;
     // Before registering: WM_HOTKEY goes to this window, so a press during the tray menu isn't lost.
-    if (hwnd && !Instance().isolated) hotkeys.SetNotifyWindow(hwnd);
-    // An isolated instance (OMBRA_HOME) binds no global hotkeys: it would answer
-    // Alt+Z/Alt+F10 alongside the real engine. Unpublished below, so set_config can't bind them either.
-    if (!Instance().isolated) {
+    if (hwnd && bind_hotkeys) hotkeys.SetNotifyWindow(hwnd);
+    if (bind_hotkeys) {
         hotkeys.RequestBindings(backend_policy, HotkeySpecsFromConfig(cfg));
         hotkeys.ApplyPending();
     }
@@ -2440,7 +2444,7 @@ int RunEngine(int argc, wchar_t** argv) {
         if (b.ok) std::printf("  hotkey         %-22s %s via %s\n", b.key.c_str(), b.spec.c_str(), b.backend.c_str());
         else      std::printf("  hotkey         %-22s %s FAILED to register\n", b.key.c_str(), b.spec.c_str());
     }
-    if (hwnd && !Instance().isolated) g_hotkeys_for_engine = &hotkeys;
+    if (hwnd && bind_hotkeys) g_hotkeys_for_engine = &hotkeys;
     g_foreground_game.Attach(&hotkeys);
 
     // timedtest only: a timer thread ends the run after total_seconds, keeping [total_seconds]

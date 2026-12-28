@@ -4096,7 +4096,7 @@ msgid "Reset to {0}"
 msgstr "Redefinir para {0}"
 
 #: src/ombra-ui/screens.cpp
-msgid "Automatic installs a low-level keyboard hook first, so a shortcut fires whatever is in front (a fullscreen game included), then registers with Windows, then polls as a last resort. The hook and Windows registration hold the shortcut for Onset, so the app in front doesn't get the keys; polling only reads them, so it works in games that block the other methods but an app sharing a shortcut still reacts to it."
+msgid "Automatic runs a low-level keyboard hook and a Windows registration together, with polling as a watchdog, so a shortcut fires whatever is in front (a fullscreen game included), doesn't reach the app in front, and keeps working if one method is blocked or the hook is silently removed. Polling on its own can only read the keys, so the app in front still receives them."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

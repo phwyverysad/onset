@@ -365,11 +365,11 @@ struct SettingMeta {
       "") \
     X(hotkeys_backend, "hotkeys.backend", "auto", "auto|register_hotkey|ll_hook|poll", Tier::Advanced, \
       "Hotkeys", "auto|register_hotkey|ll_hook|poll", "", ApplyTier::Free, true, \
-      "Hotkey method", "auto (the default) installs a low-level keyboard hook, so a shortcut fires " \
-      "whatever is in front (a fullscreen game included), and falls back to registering with " \
-      "Windows, then to polling, if the hook can't install. poll reads key state directly " \
-      "(GetAsyncKeyState, same approach OBS uses) instead of registering or hooking anything, " \
-      "so it works in games that block the others; an app sharing the shortcut still reacts to it.", "") \
+      "Hotkey method", "auto (the default) runs a low-level keyboard hook and a Windows " \
+      "registration together, so a shortcut fires in any window and doesn't reach the app in " \
+      "front; polling watches and repairs the hook, and covers games that block the other " \
+      "methods. poll alone only reads key state (GetAsyncKeyState, same approach OBS uses), " \
+      "so the app in front still receives the keys.", "") \
     X(ui_theme, "ui.theme", "dark", "dark|light|black|slate|ember|forest|mocha|latte|nord|dracula|gruvbox|rosepine|system|user<n>", \
       Tier::Common, "Appearance", "dark|light|black|slate|ember|forest|mocha|latte|nord|dracula|gruvbox|rosepine|system", \
       "", ApplyTier::Free, true, \

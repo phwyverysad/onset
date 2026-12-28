@@ -4118,8 +4118,8 @@ msgid "Reset to {0}"
 msgstr "รีเซ็ตเป็น {0}"
 
 #: src/ombra-ui/screens.cpp
-msgid "Automatic installs a low-level keyboard hook first, so a shortcut fires whatever is in front (a fullscreen game included), then registers with Windows, then polls as a last resort. The hook and Windows registration hold the shortcut for Onset, so the app in front doesn't get the keys; polling only reads them, so it works in games that block the other methods but an app sharing a shortcut still reacts to it."
-msgstr "โหมดอัตโนมัติจะติดตั้งคีย์บอร์ดฮุกแบบระดับต่ำก่อน เพื่อให้ปุ่มลัดทำงานไม่ว่าอะไรจะอยู่ข้างหน้า (รวมถึงเกมเต็มจอ) จากนั้นจึงลงทะเบียนกับ Windows และใช้การโพลล์เป็นทางเลือกสุดท้าย ฮุกและการลงทะเบียนกับ Windows จะจองปุ่มลัดไว้ให้ Onset แอปที่อยู่ข้างหน้าจึงไม่ได้รับปุ่มนั้น ส่วนการโพลล์แค่อ่านสถานะปุ่ม จึงใช้ได้ในเกมที่บล็อกวิธีอื่น แต่แอปที่ใช้ปุ่มลัดเดียวกันจะยังตอบสนองต่อปุ่มนั้นอยู่"
+msgid "Automatic runs a low-level keyboard hook and a Windows registration together, with polling as a watchdog, so a shortcut fires whatever is in front (a fullscreen game included), doesn't reach the app in front, and keeps working if one method is blocked or the hook is silently removed. Polling on its own can only read the keys, so the app in front still receives them."
+msgstr "โหมดอัตโนมัติจะทำงานด้วยคีย์บอร์ดฮุกแบบระดับต่ำและการลงทะเบียนกับ Windows ไปพร้อมกัน โดยมีโพลล์เป็นตัวเฝ้าดู ปุ่มลัดจึงทำงานได้ไม่ว่าอะไรจะอยู่ข้างหน้า (รวมถึงเกมเต็มจอ) โดยไม่ไปถึงแอปที่อยู่ข้างหน้า และยังทำงานต่อได้แม้วิธีใดวิธีหนึ่งถูกบล็อกหรือฮุกถูกถอดออกโดยไม่มีสัญญาณ ส่วนโพลล์อย่างเดียวอ่านปุ่มได้อย่างเดียว แอปที่อยู่ข้างหน้าจึงยังได้รับปุ่มนั้น"
 
 #: src/ombra-ui/screens.cpp
 msgid "Hotkey method"
@@ -5272,3 +5272,4 @@ msgstr "เมื่อวาน {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
+
