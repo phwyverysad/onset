@@ -62,6 +62,26 @@ https://ffmpeg.org
   of the License, or (at your option) any later version.
 
 -------------------------------------------------------------------------------------------------
+FFmpeg 9.1, minimal build (third_party/ffmpeg/ffmpeg.exe)                      GPL-2.0-or-later
+-------------------------------------------------------------------------------------------------
+The bundled preview transcoder, shipped as decoder\ffmpeg.exe: turns AV1/HEVC clips into a cached
+H.264 preview so the Clips screen needs no Windows codec extension. Built from FFmpeg 9.1 source
+(https://ffmpeg.org) with dav1d 1.5.5 and x264 (both GPL-2.0-or-later), statically linked:
+--disable-everything --enable-gpl --enable-libx264 --enable-libdav1d, mov demuxer, mp4 muxer,
+av1/libdav1d/hevc/h264/aac decoders, libx264 encoder, scale/format filters.
+
+  Copyright (c) 2000-2026 the FFmpeg developers
+
+  This program is free software; you can redistribute it and/or modify it under the terms of the
+  GNU General Public License as published by the Free Software Foundation; either version 2 of
+  the License, or (at your option) any later version.
+
+  The full corresponding source is FFmpeg 9.1 (https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz)
+  with dav1d 1.5.5 (https://code.videolan.org/videolan/dav1d) and x264 0.165
+  (https://code.videolan.org/videolan/x264); the build configuration is recorded in
+  third_party/ffmpeg/README.md.
+
+-------------------------------------------------------------------------------------------------
 NVIDIA Video Codec SDK header nvEncodeAPI.h (FFmpeg/nv-codec-headers n13.0.19.1)            MIT
 -------------------------------------------------------------------------------------------------
 Used by the NVENC encoder. third_party/ffnvcodec.

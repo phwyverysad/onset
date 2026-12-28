@@ -241,6 +241,18 @@ target_link_options(ombra PRIVATE "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/sr
 # ws2_32: only an add-on that reads Counter-Strike 2's match data makes the engine call it (cs2_data.cpp).
 target_link_options(ombra PRIVATE /DELAYLOAD:winhttp.dll /DELAYLOAD:userenv.dll /DELAYLOAD:ws2_32.dll)
 
+# The bundled preview transcoder (third_party/ffmpeg/ffmpeg.exe, a minimal FFmpeg built for this
+# fork): AV1/HEVC clips are previewed in the Clips screen as a cached H.264 copy, so playback needs
+# no Windows codec extension. Copied beside the engine as decoder\ffmpeg.exe by the build; the
+# installer ships the same file.
+set(OMBRA_DECODER_EXE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/ffmpeg.exe")
+if(EXISTS "${OMBRA_DECODER_EXE}")
+    add_custom_command(TARGET ombra POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:ombra>/decoder"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${OMBRA_DECODER_EXE}" "$<TARGET_FILE_DIR:ombra>/decoder/ffmpeg.exe"
+        COMMENT "Copying the bundled preview transcoder (decoder\\ffmpeg.exe)")
+endif()
+
 # The command line's console twin (cli.h): `ombra` in a shell resolves to ombra.com before ombra.exe.
 # Only the pipe client, none of the engine. The name must match brand.h's OMBRA_CLI_EXE.
 add_executable(ombra-cli

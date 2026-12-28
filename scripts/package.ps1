@@ -25,7 +25,7 @@ if (-not (Test-Path $iscc)) {
     Remove-Item $setup
 }
 
-foreach ($f in 'onset.exe', 'onset.com') {
+foreach ($f in 'onset.exe', 'onset.com', 'decoder\ffmpeg.exe') {
     if (-not (Test-Path (Join-Path $build $f))) { throw "$f missing: run build.ps1 first" }
 }
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -44,6 +44,7 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $build 'onset.exe'), (Join-Path $build 'onset.com'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item -Recurse $addons (Join-Path $stage 'addons')
+Copy-Item -Recurse (Join-Path $build 'decoder') (Join-Path $stage 'decoder')
 $zip = Join-Path $out 'Onset-Portable.zip'
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive (Join-Path $stage '*') $zip

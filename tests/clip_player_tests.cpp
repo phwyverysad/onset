@@ -73,4 +73,46 @@ TEST_CASE("clip player: the first Play after a seek starts there, not over from 
     player.Close();
 }
 
+// AV1 (and HEVC) clips are previewed through the bundled transcoder (decoder\ffmpeg.exe): the
+// source opens into a cached H.264 copy, so playing them needs no Windows codec extension.
+TEST_CASE("clip player: an AV1 clip plays through the bundled preview transcoder" * doctest::test_suite("gpu")) {
+    REQUIRE(ombra_ui::ClipPlayer::PreviewFallbackAvailable());
+    const std::wstring clip = TestOutputPath(L"clip_player\\av1_clip.mp4");
+    std::filesystem::create_directories(std::filesystem::path(clip).parent_path());
+    const ProcessResult made = RunProcess(
+        L"ffmpeg -nostdin -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=30:duration=3 "
+        L"-f lavfi -i sine=frequency=440:duration=3 -c:v libsvtav1 -preset 12 -crf 45 -pix_fmt yuv420p "
+        L"-c:a aac " + Quote(clip));
+    if (made.exit_code != 0) {
+        MESSAGE("no AV1 encoder in ffmpeg on PATH: skipped");
+        return;
+    }
+
+    ComPtr<ID3D11Device> device;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                                        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)));
+    ombra_ui::ClipPlayer player;
+    REQUIRE(player.Init(device.Get()));
+    player.SetMuted(true);
+    player.Open(clip, /*via_preview=*/true);
+    bool saw_preparing = false;
+    for (int i = 0; i < 1500 && player.GetState() == ombra_ui::ClipPlayer::State::Loading; ++i) {
+        saw_preparing |= player.PreparingPreview();
+        Pump(player, 16);
+    }
+    CHECK(saw_preparing);
+    REQUIRE(player.GetState() == ombra_ui::ClipPlayer::State::Ready);
+    CHECK(player.Frame() != nullptr);
+    CHECK(player.Duration() > 2.5);
+    Pump(player, 200);
+    player.Seek(1.5);
+    Pump(player, 300);
+    CHECK(player.Position() > 1.4);
+    player.Play();
+    Pump(player, 400);
+    CHECK(player.Position() > 1.4);
+    player.Close();
+}
+
 }  // namespace ombra::test

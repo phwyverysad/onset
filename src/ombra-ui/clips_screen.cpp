@@ -1281,12 +1281,17 @@ void ClipsScreen::OpenClip(int index) {
     track_on_.assign(track_names_.size(), true);
     if (player_) {
         const bool av1 = info.codec == ombra::VideoCodec::AV1, hevc = info.codec == ombra::VideoCodec::HEVC;
-        if (info_ok && (av1 || hevc) && !ClipPlayer::HasDecoder(av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC)) {
+        // The installer ships its own decoder transcoder (decoder\ffmpeg.exe), so AV1/HEVC clips
+        // need no Windows codec extension: they are previewed through a cached H.264 copy. The
+        // Store-extension button only appears in builds that carry no transcoder.
+        const bool bundled_preview = (av1 || hevc) && ClipPlayer::PreviewFallbackAvailable();
+        if (info_ok && (av1 || hevc) && !bundled_preview &&
+            !ClipPlayer::HasDecoder(av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC)) {
             needs_extension_ = info.codec;
             store_btn_.label = Tr(hevc ? L"Get the HEVC Video Extensions" : L"Get the AV1 Video Extension");
             player_->Close();
         } else {
-            player_->Open(c.path);
+            player_->Open(c.path, info_ok && bundled_preview);
             player_->SetLoop(0.0, 0.0);
         }
     }
@@ -3337,6 +3342,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             msg = Tr(L"This clip is HEVC. Windows plays it with Microsoft's HEVC Video Extensions.");
         else if (needs_extension_) msg = Tr(L"This clip is AV1. Windows plays it with Microsoft's free AV1 Video Extension.");
         else if (!player_) msg = Tr(L"Preview isn't available on this graphics device.");
+        else if (player_->PreparingPreview()) msg = Tr(L"Preparing a preview…");
         else if (st == ClipPlayer::State::Failed) {
             // clip_player.cpp's two: "Playback stopped with an error", "This clip can't be played (error N, 0x...)".
             const std::wstring& e = player_->Error();

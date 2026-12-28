@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ombra_ui {
@@ -34,11 +35,19 @@ public:
     bool Initialized() const { return engine_ != nullptr; }
 
     // Starts loading `path`, paused at the first frame. State() turns Ready or Failed.
-    void Open(const std::wstring& path);
+    // `via_preview`: make the playable preview first (a bundled ffmpeg transcodes clips whose
+    // codec Windows has no decoder for to a cached H.264 copy), instead of asking the engine to
+    // open the source. Used for AV1/HEVC clips so no Store codec extension is needed.
+    void Open(const std::wstring& path, bool via_preview = false);
     void Close();  // stops and unloads; the engine stays for the next Open
 
     State GetState() const { return state_; }
     const std::wstring& Error() const { return error_; }
+    // True when the bundled preview transcoder exists next to this executable (decoder\ffmpeg.exe).
+    static bool PreviewFallbackAvailable();
+    // True while the fallback preview is being prepared in the background (the UI shows
+    // "Preparing a preview…" instead of the plain loading line).
+    bool PreparingPreview() const { return preparing_preview_; }
 
     void Play();
     void Pause();
@@ -85,6 +94,13 @@ private:
     bool EnsureFrame(UINT max_w, UINT max_h);
     void NotePacing(LONGLONG pts);
     void LogPacing();
+    // Loads `path` into the MediaEngine (resets per-source state, keeps audio/loop settings).
+    void SetSourceFile(const std::wstring& path);
+    // Starts the bundled-ffmpeg preview of source_path_ (a no-op when already tried, or when no
+    // transcoder is bundled). Returns true when a preview is being prepared or was switched to.
+    bool StartPreviewFallback();
+    void SwitchToPreviewSource();
+    void CancelPreview();
 
     Microsoft::WRL::ComPtr<ID3D11Device>          device_;
     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager>  manager_;
@@ -114,6 +130,19 @@ private:
     std::vector<DWORD> audio_streams_;       // engine stream index of each audio track
     std::vector<bool>  audio_enabled_;
     double       loop_start_ = 0.0, loop_end_ = 0.0;
+
+    // Bundled preview transcoder (AV1/HEVC -> cached H.264 MP4) and the switch to it.
+    std::wstring source_path_;          // the clip the UI asked for
+    std::wstring preview_source_;       // the preview file the engine is loading/playing
+    std::wstring pending_preview_;      // the preview file preview_thread_ is writing
+    bool         tried_preview_ = false;       // one fallback per Open
+    bool         preparing_preview_ = false;   // ffmpeg is running in preview_thread_
+    bool         preview_switch_pending_ = false;  // the engine is loading the preview file
+    double       pending_seek_ = -1.0;  // position to restore once the preview is ready
+    bool         pending_play_ = false; // play once the preview is ready
+    std::atomic<int>  preview_done_{0};      // 0 running, 1 ok, -1 failed
+    std::atomic<bool> preview_cancel_{false};
+    std::thread  preview_thread_;
 
     // Playback pacing, logged when a stretch of playback ends (pause, seek, close): frames shown,
     // frames the clock skipped (a pts step over 1.5x the clip's frame step) and how evenly the

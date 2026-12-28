@@ -115,6 +115,9 @@ Source: "{#BuildDir}\onset.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 ; The command line (cli.h): `onset` in a terminal, with {app} on the user's PATH (CurStepChanged).
 Source: "{#BuildDir}\onset.com"; DestDir: "{app}"; Flags: ignoreversion
+; The bundled preview transcoder (minimal FFmpeg): lets AV1/HEVC clips play in the Clips preview
+; without any Windows codec extension. Kept in decoder\ so it never collides with a user's ffmpeg.
+Source: "{#BuildDir}\decoder\ffmpeg.exe"; DestDir: "{app}\decoder"; Flags: ignoreversion
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AddonsDir}\game-events\*"; DestDir: "{app}\addons\game-events"; Flags: ignoreversion recursesubdirs

@@ -104,8 +104,14 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
     // same reference), so later duplicate ticks hand the ring the cached bytes instead of paying
     // a scaler/encoder round-trip per tick at the output frame rate. Cleared by any fresh frame
     // and never holds a keyframe (re-emitting an IDR per duplicate tick would bloat the ring).
+    //
+    // H.264 only: an AV1 or HEVC decoder rejects an AU whose bytes repeat the previous one
+    // (identical frame number / OBU frame id: "Error parsing frame header", and Media Foundation
+    // fails with MF_E_INVALID_STREAM_DATA), so those codecs encode every duplicate tick into a
+    // fresh frame and neither the cache nor the burst sleep applies to them.
     std::vector<uint8_t> dup_au;
     bool                 have_dup_au = false;
+    const bool           replay_ok = encoder->Codec() == VideoCodec::H264;
     // Duplicate runs batch their sleeps: instead of waking every period to re-emit the cached
     // AU, sleep through a few periods at once (capped ~100 ms so Stop and fault detection stay
     // prompt) and emit the owed duplicates in one burst on the same tick grid.
@@ -204,7 +210,7 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
         if (pre_encode_cb) pre_encode_cb(*capture, slot, tick);
         const auto encode_start = clock::now();
         IVideoEncoder::AccessUnit au;
-        const bool                reused_au = repeated && have_dup_au;
+        const bool                reused_au = repeated && have_dup_au && replay_ok;
         if (reused_au) {
             au.data       = dup_au.data();
             au.size       = dup_au.size();
@@ -224,7 +230,7 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
             // Cache only an AU produced from an already-repeated picture: its input equals the
             // encoder's reference, so it is the all-skip frame later duplicates re-emit. A fresh
             // frame's AU carries real deltas and must never be replayed.
-            if (repeated && !au.is_keyframe) {
+            if (replay_ok && repeated && !au.is_keyframe) {
                 dup_au.assign(au.data, au.data + au.size);
                 have_dup_au = true;
             } else {

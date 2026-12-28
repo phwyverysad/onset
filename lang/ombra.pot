@@ -1310,6 +1310,10 @@ msgid "No add-ons match “{0}”."
 msgstr ""
 
 #: src/ombra-ui/clip_player.cpp
+msgid "Couldn't prepare a preview for this clip"
+msgstr ""
+
+#: src/ombra-ui/clip_player.cpp
 msgid "Playback stopped with an error"
 msgstr ""
 
@@ -1754,6 +1758,10 @@ msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "Preview isn't available on this graphics device."
+msgstr ""
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Preparing a preview…"
 msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp

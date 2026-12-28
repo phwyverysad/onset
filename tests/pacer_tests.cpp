@@ -80,7 +80,7 @@ class FakeEncoder final : public IVideoEncoder {
 public:
     bool Open(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return true; }
     bool TryOpen(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return true; }
-    VideoCodec Codec() const override { return VideoCodec::H264; }
+    VideoCodec Codec() const override { return codec; }
     const std::vector<uint8_t>& SequenceParams() const override { return params_; }
     bool RegisterSlot(ID3D11Texture2D*, uint32_t, uint32_t) override { return true; }
     AccessUnit EncodeSlot(uint32_t slot, uint32_t, uint32_t, uint64_t timestamp) override {
@@ -100,6 +100,7 @@ public:
     }
 
     std::chrono::milliseconds encode_time{0};
+    VideoCodec                codec{VideoCodec::H264};
 
 private:
     std::mutex           mutex_;
@@ -188,6 +189,31 @@ TEST_CASE("pacer: a held frame reuses the duplicate AU instead of re-encoding ev
     CHECK(callbacks.load() >= 6);                       // every tick still delivers an AU
     CHECK(encoder.Encodes().size() <= 3);               // fresh frame + one real duplicate encode
     CHECK(pacer.DuplicateTicks() >= encoder.Encodes().size());
+}
+
+// AV1 and HEVC decoders reject an AU whose bytes repeat the previous one (same frame number or
+// OBU frame id; Media Foundation fails with MF_E_INVALID_STREAM_DATA), so those codecs must
+// encode every duplicate tick into a fresh frame instead of replaying the cached AU.
+TEST_CASE("pacer: a held frame is re-encoded for every tick on AV1 and HEVC") {
+    for (const VideoCodec codec : {VideoCodec::AV1, VideoCodec::HEVC}) {
+        CAPTURE(static_cast<int>(codec));
+        FakeSource  source;
+        source.Publish();
+        FakeEncoder encoder;
+        encoder.codec = codec;
+        Pacer pacer;
+        std::atomic<int> callbacks{0};
+        pacer.Start(source, encoder, kFps, [&callbacks](const IVideoEncoder::AccessUnit& au, const Tick&) {
+            CHECK(au.ok);
+            callbacks.fetch_add(1);
+        });
+        std::this_thread::sleep_for(200ms);
+        pacer.Stop();
+
+        CHECK(callbacks.load() >= 6);
+        CHECK(pacer.DuplicateTicks() > 0);
+        CHECK(encoder.Encodes().size() >= static_cast<size_t>(callbacks.load()));
+    }
 }
 
 TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the wall clock") {
