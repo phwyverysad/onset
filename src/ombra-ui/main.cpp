@@ -25,6 +25,7 @@
 #include "ombra/crash.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
+#include "ombra/mem_trim.h"
 #include "ombra/util.h"
 #include "ombra/version.h"
 #include "ombra/paths.h"
@@ -1272,6 +1273,10 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
     }
 
     client.Close();
+    // The merged UI thread ends here when the overlay closes: its D3D/D2D/DWrite objects and UI
+    // heap are already freed, so hand the now-unused pages back as well. The resident engine
+    // between opens then keeps only what it actually needs.
+    ombra::TrimWorkingSet();
     return 0;
 }
 
