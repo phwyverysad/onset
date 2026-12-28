@@ -255,12 +255,12 @@ public:
     void SetArmed(bool armed);
     bool Armed() const { return armed_.load(std::memory_order_acquire); }
 
-    // Memory while disarmed: once nothing has been appended for the ring's max age
-    // (buffer.seconds + 2 s, RingMaxAgeQpc), no save can reach anything the ring holds, so the
-    // watchdog releases it (Ring::ReleaseIfIdle) and calls `on_released`. `on_arm` runs inside
-    // SetArmed(true), after the armed flag is set, on the caller's thread: it must be cheap. main
-    // uses the pair to suspend the shared audio hub once every pipeline has released and to resume
-    // it on the first arm. Call before Start().
+    // Memory while disarmed: the hard barrier a disarm cuts already puts everything the ring holds
+    // out of a save's reach, so the watchdog releases the ring as soon as no save pins it
+    // (Ring::Release, retried each poll while a save is still writing) and calls `on_released`, then
+    // trims the working set. `on_arm` runs inside SetArmed(true), after the armed flag is set, on
+    // the caller's thread: it must be cheap. main uses the pair to suspend the shared audio hub once
+    // every pipeline has released and to resume it on the first arm. Call before Start().
     void SetRingReleaseCallbacks(std::function<void()> on_released, std::function<void()> on_arm) {
         on_ring_released_ = std::move(on_released);
         on_arm_           = std::move(on_arm);
