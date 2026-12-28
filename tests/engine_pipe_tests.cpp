@@ -8,12 +8,14 @@
 
 #include <doctest/doctest.h>
 
+#include "ombra/addon_catalog.h"
 #include "ombra/addon_host.h"
 #include "ombra/config.h"
 #include "ombra/capturebench.h"
 #include "ombra/clip.h"
 #include "ombra/conditions.h"
 #include "ombra/controller.h"
+#include "ombra/displays_down.h"
 #include "ombra/engine_pipe.h"
 #include "ombra/games.h"
 #include "ombra/json.h"
@@ -260,6 +262,180 @@ TEST_CASE("engine pipe: get_status lists no conditions while nothing records") {
     CHECK(conditions->arr.empty());
 }
 
+TEST_CASE("engine pipe: recording that is down is a condition once it has lasted, while armed") {
+    using Clock = std::chrono::steady_clock;
+    HandlerRig rig;
+    const auto kinds = [&] {
+        std::vector<JsonValue> found;
+        const JsonValue status = rig.Request("get_status");
+        for (const JsonValue& c : status.Find("conditions")->arr)
+            if (const JsonValue* kind = c.Find("kind"); kind && kind->str == "recording_down") found.push_back(c);
+        return found;
+    };
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now() - std::chrono::seconds(180), true});
+    CHECK(kinds().empty());  // disarmed: nothing should be recording
+    rig.supervisor.SetArmed(true);
+    auto found = kinds();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].Find("severity")->str == "danger");
+    CHECK(found[0].Find("cause")->str == "gpu");
+    CHECK(found[0].Find("seconds")->num >= 180);
+    CHECK(found[0].Find("seconds")->num < 200);
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now() - std::chrono::seconds(30), false});
+    found = kinds();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].Find("cause")->str == "other");
+    rig.supervisor.TestSetOutage(RecordingOutage{Clock::now(), true});  // most are over in seconds
+    CHECK(kinds().empty());
+    rig.supervisor.TestSetOutage(std::nullopt);
+    CHECK(kinds().empty());
+}
+
+TEST_CASE("conditions: only known fault codes blame the GPU") {
+    for (const char* code : {"GPU removed", "QueryOutput returned no frame within the timeout", "SyncOperation:-21",
+                             "EncodeFrameAsync:2", "SyncOperation:1"}) {
+        CAPTURE(code);
+        CHECK(FaultIsGpu(code));
+    }
+    for (const char* code : {"", "SubmitInput:5", "SyncOperation:-210", "SyncOperation:-2", "EncodeFrameAsync:1"}) {
+        CAPTURE(code);
+        CHECK_FALSE(FaultIsGpu(code));
+    }
+}
+
+TEST_CASE("conditions: an outage pops up over a game only, once, and at most once an hour") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    OutageNotices notices;
+    bool game = false;
+    const auto tick = [&](const RecordingOutage& o, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, false, o}}, now), now, [&] { return game; });
+    };
+    const RecordingOutage first{t0, true};
+    auto step = tick(first, t0 + 9s);
+    CHECK_FALSE(step.note);
+    CHECK_FALSE(step.popup);
+    step = tick(first, t0 + 10s);  // on the desktop: listed, no popup
+    CHECK(step.note);
+    CHECK_FALSE(step.popup);
+    game = true;  // a game started in the middle of it
+    step = tick(first, t0 + 60s);
+    CHECK_FALSE(step.note);
+    CHECK(step.popup);
+    CHECK_FALSE(tick(first, t0 + 61s).popup);
+    CHECK_FALSE(tick(first, t0 + 3h).popup);  // once per outage, however long
+
+    const RecordingOutage second{t0 + 30min, true};
+    CHECK_FALSE(tick(second, t0 + 30min).note);  // the engine asks when one begins, which ends the last
+    step = tick(second, t0 + 31min);  // within the hour: silent, still listed
+    CHECK(step.note);
+    CHECK_FALSE(step.popup);
+    const RecordingOutage third{t0 + 2h, false};
+    CHECK_FALSE(tick(third, t0 + 2h).note);
+    step = tick(third, t0 + 2h + 10s);
+    CHECK(step.note);
+    CHECK(step.popup);
+}
+
+TEST_CASE("conditions: which displays are down, leaving out one that waits for a picture") {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::time_point{} + 100h;
+    const DisplayState fine{1, true, false, std::nullopt}, waiting{3, false, true, std::nullopt};
+    const DisplayState down{2, false, false, RecordingOutage{now - 60s, false}};
+    const DisplayState main_down{1, true, false, RecordingOutage{now - 20s, true}};
+    const DisplayState fresh{3, false, false, RecordingOutage{now - 2s, false}};
+
+    CHECK_FALSE(JudgeDisplays({}, now).displays.Any());
+    CHECK_FALSE(JudgeDisplays({fine, waiting}, now).displays.Any());
+
+    RecordingDown r = JudgeDisplays({fine, down}, now);
+    CHECK(r.displays == DisplaysDown{1, 2, 2, false});
+    CHECK(r.displays.Partial());
+    CHECK_FALSE(r.gpu);
+    CHECK(r.Seconds(now) == doctest::Approx(60));
+
+    r = JudgeDisplays({fine, main_down}, now);
+    CHECK(r.displays.primary);
+    CHECK(r.gpu);
+
+    r = JudgeDisplays({main_down, down}, now);  // no footage at all only since the later one
+    CHECK(r.displays == DisplaysDown{2, 2, 0, false});
+    CHECK(r.displays.All());
+    CHECK(r.gpu);
+    CHECK(r.Seconds(now) == doctest::Approx(20));
+
+    CHECK(JudgeDisplays({down, waiting}, now).displays.All());  // nothing else records
+    CHECK(JudgeDisplays({main_down, down, {3, false, false, std::nullopt}}, now).displays == DisplaysDown{2, 3, 0, false});
+
+    r = JudgeDisplays({fine, fresh}, now);
+    CHECK_FALSE(r.displays.Any());
+    CHECK(r.settling);
+}
+
+TEST_CASE("conditions: an outage of some displays is told once, and again when the last one goes") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    const RecordingOutage first{t0, true}, second{t0 + 4s, true}, late{t0 + 5min, true};
+    OutageNotices notices;
+    const auto tick = [&](std::optional<RecordingOutage> a, std::optional<RecordingOutage> b,
+                          std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, false, a}, {2, false, false, b}}, now), now, [] { return true; });
+    };
+    SUBCASE("a hang that takes both, seconds apart, is one notice") {
+        CHECK_FALSE(tick(first, second, t0 + 11s).note);  // the second is still too short to call
+        const auto step = tick(first, second, t0 + 14s);
+        CHECK(step.note);
+        CHECK(step.popup);
+        CHECK_FALSE(tick(first, second, t0 + 20s).note);
+        CHECK_FALSE(tick(std::nullopt, second, t0 + 60s).note);  // one is back: no news
+        CHECK_FALSE(tick(std::nullopt, second, t0 + 61s).popup);
+    }
+    SUBCASE("the other one going down later is a second note, within the popup's hour") {
+        CHECK(tick(first, std::nullopt, t0 + 10s).popup);
+        CHECK_FALSE(tick(first, std::nullopt, t0 + 2min).note);
+        CHECK_FALSE(tick(first, late, t0 + 5min + 9s).note);
+        const auto step = tick(first, late, t0 + 5min + 10s);
+        CHECK(step.note);
+        CHECK_FALSE(step.popup);
+    }
+}
+
+TEST_CASE("conditions: an outage whose display goes dark for a while is told once") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    OutageNotices notices;
+    const auto tick = [&](bool waiting, std::optional<RecordingOutage> o, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, waiting, o}}, now), now, [] { return true; });
+    };
+    CHECK(tick(false, RecordingOutage{t0, true}, t0 + 10s).note);
+    CHECK_FALSE(tick(true, RecordingOutage{t0, true}, t0 + 20s).note);
+    const RecordingOutage resumed{t0 + 2h, true};  // the wait moved its start
+    CHECK_FALSE(tick(false, resumed, t0 + 2h + 20s).note);
+    CHECK_FALSE(tick(false, resumed, t0 + 2h + 21s).popup);
+    CHECK_FALSE(tick(false, std::nullopt, t0 + 3h).note);  // over
+    CHECK(tick(false, RecordingOutage{t0 + 4h, true}, t0 + 4h + 10s).note);
+}
+
+TEST_CASE("conditions: a dark display's paused outage doesn't hide another display's new one") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 100h;
+    const RecordingOutage first{t0, true}, again{t0 + 2h, true};
+    OutageNotices notices;
+    const auto tick = [&](bool a_dark, std::optional<RecordingOutage> b, std::chrono::steady_clock::time_point now) {
+        return notices.Tick(JudgeDisplays({{1, true, a_dark, first}, {2, false, false, b}}, now), now, [] { return true; });
+    };
+    CHECK(tick(false, first, t0 + 10s).note);  // both down
+    CHECK_FALSE(tick(true, std::nullopt, t0 + 1min).note);  // one goes dark, the other recovers
+    SUBCASE("the recovered one fails again") {
+        const auto step = tick(true, again, t0 + 2h + 10s);
+        CHECK(step.note);
+        CHECK(step.popup);
+    }
+    SUBCASE("the dark one comes back, still failing") {
+        CHECK_FALSE(tick(false, std::nullopt, t0 + 2min).note);
+    }
+}
+
 TEST_CASE("conditions: frames are judged only when a clip would stutter, and say whose fault") {
     using K = FrameCondition::Kind;
     // Smooth: a game sending nearly every frame, nothing dropped.
@@ -319,7 +495,8 @@ TEST_CASE("engine pipe api: status answers, internal commands don't exist there"
     CHECK(status.Find("buffer_seconds"));
     CHECK_FALSE(status.Find("rss_ws_mb"));
 
-    for (const char* internal : {"get_status", "set_config", "shutdown", "update_install", "untick_fullscreen_flag"}) {
+    for (const char* internal :
+         {"get_status", "set_config", "shutdown", "update_install", "untick_fullscreen_flag", "check_folder"}) {
         const JsonValue resp = rig.ApiRequest(internal);
         CHECK(IsBool(resp.Find("ok"), false));
         const JsonValue* error = resp.Find("error");
@@ -456,6 +633,36 @@ TEST_CASE("engine pipe api: record_start and record_stop: the gate, fields, one 
                                  &cli)) == "not_recording");
 }
 
+TEST_CASE("engine pipe api: record_start while recording is down answers with the id and keeps waiting") {
+    HandlerRig rig;
+    rig.save_ctx.out_path    = L"out\\ombra.mp4";
+    rig.save_ctx.output_root = NarrowUtf8(TestOutputPath(L"engine-pipe\\record-down"));
+    rig.save_ctx.supervisor  = &rig.supervisor;
+    rig.supervisor.SetArmed(true);
+    rig.supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now(), true});
+    Recordings recordings;
+    rig.api.recordings            = &recordings;
+    rig.api.record_answer_seconds = 0.3;
+    struct Finish {
+        Recordings& r;
+        SaveContext& ctx;
+        ~Finish() { r.Close(); StopClipsAndWait(&ctx); }
+    } finish{recordings, rig.save_ctx};
+    PipeCaller cli;
+    cli.app          = "Command line";
+    cli.command_line = true;
+    const JsonValue start = rig.ApiRequest("record_start", JsonValue::MakeObject(), &cli);
+    CHECK(ErrorOf(start) == "");
+    const JsonValue* id = start.Find("recording");
+    REQUIRE((id && id->type == JsonValue::Type::Number));
+    // Still its recording: a second start is refused, and stop finds it.
+    CHECK(ErrorOf(rig.ApiRequest("record_start", JsonValue::MakeObject(), &cli)) == "already_recording");
+    const JsonValue stop = rig.ApiRequest("record_stop", JsonValue::MakeObject(), &cli);
+    CHECK(ErrorOf(stop) == "nothing_new");
+    const JsonValue* end = stop.Find("end");
+    CHECK((end && end->str == "stopped"));
+}
+
 // The overlay's side: the user's own recording, every app's in get_status, and the user's Stop on one.
 TEST_CASE("engine pipe: my_record_start/stop, get_status's recordings, stop_app_recording") {
     HandlerRig rig;
@@ -551,6 +758,24 @@ TEST_CASE("engine pipe: addon_run goes to the add-on host, internal only") {
     CHECK(IsBool(rig.ApiRequest("addon_clip_actions").Find("ok"), false));
     CHECK(rig.Request("addon_list").Find("addons")->type == JsonValue::Type::Array);
     CHECK(IsBool(rig.ApiRequest("addon_list").Find("ok"), false));
+    const JsonValue panels = rig.Request("addon_panels");
+    CHECK(panels.Find("panels")->arr.empty());
+    CHECK_FALSE(panels.Find("game"));
+    CHECK(IsBool(rig.ApiRequest("addon_panels").Find("ok"), false));
+    JsonValue hold = JsonValue::MakeObject();
+    CHECK(rig.Request("panels_hold", hold).Find("error")->str == "expected {\"on\":bool}");
+    hold.Set("on", JsonValue::MakeBool(true));
+    CHECK(IsBool(rig.Request("panels_hold", hold).Find("ok"), false));  // no connection to end it
+    CHECK(IsBool(rig.ApiRequest("panels_hold", hold).Find("ok"), false));
+    hold.Set("settings", JsonValue::MakeBool(true));
+    CHECK(rig.Request("panels_hold", hold).Find("error")->str == "\"settings\" must be an object");
+    JsonValue press = JsonValue::MakeObject();
+    press.Set("addon", JsonValue::MakeStr("a"));
+    press.Set("panel", JsonValue::MakeStr("p"));
+    CHECK(rig.Request("panel_press", press).Find("error")->str == "expected {\"addon\":string, \"panel\":string, \"button\":string}");
+    press.Set("button", JsonValue::MakeStr("next"));
+    CHECK(rig.Request("panel_press", press).Find("error")->str == "no such button to press now");
+    CHECK(IsBool(rig.ApiRequest("panel_press", press).Find("ok"), false));
     JsonValue toggle = JsonValue::MakeObject();
     toggle.Set("addon", JsonValue::MakeStr("not-installed"));
     CHECK(rig.Request("addon_set_enabled", toggle).Find("error")->str == "expected {\"addon\":string, \"enabled\":bool}");
@@ -597,7 +822,7 @@ TEST_CASE("engine pipe: addon_run goes to the add-on host, internal only") {
     cancel.Set("addon", JsonValue::MakeStr("not-running"));
     CHECK(rig.Request("addon_cancel", cancel).Find("error")->str == "that add-on isn't running");
     CHECK(IsBool(rig.ApiRequest("addon_cancel", cancel).Find("ok"), false));
-    for (const char* type : {"clip_read", "clip_write", "clip_write_finish", "progress", "log", "fail"}) {
+    for (const char* type : {"clip_read", "clip_write", "clip_write_finish", "progress", "log", "fail", "cs2_data", "numbers", "panel"}) {
         CAPTURE(type);
         CHECK(rig.ApiRequest(type).Find("error")->str == "not_allowed");
     }
@@ -611,7 +836,8 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
     std::filesystem::create_directories(dir);
     std::ofstream(dir / "addon.json", std::ios::binary)
         << R"({"id":"pipe-settings","name":"P","version":"1.0.0","author":"T","api":1,"entry":"p.exe",)"
-           R"("triggers":["clip_action"],"clip_actions":[{"id":"go","title":"Go"}],)"
+           R"("triggers":["clip_action","game"],"clip_actions":[{"id":"go","title":"Go"}],"scopes":["clips"],)"
+           R"("games":["cs2.exe","League of Legends.exe"],)"
            R"("settings":[{"id":"amount","type":"number","title":"Amount","min":0,"max":1,"default":1}]})";
     const auto set = [&](const char* addons) {
         JsonValue patch = JsonValue::MakeObject();
@@ -622,24 +848,82 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
 
     CHECK(IsBool(set(R"({"pipe-settings":{"amount":0.5}})").Find("ok"), false));  // no host
     AddonHost host([](HANDLE pipe, PipeCaller) { CloseHandle(pipe); return false; }, [] { return std::wstring(); });
-    host.Scan();
+    const std::filesystem::path shipped = TestOutputPath(L"pipe-bundled-addons");
+    std::filesystem::create_directories(shipped / "pipe-bundled");
+    std::ofstream(shipped / "pipe-bundled" / "addon.json", std::ios::binary)
+        << R"({"id":"pipe-bundled","name":"B","version":"1.0.0","author":"T","api":1,"entry":"b.exe",)"
+           R"("triggers":["game"],"games":["*"],"scopes":["panels"]})";
+    std::ofstream(shipped / "pipe-bundled" / "b.exe", std::ios::binary) << "x";
+    // Settings per game, each with the picture its game has in the Games list, if any.
+    std::filesystem::create_directories(shipped / "pipe-games");
+    std::ofstream(shipped / "pipe-games" / "addon.json", std::ios::binary)
+        << R"({"id":"pipe-games","name":"G","version":"1.0.0","author":"T","api":1,"entry":"g.exe",)"
+           R"("triggers":["game"],"games":["a.exe","b.exe","c.exe"],"settings":[)"
+           R"({"id":"a","type":"checkbox","title":"A","default":true},{"id":"kill","type":"event","title":"Kill","default":"marker","kind":"kill"},)"
+           R"({"id":"b","type":"checkbox","title":"B","default":true},{"id":"c","type":"checkbox","title":"C","default":true}],)"
+           R"("game_settings":[{"game":"a.exe","title":"Game A","description":"Help","switch":"a","settings":["kill"]},)"
+           R"({"game":"b.exe","title":"Game B","switch":"b"},{"game":"c.exe","title":"Game C","switch":"c"}]})";
+    std::ofstream(shipped / "pipe-games" / "g.exe", std::ios::binary) << "x";
+    GameLibrary library(LauncherRoots{}, L"");
+    GameEntry   by_name, by_exe;
+    by_name.name = L"game a";
+    by_name.path = L"C:\\Games\\A";
+    by_name.icon = L"C:\\Icons\\a.jpg";
+    by_exe.name  = L"Something else";
+    by_exe.path  = L"C:\\Games\\B\\B.exe";
+    library.SetDecisions({by_name, by_exe});
+    struct LibraryScope {
+        GameLibrary* before;
+        explicit LibraryScope(GameLibrary* l) : before(g_games_for_engine.exchange(l)) {}
+        ~LibraryScope() { g_games_for_engine.store(before); }
+    } library_scope(&library);
+    host.SetBundledRoot(shipped.wstring());
     rig.api.addons = &host;
+    CHECK(rig.Request("get_status").Find("panels")->type == JsonValue::Type::Null);  // no add-on has any yet
+    host.Scan();
+    CHECK(IsBool(rig.Request("get_status").Find("panels")->Find("on"), true));
+    JsonValue hud = JsonValue::MakeObject();
+    hud.Set("ui.panels", JsonValue::MakeBool(false));
+    CHECK(IsBool(rig.SetConfig(std::move(hud)).Find("ok"), true));
+    CHECK(IsBool(rig.Request("get_status").Find("panels")->Find("on"), false));
     rig.raw_store["addons"] = ParseJson(R"({"kept":{"x":1}})");
 
     // The Add-ons page draws its settings from addon_list's declarations.
-    bool            listed = false;
+    bool            listed = false, bundled = false, per_game = false;
     const JsonValue list   = rig.Request("addon_list");
     for (const JsonValue& a : list.Find("addons")->arr) {
+        if (a.Find("addon")->str == "pipe-bundled") {
+            bundled = true;
+            CHECK(IsBool(a.Find("bundled"), true));
+            CHECK(a.Find("state")->str == "ready");
+            CHECK(WriteJsonCompact(*a.Find("games")) == R"(["*"])");
+        }
+        if (a.Find("addon")->str == "pipe-games") {
+            per_game = true;
+            CHECK(WriteJsonCompact(*a.Find("games")) == R"(["Game A","Game B","Game C"])");
+            CHECK(WriteJsonCompact(a.Find("settings")->arr.at(1)) ==
+                  R"({"id":"kill","type":"event","title":"Kill","default":"marker","kind":"kill","important":false})");
+            CHECK(WriteJsonCompact(*a.Find("game_settings")) ==
+                  R"([{"game":"a.exe","title":"Game A","description":"Help","switch":"a","settings":["kill"],"icon":"C:\\Icons\\a.jpg"},)"
+                  R"({"game":"b.exe","title":"Game B","switch":"b","settings":[],"icon":"C:\\Games\\B\\B.exe"},)"
+                  R"({"game":"c.exe","title":"Game C","switch":"c","settings":[]}])");
+        }
         if (a.Find("addon")->str != "pipe-settings") continue;
         listed = true;
+        CHECK(a.Find("game_settings") == nullptr);
         CHECK(a.Find("state")->str == "not_allowed");
         CHECK(a.Find("name")->str == "P");
         CHECK(a.Find("access")->str == "confined");
+        CHECK(a.Find("bundled") == nullptr);
+        CHECK(WriteJsonCompact(*a.Find("scopes")) == R"(["clips"])");
+        CHECK(WriteJsonCompact(*a.Find("games")) == R"(["Counter-Strike 2","League of Legends"])");
         CHECK(WriteJsonCompact(*a.Find("clip_actions")) == R"(["Go"])");
         CHECK(WriteJsonCompact(*a.Find("settings")) ==
               R"([{"id":"amount","type":"number","title":"Amount","default":1,"min":0,"max":1,"step":0}])");
     }
     CHECK_MESSAGE(listed, WriteJsonCompact(list));
+    CHECK_MESSAGE(bundled, WriteJsonCompact(list));
+    CHECK_MESSAGE(per_game, WriteJsonCompact(list));
 
     CHECK(IsBool(set(R"({"pipe-settings":{"amount":0.5}})").Find("ok"), true));
     CHECK(stored() == R"({"kept":{"x":1},"pipe-settings":{"amount":0.5}})");
@@ -651,6 +935,52 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
     CHECK(stored() == R"({"kept":{"x":1}})");
     CHECK(IsBool(set(R"({"kept":null})").Find("ok"), true));  // left by an uninstalled add-on
     CHECK(stored() == "{}");
+    std::filesystem::remove_all(dir.parent_path());
+}
+
+// "needs_ombra" is what the installed version needs, not what a newer one also waiting does.
+TEST_CASE("engine pipe: addon_list says which Onset an installed add-on needs") {
+    HandlerRig rig;
+    const std::filesystem::path dir = std::filesystem::path(AddonsRoot()) / "pipe-ahead" / "1.0.0";
+    std::filesystem::create_directories(dir);
+    AddonHost host([](HANDLE pipe, PipeCaller) { CloseHandle(pipe); return false; }, [] { return std::wstring(); });
+    AddonCatalogService catalogs(host);
+    rig.api.addons        = &host;
+    rig.api.addon_catalog = &catalogs;
+    const std::vector<AddonApproval> before = LoadAddonApprovals();
+    AddonApproval approval;
+    approval.id           = "pipe-ahead";
+    approval.entry_sha256 = std::string(64, 'a');
+    approval.source       = NarrowUtf8(AddonCatalogSource());
+    REQUIRE(SaveAddonApprovals({approval}));
+    std::ofstream(AddonCatalogCachePath(), std::ios::binary)
+        << R"({"catalog":1,"addons":[{"id":"pipe-ahead","version":"2.0.0","api":1,"type":"addon","min_ombra":"98.0.0",)"
+           R"("url":"https://example.com/a.zip","size":10,"sha256":")" << std::string(64, 'a') << R"("}]})";
+
+    const auto listed = [&](const std::string& needs) {
+        std::ofstream(dir / "addon.json", std::ios::binary)
+            << R"({"id":"pipe-ahead","name":"A","version":"1.0.0","author":"T","entry":"a.exe",)" << needs << "}";
+        host.Scan();
+        const JsonValue list = rig.Request("addon_list");
+        for (const JsonValue& a : list.Find("addons")->arr)
+            if (a.Find("addon")->str == "pipe-ahead") return a;
+        return JsonValue::MakeObject();
+    };
+    const auto check = [&](const std::string& needs, const std::string& ombra) {
+        CAPTURE(needs);
+        const JsonValue a = listed(needs);
+        REQUIRE(a.Find("state"));
+        CHECK(a.Find("state")->str == "too_new");
+        REQUIRE(a.Find("blocked"));
+        CHECK(a.Find("blocked")->str == "2.0.0");
+        REQUIRE(a.Find("needs_ombra"));
+        CHECK(a.Find("needs_ombra")->str == ombra);
+    };
+    check(R"("api":1,"min_ombra":"99.0.0")", "99.0.0");
+    check(R"("api":2000)", "");  // only its API version is too new: no Onset to name
+
+    CHECK(SaveAddonApprovals(before));
+    std::filesystem::remove(AddonCatalogCachePath());
     std::filesystem::remove_all(dir.parent_path());
 }
 
@@ -726,6 +1056,12 @@ TEST_CASE("engine pipe api: clip checks its fields, Instant Replay and the foota
     CHECK(ErrorOf(clip(with("after", JsonValue::MakeNum(std::numeric_limits<double>::infinity())))) == "bad_request");
     CHECK(ErrorOf(clip(with("title", JsonValue::MakeNum(1)))) == "bad_request");
     CHECK(ErrorOf(clip(with("wait", JsonValue::MakeStr("yes")))) == "bad_request");
+    CHECK(ErrorOf(clip(with("hold", JsonValue::MakeNum(1)))) == "bad_request");
+    JsonValue both = with("hold", JsonValue::MakeBool(true));
+    both.Set("wait", JsonValue::MakeBool(true));
+    CHECK(ErrorOf(clip(both)) == "bad_request");
+    CHECK(ErrorOf(rig.ApiRequest("clip_release")) == "not_allowed");  // no caller
+    CHECK(IsBool(rig.ApiRequest("clip_release", JsonValue::MakeObject(), &cli).Find("released"), false));
 
     JsonValue on = JsonValue::MakeObject();
     on.Set("armed", JsonValue::MakeBool(true));
@@ -800,6 +1136,21 @@ TEST_CASE("engine pipe api: marker checks its fields, the footage and the per-ap
     CHECK(held[0].owner == "Script");
     CHECK(held[0].important);
 
+    // An add-on's (the transport checked its scope): under its own name and cap.
+    PipeCaller addon;
+    addon.app          = "Stub";
+    addon.addon        = "stub";
+    addon.addon_run_id = 1;
+    CHECK(ErrorOf(rig.ApiRequest("marker", at(-1.5), &addon)) == "");
+    const std::vector<Marker> both = rig.markers.Between(0, (std::numeric_limits<int64_t>::max)());
+    REQUIRE(both.size() == 2);
+    CHECK(std::any_of(both.begin(), both.end(), [](const Marker& m) { return m.owner == "Stub"; }));
+    CHECK(std::none_of(both.begin(), both.end(), [](const Marker& m) { return m.bundled; }));
+    addon.addon_bundled = true;
+    CHECK(ErrorOf(rig.ApiRequest("marker", at(-1.5), &addon)) == "");
+    const std::vector<Marker> with_ours = rig.markers.Between(0, (std::numeric_limits<int64_t>::max)());
+    CHECK(std::count_if(with_ours.begin(), with_ours.end(), [](const Marker& m) { return m.bundled; }) == 1);
+
     // Recording: now is covered, though the newest frame trails it.
     rig.supervisor.SetArmed(true);
     CHECK(ErrorOf(marker()) == "");
@@ -868,6 +1219,50 @@ TEST_CASE("engine pipe: replay includes every monitor and resolves feedback once
     CHECK(finished == 1);
 }
 
+TEST_CASE("engine pipe: one display of two being down is a warning that names it, both a danger") {
+    HandlerRig rig;
+    std::vector<std::unique_ptr<MonitorPipeline>> pipelines;
+    for (const char* device : {"\\\\.\\DISPLAY97", "\\\\.\\DISPLAY98"}) {
+        auto p = std::make_unique<MonitorPipeline>();
+        p->ring.Init(1u << 20, 64u << 10);
+        p->supervisor = std::make_unique<PipelineSupervisor>(60, 10000, 2, &p->ring);
+        p->supervisor->SetArmed(true);
+        p->save_ctx.ring = &p->ring;
+        p->save_ctx.supervisor = p->supervisor.get();
+        p->save_ctx.monitor_device = device;
+        pipelines.push_back(std::move(p));
+    }
+    const auto condition = [&]() -> std::optional<JsonValue> {
+        JsonValue req = JsonValue::MakeObject();
+        req.Set("type", JsonValue::MakeStr("get_status"));
+        const JsonValue status = HandlePipeRequest(req, rig.cfg, *pipelines[0]->supervisor, rig.controller,
+                                                   pipelines[0]->save_ctx, {}, nullptr, nullptr, nullptr, &pipelines);
+        for (const JsonValue& c : status.Find("conditions")->arr)
+            if (const JsonValue* kind = c.Find("kind"); kind && kind->str == "recording_down") return c;
+        return std::nullopt;
+    };
+    const RecordingOutage outage{std::chrono::steady_clock::now() - std::chrono::seconds(60), true};
+    CHECK_FALSE(condition());
+    pipelines[1]->supervisor->TestSetOutage(outage);
+    auto c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "warning");
+    CHECK(DisplaysDownFromJson(c->Find("displays")) == DisplaysDown{1, 2, 98, false});
+
+    // The other one only waits for its window or display: nothing records.
+    pipelines[0]->supervisor->TestSetWaitingForTarget(true);
+    c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "danger");
+    pipelines[0]->supervisor->TestSetWaitingForTarget(false);
+
+    pipelines[0]->supervisor->TestSetOutage(outage);
+    c = condition();
+    REQUIRE(c);
+    CHECK(c->Find("severity")->str == "danger");
+    CHECK_FALSE(c->Find("displays"));
+}
+
 TEST_CASE("engine pipe: notify with no tray answers ok") {
     HandlerRig rig;
     JsonValue req = JsonValue::MakeObject();
@@ -900,6 +1295,54 @@ TEST_CASE("engine pipe: a failed Auto-Tune run cannot reuse an earlier recommend
     DeleteFileW(AutotuneResultFilePath().c_str());
 }
 
+// The setup's folder test: answered for the folder as output.root holds it, leaving nothing behind.
+TEST_CASE("engine pipe: check_folder tests a folder and removes the folders it made") {
+    HandlerRig rig;
+    const auto check = [&](const std::wstring& root) {
+        JsonValue fields = JsonValue::MakeObject();
+        fields.Set("root", JsonValue::MakeStr(NarrowUtf8(root)));
+        return rig.Request("check_folder", std::move(fields));
+    };
+    const auto there = [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    CHECK(ErrorOf(rig.Request("check_folder")) == "expected {\"root\":string}");
+
+    const std::wstring base = TestOutputPath(L"check-folder");
+    std::filesystem::remove_all(base);
+    const std::wstring existing = base + L"\\existing";
+    std::filesystem::create_directories(existing);
+    const JsonValue kept = check(existing + L"\\");
+    CHECK(ErrorOf(kept).empty());
+    CHECK(IsBool(kept.Find("writable"), true));
+    CHECK_FALSE(kept.Find("reason"));
+    CHECK(there(existing));
+    CHECK(std::filesystem::is_empty(existing));
+
+    // Two levels that weren't there: made for the test, then gone again.
+    const JsonValue made = check(base + L"\\new\\clips");
+    CHECK(IsBool(made.Find("writable"), true));
+    CHECK_FALSE(there(base + L"\\new"));
+    CHECK(there(base));
+
+    // A file where a folder should be: refused, with the reason and the error.
+    const std::wstring file = base + L"\\file";
+    std::ofstream(file) << "a file, not a folder";
+    const JsonValue refused = check(file + L"\\clips");
+    CHECK(ErrorOf(refused).empty());
+    CHECK(IsBool(refused.Find("writable"), false));
+    const JsonValue* reason = refused.Find("reason");
+    CHECK((reason && reason->type == JsonValue::Type::String && reason->str == "missing"));
+    const JsonValue* code = refused.Find("error_code");
+    CHECK((code && code->type == JsonValue::Type::Number && code->num == ERROR_PATH_NOT_FOUND));
+    CHECK(refused.Find("controlled_folder_access"));
+    CHECK(there(file));
+    // Where a save would go instead: the default folder takes it here.
+    const JsonValue* instead = refused.Find("instead");
+    CHECK((instead && instead->type == JsonValue::Type::String &&
+           _wcsicmp(WideFromUtf8(instead->str).c_str(), FallbackClipsDir().c_str()) == 0));
+    CHECK_FALSE(made.Find("instead"));
+    std::filesystem::remove_all(base);
+}
+
 TEST_CASE("engine pipe: an unknown request type answers ok:false") {
     HandlerRig rig;
     const JsonValue resp = rig.Request("not_a_valid_type_name");
@@ -923,6 +1366,31 @@ TEST_CASE("engine pipe: preview_config prices a quality change without applying 
     REQUIRE(ring_bytes);
     CHECK(ring_bytes->num > 0);
     CHECK(rig.cfg.encode_quality_preset == before);
+}
+
+TEST_CASE("engine pipe: a HUD layout set through set_config is stored and applied at once, a bad one neither") {
+    HandlerRig rig;
+    AddonHost  host([](HANDLE pipe, PipeCaller) { CloseHandle(pipe); return false; }, [] { return std::wstring(); });
+    rig.api.addons = &host;
+    const auto set = [&](const char* layout) {
+        JsonValue patch = JsonValue::MakeObject();
+        patch.Set("ui.hud_layout", ParseJson(layout));
+        return IsBool(rig.SetConfig(std::move(patch)).Find("ok"), true);
+    };
+    const auto applied = [&] {
+        const HudLayout hud = host.Hud();
+        return hud.size() == 1 && hud[0].game == "game.exe" && hud[0].panels.size() == 1 && hud[0].panels[0].hidden;
+    };
+    CHECK(set(R"([{"game":"game.exe","panels":[{"addon":"a","id":"stats","hidden":true}]}])"));
+    CHECK(applied());
+    CHECK_FALSE(set(R"([{"game":"game.exe","panels":[{"addon":"a","id":"stats","spot":"middle"}]}])"));
+    CHECK(applied());
+    const JsonValue  resp   = rig.Request("get_config");
+    const JsonValue* stored = resp.Find("config")->Find("ui.hud_layout");
+    REQUIRE(stored);
+    CHECK(ParseHudLayout(*stored).size() == 1);
+    CHECK(set("[]"));
+    CHECK(host.Hud().empty());
 }
 
 TEST_CASE("engine pipe: raw keys set through set_config come back from get_config") {

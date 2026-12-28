@@ -6,6 +6,7 @@
 #include <d3dkmthk.h>
 
 #include <atomic>
+#include <optional>
 #include <vector>
 
 namespace ombra {
@@ -103,8 +104,11 @@ bool ClearUserFullscreenFlag(const std::wstring& exe_path, const CompatLayerKeys
 
 bool AnyDisplayOwnedExclusively() { return D3DKMTCheckExclusiveOwnership() != FALSE; }
 
-bool OwnsDisplayExclusively(uint64_t window) {
-    if (!window || !AnyDisplayOwnedExclusively()) return false;
+namespace {
+
+// How this window's process holds its display; nullopt when Windows doesn't say, which is logged once
+// per program, or a refusal would look like a no.
+std::optional<D3DKMT_VIDPNSOURCEOWNER_TYPE> DisplayOwnerType(uint64_t window) {
     const HWND hwnd = reinterpret_cast<HWND>(window);
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -115,13 +119,28 @@ bool OwnsDisplayExclusively(uint64_t window) {
     q.hWindow  = hwnd;
     const NTSTATUS st = process ? D3DKMTQueryVidPnExclusiveOwnership(&q) : -1;
     if (process) CloseHandle(process);
-    // No answer counts as not exclusive. Said once per program, or a refusal would look like a no.
     static std::atomic<DWORD> refused_by{0};
     if (st < 0 && refused_by.exchange(pid) != pid)
         Log::Warn("fullscreen  can't tell whether pid %lu owns its display (open err=%lu, query 0x%08lx)", pid, open_error,
                   static_cast<unsigned long>(st));
-    return st >= 0 && (q.OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE ||
-                       q.OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI);
+    if (st < 0) return std::nullopt;
+    return q.OwnerType;
+}
+
+}  // namespace
+
+bool OwnsDisplayExclusively(uint64_t window) {
+    if (!window || !AnyDisplayOwnedExclusively()) return false;
+    const auto owner = DisplayOwnerType(window);
+    return owner == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE || owner == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI;
+}
+
+// Without the early question above: it says no while fullscreen is optimized.
+bool GameOwnsDisplay(uint64_t window) {
+    if (!window) return false;
+    const auto owner = DisplayOwnerType(window);
+    return owner == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE || owner == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI ||
+           owner == D3DKMT_VIDPNSOURCEOWNER_EMULATED;
 }
 
 DWORD StepExclusive(ExclusiveState& state, DWORD game_pid, bool exclusive, bool minimized) {

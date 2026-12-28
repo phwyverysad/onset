@@ -83,20 +83,6 @@ std::wstring ExeStem(const std::wstring& path_or_name) {
     return base;
 }
 
-// Same pattern as capture.cpp's window enumeration / main.cpp's process listing: works against a
-// protected/anti-cheat process too, since PROCESS_QUERY_LIMITED_INFORMATION is the deliberately
-// low-privilege query Windows still grants against those, including anti-cheat-protected titles.
-std::wstring ResolveExeImagePath(DWORD pid) {
-    if (pid == 0) return L"";
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!h) return L"";
-    wchar_t image[MAX_PATH]{};
-    DWORD   len = MAX_PATH;
-    std::wstring result = QueryFullProcessImageNameW(h, 0, image, &len) ? std::wstring(image, len) : L"";
-    CloseHandle(h);
-    return result;
-}
-
 }  // namespace
 
 // FileDescription first, ProductName as a fallback. Returns empty if the file has
@@ -431,8 +417,11 @@ void BufferController::WorkerLoop() {
             const int64_t now = SteadyMs();
             if (ForegroundRescoreDue(now - scored_at_ms_, now - last_score_ms_)) {
                 last_score_ms_ = now;
-                if (GetForegroundWindow() != scored_window_ || ScoreForeground(scored_window_, true))
+                if (GetForegroundWindow() != scored_window_) {
                     scored_window_ = nullptr;
+                } else if (ScoreForeground(scored_window_, true)) {
+                    foreground = std::exchange(scored_window_, nullptr);  // published below as the game it is
+                }
             } else if (now - scored_at_ms_ >= kRescoreForMs) {
                 scored_window_ = nullptr;
             }
@@ -455,16 +444,21 @@ void BufferController::WorkerLoop() {
 // One exe lookup per focus change; the list's copy (GameFilter) is taken only then too.
 void BufferController::PublishForegroundGame(HWND hwnd) {
     foreground_seen_ = true;
-    if (!foreground_game_sink_) return;
-    std::wstring name;
+    if (!foreground_game_sink_ && !game_process_sink_) return;
+    std::wstring name, exe;
+    DWORD        pid = 0;
     if (hwnd && games_) {
-        DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
-        const std::wstring exe = ResolveExeImagePath(pid);
+        exe = ProcessImagePath(pid);
         games_->RescanIfOlderThan(kGameRescanAge);
         if (!exe.empty() && games_->GameFilter()(exe)) name = ResolveGameName(exe);
     }
     foreground_game_window_ = name.empty() ? nullptr : hwnd;
+    if (game_process_sink_) {
+        if (name.empty()) game_process_sink_(L"", L"", 0);
+        else game_process_sink_(exe, name, pid);
+    }
+    if (!foreground_game_sink_) return;
     if (name == foreground_game_) return;
     foreground_game_ = name;
     foreground_game_sink_(name);
@@ -478,7 +472,7 @@ bool BufferController::ScoreForeground(HWND hwnd, bool rescore) {
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    const std::wstring exe = ResolveExeImagePath(pid);
+    const std::wstring exe = ProcessImagePath(pid);
     GameVerdict verdict = GameVerdict::Unknown;
     if (games_) {
         games_->RescanIfOlderThan(kGameRescanAge);

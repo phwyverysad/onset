@@ -164,11 +164,6 @@ Density DensityFromKey(const std::string& key) {
     return Density::Default;
 }
 
-bool AnimationsEnabled() {
-    BOOL on = TRUE;
-    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on;
-}
-
 Theme::Theme() { RefreshRoles(); }
 
 uint32_t AccentPickedRgb(AccentId id, ThemeMode mode) {

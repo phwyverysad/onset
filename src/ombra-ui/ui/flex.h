@@ -75,6 +75,9 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt) override;
     bool OnMouseUp(D2D1_POINT_2F pt) override;
     bool OnKeyDown(UINT vk) override;
+    void AppendChildren(std::vector<Widget*>& out) const override {
+        for (const auto& it : items) if (it.widget) out.push_back(it.widget.get());
+    }
     bool QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const override;
     CursorKind CursorAt(D2D1_POINT_2F pt) const override {
         for (const auto& it : items) {

@@ -1,5 +1,7 @@
 #include "ombra-ui/ui/file_icon.h"
 
+#include "ombra-ui/ui/color.h"
+
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -49,10 +51,41 @@ bool CopyPbgra(IWICImagingFactory* wic, IWICBitmapSource* src, UINT px, FileIcon
     out.w = w;
     out.h = h;
     out.bgra = std::move(pixels);
+    out.luminance = PictureLuminance(out.bgra);
     return true;
 }
 
+// The whole file, closed again before anything decodes it: a decoder holding an add-on's picture
+// open would keep the engine from moving or deleting its folder. Empty past `kMaxImageBytes`.
+constexpr LONGLONG kMaxImageBytes = 32 * 1024 * 1024;
+std::vector<uint8_t> ReadImageFile(const std::wstring& path) {
+    std::vector<uint8_t> bytes;
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return bytes;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= kMaxImageBytes) {
+        bytes.resize(static_cast<size_t>(size.QuadPart));
+        DWORD got = 0;
+        if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr) || got != bytes.size()) bytes.clear();
+    }
+    CloseHandle(file);
+    return bytes;
+}
+
 }  // namespace
+
+float PictureLuminance(const std::vector<uint8_t>& bgra) {
+    double sum = 0, cover = 0;
+    for (size_t i = 0; i + 3 < bgra.size(); i += 4) {
+        const float a = bgra[i + 3] / 255.0f;
+        if (a <= 0) continue;
+        sum += a * Luminance(Rgb{bgra[i + 2] / 255.0f / a, bgra[i + 1] / 255.0f / a, bgra[i] / 255.0f / a});
+        cover += a;
+    }
+    // 0.999: an edge pixel or two that scaling left not quite opaque.
+    return cover <= 0 || cover >= 0.999 * static_cast<double>(bgra.size() / 4) ? -1.0f : static_cast<float>(sum / cover);
+}
 
 FileIcon LoadFileIcon(const std::wstring& path, UINT px) {
     FileIcon out;
@@ -74,10 +107,14 @@ FileIcon LoadFileIcon(const std::wstring& path, UINT px) {
         return out;
     }
 
+    std::vector<uint8_t> bytes = ReadImageFile(path);  // the stream reads from it
+    if (bytes.empty()) return out;
+    ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> frame;
-    if (SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                 WICDecodeMetadataCacheOnDemand, &dec)) &&
+    if (SUCCEEDED(wic->CreateStream(&stream)) &&
+        SUCCEEDED(stream->InitializeFromMemory(bytes.data(), static_cast<DWORD>(bytes.size()))) &&
+        SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
         SUCCEEDED(dec->GetFrame(0, &frame))) {
         CopyPbgra(wic.Get(), frame.Get(), px, out);
     }

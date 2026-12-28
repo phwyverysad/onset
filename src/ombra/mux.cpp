@@ -5,8 +5,8 @@
 // OBS's serializer.h/array-serializer.c, whose original author is Lain Bailey <lain@obsproject.com>
 // under a permissive ISC-style notice.
 //
-// Clips and saves are written in one pass (the footage is already encoded in the Ring), straight
-// to the plain layout. Recordings use Mp4FragmentedWriter, a port of OBS's hybrid MP4: the
+// Saves are written in one pass (the footage is already encoded in the Ring), straight to the
+// plain layout. Clips and recordings use Mp4FragmentedWriter, a port of OBS's hybrid MP4: the
 // fragmented moof/mfhd/traf/tfhd/tfdt/trun writer (mp4_flush_fragment), mvex/trex, and the
 // finalize that appends the full moov and turns the placeholder after ftyp into an mdat header
 // (mp4_mux_finalise). Fragment sizing and the per-chunk sample tables are Onset's. The chapter track
@@ -1165,10 +1165,15 @@ public:
         if (handle_ == INVALID_HANDLE_VALUE || pos > Pos()) return false;
         Flush();
         buf_.clear();
-        if (!SeekTo(pos) || !SetEndOfFile(handle_)) return false;
+        if (!SeekTo(pos) || !SetEndOfFile(handle_)) {
+            SeekTo(flushed_);  // still whole (another program has it mapped): appending goes on at its end
+            return false;
+        }
         flushed_ = pos;
         return true;
     }
+    // Writes again after a failed one, once Truncate took what that left off the file.
+    void Retry() { ok_ = handle_ != INVALID_HANDLE_VALUE; }
 
 private:
     static constexpr size_t kBufferBytes = 4u << 20;
@@ -1397,11 +1402,6 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
         sink.Discard();
         return false;
     }
-    // Last sample has no following AU to diff against; the caller says how long it held (one tick
-    // unless a trim cut before a gap), so stts entry counts equal the sample count (ISO/IEC 14496-12
-    // §8.6.1.2 requires this).
-    add_delta(last_sample_ticks ? last_sample_ticks : 1);
-    t.duration = total_ticks;
 
     // Audio and markers are taken only now, so a source still recording hands over everything it
     // collected.
@@ -1411,6 +1411,12 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
         sink.Discard();
         return false;
     }
+    // Last sample has no following AU to diff against; the caller says how long it held (one tick
+    // unless a trim cut before a gap), so stts entry counts equal the sample count (ISO/IEC 14496-12
+    // §8.6.1.2 requires this).
+    add_delta(last_sample_ticks ? last_sample_ticks : 1);
+    t.duration = total_ticks;
+
     const std::vector<MuxAudioTrack>& audio_tracks = tail.audio ? *tail.audio : kNoAudio;
     if (!AudioTracksFit(audio_tracks)) {
         sink.Discard();
@@ -1529,6 +1535,15 @@ void AddDelta(TrackTiming& t, uint32_t delta, uint32_t count = 1) {
     t.duration += static_cast<uint64_t>(delta) * count;
 }
 
+// Takes a chunked track's newest sample out of its tables; its bytes stay where they are.
+void DropLastSample(TrackTiming& t) {
+    t.sample_sizes.pop_back();
+    t.duration -= t.deltas.back().delta;
+    if (--t.deltas.back().count == 0) t.deltas.pop_back();
+    if (--t.chunks.back().samples == 0) t.chunks.pop_back();
+    if (!t.sync_samples.empty() && t.sync_samples.back() > t.sample_sizes.size()) t.sync_samples.pop_back();
+}
+
 }  // namespace
 
 struct Mp4FragmentedWriter::Impl {
@@ -1549,6 +1564,7 @@ struct Mp4FragmentedWriter::Impl {
     std::vector<MuxAudioTrack>   audio;  // formats; frames unused
     uint64_t                     placeholder = 0;
     uint32_t                     fragments = 0;
+    std::vector<uint64_t>        fragment_ends;  // where each one written ends in the file
 
     TrackTiming              video;
     std::vector<TrackTiming> audio_t;
@@ -1558,10 +1574,19 @@ struct Mp4FragmentedWriter::Impl {
     uint64_t                  pending_ticks = 0;  // durations of the pending samples but the newest
     std::vector<PendingAudio> pending_audio;
 
+    uint64_t             first_tick = 0;
     uint64_t             prev_tick = 0;
     bool                 failed = false;
+    bool                 torn = false;  // a failed fragment's bytes are still at the file's end
     bool                 finished = false;
+    bool                 has_file = false;
     std::vector<uint8_t> obus;
+
+    void DeleteFile() {
+        sink->Discard();
+        sink.reset();
+        has_file = false;
+    }
 
     void WriteTraf(ByteWriter& w, uint32_t track_id, uint64_t moof_start, uint64_t decode_time,
                    bool is_video, const std::vector<uint32_t>& audio_sizes, std::vector<size_t>& offset_fields) {
@@ -1670,8 +1695,6 @@ struct Mp4FragmentedWriter::Impl {
             t.chunks.push_back({data_start + run_offsets[run++], static_cast<uint32_t>(a.sizes.size())});
             t.sample_sizes.insert(t.sample_sizes.end(), a.sizes.begin(), a.sizes.end());
             AddDelta(t, kAacFrameSamples, static_cast<uint32_t>(a.sizes.size()));
-            a.sizes.clear();
-            a.bytes.clear();
         }
         if (video_run) {
             pending_video.clear();
@@ -1682,9 +1705,61 @@ struct Mp4FragmentedWriter::Impl {
         // loses at most the fragment being collected.
         if (!sink->Sync()) {
             failed = true;
-            sink->Truncate(moof_start);  // no torn fragment at the end
+            torn   = !sink->Truncate(moof_start);  // no torn fragment at the end
+            const auto drop = [&](TrackTiming& t) {
+                while (!t.chunks.empty() && t.chunks.back().offset >= moof_start) DropLastSample(t);
+            };
+            drop(video);
+            for (TrackTiming& t : audio_t) drop(t);
+            --fragments;
+            // Its audio stays pending: it may belong before the end Finish cuts to.
+        } else {
+            fragment_ends.push_back(sink->Pos());
+            for (PendingAudio& a : pending_audio) {
+                a.sizes.clear();
+                a.bytes.clear();
+            }
         }
         return !failed;
+    }
+
+    // The tick the video on the disk runs to.
+    uint64_t EndTick() const { return first_tick + video.duration; }
+
+    // Finish's cut. The file is cut only between fragments, so it stays one that Recover takes
+    // whole. False when no video is left.
+    bool CutTo(const Cut& cut) {
+        const auto newest = [&] { return EndTick() - video.deltas.back().delta; };
+        while (!video.sample_sizes.empty() && newest() >= cut.end_tick) DropLastSample(video);
+        if (video.sample_sizes.empty()) return false;
+        if (EndTick() > cut.end_tick) {  // the last frame is on screen until the end asked for
+            const auto held = static_cast<uint32_t>(cut.end_tick - newest());
+            video.duration -= video.deltas.back().delta;
+            if (--video.deltas.back().count == 0) video.deltas.pop_back();
+            AddDelta(video, held);
+        }
+        for (size_t i = 0; i < audio_t.size() && i < cut.audio_frames.size(); ++i) {
+            PendingAudio& p = pending_audio[i];  // empty, unless a write failed
+            while (!p.sizes.empty() && audio_t[i].sample_sizes.size() + p.sizes.size() > cut.audio_frames[i]) {
+                p.bytes.resize(p.bytes.size() - p.sizes.back());
+                p.sizes.pop_back();
+            }
+            while (audio_t[i].sample_sizes.size() > cut.audio_frames[i]) DropLastSample(audio_t[i]);
+        }
+
+        uint64_t last_chunk = video.chunks.back().offset;
+        for (const TrackTiming& t : audio_t)
+            if (!t.chunks.empty()) last_chunk = (std::max)(last_chunk, t.chunks.back().offset);
+        const auto end = std::upper_bound(fragment_ends.begin(), fragment_ends.end(), last_chunk);
+        if (end != fragment_ends.end() && *end < sink->Pos()) {
+            if (sink->Truncate(*end)) {
+                fragment_ends.erase(end + 1, fragment_ends.end());
+                fragments = static_cast<uint32_t>(fragment_ends.size());  // the next one's number follows on
+            } else {
+                Log::Warn("mux: can't take the footage past a clip's end off its file; it stays as unused bytes");
+            }
+        }
+        return true;
     }
 
     // After the last fragment: the chapter samples, the full moov, and the placeholder turned into
@@ -1736,10 +1811,10 @@ bool Mp4FragmentedWriter::Open(const std::wstring& path, const std::vector<uint8
     m.sink->Write(head.Data());
     m.sink->Flush();
     if (!m.sink->Ok()) {
-        m.sink->Discard();
-        m.sink.reset();
+        m.DeleteFile();
         return false;
     }
+    m.has_file = true;
     return true;
 }
 
@@ -1776,16 +1851,18 @@ bool Mp4FragmentedWriter::AddVideo(const MuxVideoSample& sample, const std::vect
         return false;
     }
     m.pending_video.push_back({size, 0, sample.is_keyframe});
+    if (first) m.first_tick = sample.tick_index;
     m.prev_tick = sample.tick_index;
     return true;
 }
 
 bool Mp4FragmentedWriter::AddAudio(size_t track, const MuxAudioFrame& frame) {
     Impl& m = *impl_;
-    if (!m.sink || m.failed || m.finished || track >= m.pending_audio.size()) return false;
+    if (!m.sink || m.finished || track >= m.pending_audio.size()) return false;
     Impl::PendingAudio& a = m.pending_audio[track];
     a.sizes.push_back(static_cast<uint32_t>(frame.data.size()));
     a.bytes.insert(a.bytes.end(), frame.data.begin(), frame.data.end());
+    if (m.failed) return false;  // kept for Finish, whose cut may make room for it
     // Video normally flushes audio along with it; when video stops coming (a stalled capture),
     // audio goes out on its own every couple of seconds instead of piling up.
     const uint64_t pending_samples = static_cast<uint64_t>(a.sizes.size()) * kAacFrameSamples;
@@ -1793,21 +1870,40 @@ bool Mp4FragmentedWriter::AddAudio(size_t track, const MuxAudioFrame& frame) {
     return true;
 }
 
-bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& markers) {
+bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& markers, const Cut& cut) {
     Impl& m = *impl_;
     if (!m.sink || m.finished) return false;
     m.finished = true;
     if (m.video.sample_sizes.empty() && m.pending_video.empty()) {
-        m.sink->Discard();  // nothing to play
-        m.sink.reset();
+        m.DeleteFile();  // nothing to play
         return false;
     }
-    if (m.failed) return false;  // left fragmented as written
-    if (!m.pending_video.empty()) m.pending_video.back().duration = last_sample_ticks ? last_sample_ticks : 1;
-    if (!m.FlushFragment()) return false;
-    if (!m.WritePlainTail(markers)) return false;
-    m.sink.reset();  // done: closed, and Discard no longer reaches it
-    return true;
+    if (!m.failed) {
+        if (!m.pending_video.empty()) m.pending_video.back().duration = last_sample_ticks ? last_sample_ticks : 1;
+        m.FlushFragment();
+    }
+    const bool retry = m.failed;
+    if (retry) {
+        // Left fragmented as written, unless only video past the cut failed (the disk filled up
+        // while a clip was held): the cut makes the room the last audio and the moov need.
+        if (m.video.sample_sizes.empty()) {
+            m.DeleteFile();  // nothing to play
+            return false;
+        }
+        if (m.torn || m.EndTick() < cut.end_tick) {
+            m.sink.reset();
+            return false;
+        }
+        m.sink->Retry();
+        m.failed = false;
+    }
+    if (!m.CutTo(cut)) {
+        m.DeleteFile();  // nothing to play
+        return false;
+    }
+    const bool ok = (!retry || m.FlushFragment(/*with_video=*/false)) && m.WritePlainTail(markers);
+    m.sink.reset();  // closed either way: nothing holds a file that was left fragmented
+    return ok;
 }
 
 bool Mp4FragmentedWriter::Impl::WritePlainTail(const MuxMarkers& markers) {
@@ -1858,11 +1954,12 @@ bool Mp4FragmentedWriter::Impl::WritePlainTail(const MuxMarkers& markers) {
 
 void Mp4FragmentedWriter::Discard() {
     Impl& m = *impl_;
-    if (!m.sink) return;  // never opened, or finished into a plain file
-    m.sink->Discard();
-    m.sink.reset();
+    if (!m.sink) return;  // never opened, or finished
+    m.DeleteFile();
     m.finished = true;
 }
+
+bool Mp4FragmentedWriter::HasFile() const { return impl_->has_file; }
 
 uint64_t Mp4FragmentedWriter::FileBytes() const {
     const Impl& m = *impl_;

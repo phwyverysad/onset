@@ -59,8 +59,6 @@ bool Av1UnsupportedForTest();
 // carrier and does not change shape for this seam.
 class IVideoEncoder {
 public:
-    // NV_ENC_BUFFER_FORMAT_ARGB pairs with DXGI_FORMAT_B8G8R8A8_UNORM (NVENC's names are
-    // word-ordered, DXGI's byte-ordered).
     // Returns true on success. Failures are fatal (die()/DieNv, the "fatal at startup"
     // bucket) unless TryOpen() was used — see below.
     virtual bool Open(ID3D11Device* device, uint32_t width, uint32_t height, uint32_t fps,
@@ -94,8 +92,8 @@ public:
     // wraps), so pulling it once here avoids depending on the ring still having it at mux time.
     virtual const std::vector<uint8_t>& SequenceParams() const = 0;
 
-    // Registers one texture as an NVENC input resource; call once per Capture stage slot, in slot
-    // order, before EncodeSlot(). Slot index == registration order.
+    // Registers one DXGI_FORMAT_B8G8R8A8_UNORM texture of the encode size, bindable as a shader
+    // resource; call once per Capture stage slot, in slot order, before EncodeSlot(). Slot index == registration order.
     // Returns false (rather than dying) when this Encoder was opened via TryOpen — registration
     // failures on a rebuild belong in the same recoverable bucket as the reopen itself.
     virtual bool RegisterSlot(ID3D11Texture2D* tex, uint32_t width, uint32_t height) = 0;
@@ -200,8 +198,11 @@ bool IsAnnexB(const std::vector<uint8_t>& bytes);
 
 // Encoder sessions Close() left un-terminated in this process because tearing them down could crash
 // the driver (a stuck encode, a removed device). Each holds its session, device and driver threads
-// until exit. NoteEncoderLeaked returns the new total.
+// until exit. NoteEncoderLeaked returns the new total. Close() notes its leak on the calling thread,
+// so EncodersLeakedOnThisThread() around a Close() tells whether that one leaked, whatever other
+// pipelines do meanwhile.
 uint32_t NoteEncoderLeaked();
 uint32_t EncodersLeaked();
+uint32_t EncodersLeakedOnThisThread();
 
 }  // namespace ombra

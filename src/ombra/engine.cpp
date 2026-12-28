@@ -23,11 +23,13 @@
 #include "ombra/version.h"
 #include "ombra/addon_catalog.h"
 #include "ombra/addon_host.h"
+#include "ombra/addon_launch.h"
 #include "ombra/amf_probe.h"
 #include "ombra/qsv_probe.h"
 #include "ombra/encode_target.h"
 #include "ombra/exit_watchdog.h"
 #include "ombra/encoder.h"
+#include "ombra/encoder_health.h"
 #include "ombra/gputopo.h"
 #include "ombra/hotkeys.h"
 #include "ombra/i18n.h"
@@ -201,6 +203,17 @@ void WaitForSelfRestartPredecessor() {
     CloseHandle(predecessor);
 }
 
+// A leak restart's successor continues the hang schedule (encoder_health.h) where it left off.
+int g_inherited_hang_strikes = 0;
+void TakeInheritedHangStrikes() {
+    wchar_t value[16]{};
+    if (GetEnvironmentVariableW(kHangStrikesEnv, value, DWORD(std::size(value))) == 0) return;
+    SetEnvironmentVariableW(kHangStrikesEnv, nullptr);
+    g_inherited_hang_strikes = static_cast<int>((std::min)(wcstoul(value, nullptr, 10), 100ul));
+    Log::Info("engine            restarted after encoder hangs (strike %d) -- probes keep their spacing",
+              g_inherited_hang_strikes);
+}
+
 // A real (not message-only) hidden top-level window on the pump thread. Needed
 // now, because Shell_NotifyIconW's callback and a tray context menu's WM_COMMAND
 // both route to an HWND, so the tray shares this window rather than creating a second one. Never shown (no WS_VISIBLE) — this process has
@@ -246,9 +259,43 @@ struct ForegroundGameRelay {
     }
 };
 ForegroundGameRelay g_foreground_game;
+
+// The same for the add-ons a game starts (AddonHost::SetGame), which need its process, and those a
+// saved clip starts.
+struct AddonTriggerRelay {
+    std::mutex   mutex;
+    std::wstring exe;
+    std::string  name;
+    DWORD        pid  = 0;
+    AddonHost*   host = nullptr;
+
+    void Publish(const std::wstring& game_exe, const std::string& game_name, DWORD game_pid) {
+        std::lock_guard<std::mutex> lock(mutex);
+        exe  = game_exe;
+        name = game_name;
+        pid  = game_pid;
+        if (host) host->SetGame(exe, name, pid);
+    }
+    void ClipSaved(const std::vector<std::wstring>& clips) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (host) host->ClipSaved(clips);
+    }
+    void Attach(AddonHost* addons) {
+        std::lock_guard<std::mutex> lock(mutex);
+        host = addons;
+        if (host) host->SetGame(exe, name, pid);
+    }
+};
+AddonTriggerRelay g_addon_triggers;
 // {6FE69556-704A-47A0-8F24-C28D936FDA47}; spelled out so this file doesn't need INITGUID.
 constexpr GUID kConsoleDisplayStateGuid = {0x6fe69556, 0x704a, 0x47a0,
                                            {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
+
+// Recording went down or came back (supervisor.h SetOutageCallback); while it's down, a timer runs
+// the same step each second. Pump thread only: set before the pump starts, cleared once it ends.
+constexpr UINT        kOutageMessage = WM_APP + 60;
+constexpr UINT_PTR    kOutageTimerId = 0x4F55;
+std::function<void()> g_outage_step;
 
 LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     // Windows is shutting down, restarting or signing out and may end the process once this returns.
@@ -266,6 +313,10 @@ LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
                 controller->SetDisplayOff(off);
         }
         return TRUE;
+    }
+    if (msg == kOutageMessage || (msg == WM_TIMER && wparam == kOutageTimerId)) {
+        if (g_outage_step) g_outage_step();
+        return 0;
     }
     if (HotkeyRegistry* hk = g_hotkeys_for_engine.load();
         hk && hk->HandleWindowMessage(hwnd, msg, wparam, lparam)) {
@@ -353,15 +404,79 @@ BOOL WINAPI EngineConsoleCtrlHandler(DWORD ctrl_type) {
 // because this is called from two different threads -- the buffer-toggle hotkey's pump thread
 // and a detached save-completion thread.
 std::mutex g_toast_mutex;
+// In-process toasts have no process handle to watch: the popup on screen gets a serial while
+// its thread runs, and that thread clears the slot when it ends.
+DWORD      g_last_toast_id = 0;      // the popup's serial; 0 when none
+DWORD      g_next_toast_id = 0;
+bool       g_last_toast_is_outage = false;  // it says recording is down (CloseOutageToast)
+bool       g_last_toast_is_save   = false;  // it waits for a save's result or shows it (SpawnSaveToast)
+
+// Starts a UI child process with `args` (the add-on panels process). The `inherit` handles (already
+// inheritable) pass to it and nothing else does: the explicit handle list keeps every other
+// inheritable handle in the engine out of it. Its process handle, the caller's to close; null
+// when it didn't start.
+HANDLE StartUi(const std::wstring& ui_path, const std::wstring& args, const std::vector<HANDLE>& inherit) {
+    std::wstring cmdline = L"\"" + ui_path + L"\" " + args;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    // No "app starting" cursor while it starts: it takes no input.
+    si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
+    std::vector<uint8_t> attr_storage;
+    DWORD flags = 0;
+    if (!inherit.empty()) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        attr_storage.resize(size);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_storage.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
+            !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                       const_cast<HANDLE*>(inherit.data()),
+                                       inherit.size() * sizeof(HANDLE), nullptr, nullptr)) {
+            Log::Warn("StartUi: handle list setup failed (err=%lu)", GetLastError());
+            return nullptr;
+        }
+        flags = EXTENDED_STARTUPINFO_PRESENT;
+    }
+    PROCESS_INFORMATION pi{};
+    const BOOL created = CreateProcessW(ui_path.c_str(), cmdline.data(), nullptr, nullptr,
+                                        inherit.empty() ? FALSE : TRUE, flags, nullptr, nullptr,
+                                        &si.StartupInfo, &pi);
+    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!created) {
+        Log::Warn("StartUi: CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
+        return nullptr;
+    }
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
 
 // `waits`/`info` are duplicated for the thread: in-process, the caller's handle and the
 // thread's would be one and the same, closed under it when the caller lets go.
 // A sound-only toast (`popup` false) has no window to replace: it neither closes the popup on
 // screen nor takes its slot, so the next popup doesn't cut its sound short.
-void SpawnToastThread(const std::wstring& event, const std::vector<HANDLE>& waits, HANDLE info,
-                      bool sound_only, bool popup) {
+// Returns the popup's serial (0 when none started), which a save toast keeps to know whether
+// it is still the one on screen (Withdraw).
+DWORD SpawnToastThread(const std::wstring& event, const std::vector<HANDLE>& waits, HANDLE info,
+                       bool sound_only, bool popup) {
     // An isolated instance (OMBRA_HOME: tests, --drive) puts nothing on the user's screen.
-    if (Instance().isolated) return;
+    if (Instance().isolated) return 0;
+
+    DWORD id = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_toast_mutex);
+        if (popup) {
+            // A save's answer matters more than word that a clip is being held.
+            if (g_last_toast_is_save && event == L"clip_held") return 0;
+            // Still showing a previous toast: close it so it doesn't linger with stale state
+            // once this newer one replaces it (its thread exits on the close).
+            if (HWND prev = FindWindowW(L"OnsetToastWindow", nullptr)) PostMessageW(prev, WM_CLOSE, 0, 0);
+            id = ++g_next_toast_id;
+            if (!id) id = ++g_next_toast_id;
+            g_last_toast_id        = id;
+            g_last_toast_is_outage = event.starts_with(L"recording_down");  // each of its events
+            g_last_toast_is_save   = event == L"save";
+        }
+    }
 
     auto dup_handle = [](HANDLE h) {
         HANDLE d = nullptr;
@@ -376,16 +491,8 @@ void SpawnToastThread(const std::wstring& event, const std::vector<HANDLE>& wait
         if (HANDLE d = dup_handle(h)) my_waits.push_back(d);
     const HANDLE my_info = dup_handle(info);
 
-    {
-        std::lock_guard<std::mutex> lock(g_toast_mutex);
-        if (popup) {
-            // Still showing a previous toast: close it so it doesn't linger with stale state
-            // once this newer one replaces it (its thread exits on the close).
-            if (HWND prev = FindWindowW(L"OnsetToastWindow", nullptr)) PostMessageW(prev, WM_CLOSE, 0, 0);
-        }
-    }
     try {
-        std::thread([event, waits = std::move(my_waits), info = my_info, sound_only]() mutable {
+        std::thread([event, waits = std::move(my_waits), info = my_info, sound_only, id]() mutable {
             ComInit com;
             Log::SetThreadName("toast");
             ombra::SetUiLanguage(ombra::LoadConfig().config.ui_language);
@@ -393,13 +500,40 @@ void SpawnToastThread(const std::wstring& event, const std::vector<HANDLE>& wait
             for (HANDLE h : waits)
                 if (h) CloseHandle(h);
             if (info) CloseHandle(info);
+            if (id) {
+                std::lock_guard<std::mutex> lock(g_toast_mutex);
+                if (g_last_toast_id == id) {
+                    g_last_toast_id        = 0;
+                    g_last_toast_is_outage = false;
+                    g_last_toast_is_save   = false;
+                }
+            }
         }).detach();
     } catch (const std::system_error& e) {
         Log::Warn("SpawnToast: thread start failed (%s)", e.what());
         for (HANDLE h : my_waits)
             if (h) CloseHandle(h);
         if (my_info) CloseHandle(my_info);
+        if (id) {
+            std::lock_guard<std::mutex> lock(g_toast_mutex);
+            if (g_last_toast_id == id) {
+                g_last_toast_id        = 0;
+                g_last_toast_is_outage = false;
+                g_last_toast_is_save   = false;
+            }
+        }
+        return 0;
     }
+    return id;
+}
+
+// Recording is back: the toast saying it's down goes. Drawn on the GPU that hung, it may only get
+// its first frame out once that GPU answers again.
+void CloseOutageToast() {
+    std::lock_guard<std::mutex> lock(g_toast_mutex);
+    if (!g_last_toast_is_outage) return;
+    // Its thread exits on the close; a window not up yet simply starts and closes on its own.
+    if (HWND prev = FindWindowW(L"OnsetToastWindow", nullptr)) PostMessageW(prev, WM_CLOSE, 0, 0);
 }
 
 // A Problems-row event goes into the Notifications panel's Earlier list (notice_log.h) before any
@@ -433,9 +567,11 @@ struct SaveToastSignal {
     HANDLE ok = nullptr, nothing_new = nullptr, failed = nullptr, engine = nullptr, elsewhere = nullptr;
     HANDLE changed = nullptr;  // auto-reset: the end or the names moved (Extend), not a result
     HANDLE info = nullptr;  // a SaveToastInfo (save_toast.h), written before the result's event
+    DWORD  pid = 0;         // the toast's id (an in-process toast thread); 0 when none started
     std::mutex                mutex;  // end_qpc, apps: an app's clip is extended from pipe threads
     int64_t                   end_qpc = 0;
     std::vector<std::wstring> apps;   // every app that asked for this clip, first first
+    bool                      held = false;  // SaveToastInfo::held; set before Resolve
     ~SaveToastSignal() {
         for (HANDLE h : {ok, nothing_new, failed, engine, elsewhere, changed, info})
             if (h) CloseHandle(h);
@@ -454,19 +590,35 @@ struct SaveToastSignal {
         }
         SetEvent(changed);
     }
+    // The clip is held now, for minutes maybe: this toast leaves, and one with the result comes.
+    void Withdraw() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (void* view = MapViewOfFile(info, FILE_MAP_WRITE, 0, 0, sizeof(SaveToastInfo))) {
+            SetToastLive(*static_cast<SaveToastInfo*>(view), kToastWithdrawn, ToastAppNames(apps));
+            UnmapViewOfFile(view);
+        }
+        SetEvent(changed);
+        // No result will come of it: the held notice may take its place.
+        std::lock_guard<std::mutex> toast_lock(g_toast_mutex);
+        if (pid && g_last_toast_id == pid) g_last_toast_is_save = false;
+    }
     void Resolve(const ReplaySaveResults& r) {
         SaveToastInfo summary;
         bool fell_back = false;
         for (const auto& m : r.monitors) {
             fell_back |= m.fell_back;
-            if (m.outcome != SaveOutcome::kSaved) continue;
-            ++summary.clips;
+            if (m.paths.empty()) continue;
+            summary.clips += static_cast<uint32_t>(m.paths.size());
             summary.seconds = (std::max)(summary.seconds, static_cast<float>(m.seconds));
         }
         if (void* view = MapViewOfFile(info, FILE_MAP_WRITE, 0, 0, sizeof(SaveToastInfo))) {
             auto* out = static_cast<SaveToastInfo*>(view);  // its app was written at the spawn
             out->clips = summary.clips;
             out->seconds = summary.seconds;
+            out->down_seconds = static_cast<float>(r.down_seconds);
+            out->displays_down = r.displays_down;
+            out->held = held;
+            out->partly = PartlySavedOf(r);
             SetToastGame(*out, r.game);
             SetToastLastResort(*out, LastResortOf(r.monitors));
             UnmapViewOfFile(view);
@@ -480,7 +632,7 @@ struct SaveToastSignal {
 
 // `app` names the app whose action this is (empty for the user's own): the toast shows it from the
 // start, pending included. `end_qpc`: an app's clip still taking footage runs to it (0: none).
-std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t end_qpc = 0) {
+std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>& apps, int64_t end_qpc = 0) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     auto sig = std::make_shared<SaveToastSignal>();
     sig->ok          = CreateEventW(&inheritable, TRUE, FALSE, nullptr);
@@ -496,10 +648,10 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
         Log::Warn("SpawnSaveToast: handle setup failed (err=%lu)", GetLastError());
         return nullptr;
     }
-    if (!app.empty() || end_qpc) sig->Extend(end_qpc, app);  // before the spawn: every state shows it
+    for (const std::wstring& app : apps) sig->Extend(end_qpc, app);  // before the spawn: every state shows it
     // The toast's waits: the five result handles (in WaitForMultipleObjects order) and the
     // change event; the info mapping rides along separately.
-    SpawnToastThread(L"save",
+    sig->pid = SpawnToastThread(L"save",
                      {sig->ok, sig->nothing_new, sig->failed, sig->engine, sig->elsewhere, sig->changed},
                      sig->info, /*sound_only=*/false, /*popup=*/true);
     return sig;
@@ -509,9 +661,13 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
 // the app through the same inheritable SaveToastInfo mapping a save toast reads: the name is
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
-// the file went to when its usual ones refused it.
+// the file went to when its usual ones refused it. `displays_down`: the displays a "recording is down"
+// toast names. `icon`: an add-on's picture. `partly`: what a save that failed did write. `title`: a
+// held or recovered clip's.
 void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds = 0, uint32_t count = 0,
-                   const std::wstring& reason = {}, const LastResort& last_resort = {}) {
+                   const std::wstring& reason = {}, const LastResort& last_resort = {},
+                   const DisplaysDown& displays_down = {}, const std::wstring& icon = {},
+                   const PartlySaved& partly = {}, const std::wstring& title = {}) {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE info = CreateFileMappingW(INVALID_HANDLE_VALUE, &inheritable, PAGE_READWRITE, 0,
                                      sizeof(SaveToastInfo), nullptr);
@@ -523,7 +679,11 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         SetToastApp(*static_cast<SaveToastInfo*>(view), app);
         static_cast<SaveToastInfo*>(view)->seconds = static_cast<float>(seconds);
         static_cast<SaveToastInfo*>(view)->clips   = count;
+        static_cast<SaveToastInfo*>(view)->displays_down = displays_down;
+        static_cast<SaveToastInfo*>(view)->partly        = partly;
         SetToastReason(*static_cast<SaveToastInfo*>(view), reason);
+        SetToastTitle(*static_cast<SaveToastInfo*>(view), title);
+        SetToastIcon(*static_cast<SaveToastInfo*>(view), icon);
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
         UnmapViewOfFile(view);
     }
@@ -531,23 +691,15 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
     CloseHandle(info);  // the toast thread holds its own duplicated handle
 }
 
-// The event a save ended in, as the pending toast resolves it (toast_events.h rows); none for a
-// busy one, which no popup was showing.
-const wchar_t* SaveResultToast(const ReplaySaveResults& r) {
-    if (r.outcome == SaveOutcome::kBusy) return nullptr;
-    if (r.outcome == SaveOutcome::kNothingNew) return L"save_nothing_new";
-    if (r.outcome == SaveOutcome::kFailed) return L"save_failed";
-    for (const auto& m : r.monitors)
-        if (m.fell_back) return L"save_elsewhere";
-    return L"save_ok";
-}
-
-// A save that failed or went elsewhere, into the Earlier list (NoteIfProblem).
+// A save that failed, went elsewhere or found recording down, into the Earlier list (NoteIfProblem).
 void NoteSaveResult(const ReplaySaveResults& r, const std::wstring& app) {
     NoticeParams p;
     p.app         = app;
     p.game        = r.game;
     p.last_resort = LastResortOf(r.monitors);
+    p.seconds     = r.down_seconds;
+    p.partly      = PartlySavedOf(r);
+    p.partly.retry = false;  // read later, when the footage may be gone: the row links the log instead
     NoteIfProblem(SaveResultToast(r), p);
 }
 
@@ -563,7 +715,7 @@ StartSaveFeedback ReplayFeedback(const Config& cfg, std::wstring app = {}) {
             return std::pair(ToastShowFor(c, ToastRow::kClipSaved), ToastShowFor(c, ToastRow::kProblems));
         });
         if (clip == ToastShow::kPopup) {
-            auto toast = SpawnSaveToast(app);
+            auto toast = SpawnSaveToast({app});
             return [toast, app](const ReplaySaveResults& r) {
                 NoteSaveResult(r, app);
                 if (toast) toast->Resolve(r);
@@ -575,8 +727,10 @@ StartSaveFeedback ReplayFeedback(const Config& cfg, std::wstring app = {}) {
             if (!event) return;
             const ToastShow show = ToastRowFor(event) == ToastRow::kProblems ? problems : clip;
             const LastResort last_resort = LastResortOf(r.monitors);
-            if (show == ToastShow::kPopup && (!app.empty() || !last_resort.folder.empty()))
-                SpawnAppToast(event, app, 0, 0, {}, last_resort);
+            const PartlySaved partly = PartlySavedOf(r);
+            if (show == ToastShow::kPopup &&
+                (!app.empty() || !last_resort.folder.empty() || r.down_seconds > 0 || partly.Any()))
+                SpawnAppToast(event, app, r.down_seconds, 0, {}, last_resort, {}, {}, partly);
             else SpawnToast(event, show);
         };
     };
@@ -603,7 +757,7 @@ std::vector<ProcessEntry> SnapshotProcesses() {
 // buffer with it. Takes no instance lock, tray or hotkeys. Reports on stdout, one line each,
 // flushed: "progress DONE TOTAL", then "done START END" or "error MESSAGE". Exit code 0 on success.
 // `--overlay HANDLE` is the overlay's process: if it has exited by the end, nobody saw the result,
-// so a toast says it (an isolated instance shows none, SpawnToastProcess).
+// so a toast says it (an isolated instance shows none, SpawnToastThread).
 int RunExport(const Config& cfg, int argc, wchar_t** argv) {
     if (argc < 6) {
         std::printf("error usage: export SRC DST START END [--tracks 1,0,...] [--replace] [--cancel HANDLE] [--overlay HANDLE] [--frame-pass HANDLE --frame-addon HANDLE --frame-fps N --output HANDLE [--frame-patient]]\n");
@@ -787,6 +941,11 @@ int RunEngine(int argc, wchar_t** argv) {
     // alongside a starting engine and must touch nothing of the engine's.
     if (argc > 1 && std::wstring(argv[1]) == L"amfprobe") return RunAmfProbeChild();
     if (argc > 1 && std::wstring(argv[1]) == L"qsvprobe") return RunQsvProbeChild();  // qsv_probe.h, likewise
+    if (argc > 1 && std::wstring(argv[1]) == L"encprobe") {  // encoder_health.h, likewise
+        std::wstring args;
+        for (int i = 2; i < argc; ++i) args.append(i > 2 ? L" " : L"").append(argv[i]);
+        return RunEncoderHealthChild(args);
+    }
     // The update check (update.h): same reasons, it runs beside the engine and owns nothing of it.
     if (argc > 1 && std::wstring(argv[1]) == L"update-check") return RunUpdateCheckChild(argc, argv);
     if (argc > 1 && std::wstring(argv[1]) == L"addon-fetch") return RunAddonFetchChild(argc, argv);
@@ -869,6 +1028,7 @@ int RunEngine(int argc, wchar_t** argv) {
         // however long its shutdown takes (running saves finish, a hung encoder is closed). The
         // retry covers any other engine that is just exiting.
         WaitForSelfRestartPredecessor();
+        TakeInheritedHangStrikes();
         for (int attempt = 0; !instance_lock && attempt < 20; ++attempt) {
             instance_lock = AcquireEngineInstanceLock();
             if (!instance_lock) Sleep(250);
@@ -877,6 +1037,7 @@ int RunEngine(int argc, wchar_t** argv) {
             StopAsSecondInstance("another " OMBRA_PRODUCT_NAME " engine instance is already running (see the log "
                                  "for the exact reason)");
         }
+        PrepareAddonDesktop();  // before the first thread; a failure is logged
     }
     // Read before BeginRun writes this run's marker. A kept encoder probe counts only after a run
     // that ended cleanly: one that crashed (perhaps in that driver) proves it again in a child. A
@@ -978,16 +1139,44 @@ int RunEngine(int argc, wchar_t** argv) {
         SpawnAppToast(on ? L"buffer_on" : L"buffer_off", WideFromUtf8(app));
     };
     // A tool's clip is never silent: its toast follows no toast setting, counts down while the clip
-    // takes footage and names every app whose request joined it.
-    pipe_api.clip_feedback = [](int64_t until_qpc, const std::string& app) {
-        auto toast = SpawnSaveToast(WideFromUtf8(app), until_qpc);
-        ClipFeedback feedback;
-        feedback.done = [toast, name = WideFromUtf8(app)](const ReplaySaveResults& r) {
-            NoteSaveResult(r, name);
-            if (toast) toast->Resolve(r);
+    // takes footage and names every app whose request joined it. A held clip gets
+    // a short one as the hold starts, so nobody saves by hand what is on its way, and another with the
+    // result: when it ends isn't known, and a toast up for minutes would cover the game.
+    pipe_api.clip_feedback = [](int64_t until_qpc, const ClipRequest& request) {
+        struct State {
+            std::mutex                       mutex;  // requests join on pipe threads, the clip ends on its own
+            std::vector<std::wstring>        apps;
+            std::wstring                     title;  // the last one given, as the file's
+            std::shared_ptr<SaveToastSignal> toast;  // null while held
+            bool                             held = false;
+            void Hold() {
+                held = true;
+                if (toast) toast->Withdraw();
+                toast.reset();
+                SpawnAppToast(L"clip_held", ToastAppNames(apps), 0, 0, {}, {}, {}, {}, {}, title);
+            }
         };
-        feedback.extended = [toast](int64_t until, const std::string& by) {
-            if (toast) toast->Extend(until, WideFromUtf8(by));
+        auto state  = std::make_shared<State>();
+        state->apps  = {WideFromUtf8(request.app)};
+        if (!ClipTitleForName(request.title).empty()) state->title = request.title;
+        if (request.hold) state->Hold();
+        else state->toast = SpawnSaveToast(state->apps, until_qpc);
+        ClipFeedback feedback;
+        feedback.done = [state](const ReplaySaveResults& r) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            NoteSaveResult(r, state->apps.front());
+            if (state->held) state->toast = SpawnSaveToast(state->apps);
+            if (!state->toast) return;
+            state->toast->held = state->held;
+            state->toast->Resolve(r);
+        };
+        feedback.extended = [state](int64_t until, const ClipRequest& by) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            const std::wstring name = WideFromUtf8(by.app);
+            if (std::find(state->apps.begin(), state->apps.end(), name) == state->apps.end()) state->apps.push_back(name);
+            if (!ClipTitleForName(by.title).empty()) state->title = by.title;
+            if (by.hold && !state->held) state->Hold();
+            if (state->toast) state->toast->Extend(until, name);
         };
         return feedback;
     };
@@ -1005,6 +1194,7 @@ int RunEngine(int argc, wchar_t** argv) {
     pipe_api.record_feedback = [&poster_ctx, &request_first_poster](const std::string& app) {
         RecordFeedback feedback;
         feedback.started = [name = WideFromUtf8(app)] { SpawnAppToast(L"record_started", name); };
+        feedback.waiting = [name = WideFromUtf8(app)] { SpawnAppToast(L"record_waiting", name); };
         feedback.ended   = [name = WideFromUtf8(app), &request_first_poster](const RecordingResults& r) {
             NoticeParams p;
             p.app         = name;
@@ -1029,6 +1219,7 @@ int RunEngine(int argc, wchar_t** argv) {
         };
         RecordFeedback feedback;
         feedback.started = [toast] { toast(L"record_started", 0); };
+        feedback.waiting = [toast] { toast(L"record_waiting", 0); };
         feedback.ended   = [toast, &request_first_poster](const RecordingResults& r) {
             toast(RecordEndToast(r), r.Seconds(), LastResortOf(r.monitors));
             request_first_poster(r);
@@ -1038,8 +1229,8 @@ int RunEngine(int argc, wchar_t** argv) {
     // The pipe's events: before the pipe server, the saves and the controller (whose destructor
     // can still end a game), so every source outlives nothing it publishes into.
     EventHub     events;
-    // Recordings a crash or a power cut left fragmented become plain (open_recording.h). Listed
-    // here, before anything can start a recording whose record would join the list; recovered on
+    // Clips and recordings a crash or a power cut left fragmented become plain (open_recording.h).
+    // Listed here, before anything can start one whose record would join the list; recovered on
     // their own thread, which the exit joins.
     std::jthread recover_left;
     if (resident) {
@@ -1047,7 +1238,12 @@ int RunEngine(int argc, wchar_t** argv) {
         if (!left.empty()) {
             Log::Info("recording: %zu left by an earlier run", left.size());
             recover_left = std::jthread([left = std::move(left), &events, &cfg, &recordings](std::stop_token stop) {
-                const std::vector<RecoveredRecording> done = RecoverLeftRecordings(left, stop);
+                std::vector<RecoveredRecording> done = RecoverLeftRecordings(left, stop);
+                // The event and `status` are for recordings: a clip only gets its toast.
+                std::vector<RecoveredRecording> clips;
+                for (const RecoveredRecording& r : done)
+                    if (r.clip) clips.push_back(r);
+                std::erase_if(done, [](const RecoveredRecording& r) { return r.clip; });
                 // Kept before it's raised: an app subscribes, then asks `status`, and so misses
                 // neither a recovery that ends between the two nor one that ended before.
                 const std::vector<Recordings::Recovered> recovered = recordings.AddRecovered(done);
@@ -1066,12 +1262,22 @@ int RunEngine(int argc, wchar_t** argv) {
                         private_fields.Set("paths", std::move(paths));
                     });
                 }
-                if (!recovered.empty()) {
-                    const ToastShow show = ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, L"record_recovered"); });
-                    if (show == ToastShow::kPopup)
-                        SpawnAppToast(L"record_recovered", WideFromUtf8(app), seconds, static_cast<uint32_t>(recovered.size()));
-                    else
-                        SpawnToast(L"record_recovered", show);
+                // One toast shows at a time: the recording's, unless its settings show less than the clip's.
+                const auto [record_show, clip_show] = ReadLiveConfig(cfg, [](const Config& c) {
+                    return std::pair(ToastShowFor(c, L"record_recovered"), ToastShowFor(c, L"clip_recovered"));
+                });
+                const bool clip_toast = !clips.empty() && (recovered.empty() || clip_show > record_show);
+                if (clip_toast && clip_show == ToastShow::kPopup) {
+                    const RecoveredRecording& first = clips.front();
+                    const bool one_app = std::ranges::all_of(clips, [&](const auto& c) { return c.app == first.app; });
+                    SpawnAppToast(L"clip_recovered", one_app ? WideFromUtf8(first.app) : std::wstring{}, first.seconds,
+                                  static_cast<uint32_t>(clips.size()), {}, {}, {}, {}, {}, WideFromUtf8(first.title));
+                } else if (clip_toast) {
+                    SpawnToast(L"clip_recovered", clip_show);
+                } else if (!recovered.empty() && record_show == ToastShow::kPopup) {
+                    SpawnAppToast(L"record_recovered", WideFromUtf8(app), seconds, static_cast<uint32_t>(recovered.size()));
+                } else if (!recovered.empty()) {
+                    SpawnToast(L"record_recovered", record_show);
                 }
             });
         }
@@ -1323,11 +1529,13 @@ int RunEngine(int argc, wchar_t** argv) {
         mp.supervisor->SetGameLibrary(&games);
         mp.supervisor->SetCaptureResolution(cfg.capture_resolution);
         mp.supervisor->SetCaptureFactory(AutoCaptureFactory(cfg.capture_target));
+        mp.supervisor->InheritHangStrikes(g_inherited_hang_strikes);
 
         mp.save_ctx.ring             = &mp.ring;
         mp.save_ctx.audio            = &audio_hub;
         mp.save_ctx.markers          = &markers;
         mp.save_ctx.events           = &events;
+        mp.save_ctx.on_clip_saved    = [](const std::vector<std::wstring>& clips) { g_addon_triggers.ClipSaved(clips); };
         mp.save_ctx.open_records_dir = OpenRecordingsDir();
         mp.save_ctx.buffer_seconds   = buffer_seconds;
         // Every pipeline gets the same literal out_path — harmless for resident mode, where this
@@ -1469,7 +1677,10 @@ int RunEngine(int argc, wchar_t** argv) {
     auto audio_gate = std::make_shared<AudioSleepGate>();
     audio_gate->hub = &audio_hub;
     for (auto& mp : pipelines) audio_gate->supervisors.push_back(mp->supervisor.get());
+    auto runtime_restart = std::make_shared<SharedRestart>();
     for (auto& mp : pipelines) {
+        if (resident && hwnd)
+            mp->supervisor->SetOutageCallback([hwnd] { PostMessageW(hwnd, kOutageMessage, 0, 0); });
         if (resident) {
             const auto problem = [&cfg](const wchar_t* event) {
                 NoteIfProblem(event);
@@ -1482,11 +1693,26 @@ int RunEngine(int argc, wchar_t** argv) {
             });
             mp->supervisor->SetRingStorageLostCallback([problem] { problem(L"buffer_storage_lost"); });
             // Quick and non-blocking (spawn, then WM_QUIT to the pump), so the watchdog can call it.
-            mp->supervisor->SetEncoderLeakCallback([problem](uint32_t leaked) {
+            mp->supervisor->SetEncoderLeakCallback([problem](uint32_t leaked, int strikes) {
                 Log::Warn("engine            %u encoder sessions leaked after GPU hangs: restarting to free them", leaked);
-                // Only for the restart that happens: not again on a later leak while this engine
-                // shuts down, nor when no successor started. Its own process: outlives this engine.
-                if (EngineSelfRestart("encoder_leaks")) problem(L"engine_restart_gpu_hang");
+                // The successor's copy of the environment (EngineSelfRestart) carries the schedule.
+                SetEnvironmentVariableW(kHangStrikesEnv, std::to_wstring(strikes).c_str());
+                // Its toast comes from the exit path, before those of the recordings the exit ends.
+                if (!EngineSelfRestart("encoder_leaks")) {
+                    SetEnvironmentVariableW(kHangStrikesEnv, nullptr);  // no later child or restart inherits it
+                    return false;
+                }
+                return true;
+            });
+            // Every pipeline on the AMD GPU meets a replaced driver at once.
+            mp->supervisor->SetRuntimeReplacedCallback([runtime_restart](int strikes) {
+                return runtime_restart->Request([strikes] {
+                    Log::Warn("engine            the AMD driver was replaced while running: restarting to load its runtime");
+                    if (strikes > 0) SetEnvironmentVariableW(kHangStrikesEnv, std::to_wstring(strikes).c_str());
+                    if (EngineSelfRestart("amf_runtime_replaced")) return true;
+                    SetEnvironmentVariableW(kHangStrikesEnv, nullptr);
+                    return false;
+                });
             });
         }
         // Rare (a preset change, a verdict held for windows), so the watchdog may raise it.
@@ -1612,6 +1838,9 @@ int RunEngine(int argc, wchar_t** argv) {
                          crash_upload::GameSessionGroup(entry_key), now, total_saves()};
         });
     controller.SetForegroundGameSink([](const std::wstring& name) { g_foreground_game.Publish(name); });
+    controller.SetGameProcessSink([](const std::wstring& exe, const std::wstring& name, DWORD pid) {
+        g_addon_triggers.Publish(exe, NarrowUtf8(name), pid);
+    });
     controller.Start();
     // On the pump thread, the one the window procedure runs on, so no change is missed between these.
     controller.SetDisplayOff(g_display_off.load(std::memory_order_relaxed));
@@ -1710,14 +1939,15 @@ int RunEngine(int argc, wchar_t** argv) {
             for (int poll = 0; audio_target_watcher_running.load(std::memory_order_acquire); ++poll) {
                 bool snapshot_now = poll % kSnapshotEveryPolls == 0;
                 if (auto next = audio_control.Take()) snapshot_now = apply_sources(std::move(*next)) || snapshot_now;
-                const bool display_off = g_display_off.load(std::memory_order_relaxed);
-                // Only read the meters when the answer matters (display off); an on display resets the gate.
-                standby = standby_gate.Update(display_off, display_off && (FAILED(com.hr) || output_probe.Audible()));
                 // Every ring released (Game mode waiting, or a long time disarmed): nothing keeps this audio, so
                 // no stream stays open, the mic's in-use indicator included. Arming clears it and the wait
                 // below notices, so capture is back about when the first video frame is.
                 const bool unwanted = audio_hub.Suspended();
                 audio_control.board.SetPaused(unwanted);
+                // Only read the meters when the answer matters (display off, captures wanted): the probe walks
+                // every audio session. Otherwise the gate resets.
+                const bool may_hold = !unwanted && g_display_off.load(std::memory_order_relaxed);
+                standby = standby_gate.Update(may_hold, may_hold && (FAILED(com.hr) || output_probe.Audible()));
                 const bool any_exe_target = std::any_of(audio_sources.begin(), audio_sources.end(),
                                                         [&](const auto& rt) { return exe_targeted(rt->spec); });
                 if (any_exe_target && snapshot_now) {
@@ -1868,11 +2098,13 @@ int RunEngine(int argc, wchar_t** argv) {
             return HandlePipeRequest(req, cfg, supervisor, controller, save_ctx, gpu_summary,
                                       tray.get(), &screenshot_ctx, &autotune_ctx, &pipelines,
                                       &raw_config, &memory_layout, &audio_control,
-                                      ReplayFeedback(cfg, caller ? WideFromUtf8(caller->app) : std::wstring{}),
+                                      ReplayFeedback(cfg, surface == PipeSurface::kApi ? WideFromUtf8(caller->app) : std::wstring{}),
                                       surface, &pipe_api, caller);
         };
         pipe_server = std::make_unique<PipeServer>(
-            [handle](const JsonValue& req) { return handle(req, PipeSurface::kInternal, nullptr); },
+            [handle](const JsonValue& req, const PipeCaller& caller) {
+                return handle(req, PipeSurface::kInternal, &caller);
+            },
             [handle](const JsonValue& req, const PipeCaller& caller) {
                 return handle(req, PipeSurface::kApi, &caller);
             },
@@ -1882,8 +2114,9 @@ int RunEngine(int argc, wchar_t** argv) {
             [server = pipe_server.get()](HANDLE pipe, PipeCaller caller) { return server->ServeAddon(pipe, std::move(caller)); },
             [&cfg] { return ResolveOutputRoot(ReadLiveConfig(cfg, [](const Config& c) { return c.output_root; })); },
             // The run's end, named after the add-on like an app's toast; a cancel was the user's own.
+            // A run the user didn't pick (a game's, a saved clip's) tells only of a failure.
             [&cfg](const std::string&, const AddonRunEnd& end) {
-                if (end.cancelled) return;
+                if (end.cancelled || ((end.game || end.on_save) && end.exit_code == 0)) return;
                 const wchar_t* event = !end.written.empty() ? L"addon_saved"
                                        : end.exit_code == 0 ? L"addon_done"
                                                             : L"addon_failed";
@@ -1892,17 +2125,54 @@ int RunEngine(int argc, wchar_t** argv) {
                 p.reason = WideFromUtf8(end.reason);
                 NoteIfProblem(event, p);
                 const ToastShow show = ReadLiveConfig(cfg, [event](const Config& c) { return ToastShowFor(c, event); });
-                if (show == ToastShow::kPopup) SpawnAppToast(event, WideFromUtf8(end.name), 0, 0, WideFromUtf8(end.reason));
+                if (show == ToastShow::kPopup)
+                    SpawnAppToast(event, WideFromUtf8(end.name), 0, 0, WideFromUtf8(end.reason), {}, {}, end.icon);
                 else SpawnToast(event, show);
             });
         addon_host->SetDevEnabled([&cfg] { return ReadLiveConfig(cfg, [](const Config& c) { return c.developer_addons; }); });
         addon_host->SetLanguage([&cfg] { return ResolveUiLanguage(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_language; })); });
         addon_host->SetEvents(&events);
         addon_host->SetStoredSettings(raw_config.at("addons"));
+        addon_host->SetDroppedFrames([&pipelines]() -> std::optional<double> {
+            const int64_t from = QpcNow() - static_cast<int64_t>(kDroppedSeconds * static_cast<double>(QpcFrequency()));
+            std::optional<double> dropped;  // a ring that isn't recorded into has nothing that new
+            for (const auto& mp : pipelines)
+                if (const FrameHealth h = mp->ring.GetFrameHealth(from); h.frames > 0)
+                    dropped = dropped.value_or(0) + static_cast<double>(h.dropped);
+            return dropped;
+        });
+        pipe_server->SetConnectionEnded([&app_clips, host = addon_host.get()](uint64_t connection) {
+            app_clips.Release(connection);
+            host->HoldPanels(connection, false);
+        });
         pipe_server->SetAddonHello([host = addon_host.get()](const PipeCaller& caller, JsonValue& resp) {
             host->AddHelloFields(caller, resp);
         });
+        // An isolated instance (OMBRA_HOME) puts nothing on the user's screen.
+        if (!Instance().isolated) {
+            addon_host->SetPanelProcess(
+                [](HANDLE feed) -> HANDLE {
+                    // The UI is merged into this executable (onset.exe --ui ...): the panels draw
+                    // in a child of the engine, launched through the same --ui entry point.
+                    wchar_t     self[MAX_PATH];
+                    const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+                    if (n == 0 || n >= MAX_PATH) return nullptr;
+                    return StartUi(std::wstring(self, n),
+                                   L"--ui --panels " + std::to_wstring(reinterpret_cast<uintptr_t>(feed)), {feed});
+                },
+                // Those the user hasn't placed go in a corner the toasts don't use.
+                [&cfg](PanelFeed& feed) {
+                    const std::string toasts = ReadLiveConfig(cfg, [](const Config& c) { return c.ui_toast_position; });
+                    for (PanelFeed::Item& item : feed.panels)
+                        if (item.spot.empty()) item.spot = toasts == "top_left" ? "top_right" : "top_left";
+                });
+        }
+        addon_host->SetBundledRoot(BundledAddonsRoot());
         addon_host->Scan();
+        // After Scan: it may queue a sync, which mustn't find no add-ons yet.
+        addon_host->SetHudLayout(ParseHudLayout(cfg_result.raw.at("ui.hud_layout")));
+        addon_host->SetPanelsOn(ReadLiveConfig(cfg, [](const Config& c) { return c.ui_panels; }));
+        g_addon_triggers.Attach(addon_host.get());
         pipe_api.addons = addon_host.get();
         addon_catalog   = std::make_unique<AddonCatalogService>(*addon_host);
         pipe_api.addon_catalog = addon_catalog.get();
@@ -1958,7 +2228,10 @@ int RunEngine(int argc, wchar_t** argv) {
             std::string language;
             s.replay_on = controller.UserEnabled();
             s.recording = supervisor.Armed();
-            s.game      = s.recording ? controller.CurrentGameFolder() : std::wstring();
+            const RecordingDown down = RecordingDownNow(all_save_ctxs);
+            s.down     = down.displays;
+            s.down_gpu = down.gpu;
+            s.game    = s.recording ? controller.CurrentGameFolder() : std::wstring();
             if (Updater* u = g_updater_for_engine.load()) {
                 const Updater::Status us = u->GetStatus();
                 if (us.state == "ready") s.update_ready = WideFromUtf8(us.latest);
@@ -2021,6 +2294,46 @@ int RunEngine(int argc, wchar_t** argv) {
                                   }});
     if (resident && hwnd) crash_uploader.Start();  // refuses an isolated instance
 
+    // The controller's PID covers a game it records; Instant Replay off or a One-window target
+    // records none, so the open windows are also checked against the Games list.
+    const auto game_running = [&controller, &games] {
+        if (controller.CurrentGamePid() != 0) return true;
+        const auto is_game = games.GameFilter();
+        for (const WindowCandidate& w : SnapshotTargetWindows())
+            if (!w.image_path.empty() && is_game(w.image_path)) return true;
+        return false;
+    };
+
+    // What says that recording is down (conditions.h OutageNotices). The hourly limit is this run's:
+    // the restart that frees leaked encoders starts it over.
+    if (resident && hwnd) {
+        g_outage_step = [&, notices = OutageNotices(), all_down = false]() mutable {
+            const RecordingDown down = RecordingDownNow(all_save_ctxs);
+            // A display is back: a toast still saying nothing records is wrong now.
+            if (all_down && !down.displays.All()) CloseOutageToast();
+            all_down = down.displays.All();
+            const auto step = notices.Tick(down, std::chrono::steady_clock::now(), game_running);
+            if (!down.displays.Any() && !down.settling) {
+                KillTimer(hwnd, kOutageTimerId);
+                CloseOutageToast();
+                return;
+            }
+            // Past the threshold a step only waits for a game to start, which lists every window.
+            SetTimer(hwnd, kOutageTimerId, down.settling || down.Seconds() < 12 ? 1000 : 5000, nullptr);
+            const bool some = down.displays.Partial();
+            const wchar_t* event = some ? (down.gpu ? L"recording_down_some_gpu" : L"recording_down_some")
+                                        : (down.gpu ? L"recording_down_gpu" : L"recording_down");
+            NoticeParams params;
+            if (some) params.displays_down = down.displays;
+            if (step.note) NoteIfProblem(event, params);
+            if (!step.popup) return;
+            const ToastShow show = ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, ToastRow::kProblems); });
+            if (some && show == ToastShow::kPopup) SpawnAppToast(event, {}, 0, 0, {}, {}, down.displays);
+            else SpawnToast(event, show);
+        };
+        PostMessageW(hwnd, kOutageMessage, 0, 0);  // an outage that began before the step existed
+    }
+
     // Updates (update.h): resident, non-isolated engines only; Start() refuses an isolated one.
     std::unique_ptr<Updater> updater;
     if (resident && hwnd && !Instance().isolated) {
@@ -2035,14 +2348,7 @@ int RunEngine(int argc, wchar_t** argv) {
             if (SUCCEEDED(SHQueryUserNotificationState(&quns)))
                 g.busy_fullscreen = quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN ||
                                     quns == QUNS_PRESENTATION_MODE;
-            // The controller's PID covers a game it records; Instant Replay off or a One-window target
-            // records none, so the open windows are also checked against the Games list.
-            g.game_running = controller.CurrentGamePid() != 0;
-            if (!g.game_running) {
-                const auto is_game = games.GameFilter();
-                for (const WindowCandidate& w : SnapshotTargetWindows())
-                    if (!w.image_path.empty() && is_game(w.image_path)) g.game_running = true;
-            }
+            g.game_running = game_running();
             for (const auto& mp : pipelines)
                 if (mp->save_ctx.save_in_flight.load() || ClipsOpen(&mp->save_ctx)) g.save_in_flight = true;
             g.other_ombra_processes = OtherOmbraProcessRunning();
@@ -2053,8 +2359,13 @@ int RunEngine(int argc, wchar_t** argv) {
             const DWORD tid = g_pump_thread_id_for_ctrl_handler.load();
             if (!tid || !PostThreadMessageW(tid, WM_QUIT, 0, 0)) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         };
-        // Link add-ons' latest releases (the Add-ons tab's "Update"), only as often as Ombra's own.
-        if (AddonCatalogService* catalog = addon_catalog.get()) hooks.after_check = [catalog] { catalog->CheckLinkReleases(); };
+        // Add-on updates, only as often as Ombra's own: catalog add-ons that may update by
+        // themselves do, and link add-ons' latest releases are looked up (the Add-ons tab's "Update").
+        if (AddonCatalogService* catalog = addon_catalog.get())
+            hooks.after_check = [catalog, &cfg] {
+                catalog->CheckUpdates(ReadLiveConfig(cfg, [](const Config& c) { return c.updates_addons; }));
+                catalog->CheckLinkReleases();
+            };
         updater = std::make_unique<Updater>(std::move(hooks));
         g_updater_for_engine = updater.get();
         updater->Start();
@@ -2068,8 +2379,8 @@ int RunEngine(int argc, wchar_t** argv) {
         });
         RequestScreenshot(&screenshot_ctx, &supervisor, &controller, root, per_game, L"out\\ombra_shot.png");
     }});
-    // The buffer toggle and Record may have no shortcut: no default_spec, so empty or unparseable binds
-    // nothing rather than a combo that another action may hold.
+    // No default_spec for the buffer toggle and Record: an unparseable one binds nothing rather than a
+    // combo that another action may hold.
     hotkey_actions.push_back({3, "hotkeys.toggle_buffer", "", toggle_replay});
     // The user's own recording, from now or from the Record card's last "N s ago" pick
     // (record.start_back); pressed again, it stops. Never waits: this is the pump.
@@ -2161,6 +2472,7 @@ int RunEngine(int argc, wchar_t** argv) {
             DispatchMessage(&msg);
         }
     }
+    g_outage_step = nullptr;  // it reaches what teardown destroys
     if (timeout_thread.joinable()) timeout_thread.join();
     // A step of teardown stuck this long is a hang, reported as a crash (exit_watchdog.h), well
     // inside the 2 minutes an update's setup waits. Never deleted, so it also watches the destructors that run
@@ -2178,16 +2490,28 @@ int RunEngine(int argc, wchar_t** argv) {
     // while the pipe still runs: a client waiting on its clip gets its answer, and the pipe's Stop
     // below never waits out a clip. No clip opens after this. Recordings likewise: each stops now
     // and finishes its files before the wait below returns.
+    const RestartCut restart_cut = RestartCutFor(SelfRestartReason());
+    if (restart_cut == RestartCut::kGpuHang) {
+        // Before the closes: a new popup replaces the last, and a recording's own end must stay.
+        constexpr const wchar_t* kEvent = L"engine_restart_gpu_hang";
+        NoteIfProblem(kEvent);
+        SpawnToast(kEvent, ReadLiveConfig(cfg, [](const Config& c) { return ToastShowFor(c, kEvent); }));
+    }
     app_clips.Close();
-    recordings.Close();
+    recordings.Close(restart_cut);
     for (auto& mp : pipelines) StopClipsAndWait(&mp->save_ctx);
     // Every pipeline's save slot is held from here until the pipe server has stopped: a save already
     // writing finishes first, as long as that takes, and one asked for over the pipe after this is
     // busy at once. So no pipe worker still waits on a save when the pipe's Stop joins them under
-    // its step limit. Subscribers hear the exit after that save's clip_saved (best effort: its
-    // event follows its last file by a moment, and the pipe's Stop cancels a write still pending).
+    // its step limit. A save reads the pipelines a moment longer than it holds its slot (its marker,
+    // clip_saved and toast), so with no new one able to start, those finish too. Subscribers hear the
+    // exit after that save's clip_saved (best effort: the pipe's Stop cancels a write still pending).
     for (auto& mp : pipelines)
         for (bool idle = false; !mp->save_ctx.save_in_flight.compare_exchange_weak(idle, true); idle = false)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    exit_watch->Step("save finishing");  // no file left to write, so a wait here is a hang
+    for (auto& mp : pipelines)
+        while (mp->save_ctx.saves_finishing.load(std::memory_order_acquire) > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
     exit_watch->Step("exit event");
     events.PublishIfActive("exiting", [](JsonValue&, JsonValue&) {});
@@ -2198,6 +2522,7 @@ int RunEngine(int argc, wchar_t** argv) {
     // Running add-ons before it: their connections are its clients.
     exit_watch->Step("add-ons stop");
     if (addon_catalog) addon_catalog->Stop();  // a download holds its request's connection
+    g_addon_triggers.Attach(nullptr);
     if (addon_host) addon_host->Stop();
     exit_watch->Step("pipe server stop");
     if (pipe_server) pipe_server->Stop();

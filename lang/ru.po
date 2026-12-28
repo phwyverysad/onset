@@ -74,7 +74,13 @@ msgstr ""
 msgid ""
 "  addon dev FOLDER\n"
 "        Link the add-on you are making in FOLDER and allow what its addon.json asks for.\n"
-"        Needs \"developer.addons\": true in Onset's config.json.\n"
+"        Needs \"Run add-ons you're making\" on in Settings > Add-ons, under Developer.\n"
+msgstr ""
+
+#: src/ombra/cli.cpp
+msgid ""
+"  addon run ID --game EXE\n"
+"        Run a linked add-on as if that game had started. Ctrl+C ends it.\n"
 msgstr ""
 
 #: src/ombra/cli.cpp
@@ -149,18 +155,103 @@ msgstr "так уже называется готовая тема"
 msgid "another theme has that name"
 msgstr "так уже называется другая тема"
 
+#: src/ombra/displays_down.h
+msgid "Your main display isn't recording"
+msgstr "Главный дисплей без записи"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} isn't recording"
+msgstr "Дисплей {0} без записи"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays isn't recording"
+msgid_plural "{0} of {1} displays aren't recording"
+msgstr[0] "{0} из {1} дисплеев без записи"
+msgstr[1] "{0} из {1} дисплеев без записи"
+msgstr[2] "{0} из {1} дисплеев без записи"
+
+#: src/ombra/displays_down.h
+msgid "Main display stopped"
+msgstr "Главный без записи"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} stopped"
+msgstr "Дисплей {0} без записи"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} stopped"
+msgid_plural "{0} of {1} stopped"
+msgstr[0] "{0} из {1} без записи"
+msgstr[1] "{0} из {1} без записи"
+msgstr[2] "{0} из {1} без записи"
+
+#: src/ombra/displays_down.h
+msgid "Your main display wasn't recording"
+msgstr "Главный дисплей не записывался"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} wasn't recording"
+msgstr "Дисплей {0} не записывался"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays wasn't recording"
+msgid_plural "{0} of {1} displays weren't recording"
+msgstr[0] "{0} из {1} дисплеев не записывался"
+msgstr[1] "{0} из {1} дисплеев не записывались"
+msgstr[2] "{0} из {1} дисплеев не записывались"
+
+#: src/ombra/displays_down.h
+msgid "No picture from your main display"
+msgstr "Нет изображения с главного дисплея"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from Display {0}"
+msgstr "Нет изображения с дисплея {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from {0} of {1} displays"
+msgid_plural "No picture from {0} of {1} displays"
+msgstr[0] "Нет изображения с {0} из {1} дисплеев"
+msgstr[1] "Нет изображения с {0} из {1} дисплеев"
+msgstr[2] "Нет изображения с {0} из {1} дисплеев"
+
+#: src/ombra/displays_down.h
+msgid "Recording, except your main display"
+msgstr "Запись идёт, кроме главного дисплея"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except Display {0}"
+msgstr "Запись идёт, кроме дисплея {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except {0} of {1} displays"
+msgid_plural "Recording, except {0} of {1} displays"
+msgstr[0] "Запись идёт, кроме {0} из {1} дисплеев"
+msgstr[1] "Запись идёт, кроме {0} из {1} дисплеев"
+msgstr[2] "Запись идёт, кроме {0} из {1} дисплеев"
+
 #: src/ombra/engine_pipe.cpp
 msgid "Onset — Instant Replay on"
-msgstr ""
+msgstr "Onset — мгновенный повтор включён"
 
 #: src/ombra/engine_pipe.cpp
 msgid "Onset — Instant Replay off"
-msgstr ""
+msgstr "Onset — мгновенный повтор выключен"
 
 #: src/ombra/hotkey_spec.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Onset can't bind that key."
-msgstr ""
+msgstr "Onset не может назначить эту клавишу."
 
 #: src/ombra/hotkey_spec.cpp
 msgid "Add Ctrl, Alt or Win, or it fires while you type."
@@ -171,6 +262,8 @@ msgid "Alt+F4 closes windows."
 msgstr "Alt+F4 закрывает окна."
 
 #: src/ombra/marker.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Marker"
 msgstr "Метка"
 
@@ -256,6 +349,25 @@ msgstr "Запись клипа"
 msgid "{0} left"
 msgstr "Осталось {0}"
 
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip saves by itself"
+msgstr "Клип сохранится сам"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "No need to press anything"
+msgstr "Ничего нажимать не нужно"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Clipping {0}"
+msgstr "Клип: {0}"
+
+#: src/ombra/save_toast.h
+msgid "Saves by itself"
+msgstr "Сохранится сам"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
 msgid "{0} min {1} s"
@@ -280,6 +392,16 @@ msgstr "{0} ч"
 
 #: src/ombra/save_toast.h
 #: src/ombra-ui/toast_window.cpp
+msgid "Nothing to save"
+msgstr "Нечего сохранять"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Recording has been down for {0}"
+msgstr "Запись не идёт уже {0}"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording saved"
 msgstr "Запись сохранена"
 
@@ -298,6 +420,19 @@ msgstr "Запись восстановлена"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] "Восстановлен {0} клип"
+msgstr[1] "Восстановлено {0} клипа"
+msgstr[2] "Восстановлено {0} клипов"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr "Клип восстановлен"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] "Сохранён {0} клип"
@@ -308,6 +443,32 @@ msgstr[2] "Сохранено {0} клипов"
 #: src/ombra/save_toast.h
 msgid "Last {0}"
 msgstr "Последние {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} clip"
+msgid_plural "Saved {0} of {1} clips"
+msgstr[0] "Сохранено {0} из {1} клипа"
+msgstr[1] "Сохранено {0} из {1} клипов"
+msgstr[2] "Сохранено {0} из {1} клипов"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} part"
+msgid_plural "Saved {0} of {1} parts"
+msgstr[0] "Сохранено {0} из {1} части"
+msgstr[1] "Сохранено {0} из {1} частей"
+msgstr[2] "Сохранено {0} из {1} частей"
+
+#: src/ombra/save_toast.h
+msgid "Save again to retry the rest"
+msgstr "Повторите, чтобы сохранить остальное"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "See the log"
+msgstr "Подробности в логе"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
@@ -361,6 +522,14 @@ msgstr "Мгновенный повтор выключен"
 msgid "Waiting for a game"
 msgstr "Ожидание игры"
 
+#: src/ombra/tray.cpp
+msgid "Not recording: GPU not responding"
+msgstr "Запись не идёт: GPU не отвечает"
+
+#: src/ombra/tray.cpp
+msgid "Not recording: capture keeps failing"
+msgstr "Запись не идёт: захват не удаётся"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/tray.cpp
 msgid "{0} · last {1}"
@@ -407,9 +576,54 @@ msgstr "Собрать логи"
 msgid "Exit"
 msgstr "Выход"
 
+#: src/ombra-ui/addon_settings.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Required"
+msgstr "Обязательно"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Onset's engine didn't answer."
-msgstr ""
+msgstr "Движок Onset не ответил."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs a newer Onset"
+msgstr "Нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs Onset {0} or newer"
+msgstr "Нужна Onset {0} или новее"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs a newer Onset"
+msgstr "Установлена {0}  ·  {1}: нужна новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs Onset {2} or newer"
+msgstr "Установлена {0}  ·  {1}: нужна Onset {2}+"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} to {1}"
+msgstr "{0} до {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}."
+msgstr "Обновлено: {0}."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}, but couldn't look for the rest: {1}"
+msgstr "Обновлено: {0}. Остальные проверить не удалось: {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Couldn't look for updates: {0}"
+msgstr "Не удалось проверить обновления: {0}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "From a folder"
@@ -432,6 +646,15 @@ msgstr "Не удаётся прочитать его манифест."
 msgid "Not allowed yet"
 msgstr "Ещё не разрешено"
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update to {0} to use it"
+msgstr "Обновите до {0}, чтобы использовать"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs an update from its author"
+msgstr "Нужно обновление от автора"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Turned off: it crashed 3 times in 5 minutes"
 msgstr "Выключено: 3 сбоя за 5 минут"
@@ -441,12 +664,17 @@ msgstr "Выключено: 3 сбоя за 5 минут"
 msgid "Needs {0} before it can run"
 msgstr "Для запуска нужно: {0}"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Restart Counter-Strike 2 to get its events"
+msgstr "Для событий перезапустите Counter-Strike 2"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "{0} installed  ·  {1} is out"
 msgstr "Установлена {0}  ·  вышла {1}"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Off"
 msgstr "Выкл"
@@ -455,6 +683,22 @@ msgstr "Выкл"
 #: src/ombra-ui/addons_page.cpp
 msgid "In a clip's menu: {0}"
 msgstr "В меню клипа: {0}"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs on every saved clip"
+msgstr "Работает с каждым сохранённым клипом"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time"
+msgstr "Работает постоянно"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All its games are off"
+msgstr "Все его игры выключены"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs while you play any game"
+msgstr "Работает, пока вы играете в любую игру"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -466,8 +710,16 @@ msgid "On"
 msgstr "Вкл"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Save clips from what Onset keeps"
-msgstr ""
+msgid "Read every clip Onset saves, and any clip you use it on"
+msgstr "Читать каждый клип, который сохраняет Onset, и любой клип, к которому вы его применяете"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Onset saves"
+msgstr "Читать каждый клип, который сохраняет Onset"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Save clips from Instant Replay, and mark game moments in your clips and recordings"
+msgstr "Сохранять клипы из мгновенного повтора и отмечать игровые моменты в ваших клипах и записях"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Start and stop recordings of its own, and mark moments in them"
@@ -475,7 +727,7 @@ msgstr "Начинать и останавливать собственные з
 
 #: src/ombra-ui/addons_page.cpp
 msgid "See what Onset is recording, and when games start and end"
-msgstr ""
+msgstr "Видеть, что записывает Onset и когда игры начинаются и заканчиваются"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Turn Instant Replay on and off"
@@ -492,6 +744,79 @@ msgstr "Сохранять новый клип, сделанный из него
 #: src/ombra-ui/addons_page.cpp
 msgid "Show its progress while it works"
 msgstr "Показывать свой прогресс во время работы"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read your live Counter-Strike 2 match. Onset keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off"
+msgstr "Читать ваш текущий матч Counter-Strike 2. Для этого Onset хранит небольшой файл конфигурации в папке Counter-Strike 2 и удаляет его, когда вы выключаете дополнение"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Use the internet and your local network. It can send out anything it can read"
+msgstr "Использовать интернет и локальную сеть. Оно может отправить всё, что может прочитать"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show its own windows. While it runs, it can see your screen"
+msgstr "Показывать собственные окна. Пока оно работает, оно может видеть ваш экран"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read your game's fps and GPU stats"
+msgstr "Читать FPS игры и показатели видеокарты"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show things over your game"
+msgstr "Показывать информацию поверх игры"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "See and control media playback (music/video)"
+msgstr "Видеть воспроизведение медиа (музыка/видео) и управлять им"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "Изолировано: оно не может открывать другие ваши файлы, программы и игры."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs when you pick “{0}” on a clip"
+msgstr "Работает, когда вы выбираете «{0}» для клипа"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "Работает при каждом сохранении клипа"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game"
+msgstr "Работает, только пока вы играете"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game it covers"
+msgstr "Работает, только пока вы играете в поддерживаемую игру"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time once you set one of its panels to Always"
+msgstr "Работает постоянно, если для одной из его панелей выбрано «Всегда»"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} marked"
+msgid_plural "{0} marked"
+msgstr[0] "{0} с меткой"
+msgstr[1] "{0} с меткой"
+msgstr[2] "{0} с меткой"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} clipped"
+msgid_plural "{0} clipped"
+msgstr[0] "{0} с клипом"
+msgstr[1] "{0} с клипом"
+msgstr[2] "{0} с клипом"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} off"
+msgid_plural "{0} off"
+msgstr[0] "{0} выкл"
+msgstr[1] "{0} выкл"
+msgstr[2] "{0} выкл"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Couldn't install from that folder"
@@ -517,11 +842,11 @@ msgstr "Установить {0}?"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "From {0}, release {1}"
-msgstr ""
+msgstr "Из {0}, выпуск {1}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "not checked by Onset"
-msgstr ""
+msgstr "не проверено Onset"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -530,7 +855,7 @@ msgstr "Из {0}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "From Onset's add-on catalog, checked against its checksum"
-msgstr ""
+msgstr "Из каталога дополнений Onset, проверено по контрольной сумме"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Full access to your files and network"
@@ -539,6 +864,10 @@ msgstr "Полный доступ к вашим файлам и сети"
 #: src/ombra-ui/addons_page.cpp
 msgid "Like any program you install. Nothing holds it to the list below: that is its author's own description."
 msgstr "Как у любой программы, которую вы устанавливаете. Ничто не ограничивает его списком ниже: это лишь описание от автора."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "Запускаться при каждом сохранении клипа"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -566,22 +895,30 @@ msgstr "КОГДА ОНО РАБОТАЕТ"
 msgid "When you pick “{0}” on a clip"
 msgstr "Когда вы выбираете «{0}» для клипа"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "While you play any game"
+msgstr "Пока вы играете в любую игру"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
 msgstr "Пока вы играете в {0}"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "All the time, once you set one of its panels to Always"
+msgstr "Постоянно, если для одной из его панелей выбрано «Всегда»"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every time a clip is saved"
+msgstr "При каждом сохранении клипа"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "UPDATES"
-msgstr ""
+msgstr "ОБНОВЛЕНИЯ"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Its new releases wait for you to press Update: nobody checks them"
-msgstr ""
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
-msgstr "Изолировано: оно получает доступ только к перечисленному здесь, но не к другим вашим файлам, программам или играм."
+msgstr "Новые выпуски ждут, пока вы не нажмёте «Обновить»: их никто не проверяет"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"
@@ -626,24 +963,36 @@ msgstr "Дополнения"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "They add to what Onset does, each in a process of its own."
-msgstr ""
+msgstr "Расширяют возможности Onset, каждое в собственном процессе."
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Install from a folder…"
-msgstr "Установить из папки…"
+msgid "Install from a folder"
+msgstr "Установить из папки"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Its settings"
 msgstr "Настройки"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Downloading and checking it…"
+msgstr "Скачивается и проверяется…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Try again"
+msgstr "Повторить"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "Looking at {0}…"
-msgstr ""
+msgstr "Проверка {0}…"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "More"
 msgstr "Ещё"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update by itself"
+msgstr "Обновлять автоматически"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Uninstall"
@@ -651,7 +1000,7 @@ msgstr "Удалить"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Onset's engine didn't answer, so add-ons can't be listed."
-msgstr ""
+msgstr "Движок Onset не ответил, поэтому список дополнений недоступен."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Looking for add-ons…"
@@ -662,16 +1011,73 @@ msgid "No add-ons installed yet."
 msgstr "Дополнения пока не установлены."
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Updates"
+msgstr "Обновления"
+
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Check now"
+msgstr "Проверить"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update add-ons automatically"
+msgstr "Обновлять дополнения автоматически"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Add-ons from Onset's catalog update when Onset looks for its own updates. One that asks for more access waits for you."
+msgstr "Дополнения из каталога Onset обновляются, когда Onset ищет свои обновления. Если дополнению нужно больше доступа, оно ждёт вашего решения."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for Onset's updates is off (Advanced), so they update only from Check now."
+msgstr "Поиск обновлений Onset выключен («Дополнительно»), поэтому они обновляются только по кнопке «Проверить»."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for updates…"
+msgstr "Поиск обновлений…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "An update waits for you above."
+msgstr "Выше вас ждёт обновление."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} updates wait for you above."
+msgstr "Обновлений, которые ждут вас выше: {0}."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs an update from its author."
+msgstr "{0}: нужно обновление от автора."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need an update from their authors."
+msgstr "Дополнений, которым нужно обновление от автора: {0}."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every add-on is up to date."
+msgstr "Все дополнения обновлены."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset"
+msgstr "Обновить Onset"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Look for it"
+msgstr "Проверить"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Developer"
 msgstr "Для разработчиков"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Run add-ons from a folder"
-msgstr "Запускать дополнения из папки"
+msgid "Run add-ons you're making"
+msgstr "Запускать дополнения, которые вы создаёте"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "For add-ons you're making: \"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
-msgstr ""
+msgid "\"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
+msgstr "\"onset addon dev FOLDER\" подключает одно, и оно работает без установки. Они не проверяются и не подписаны."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Unlink"
@@ -686,20 +1092,46 @@ msgid "Linked add-ons show here once this is saved."
 msgstr "Подключённые дополнения появятся здесь после сохранения."
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Reset to defaults"
-msgstr "Сбросить настройки"
+msgid "In your HUD"
+msgstr "В вашем HUD"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Required"
-msgstr "Обязательно"
+msgid "Where it shows over your game, its size and its look."
+msgstr "Где показывается поверх игры, размер и вид."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Turn it on and save to arrange it."
+msgstr "Включите и сохраните, чтобы расположить."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Arrange"
+msgstr "Расположить"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "What it says it does"
+msgstr "Что оно, по словам автора, делает"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "What it can do"
+msgstr "Что оно может"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It has no settings."
+msgstr "У него нет настроек."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Reset to defaults"
+msgstr "Сбросить настройки"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Needed before it can run"
 msgstr "Нужно для запуска"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "It has no settings."
-msgstr "У него нет настроек."
+#: src/ombra-ui/clips_screen.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Clip"
+msgstr "Клип"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -718,9 +1150,92 @@ msgstr "Удаление…"
 msgid "It couldn't be installed."
 msgstr "Не удалось установить."
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to get the latest version of {0}"
+msgstr "Обновите Onset, чтобы получить последнюю версию {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use {0}"
+msgstr "Обновите Onset, чтобы использовать {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to get the latest version of {0} add-ons"
+msgstr "Обновите Onset, чтобы получить последние версии дополнений ({0})"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use {0} add-ons"
+msgstr "Обновите Onset, чтобы использовать дополнения ({0})"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use or update {0} add-ons"
+msgstr "Обновите Onset, чтобы использовать или обновить дополнения ({0})"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is ready to install."
+msgstr "Onset {0} готова к установке."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is out."
+msgstr "Вышла Onset {0}."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs a newer Onset"
+msgstr "Для последней версии {0} нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs a newer Onset"
+msgstr "{0}: нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs Onset {1}"
+msgstr "Для последней версии {0} нужна Onset {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs Onset {1}"
+msgstr "{0}: нужна Onset {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest versions of {0} add-ons need a newer Onset"
+msgstr "Для последних версий дополнений ({0}) нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Onset"
+msgstr "Дополнениям ({0}) нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Onset to run or update"
+msgstr "Для запуска или обновления дополнений ({0}) нужна более новая Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is out and may be enough."
+msgstr "Вышла Onset {0}, её может быть достаточно."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It isn't out yet."
+msgstr "Эта версия ещё не вышла."
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It wasn't out when Onset last looked."
+msgstr "При последней проверке этой версии ещё не было."
+
 #: src/ombra-ui/addons_page.cpp
 msgid "That isn't a GitHub link. Paste the address of an add-on's GitHub page, or of a list's .json file."
-msgstr ""
+msgstr "Это не ссылка GitHub. Вставьте адрес страницы дополнения на GitHub или файла .json со списком."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Search add-ons"
@@ -728,19 +1243,19 @@ msgstr "Поиск дополнений"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Add from a link"
-msgstr ""
+msgstr "Добавить по ссылке"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "An add-on's GitHub page, or a list of add-ons that someone shares."
-msgstr ""
+msgstr "Страница дополнения на GitHub или список дополнений, которым кто-то поделился."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Not checked by Onset. Before anything installs, you see what it can reach."
-msgstr ""
+msgstr "Не проверено Onset. Перед установкой вы увидите, к чему у дополнения будет доступ."
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Add"
-msgstr ""
+msgstr "Добавить"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "No add-ons yet"
@@ -753,10 +1268,6 @@ msgstr "Официальные дополнения появятся здесь,
 #: src/ombra-ui/addons_page.cpp
 msgid "Couldn't get the list of add-ons"
 msgstr "Не удалось получить список дополнений"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Try again"
-msgstr "Повторить"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -791,25 +1302,21 @@ msgid "Runs beside the game"
 msgstr "Работают рядом с игрой"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Downloading and checking it…"
-msgstr "Скачивается и проверяется…"
-
-#: src/ombra-ui/addons_page.cpp
 msgid "Installed"
 msgstr "Установлено"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Not checked by Onset"
-msgstr ""
+msgstr "Не проверено Onset"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "A list shared by {0}  ·  not checked by Onset"
-msgstr ""
+msgstr "Список от {0}  ·  не проверено Onset"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Remove this list"
-msgstr ""
+msgstr "Удалить этот список"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -1018,16 +1525,37 @@ msgid "Click or press"
 msgstr "Щёлкните или нажмите"
 
 #: src/ombra-ui/clips_screen.cpp
+msgid "You can open the clip when it's done. Stopping it now throws away what it was making, not your clip."
+msgstr "Клип можно будет открыть, когда обработка закончится. Если остановить её сейчас, пропадёт только создаваемый файл, а ваш клип останется."
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "It also skips the other saved clips waiting for it."
+msgstr "Другие сохранённые клипы в очереди тоже будут пропущены."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/clips_screen.cpp
+msgid "{0} is working on this clip"
+msgstr "{0} обрабатывает этот клип"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Stop it"
+msgstr "Остановить"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Let it finish"
+msgstr "Дождаться"
+
+#: src/ombra-ui/clips_screen.cpp
 msgid "Couldn't start the add-on"
 msgstr "Не удалось запустить дополнение"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "This clip is being trimmed"
-msgstr "Этот клип сейчас обрезается"
+msgid "This clip is in use"
+msgstr "Этот клип сейчас используется"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "It opens again when the trim is saved."
-msgstr "Он откроется, когда обрезка сохранится."
+msgid "A trim or an add-on is working on it. It opens again when that's done."
+msgstr "Его обрабатывает обрезка или дополнение. Он откроется, когда обработка закончится."
 
 #: src/ombra-ui/clips_screen.cpp
 #: src/ombra-ui/screens.cpp
@@ -1171,6 +1699,14 @@ msgid "Turned off"
 msgstr "Отключено"
 
 #: src/ombra-ui/clips_screen.cpp
+msgid "Turned off after crashing"
+msgstr "Отключено после сбоев"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Needs an update"
+msgstr "Нужно обновление"
+
+#: src/ombra-ui/clips_screen.cpp
 msgid "Not allowed"
 msgstr "Не разрешено"
 
@@ -1191,8 +1727,9 @@ msgid "All"
 msgstr "Все"
 
 #: src/ombra-ui/clips_screen.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Size"
-msgstr ""
+msgstr "Размер"
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "Colors"
@@ -1222,10 +1759,6 @@ msgstr "Здесь появятся сохранённые повторы."
 #: src/ombra-ui/screens.cpp
 msgid "Screenshot"
 msgstr "Скриншот"
-
-#: src/ombra-ui/clips_screen.cpp
-msgid "Clip"
-msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip is HEVC. Windows plays it with Microsoft's HEVC Video Extensions."
@@ -1289,6 +1822,339 @@ msgstr[0] "ещё {0}"
 msgstr[1] "ещё {0}"
 msgstr[2] "ещё {0}"
 
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top left"
+msgstr "Слева сверху"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom left"
+msgstr "Слева снизу"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Top middle"
+msgstr "Сверху по центру"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Bottom middle"
+msgstr "Снизу по центру"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top right"
+msgstr "Справа сверху"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom right"
+msgstr "Справа снизу"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Laptop screen"
+msgstr "Экран ноутбука"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display {0}"
+msgstr "Дисплей {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Game's display"
+msgstr "Дисплей игры"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Another display"
+msgstr "Другой дисплей"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Its display is off. Shown on the game's display for now."
+msgstr "Его дисплей отключён. Пока показывается на дисплее игры."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "{0} is off. Shown on the game's display for now."
+msgstr "{0} отключён. Пока показывается на дисплее игры."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No spot has room for it. Hide another panel first."
+msgstr "Для неё нигде нет места. Сначала скройте другую панель."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room here"
+msgstr "Здесь нет места"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Arrange your HUD"
+msgstr "Настроить расположение HUD"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Drag a panel to another spot, or click it to change it."
+msgstr "Перетащите панель или щёлкните, чтобы изменить её."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Layout for"
+msgstr "Расположение для"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "All games"
+msgstr "Все игры"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Only {0}"
+msgstr "Только {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-ons can show panels here too."
+msgstr "Дополнения тоже могут показывать здесь панели."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hidden"
+msgstr "Скрытые"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Open settings"
+msgstr "Открыть настройки"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr "Уведомления"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Turned off in Settings"
+msgstr "Отключены в настройках"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Move"
+msgstr "Переместить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Show"
+msgstr "Показать"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room in its spot"
+msgstr "На её месте не хватает места"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "And {0} more"
+msgstr "И ещё {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Reset layout"
+msgstr "Сбросить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Discard"
+msgstr "Отменить"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Save"
+msgstr "Сохранить"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The same in every game."
+msgstr "Одинаково во всех играх."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "Вид"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "У края"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "Отдельно"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Floating for now: a panel is at this edge."
+msgstr "Пока отдельно: у этого края стоит панель."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr "Если здесь есть панель"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr "Рядом с ней"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr "Вместо неё"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel makes way until the notification is gone."
+msgstr "В игре панель уступает место, пока видно уведомление."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Style"
+msgstr "Стиль"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Card"
+msgstr "Карточка"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Compact"
+msgstr "Компактно"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Details line"
+msgstr "Подробности"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Time bar"
+msgstr "Полоса времени"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Duration, sounds and events"
+msgstr "Длительность, звуки и события"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not now: Record is set to {0}, which leaves panels out."
+msgstr "Сейчас нет: при записи «{0}» панели не попадают в клип."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "One window"
+msgstr "Одно окно"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "The game"
+msgstr "Игра"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hides while another program is in fullscreen on its display."
+msgstr "Скрывается, пока на её экране другая программа открыта на весь экран."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Panel"
+msgstr "Панель"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-on settings"
+msgstr "Настройки дополнения"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not shown: its spot has no room for it."
+msgstr "Не показана: на её месте не хватает места."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In games"
+msgstr "В играх"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Always"
+msgstr "Всегда"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "When"
+msgstr "Когда"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display"
+msgstr "Дисплей"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Small"
+msgstr "Маленький"
+
+#: src/ombra-ui/hud_screen.cpp
+msgctxt "panel size"
+msgid "Medium"
+msgstr "Средний"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Large"
+msgstr "Большой"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Background"
+msgstr "Фон"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Opacity"
+msgstr "Непрозрачность"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Show in clips"
+msgstr "Показывать в клипах"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hide"
+msgstr "Скрыть"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Take off the screen"
+msgstr "Убрать с экрана"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Leave without saving?"
+msgstr "Выйти без сохранения?"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes will be lost."
+msgstr "Изменения будут потеряны."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes to the layout will be lost."
+msgstr "Изменения расположения будут потеряны."
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Leave"
+msgstr "Выйти"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Keep editing"
+msgstr "Продолжить"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "Не удалось сохранить изменения. Попробуйте ещё раз."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The layout couldn't be saved. Try again."
+msgstr "Не удалось сохранить расположение. Попробуйте ещё раз."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The add-on's settings couldn't be saved. Try again."
+msgstr "Не удалось сохранить настройки дополнения. Попробуйте ещё раз."
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The notification settings couldn't be saved. Try again."
+msgstr "Не удалось сохранить настройки уведомлений. Попробуйте ещё раз."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Last {0} min"
@@ -1302,12 +2168,12 @@ msgstr "Последние {0} с"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoder preset {0} can't keep up"
-msgstr ""
+msgstr "Пресет кодировщика {0} не справляется"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "{0}: Onset dropped {1}% of frames, so clips may stutter"
-msgstr ""
+msgstr "{0}: Onset пропустила {1}% кадров, клипы могут дёргаться"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgctxt "frame notice: the {1}"
@@ -1317,7 +2183,7 @@ msgstr "игра"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "{0}: the {1} sent {2} of {3} fps; Onset dropped none"
-msgstr ""
+msgstr "{0}: {1} выдаёт {2} из {3} кадр/с; Onset ничего не пропустила"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -1346,14 +2212,28 @@ msgstr "Подействует при следующем запуске игры
 msgid "It runs in exclusive fullscreen."
 msgstr "Игра работает в исключительном полноэкранном режиме."
 
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "Not recording"
+msgstr "Запись не идёт"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "The GPU stopped responding. Onset keeps trying to start again."
+msgstr "GPU перестал отвечать. Onset продолжает попытки возобновить запись."
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Capture keeps failing. Onset keeps trying to start again."
+msgstr "Захват не удаётся. Onset продолжает попытки возобновить запись."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoding fell behind and Onset dropped {0}% of frames. Auto switches to a faster preset when that happens."
-msgstr ""
+msgstr "Кодирование отставало, и Onset пропустила {0}% кадров. «Авто» в таких случаях переходит на более быстрый пресет."
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoding takes most of each frame's time, so a busy scene can stutter. Auto switches to a faster preset when that happens."
-msgstr ""
+msgstr "Кодирование занимает почти всё время кадра, поэтому сложные сцены могут дёргаться. «Авто» в таких случаях переходит на более быстрый пресет."
 
 #: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
@@ -1362,23 +2242,11 @@ msgstr "Как исправить"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Use Auto"
-msgstr ""
-
-#: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/toast_window.cpp
-msgid "See the log"
-msgstr "Подробности в логе"
+msgstr "Включить «Авто»"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Clear"
-msgstr ""
-
-#: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/overlay_window.cpp
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr "Уведомления"
+msgstr "Очистить"
 
 #: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
@@ -1387,15 +2255,27 @@ msgstr "Сейчас"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Nothing is affecting your clips"
-msgstr ""
+msgstr "Вашим клипам ничего не мешает"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Earlier"
-msgstr ""
+msgstr "Ранее"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Nothing earlier"
-msgstr ""
+msgstr "Ранее ничего не было"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Your changes to your HUD will be lost."
+msgstr "Изменения вашего HUD будут потеряны."
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels off"
+msgstr "Выключить панели дополнений"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels on"
+msgstr "Включить панели дополнений"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
@@ -1414,6 +2294,32 @@ msgstr "Остановить"
 #: src/ombra-ui/overlay_window.cpp
 msgid "Keep recording"
 msgstr "Продолжить запись"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Your HUD can't be arranged right now"
+msgstr "Сейчас нельзя изменить расположение HUD"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "The saved layout couldn't be read. Onset's log says why."
+msgstr "Не удалось прочитать сохранённое расположение. Причина указана в журнале Onset."
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Onset didn't answer. Try again in a moment."
+msgstr "Onset не отвечает. Попробуйте чуть позже."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "{0} has nothing to arrange right now"
+msgstr "{0}: сейчас нечего располагать"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Try again while it shows something over a game."
+msgstr "Попробуйте снова, когда дополнение что-то показывает поверх игры."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "It isn't showing anything in {0}. Try again once it does."
+msgstr "В {0} сейчас ничего не показывается. Попробуйте снова, когда что-то появится."
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
@@ -1474,7 +2380,7 @@ msgstr "Не сейчас"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Onset crashed"
-msgstr ""
+msgstr "Сбой Onset"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "It crashed before setup was finished. Send the crash report to the developer? It has the error, your Windows version and GPUs, and a memory snapshot that may hold personal details."
@@ -1514,10 +2420,6 @@ msgid "Appearance"
 msgstr "Оформление"
 
 #: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "Вид"
-
-#: src/ombra-ui/screens.cpp
 msgid "Layout"
 msgstr "Расположение"
 
@@ -1540,25 +2442,12 @@ msgstr "Обзор"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
-msgid "Always"
-msgstr "Всегда"
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
 msgid "Only in games"
 msgstr "Только в играх"
 
 #: src/ombra-ui/screens.cpp
 msgid "Displays"
 msgstr "Дисплеи"
-
-#: src/ombra-ui/screens.cpp
-msgid "The game"
-msgstr "Игра"
-
-#: src/ombra-ui/screens.cpp
-msgid "One window"
-msgstr "Одно окно"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -1607,14 +2496,6 @@ msgid "Round"
 msgstr "Круглые"
 
 #: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "Отдельно"
-
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "У края"
-
-#: src/ombra-ui/screens.cpp
 msgid "Center"
 msgstr "По центру"
 
@@ -1655,28 +2536,12 @@ msgid "Accent"
 msgstr "Акцент"
 
 #: src/ombra-ui/screens.cpp
-msgid "Top right"
-msgstr "Справа сверху"
+msgid "Top center"
+msgstr "Сверху по центру"
 
 #: src/ombra-ui/screens.cpp
-msgid "Bottom right"
-msgstr "Справа снизу"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top left"
-msgstr "Слева сверху"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom left"
-msgstr "Слева снизу"
-
-#: src/ombra-ui/screens.cpp
-msgid "Card"
-msgstr "Карточка"
-
-#: src/ombra-ui/screens.cpp
-msgid "Compact"
-msgstr "Компактно"
+msgid "Bottom center"
+msgstr "Снизу по центру"
 
 #: src/ombra-ui/screens.cpp
 msgid "Comfortable"
@@ -1821,6 +2686,10 @@ msgid "Checking the space left"
 msgstr "Проверка свободного места"
 
 #: src/ombra-ui/screens.cpp
+msgid "No picture right now"
+msgstr "Сейчас нет изображения"
+
+#: src/ombra-ui/screens.cpp
 msgid "Record"
 msgstr "Запись"
 
@@ -1863,6 +2732,10 @@ msgstr "Движок не ответил."
 msgid "Not responding"
 msgstr "Не отвечает"
 
+#: src/ombra-ui/screens.cpp
+msgid "Trying again"
+msgstr "Повторная попытка"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} display"
@@ -1882,12 +2755,12 @@ msgstr "Нет"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0}, Auto ({1})"
-msgstr ""
+msgstr "{0}, авто ({1})"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0}, {1}"
-msgstr ""
+msgstr "{0}, {1}"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -1920,6 +2793,28 @@ msgstr[0] "{0} — сохранить последнюю {1} секунду"
 msgstr[1] "{0} — сохранить последние {1} секунды"
 msgstr[2] "{0} — сохранить последние {1} секунд"
 
+#: src/ombra-ui/screens.cpp
+msgid "Saving a clip has no shortcut. Set one in Settings."
+msgstr "Для сохранения клипа не задана горячая клавиша. Задайте её в настройках."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: the GPU stopped responding. Retrying."
+msgstr "{0}: GPU перестал отвечать. Повторяем попытки."
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: capture keeps failing. Retrying."
+msgstr "{0}: захват не удаётся. Повторяем попытки."
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: the GPU stopped responding. Onset keeps trying."
+msgstr "Запись не идёт: GPU перестал отвечать. Onset продолжает попытки."
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: capture keeps failing. Onset keeps trying."
+msgstr "Запись не идёт: захват не удаётся. Onset продолжает попытки."
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} is ready"
@@ -1949,11 +2844,11 @@ msgstr "В чём дело"
 
 #: src/ombra-ui/screens.cpp
 msgid "Exclusive fullscreen is an older mode where the game takes over the display. Windows then gives Onset your desktop instead of the game, so recording is paused until the game leaves that mode."
-msgstr ""
+msgstr "Исключительный полноэкранный режим — это старый режим, в котором игра полностью занимает дисплей. Windows при этом отдаёт Onset рабочий стол вместо игры, поэтому запись приостановлена, пока игра не выйдет из этого режима."
 
 #: src/ombra-ui/screens.cpp
 msgid "Exclusive fullscreen is an older mode where the game takes over the display. Windows then gives Onset your desktop instead of the game, so clips show the desktop until the game leaves that mode."
-msgstr ""
+msgstr "Исключительный полноэкранный режим — это старый режим, в котором игра полностью занимает дисплей. Windows при этом отдаёт Onset рабочий стол вместо игры, поэтому в клипах виден рабочий стол, пока игра не выйдет из этого режима."
 
 #: src/ombra-ui/screens.cpp
 msgid "Close"
@@ -1966,7 +2861,7 @@ msgstr "Решение"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "“Disable fullscreen optimizations” is ticked for {0} in Windows. Onset can untick it."
-msgstr ""
+msgstr "В Windows для {0} установлен флажок «Отключить оптимизацию во весь экран». Onset может его снять."
 
 #: src/ombra-ui/screens.cpp
 msgid "The game stays fullscreen. Only the way Windows shows it changes."
@@ -1987,7 +2882,7 @@ msgstr "Меняет один параметр Windows, только для эт
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset couldn't untick “Disable fullscreen optimizations”. After you quit the game:"
-msgstr ""
+msgstr "Onset не удалось снять флажок «Отключить оптимизацию во весь экран». После выхода из игры:"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -2043,7 +2938,7 @@ msgstr "Позже"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset restarts to update, which empties the replay buffer."
-msgstr ""
+msgstr "Для обновления Onset перезапустится, и буфер повтора очистится."
 
 #: src/ombra-ui/screens.cpp
 msgid "Opens the download page in your browser."
@@ -2155,7 +3050,7 @@ msgstr "Шрифт"
 
 #: src/ombra-ui/screens.cpp
 msgid "Inter and Geist ship with Onset; System is Windows' own."
-msgstr ""
+msgstr "Inter и Geist идут с Onset, «Как в системе» — шрифт Windows."
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -2220,16 +3115,8 @@ msgid "Pick one to change its colours, or New to copy the theme you're using."
 msgstr "Выберите тему, чтобы изменить её цвета, или «Новая», чтобы скопировать текущую."
 
 #: src/ombra-ui/screens.cpp
-msgid "Panel"
-msgstr "Панель"
-
-#: src/ombra-ui/screens.cpp
 msgid "Click an edge or the middle to place the panel"
 msgstr "Щелчок по краю или середине ставит туда панель"
-
-#: src/ombra-ui/screens.cpp
-msgid "Style"
-msgstr "Стиль"
 
 #: src/ombra-ui/screens.cpp
 msgid "Attached fuses into the edge."
@@ -2287,12 +3174,12 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr "Скругляет углы экрана, пока открыт оверлей, и всё выглядит одной поверхностью."
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
-msgstr "Сохранения и обрезка, а также «Нового для сохранения нет»."
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
+msgstr "Сохранение, обрезка, восстановление после сбоя, а также «Нового для сохранения нет»."
 
 #: src/ombra-ui/screens.cpp
-msgid "Started, saved, recovered after a crash."
-msgstr "Начало, сохранение, восстановление после сбоя."
+msgid "Started, saved, cut short, recovered after a crash."
+msgstr "Начало, сохранение, досрочный конец, восстановление после сбоя."
 
 #: src/ombra-ui/screens.cpp
 msgid "Screenshots"
@@ -2339,20 +3226,28 @@ msgid "Sound"
 msgstr "Звук"
 
 #: src/ombra-ui/screens.cpp
+msgid "Edge"
+msgstr "Край"
+
+#: src/ombra-ui/screens.cpp
+msgid "Attached grows out of the screen's edge. Floating sits just inside it."
+msgstr "«У края» вырастает из края экрана. «Отдельно» — чуть отступив от него."
+
+#: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "Карточка или плашка по ширине текста."
 
 #: src/ombra-ui/screens.cpp
-msgid "Details line"
-msgstr "Подробности"
+msgid "Animate notifications"
+msgstr "Анимация уведомлений"
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
+msgstr "Уведомления выезжают и уезжают, а панель на их месте плавно уступает им место."
 
 #: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."
 msgstr "Вторая строка: длина клипа и игра или причина сбоя."
-
-#: src/ombra-ui/screens.cpp
-msgid "Time bar"
-msgstr "Полоса времени"
 
 #: src/ombra-ui/screens.cpp
 msgid "A line along the card's foot runs down until it goes. Not on a pill."
@@ -2372,7 +3267,7 @@ msgstr "Видно в записях и трансляциях"
 
 #: src/ombra-ui/screens.cpp
 msgid "OBS, Discord and Onset's recordings see popups. A saved clip never shows its own."
-msgstr ""
+msgstr "Сообщения попадают в OBS, Discord и записи Onset. В сохранённом клипе его собственного сообщения не бывает."
 
 #: src/ombra-ui/screens.cpp
 msgid "No popups. Saves and the buffer work the same; you just aren't told on screen."
@@ -2572,7 +3467,7 @@ msgstr "Выбрать папку…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset's engine didn't answer, so installed games aren't listed. Only the ones you added are."
-msgstr ""
+msgstr "Движок Onset не ответил, поэтому установленных игр в списке нет, только добавленные вручную."
 
 #: src/ombra-ui/screens.cpp
 msgid "Riot, Steam, Epic, GOG and Ubisoft Connect games are found on their own. Switch one off and it never counts as a game."
@@ -2666,15 +3561,15 @@ msgstr "Движок ещё не сообщил, какие есть GPU."
 
 #: src/ombra-ui/screens.cpp
 msgid "Your GPU has no video encoder, so Onset records on the CPU. That takes several cores and can lower your game's FPS. A driver update won't change it; a lower resolution or frame rate under Capture eases the load."
-msgstr ""
+msgstr "В вашем GPU нет видеокодировщика, поэтому Onset записывает на процессоре. Это занимает несколько ядер и может снизить FPS в игре. Обновление драйвера этого не изменит; нагрузку снизит меньшее разрешение или частота кадров в разделе «Захват»."
 
 #: src/ombra-ui/screens.cpp
 msgid "Your NVIDIA driver is too old for Onset's GPU encoder, so it records on the CPU. That takes several cores and can lower your game's FPS. Update the driver from NVIDIA's website or the NVIDIA app, then restart Onset."
-msgstr ""
+msgstr "Драйвер NVIDIA слишком старый для GPU-кодировщика Onset, поэтому запись идёт на процессоре. Это занимает несколько ядер и может снизить FPS в игре. Драйвер можно обновить на сайте NVIDIA или в приложении NVIDIA, затем перезапустить Onset."
 
 #: src/ombra-ui/screens.cpp
 msgid "No GPU encoder would start, so Onset records on the CPU. That takes several cores and can lower your game's FPS; updating the GPU driver usually fixes it."
-msgstr ""
+msgstr "Ни один GPU-кодировщик не запустился, поэтому Onset пишет на процессоре. Это занимает несколько ядер и может снизить FPS в игре. Обычно помогает обновление драйвера GPU."
 
 #: src/ombra-ui/screens.cpp
 msgid "The CPU encoder works on any PC but takes several cores while recording, which can lower your game's FPS. Pick a GPU if one works."
@@ -2710,7 +3605,7 @@ msgstr "Кодировщик на процессоре пишет H.264: AV1 н�
 
 #: src/ombra-ui/screens.cpp
 msgid "Your NVIDIA driver is too old for AV1, so this GPU records H.264. Update the driver from NVIDIA's website or the NVIDIA app, then restart Onset."
-msgstr ""
+msgstr "Драйвер NVIDIA слишком старый для AV1, поэтому этот GPU пишет H.264. Драйвер можно обновить на сайте NVIDIA или в приложении NVIDIA, затем перезапустить Onset."
 
 #: src/ombra-ui/screens.cpp
 msgid "This GPU can't encode AV1, so it records H.264."
@@ -2729,17 +3624,17 @@ msgstr "При {0} запись идёт в H.264."
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} lines along the bottom and {1} columns on the right that repeat the picture's edge"
-msgstr ""
+msgstr "снизу строк: {0}, справа столбцов: {1}, они повторяют край изображения"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} lines along the bottom that repeat the picture's last line"
-msgstr ""
+msgstr "снизу строк: {0}, они повторяют последнюю строку изображения"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} columns on the right that repeat the picture's last column"
-msgstr ""
+msgstr "справа столбцов: {0}, они повторяют последний столбец изображения"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -2842,7 +3737,7 @@ msgstr "Запуск вместе с Windows"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset starts in the background when you sign in, so the replay buffer is ready before your first game."
-msgstr ""
+msgstr "Onset запускается в фоне при входе в систему, и буфер повтора готов ещё до первой игры."
 
 #: src/ombra-ui/screens.cpp
 msgid "Overlay"
@@ -2857,10 +3752,6 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Updates"
-msgstr "Обновления"
-
-#: src/ombra-ui/screens.cpp
 msgid "Install now"
 msgstr "Установить"
 
@@ -2871,10 +3762,6 @@ msgstr "Что нового"
 #: src/ombra-ui/screens.cpp
 msgid "Checking…"
 msgstr "Проверка…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check now"
-msgstr "Проверить"
 
 #: src/ombra-ui/screens.cpp
 msgid "Check for updates"
@@ -2890,7 +3777,7 @@ msgstr "Устанавливать автоматически"
 
 #: src/ombra-ui/screens.cpp
 msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
-msgstr ""
+msgstr "Пока за ПК никого нет и игра не запущена. Установка перезапускает Onset, и буфер повтора очищается."
 
 #: src/ombra-ui/screens.cpp
 msgid "Setup"
@@ -2981,7 +3868,7 @@ msgstr "Отслеживание ресурсов"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset's memory, CPU, GPU and frame pacing every 30 s, kept on this PC (up to 50 MB)."
-msgstr ""
+msgstr "Память, процессор, GPU и плавность кадров Onset каждые 30 с, хранится на этом ПК (до 50 МБ)."
 
 #: src/ombra-ui/screens.cpp
 msgid "Logs and tracking files"
@@ -3030,7 +3917,7 @@ msgstr "Сбои и неудачные записи."
 
 #: src/ombra-ui/screens.cpp
 msgid "Also how Onset runs on this PC."
-msgstr ""
+msgstr "А также как Onset работает на этом ПК."
 
 #: src/ombra-ui/screens.cpp
 msgid "Daily performance numbers and settings, and per game: its exe name, how long you played and how it was recorded. With a random ID for this install."
@@ -3195,8 +4082,8 @@ msgid "unknown"
 msgstr "неизвестно"
 
 #: src/ombra-ui/screens.cpp
-msgid "Press the new shortcut. Esc cancels."
-msgstr "Нажмите новое сочетание клавиш. Esc — отмена."
+msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
+msgstr "Новое сочетание. Backspace — отключить, Esc — отмена."
 
 #: src/ombra-ui/screens.cpp
 msgid "Click a shortcut, then press the new keys. Each needs Ctrl, Alt or Win, so it can't fire while you type."
@@ -3212,6 +4099,10 @@ msgid "Saves the replay buffer as a clip"
 msgstr "Сохраняет буфер повтора как клип"
 
 #: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
+msgstr "Без горячей клавиши открывайте из значка в трее"
+
+#: src/ombra-ui/screens.cpp
 msgid "Not working: another app holds this shortcut. Pick another, or use Automatic below."
 msgstr "Не работает: сочетание занято другим приложением. Подойдёт другое сочетание или способ «Автоматически» ниже."
 
@@ -3225,7 +4116,7 @@ msgstr "Общая"
 
 #: src/ombra-ui/screens.cpp
 msgid "Another app registered this shortcut first. Onset still hears it by polling the keys."
-msgstr ""
+msgstr "Другое приложение заняло это сочетание первым. Onset всё равно слышит его, опрашивая клавиши."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -3338,11 +4229,11 @@ msgstr "Загрузка дисплеев…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Changing which displays are checked restarts Onset and clears the replay buffer."
-msgstr ""
+msgstr "Если отметить другие дисплеи, Onset перезапустится и буфер повтора очистится."
 
 #: src/ombra-ui/screens.cpp
 msgid "Changing which are checked restarts Onset and clears the replay buffer."
-msgstr ""
+msgstr "Если отметить другие дисплеи, Onset перезапустится и буфер повтора очистится."
 
 #: src/ombra-ui/screens.cpp
 msgid "While a game is open"
@@ -3351,10 +4242,6 @@ msgstr "Пока открыта игра"
 #: src/ombra-ui/screens.cpp
 msgid "While no game is open"
 msgstr "Пока игры нет"
-
-#: src/ombra-ui/screens.cpp
-msgid "Show"
-msgstr "Показать"
 
 #: src/ombra-ui/screens.cpp
 msgid "Hidden from this list."
@@ -3427,11 +4314,11 @@ msgstr[2] "Последняя версия · проверено {0} дней н
 
 #: src/ombra-ui/screens.cpp
 msgid "Asking Onset…"
-msgstr ""
+msgstr "Запрос к Onset…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset isn't answering, so the update status is unknown."
-msgstr ""
+msgstr "Onset не отвечает, поэтому статус обновлений неизвестен."
 
 #: src/ombra-ui/screens.cpp
 msgid "Updates are off in this test instance."
@@ -3448,7 +4335,7 @@ msgstr "Загрузка обновления…"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "Installing {0}. Onset restarts by itself."
-msgstr ""
+msgstr "Установка версии {0}. Onset перезапустится сама."
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -3684,8 +4571,13 @@ msgid "Most free space."
 msgstr "Больше всего места."
 
 #: src/ombra-ui/setup_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Not set"
+msgstr "Не задана"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Onset can't bind that."
-msgstr ""
+msgstr "Onset не может назначить это сочетание."
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "already used by the other shortcut."
@@ -3850,6 +4742,47 @@ msgid "Use recommended"
 msgstr "Как рекомендовано"
 
 #: src/ombra-ui/setup_screen.cpp
+msgid "Windows Security blocks Onset here"
+msgstr "Безопасность Windows блокирует здесь Onset"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This drive is full"
+msgstr "На этом диске нет места"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Onset can't create this folder"
+msgstr "Onset не может создать эту папку"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This folder is read-only"
+msgstr "Эта папка доступна только для чтения"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Saving here is blocked"
+msgstr "Сохранение сюда заблокировано"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/setup_screen.cpp
+msgid "Clips will go to {0} instead."
+msgstr "Клипы будут сохраняться в {0}."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Onset, or pick another folder."
+msgstr "Разрешите доступ Onset или выберите другую папку."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "No other folder takes clips either. Pick another one."
+msgstr "В другие папки сохранить тоже нельзя. Выберите новую."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Pick another folder."
+msgstr "Выберите другую папку."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Onset"
+msgstr "Разрешить Onset"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Your clips"
 msgstr "Клипы"
 
@@ -3884,8 +4817,8 @@ msgid "When a clip saves"
 msgstr "Когда клип сохранён"
 
 #: src/ombra-ui/setup_screen.cpp
-msgid "Click a corner to move it."
-msgstr "Щёлкните угол, чтобы переместить."
+msgid "Click a place to move it."
+msgstr "Щёлкните место, чтобы переместить."
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Make it yours"
@@ -3913,7 +4846,7 @@ msgstr "Если что-то пойдёт не так"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "What Onset may send so it can be fixed. You can change this in Settings > Advanced."
-msgstr ""
+msgstr "Что Onset может отправить, чтобы ошибку исправили. Это можно изменить в «Настройки > Дополнительно»."
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Never sent"
@@ -3953,7 +4886,7 @@ msgstr "Всё уже в прошлом клипе"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Clip saved to Videos\\Onset"
-msgstr ""
+msgstr "Клип сохранён в Видео\\Onset"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Output folder unavailable"
@@ -3997,7 +4930,7 @@ msgstr "Скриншот не сохранён"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Screenshot saved to Videos\\Onset"
-msgstr ""
+msgstr "Скриншот сохранён в Видео\\Onset"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Buffering to RAM"
@@ -4020,6 +4953,14 @@ msgid "Recording started"
 msgstr "Запись началась"
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Not recording yet"
+msgstr "Запись ещё не идёт"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Starts when the picture is back"
+msgstr "Начнётся, когда вернётся изображение"
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Nothing to record"
 msgstr "Нечего записывать"
 
@@ -4030,6 +4971,18 @@ msgstr "Диск почти заполнен"
 #: src/ombra-ui/toast_window.cpp
 msgid "Recording cut short"
 msgstr "Запись прервана"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: AMD driver changed"
+msgstr "Прервана: изменился драйвер AMD"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: GPU stopped responding"
+msgstr "Прервана: GPU перестал отвечать"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: displays changed"
+msgstr "Прервана: изменились дисплеи"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Recording not saved"
@@ -4082,6 +5035,14 @@ msgstr "Буфер перезапущен"
 #: src/ombra-ui/toast_window.cpp
 msgid "The GPU stopped responding"
 msgstr "GPU перестал отвечать"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Capture keeps failing"
+msgstr "Захват не удаётся"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Some displays aren't recording"
+msgstr "Некоторые дисплеи не записываются"
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Official"
@@ -4184,19 +5145,11 @@ msgstr "Сбросить"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Onset can't bind that key. Use a letter, digit, F-key or navigation key."
-msgstr ""
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Not set"
-msgstr "Не задана"
+msgstr "Onset не может назначить эту клавишу. Подойдёт буква, цифра, F-клавиша или клавиша навигации."
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Close to the red Onset uses for errors"
-msgstr ""
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Background"
-msgstr "Фон"
+msgstr "Похож на красный, которым Onset отмечает ошибки"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Cards"
@@ -4277,14 +5230,6 @@ msgstr "Файл буфера {0} · свободно {1}"
 msgid "Default folder · {0}"
 msgstr "Папка по умолчанию · {0}"
 
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Discard"
-msgstr "Отменить"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Save"
-msgstr "Сохранить"
-
 #: src/ombra-ui/ui/widget.cpp
 msgid "Jan"
 msgstr "янв"
@@ -4353,5 +5298,11 @@ msgstr "{1} {0} {2}"
 
 
 
-#. {0}, {1}... are filled in; keep them, in any order
+
+
+
+
+
+
+
 

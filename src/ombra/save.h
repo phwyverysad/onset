@@ -2,6 +2,7 @@
 // build the audio tracks (grouping/mixing by group_id, gain, optional full-mix track), and mux.
 #pragma once
 
+#include "ombra/conditions.h"
 #include "ombra/last_resort.h"
 #include "ombra/reconfig.h"
 #include "ombra/util.h"
@@ -74,43 +75,68 @@ void ReportNoRoom(const ClipDestination& dest, const char* code, const char* det
 // Moves `full` (ending in `ext`) to the first name neither on disk nor held by another save, clip
 // or recording (`_001` on), and holds it until the returned token is destroyed.
 std::shared_ptr<void> ReserveClipName(std::wstring& full, const std::wstring& ext);
+// Gives finished clips the title their app settled on: `paths` were named with `from` (PickClipPath's
+// title), and come back with their names now. `folder`: the title is in the folder they share, one per
+// monitor. A file or folder that can't be renamed (open in a player, say) keeps its name.
+void RetitleClips(std::vector<std::wstring>& paths, bool folder, const std::wstring& from, const std::wstring& to);
 ClipDestination PickClipPath(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
                              const std::wstring& title, uint64_t room_needed, const char* log_tag);
 
-// `group_folder_name`, when non-null, names the subfolder a multi-monitor SaveReplay action
-// writes each monitor's file into. Clears ctx->save_in_flight on every
-// return path and records a telemetry event. Never dies on I/O. `fell_back`: the clip was written to
-// ctx->fallback_root or a last-resort folder because output_root couldn't take it (still kSaved).
-// `clip_seconds`: the saved clip's length (first to last video tick), 0 unless kSaved.
-SaveOutcome DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name = nullptr,
-                   std::wstring* saved_path = nullptr, bool* fell_back = nullptr,
-                   double* clip_seconds = nullptr, LastResort* last_resort = nullptr);
-
+// One monitor's save.
 struct ReplaySaveResult {
     SaveOutcome outcome = SaveOutcome::kBusy;
-    std::wstring path;
-    bool fell_back = false;
-    double seconds = 0;  // the clip's length when kSaved: shorter than the buffer after a recent save
+    std::wstring path;       // the first of `paths`
+    bool fell_back = false;  // written to ctx->fallback_root or a last-resort folder: output_root couldn't take it
+    double seconds = 0;      // the files' length together: shorter than the buffer after a recent save
     LastResort last_resort;
+    // Every file written, oldest first: "... part 1.mp4", "... part 2.mp4" when the
+    // video format changed on the way (another GPU, codec or size). kFailed can still have some, if only one of them failed.
+    std::vector<std::wstring> paths;
+    uint32_t parts = 0;         // how many files the footage makes; 0 if it never got that far
+    bool retry_helps = true;    // false: a file failed for a reason a second press finds again
 };
+
+// `group_folder_name`, when non-null, names the subfolder a multi-monitor SaveReplay action
+// writes each monitor's files into. Clears ctx->save_in_flight on every
+// return path and records a telemetry event. Never dies on I/O.
+ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name = nullptr);
+
 struct ReplaySaveResults {
     SaveOutcome outcome;
     std::vector<ReplaySaveResult> monitors;  // input order, including busy monitors
     std::wstring game;  // the game's folder name when the save started, as its files are named; empty off one
+    double down_seconds = 0;  // kNothingNew with recording down on every display: for how long; else 0
+    // Only some displays were down at a save's press or a clip's end: which; else none.
+    DisplaysDown displays_down;
+    bool can_repeat = false;  // SaveReplay's: pressed again it reaches the same footage, which a clip's request doesn't
 };
+
+// What a save that failed did write (kFailed with some files); Any() is false for every other result.
+PartlySaved PartlySavedOf(const ReplaySaveResults& r);
+// The event a save ended in, as its toast shows it (toast_events.h rows); null for a busy one, which
+// no popup was showing.
+const wchar_t* SaveResultToast(const ReplaySaveResults& r);
+// What to tell the user about recording on the displays `contexts` record.
+RecordingDown RecordingDownNow(const std::vector<SaveContext*>& contexts);
+// Its displays when only some are down, else none: what a clip's toast adds.
+DisplaysDown SomeDisplaysDown(const std::vector<SaveContext*>& contexts);
+// Fills down_seconds, once `outcome` is known.
+void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts);
 // The whole action's result, once: `outcome` folds the monitors (any failed or busy one makes it
 // kFailed); a monitor's `fell_back` means its clip went to another folder than output.root.
 using SaveFeedback = std::function<void(const ReplaySaveResults&)>;
 using StartSaveFeedback = std::function<SaveFeedback()>;
 
 // What an app's clip (clip.h AppClips) tells its toast: `done` with the result, as a save's;
-// `extended` each time a request joins it, with the clip's new end and that request's app.
+// `extended` each time a request joins it, with the clip's new end and that request (clip.h; one that
+// holds the clip may move the end on for minutes).
+struct ClipRequest;
 struct ClipFeedback {
-    SaveFeedback                                                    done;
-    std::function<void(int64_t until_qpc, const std::string& app)> extended;
+    SaveFeedback                                                         done;
+    std::function<void(int64_t until_qpc, const ClipRequest& request)> extended;
 };
-// Made once per new clip, with the end its footage runs to (event + after) and its request's app.
-using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const std::string& app)>;
+// Made once per new clip, with the end its footage runs to (event + after) and its request.
+using StartClipFeedback = std::function<ClipFeedback(int64_t until_qpc, const ClipRequest& request)>;
 
 // Claims all available rings before returning, then saves them concurrently at one timestamp.
 // The caller may wait for the result (pipe) or discard the future (hotkey). Feedback resolves
@@ -143,8 +169,10 @@ inline constexpr const char* kBookmarkLabel = "Bookmark";
 BookmarkResult PlaceBookmark(const std::vector<SaveContext*>& contexts, int64_t qpc);
 
 // The clip_saved event (protocol.h) for an action that saved at least one file: `app` asked for it
-// (empty: the user), `clip_id` is its AppClips id (0: none).
+// (empty: the user), `clip_id` is its AppClips id (0: none). Its files also go to
+// SaveContext::on_clip_saved, unless a run a saved clip started asked for them
+// (`from_saved_run`): that would start such runs without end.
 void PublishClipSaved(const std::vector<SaveContext*>& contexts, const ReplaySaveResults& results,
-                      const std::string& app, uint64_t clip_id);
+                      const std::string& app, uint64_t clip_id, bool from_saved_run = false);
 
 }  // namespace ombra

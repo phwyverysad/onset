@@ -16,6 +16,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 namespace ombra::test {
 
@@ -119,6 +120,15 @@ TEST_CASE("config: add-on settings load as one key and only their ids are descri
                             R"({"":{"x":1}})"}) {
         CHECK_FALSE_MESSAGE(ValidateRawConfigValue("addons", ParseJson(bad), err), bad);
     }
+}
+
+TEST_CASE("config: the HUD layout is described without the games and add-ons it names") {
+    RawConfigMap raw;
+    raw["ui.hud_layout"] = ParseJson(R"([{"game":"cs2.exe","panels":[{"addon":"some-addon","id":"stats"}]}])");
+    const std::string text = DescribeNonDefaultSettings(Config{}, raw);
+    CHECK(text.find("ui.hud_layout=") != std::string::npos);
+    CHECK(text.find("cs2") == std::string::npos);
+    CHECK(text.find("some-addon") == std::string::npos);
 }
 
 TEST_CASE("config: DiffAudioSources matches sources by id") {
@@ -303,6 +313,48 @@ TEST_CASE("config: every Raw key is present after a first run and after an unpar
     CHECK(broken.file_existed);
     CHECK(broken.issues.size() == 1);
     CHECK(has_every_raw_key(broken));
+    DeleteFileW(path.c_str());
+}
+
+TEST_CASE("config.json: one that is held open is neither replaced by defaults nor loses a save") {
+    const std::wstring path = ConfigDirW() + L"\\config.json";
+    CreateDirectoryW(ConfigDirW().c_str(), nullptr);
+    DeleteFileW(path.c_str());
+    LoadConfig();
+    Config cfg;
+    cfg.capture_framerate = 45;
+    REQUIRE(SaveConfig(cfg));
+    REQUIRE(SaveRawConfigValues({{"ui.themes", JsonValue::MakeArray()}}));
+    const auto hold = [&](DWORD share) {
+        const HANDLE held = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(held != INVALID_HANDLE_VALUE);
+        return held;
+    };
+
+    for (const DWORD share : {DWORD{0}, DWORD{FILE_SHARE_READ | FILE_SHARE_WRITE}}) {  // for a moment
+        CAPTURE(share);
+        const HANDLE held = hold(share);
+        std::thread  reader([held] {
+            Sleep(100);
+            CloseHandle(held);
+        });
+        ++cfg.capture_framerate;
+        CHECK(SaveConfig(cfg));
+        reader.join();
+        const ConfigLoadResult after = LoadConfig();
+        CHECK(after.config.capture_framerate == cfg.capture_framerate);
+        CHECK(after.raw.at("ui.themes").type == JsonValue::Type::Array);
+    }
+
+    const HANDLE           held   = hold(0);  // for good
+    const ConfigLoadResult locked = LoadConfig();
+    CHECK(locked.unreadable);
+    CHECK(locked.file_existed);
+    CHECK_FALSE(SaveRawConfigValues({{"ui.themes", JsonValue{}}}));
+    CloseHandle(held);
+    CHECK_FALSE(SaveConfig(locked.config));  // stand-ins
+    CHECK(LoadConfig().config.capture_framerate == 47);
+    CHECK(SaveConfig(cfg));
     DeleteFileW(path.c_str());
 }
 

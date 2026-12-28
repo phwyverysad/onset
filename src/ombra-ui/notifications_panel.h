@@ -5,7 +5,7 @@
 // a dismiss x takes the time's place. "Clear" in Earlier's heading drops them all.
 //
 // The panel draws and reports clicks; the host reads and writes the notices file (off the UI
-// thread) and hands it the rows.
+// thread) and hands it the rows. Tab, Space and Enter reach every button; Esc closes.
 #pragma once
 
 #include "ombra-ui/ui/containers.h"
@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,7 +66,7 @@ public:
 
     // Under `anchor` (the bell), right edges aligned, inside `view`. Pixels.
     void Place(const D2D1_RECT_F& anchor, const D2D1_RECT_F& view, const Theme& theme, float s) override;
-    // After `now` or `earlier` changed: the new height, the scroll kept in range, no fade.
+    // After `now` or `earlier` changed: the new height, the scroll kept in range.
     void Relayout(const Theme& theme, float s);
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
     CursorKind CursorAt(D2D1_POINT_2F pt) const override;
@@ -74,6 +75,8 @@ public:
     bool OnKeyDown(UINT vk) override;
     void OnMouseWheel(float delta) override;
 
+    std::wstring KeyForTest() const;  // the ringed stop as "dismiss 7", empty for none
+    D2D1_RECT_F KeyRectForTest() const { return key_ ? StopRect(*key_) : D2D1_RECT_F{}; }
     static float WidthDip() { return 320.0f; }
 
 private:
@@ -95,6 +98,22 @@ private:
     std::vector<Measured> now_m_, earlier_m_;
     int RowAt(D2D1_POINT_2F pt) const;
     enum class Part { None, Action, Dismiss, Clear, NowPrimary, NowSecondary };
+    // Tab's stops, top to bottom. An entry is known by its notice's id and a Now button by its
+    // action, not by place: both lists are replaced while the panel is open.
+    struct Stop {
+        Part     part = Part::None;
+        uint64_t id = 0;
+        int      index = -1;  // into `now` or `earlier`
+        bool operator==(const Stop& o) const { return part == o.part && id == o.id; }
+    };
+    std::vector<Stop> KeyStops() const;
+    void MoveKey(bool back);
+    void SetKey(const std::vector<Stop>& stops, size_t place);  // rings it and scrolls it into view
+    bool KeyOn(Part part, size_t index) const { return key_ && key_->part == part && key_->index == static_cast<int>(index); }
+    D2D1_RECT_F StopRect(const Stop& stop) const;
+    void Activate(Part part, int index);  // what a click or Space on that part does; may close the panel
+    std::optional<Stop> key_;
+    std::optional<size_t> key_place_;  // where Tab goes on from once `key_`'s stop is gone
     int NowButtonAt(D2D1_POINT_2F pt, Part* part) const;  // the Now card whose button is at `pt`, or -1
     bool InBody(D2D1_POINT_2F pt) const { return PointIn(body_, pt); }
 
@@ -102,7 +121,7 @@ private:
     D2D1_RECT_F title_{}, body_{}, clear_{};  // clear_ empty without entries
     std::vector<RowBoxes> rows_;
     // Now's buttons: one ButtonControl per card, kept across relayouts so a status poll doesn't
-    // restart its hover fade; the secondary is a text box.
+    // drop its hover or a press; the secondary is a text box.
     std::vector<ButtonControl> now_primary_;
     std::vector<D2D1_RECT_F> now_secondary_;
     float content_h_ = 0, scroll_y_ = 0;

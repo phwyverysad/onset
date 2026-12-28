@@ -11,10 +11,12 @@
 #include <wrl/client.h>
 
 #include "ombra-ui/clips_screen.h"
+#include "ombra-ui/panel_buttons.h"
 #include "ombra-ui/setup_screen.h"
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/engine_events.h"
 #include "ombra-ui/frame_clock.h"
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/notifications_panel.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
@@ -47,6 +49,7 @@ public:
 
     // Shows the overlay window over the active monitor
     bool Show(PipeClient* client = nullptr, ActiveScreen first_screen = ActiveScreen::Home);
+    std::vector<Control*> HeaderStopsForTest() { return HeaderStops(); }
     ActiveScreen ActiveScreenForTest() const { return active_screen_; }
 
     // Hides and destroys the overlay window, restoring previous foreground window
@@ -76,10 +79,14 @@ public:
     // One input message through the live window's own handler.
     void DispatchForDriver(UINT msg, WPARAM wp, LPARAM lp);
     // The last rendered frame, premultiplied BGRA, tightly packed.
-    bool ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height);
+    bool ReadFrame(std::vector<uint8_t>& bgra, int& width, int& height, bool second = false);
+    // A second display to the right of it, for arranging the panels. Before StartHeadless.
+    void SetSecondDisplayForDriver(int width, int height, float scale) { driver_second_ = {width, height, scale}; }
     void RenderForDriver() { RenderFrame(); }
     void ForceRenderResultForTest(HRESULT hr) { forced_render_hr_ = hr; }
+    HRESULT FrameResultForTest() const { return frame_hr_; }  // of the last frame drawn; a failed one never shows
     bool MousePressedForTest() const { return mouse_pressed_; }
+    void ForegroundElsewhereForTest() { NoteForegroundElsewhere(); }  // what the foreground hook sees
     // Driver fixtures: applies a get_status reply as the poll would, and stops the poll so the
     // fixture stays.
     void ApplyStatusForTest(const ombra::JsonValue& status);
@@ -89,20 +96,32 @@ public:
     SetupScreen* GetSetupScreen() { return setup_screen_.get(); }
     D2D1_RECT_F HeaderButtonBounds(bool close) const;  // gear (Home) / back (Settings), or close
     D2D1_RECT_F BellBounds() const { return bell_btn_.bounds; }  // empty off Home
+    D2D1_RECT_F HudBounds() const { return hud_btn_.bounds; }    // empty while it doesn't show
+    D2D1_RECT_F HudEditBounds() const { return hud_edit_btn_.bounds; }
+    HudScreen*  GetHudScreen() { return hud_screen_.get(); }
+    // Shows the screen that arranges the panels, from the engine's answers. False: they weren't usable.
+    bool OpenHud(const ombra::JsonValue& panels, const ombra::JsonValue& config, const ombra::JsonValue* addons = nullptr,
+                 const std::optional<std::pair<std::string, std::wstring>>& pick = std::nullopt);
+    std::optional<bool> HudOnForTest() const { return hud_on_; }
     bool ModalOpen() const { return active_modal_ && active_modal_->visible; }
+    void PasteText(const std::wstring& text);  // into the field in use, if any
     bool PopupOpen() const { return active_popup_ && active_popup_->visible; }
     float DpiScale() const { return dpi_scale_; }
 
     // ScreenHost implementation
     void RequestRepaint() override;
     HWND OwnerWindow() const override { return hwnd_; }
+    void OpenExternalWindow(const std::function<bool()>& open, std::function<void()> on_return) override;
     void SwitchScreen(ActiveScreen screen) override;
+    void OpenNotificationSettings() override;
+    void ArrangeAddon(const std::string& addon, const std::wstring& name) override;
+    void LeaveHud() override;
     void RefreshStatusNow() override;
     void ApplyOverlayInCaptures(bool in_captures) override;
     void ShowModal(const std::wstring& title, const std::wstring& msg,
                    bool is_danger, std::function<void()> on_confirm,
                    std::function<void()> on_cancel = nullptr,
-                   ModalButtons buttons = {}) override;
+                   ModalButtons buttons = {}, const std::wstring& note = {}) override;
     void ShowSheet(std::unique_ptr<ModalDialog> sheet) override;
     void ShowDropdown(const D2D1_RECT_F& anchor, const std::vector<std::wstring>& options,
                       int selected, std::function<void(int)> on_select,
@@ -128,6 +147,16 @@ public:
         std::function<void(std::vector<AudioDeviceEntry>)> on_result) override;
     void RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
                       std::function<void(std::optional<ombra::JsonValue>)> on_result) override;
+    // What to send after a request on its way, once its answer can't reach this window any more.
+    struct RequestTail {
+        std::mutex                      mutex;
+        std::condition_variable         changed;
+        bool                            answered = false;
+        bool                            finished = false;  // `then` answered too, if there was one
+        std::optional<ombra::JsonValue> then;
+    };
+    void RequestAsync(ombra::JsonValue req, DWORD timeout_ms,
+                      std::function<void(std::optional<ombra::JsonValue>)> on_result, std::shared_ptr<RequestTail> tail);
     void RequestPreviewAsync(
         const ombra::JsonValue& config,
         std::function<void(std::optional<ombra::JsonValue> preview_resp,
@@ -156,7 +185,17 @@ private:
 
     bool CreateHostWindow(const RECT& monitor_rect);
     bool CreateSwapchainAndDComp(int width, int height);
+    // What a window of ours is drawn through.
+    struct Composed {
+        ComPtr<IDXGISwapChain1>     swapchain;
+        ComPtr<IDCompositionTarget> target;
+        ComPtr<IDCompositionVisual> visual;
+        ComPtr<ID2D1Bitmap1>        bitmap;
+    };
+    bool Compose(HWND hwnd, int width, int height, Composed& out);
+    bool MakeHeadlessTarget(int width, int height, ComPtr<ID3D11Texture2D>& tex, ComPtr<ID2D1Bitmap1>& bitmap);
     void RenderFrame();
+    HRESULT DrawFrame();  // RenderFrame's drawing, not shown yet
     void CleanupWindowResources();
     void LoadFromEngine();
     void ApplyEngineState(const std::optional<ombra::JsonValue>& schema_resp,
@@ -277,8 +316,8 @@ private:
     // they were asked for (a thread per request could deliver a quick Esc's resume before the
     // suspend), and it renews the engine's lease every few seconds while recording.
     void HotkeySuspendLoop();
-    // Vsync ticks (frame_clock.h). Two callers want them: Clips playback (SetFrameTimer) and a fade
-    // still running at the end of RenderFrame (motion::TakeRunning). The clock runs while either
+    // Vsync ticks (frame_clock.h). Two callers want them: Clips playback (SetFrameTimer) and a timer
+    // still waiting at the end of RenderFrame (motion::TakeRunning). The clock runs while either
     // does; neither turns off the other's.
     FrameDemand             frame_demand_;
     bool                    meter_timer_on_ = false;
@@ -318,12 +357,20 @@ private:
     std::vector<PendingForeground> pending_foreground_;
     void DecideForegroundChanges();
     void NoteInput(UINT msg, WPARAM wp, LPARAM lp);
+    bool space_used_ = false;  // the Space that is down pressed a control: its characters type nothing
     bool switch_key_down_ = false;  // an Alt/Win press reached this window, its release hasn't
     bool has_switch_key_ = false;
     DWORD switch_key_ms_ = 0;
     bool has_own_input_ = false;
     DWORD own_input_ms_ = 0;
     int foreground_retakes_ = 0;  // apps' steals taken back since Show (capped: kMaxForegroundRetakes)
+    // OpenExternalWindow: runs when the user is back, once another app had the foreground.
+    std::function<void()> on_external_return_;
+    bool external_left_ = false;  // another app took the foreground since the overlay was lowered
+    void ReturnFromExternalWindow();
+    void NoteForegroundElsewhere() {
+        if (on_external_return_) external_left_ = true;
+    }
     // Makes hwnd_ the foreground window (attaching to the current one's input); true if it is.
     bool TakeForeground();
     RECT bounds_{};
@@ -340,6 +387,7 @@ private:
     std::unique_ptr<SettingsScreen> settings_screen_;
     std::unique_ptr<ClipsScreen>    clips_screen_;
     std::unique_ptr<SetupScreen>    setup_screen_;
+    std::unique_ptr<HudScreen>      hud_screen_;
     std::unique_ptr<ModalDialog>    active_modal_;
     std::unique_ptr<Popup> active_popup_;  // a menu or the colour editor, above everything but a modal
     void ReapClosedPopup();
@@ -357,6 +405,20 @@ private:
     CursorKind cursor_ = CursorKind::Arrow;
 
     IconButtonControl& NavButton();  // gear on Home, back everywhere else
+
+    // Tab goes round the screen's stops, then the header's buttons. The setup has neither: its only
+    // stop would be the X, and Enter there throws away what was picked.
+    std::vector<Control*> HeaderStops();
+    bool MoveKeyFocus(bool back);
+    void FocusHeader(Control* to);
+    void ClearHeaderFocus();
+    void ClearScreenFocus();
+    void FocusAfterSwitch(ActiveScreen from);  // a key opened this screen: where its ring starts
+    bool HeaderMouseDown(D2D1_POINT_2F pt);
+    // The focused button's place in HeaderStops: Tab goes on from it when that button is gone (a
+    // pill whose recording ended).
+    std::optional<size_t> header_place_;
+    bool in_key_down_ = false;
     bool video_device_ = false;  // d3d_device_ has D3D11_CREATE_DEVICE_VIDEO_SUPPORT
     IconButtonControl gear_btn_;
     IconButtonControl back_btn_;
@@ -365,6 +427,58 @@ private:
     // counts Now's items in the worst one's tone. Earlier is read from the notices file off the UI
     // thread when the panel opens, and again while it stays open when the file changes.
     IconButtonControl bell_btn_;
+    // All add-on panels on or off (`ui.panels`): the eye in its own box left of the header pill, on
+    // Home, while an add-on has panels. A click shows at once and is sent; statuses asked for before
+    // the engine answered it don't count.
+    IconButtonControl hud_btn_;
+    std::optional<bool> hud_on_;      // none: no add-on has panels, or no engine
+    bool     hud_sending_ = false;
+    bool     hud_sent_ = false;       // what the request on its way says
+    bool     hud_wanted_ = false;     // the last click's, also while a failed status hides the eye
+    std::shared_ptr<RequestTail> hud_tail_;  // of the request on its way
+    uint64_t hud_settled_ms_ = 0;     // the engine's last answer to a click
+    // Right of the eye, or alone without add-on panels: arranges them and the notifications.
+    IconButtonControl hud_edit_btn_;
+    bool              hud_editable_ = false;  // the engine answers
+    // Left for the notification settings: what Back opens the HUD editor with.
+    std::optional<HudScreen::Edits> hud_left_;
+    // The add-on whose page the HUD editor was opened from, to go back to; and one it is being opened for.
+    std::string hud_from_;
+    std::optional<std::pair<std::string, std::wstring>> hud_pick_;  // id, name
+    // While it lives the engine keeps the live panels hidden: this process draws them itself.
+    class PanelsHold;
+    void HoldPanels();
+    std::unique_ptr<PanelsHold> panels_hold_;
+    // While the panels are arranged each other display has a window of its own, drawn by this one, which also
+    // gets its mouse input in its own pixels: a drag goes straight across.
+    struct SideWindow {
+        OverlayHost*            host = nullptr;
+        HWND                    hwnd = nullptr;  // null under --drive
+        std::string             device;
+        RECT                    bounds{};
+        float                   scale = 1;
+        Composed                drawn;
+        ComPtr<ID3D11Texture2D> headless_tex;
+        ~SideWindow();
+    };
+    std::vector<std::unique_ptr<SideWindow>> side_windows_;
+    std::vector<ombra::ActiveDisplay>        displays_;  // that are on; while arranging
+    struct DriverSecond {
+        int   width = 0, height = 0;  // 0: none
+        float scale = 1;
+    } driver_second_;
+    static LRESULT CALLBACK SideWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    bool        SyncSideWindows();  // to the displays that are on; whether anything changed
+    HRESULT     DrawSideWindows();
+    HudDisplays ArrangedDisplays() const;
+    bool HudShown() const { return active_screen_ == ActiveScreen::Home && hud_on_.has_value(); }
+    bool HudEditShown() const { return active_screen_ == ActiveScreen::Home && hud_editable_; }
+    void HideHud();       // no engine to ask
+    void BackFromSettings();
+    void CloseFromHeader();
+    void UpdateHud(const ombra::JsonValue& status, uint64_t sent_ms);
+    void SetHudOn(std::optional<bool> on);
+    void SendHudOn();
     void DrawBellBadge();
     const std::vector<NowItem>& NowItems() const { return now_items_; }
     std::vector<NowItem> now_items_;  // the last status's conditions; none while the engine is away
@@ -412,7 +526,19 @@ private:
     ComPtr<IWICImagingFactory>  wic_factory_;
     ComPtr<ID3D11Texture2D>     headless_tex_;  // StartHeadless's render target
     HRESULT  forced_render_hr_ = S_OK;  // ForceRenderResultForTest
+    HRESULT  frame_hr_ = S_OK;
+    bool     in_frame_ = false, draw_again_ = false;  // RenderFrame's, asked for again while it draws
     bool     device_lost_ = false;
+    // What the overlay's own boxes cover, as last drawn; elsewhere a click may be a panel's under it.
+    std::vector<D2D1_RECT_F> boxes_;
+    bool                     OverPanels(D2D1_POINT_2F pt) const;
+    POINT                    OnDesktop(D2D1_POINT_2F pt) const;
+    PanelButtonPointer       panel_pointer_;
+    std::vector<PanelCard>   bright_;  // panels to press, as last drawn: the scrim leaves them out
+    std::vector<PanelCard>   CardsToPress() const;
+    std::vector<RECT>        header_told_;  // to the panels (SetHeaderParts)
+    void                     TellHeader();
+    void                     DrawScrim(float view_w, float view_h);
     bool     mouse_pressed_ = false;  // the left button went down here and hasn't come up
     uint64_t home_refresh_generation_ = 0;
 };

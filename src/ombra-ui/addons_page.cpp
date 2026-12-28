@@ -7,45 +7,45 @@
 // named add-on against its manifest and refuses the key over one it doesn't know. Switches stage in
 // addon_switches_ and go as addon_set_enabled on Save.
 
+#include "ombra-ui/addon_settings.h"
 #include "ombra-ui/screens.h"
 
 #include "ombra/brand.h"
+#include "ombra/cs2_data.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
 #include "ombra/util.h"
 
 #include <algorithm>
+#include <array>
 
 namespace ombra_ui {
-
-namespace {
 
 using ombra::JsonValue;
 using ombra::Tr;
 
-std::wstring Wide(const JsonValue& o, const char* key) {
-    const auto* v = o.Find(key);
-    return v && v->type == JsonValue::Type::String ? ombra::WideFromUtf8(v->str) : std::wstring();
-}
-std::string Narrow(const JsonValue& o, const char* key) {
-    const auto* v = o.Find(key);
-    return v && v->type == JsonValue::Type::String ? v->str : std::string();
-}
-double Num(const JsonValue& o, const char* key, double fallback = 0) {
-    const auto* v = o.Find(key);
-    return v && v->type == JsonValue::Type::Number ? v->num : fallback;
-}
-bool Flag(const JsonValue& o, const char* key) {
-    const auto* v = o.Find(key);
-    return v && v->type == JsonValue::Type::Bool && v->b;
-}
-std::vector<std::wstring> Strings(const JsonValue& o, const char* key) {
-    std::vector<std::wstring> out;
-    if (const auto* a = o.Find(key); a && a->type == JsonValue::Type::Array)
-        for (const auto& s : a->arr)
-            if (s.type == JsonValue::Type::String) out.push_back(ombra::WideFromUtf8(s.str));
+FileIcon SampleAddonPicture(const std::wstring& path, UINT px) {
+    FileIcon out{path, px, px, std::vector<uint8_t>(static_cast<size_t>(px) * px * 4)};
+    const bool  full = path == L"sample:full";
+    const float ink = path == L"sample:white" ? 255.0f : 24.0f, mid = px * 0.5f;
+    for (UINT y = 0; y < px; ++y)
+        for (UINT x = 0; x < px; ++x) {
+            const float d = std::hypot(x + 0.5f - mid, y + 0.5f - mid) / mid;  // 1 at the edge's middle
+            const auto  disc = [&](float r) { return std::clamp((r - d) * mid + 0.5f, 0.0f, 1.0f); };
+            const float a = disc(0.95f) - disc(0.65f) + disc(0.3f), k = static_cast<float>(x + y) / (2 * px);
+            uint8_t*    p = &out.bgra[(static_cast<size_t>(y) * px + x) * 4];
+            for (int c = 0; c < 3; ++c) {
+                const float under = full ? std::array{230.0f - 90 * k, 70.0f + 60 * k, 60.0f + 180 * k}[c] : 0.0f;
+                p[c] = static_cast<uint8_t>(under * (1 - a) + (full ? 255.0f : ink) * a);
+            }
+            p[3] = full ? 255 : static_cast<uint8_t>(255 * a);
+        }
+    out.luminance = PictureLuminance(out.bgra);
     return out;
 }
+
+namespace {
+
 bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
     if (resp && Flag(*resp, "ok")) return true;
     if (error) {
@@ -55,15 +55,8 @@ bool ReplyOk(const std::optional<JsonValue>& resp, std::wstring* error) {
     return false;
 }
 
-// Stands in for the add-on's own picture until manifests carry one: a colour per add-on, the same
-// every time.
-D2D1_COLOR_F AddonTint(const std::string& id) {
-    static constexpr uint32_t kTints[] = {0x8F7FF5, 0xD4A94E, 0x5FB3E0, 0xE8685F, 0x3FBFB2, 0x7CC97A, 0xC98BD9, 0xE39B4A};
-    uint32_t h = 2166136261u;
-    for (const unsigned char ch : id) h = (h ^ ch) * 16777619u;
-    const uint32_t v = kTints[h % (sizeof(kTints) / sizeof(kTints[0]))];
-    return D2D1::ColorF(((v >> 16) & 255) / 255.0f, ((v >> 8) & 255) / 255.0f, (v & 255) / 255.0f, 1.0f);
-}
+// addon_manifest.h kAddonAnyGame.
+bool AnyGame(const std::vector<std::wstring>& games) { return std::find(games.begin(), games.end(), L"*") != games.end(); }
 
 std::wstring JoinList(const std::vector<std::wstring>& items) {
     std::wstring out;
@@ -74,21 +67,30 @@ std::wstring JoinList(const std::vector<std::wstring>& items) {
     return out;
 }
 
-// What a declared setting holds: the stored value when it fits the type, else the default.
-const JsonValue* ValueOf(const JsonValue& values, const AddonView::Setting& s) {
-    if (const auto* v = values.Find(s.id)) {
-        const bool fits = (s.type == "checkbox" && v->type == JsonValue::Type::Bool) ||
-                          (s.type == "number" && v->type == JsonValue::Type::Number) ||
-                          ((s.type == "dropdown" || s.type == "text") && v->type == JsonValue::Type::String);
-        if (fits) return v;
-    }
-    return &s.def;
+// What an add-on too new for this Onset needs; `version` empty when it doesn't say.
+std::wstring NeedsOmbraText(const std::wstring& version) {
+    return version.empty() ? std::wstring(Tr(L"Needs a newer " OMBRA_PRODUCT_NAME))
+                           : ombra::TrF(L"Needs " OMBRA_PRODUCT_NAME " {0} or newer", {version});
 }
 
-// Required text settings left empty, as the staged values stand: the first one's title.
+// The same for an installed add-on that works: only its `next` version is too new.
+std::wstring NextNeedsOmbraText(const std::wstring& installed, const std::wstring& next, const std::wstring& version) {
+    return version.empty()
+               ? ombra::TrF(L"{0} installed  ·  {1} needs a newer " OMBRA_PRODUCT_NAME, {installed, next})
+               : ombra::TrF(L"{0} installed  ·  {1} needs " OMBRA_PRODUCT_NAME " {2} or newer", {installed, next, version});
+}
+
+// Whether the add-on waits for Counter-Strike 2 to restart, as the staged values stand.
+bool WaitsForCs2(const AddonView& a, const JsonValue& values) {
+    return a.cs2_restart && std::none_of(a.game_settings.begin(), a.game_settings.end(), [&](const AddonView::Game& g) {
+               return _stricmp(g.exe.c_str(), ombra::kCs2Exe) == 0 && !GameOn(a, g, values);
+           });
+}
+
+// Required text and template settings left empty, as the staged values stand: the first one's title.
 std::wstring MissingSetting(const AddonView& a, const JsonValue& values) {
     for (const auto& s : a.settings) {
-        if (s.type != "text" || !s.required) continue;
+        if ((s.type != "text" && s.type != "template") || !s.required) continue;
         const JsonValue* v = ValueOf(values, s);
         if (!v || v->type != JsonValue::Type::String || v->str.empty()) return s.title;
     }
@@ -98,6 +100,19 @@ std::wstring MissingSetting(const AddonView& a, const JsonValue& values) {
 }  // namespace
 
 // --- Data ---------------------------------------------------------------------------------------
+
+std::shared_ptr<const FileIcon> SettingsScreen::AddonPicture(const std::wstring& path) {
+    return GameIcon(path, IconPixels(Sizes{}.control_lg()), missing_addon_icons_);
+}
+
+void SettingsScreen::ForgetOldPicture(const std::wstring& path, double time) {
+    if (path.empty()) return;
+    const auto [it, first] = addon_icon_times_.try_emplace(path, time);
+    if (first || it->second == time) return;
+    it->second = time;
+    if (game_icons_pending_) outdated_icons_.insert(path);
+    std::erase_if(game_icons_, [&](const auto& kv) { return kv.first.first == path; });
+}
 
 void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
     addons_pending_ = false;
@@ -120,38 +135,46 @@ void SettingsScreen::ApplyAddonsReply(const JsonValue* resp) {
             a.author = Wide(o, "author");
             a.version = Wide(o, "version");
             a.description = Wide(o, "description");
+            a.icon = Wide(o, "icon");
+            ForgetOldPicture(a.icon, Num(o, "icon_time"));
             a.missing_setting = Wide(o, "missing_setting");
             a.link = Wide(o, "link");
             a.newer = Wide(o, "newer");
+            a.blocked = Wide(o, "blocked");
+            a.needs_ombra = Wide(o, "needs_ombra");
+            a.catalog = Flag(o, "catalog");
+            const JsonValue* updates = o.Find("updates");
+            a.updates = !(updates && updates->type == JsonValue::Type::Bool && !updates->b);
             a.full_access = Narrow(o, "access") == "full";
+            a.bundled = Flag(o, "bundled");
+            a.cs2_restart = Flag(o, "cs2_restart");
+            for (const std::wstring& s : Strings(o, "scopes")) a.scopes.push_back(ombra::NarrowUtf8(s));
             a.clip_actions = Strings(o, "clip_actions");
             a.games = Strings(o, "games");
-            if (const auto* sets = o.Find("settings"); sets && sets->type == JsonValue::Type::Array) {
-                for (const auto& d : sets->arr) {
-                    AddonView::Setting s;
-                    s.id = Narrow(d, "id");
-                    s.type = Narrow(d, "type");
-                    if (s.id.empty() && s.type != "info") continue;
-                    s.title = Wide(d, "title");
-                    s.description = Wide(d, "description");
-                    if (const auto* def = d.Find("default")) s.def = *def;
-                    s.min = Num(d, "min");
-                    s.max = (std::max)(s.min, Num(d, "max", s.min));  // a slider needs min <= max
-                    s.step = Num(d, "step");
-                    s.max_length = static_cast<size_t>((std::max)(0.0, Num(d, "max_length")));
-                    s.required = Flag(d, "required");
-                    if (const auto* opts = d.Find("options"); opts && opts->type == JsonValue::Type::Array)
-                        for (const auto& op : opts->arr) s.options.emplace_back(Narrow(op, "value"), Wide(op, "title"));
-                    a.settings.push_back(std::move(s));
-                }
-            }
+            a.on_save = Flag(o, "on_save");
+            a.desktop = Flag(o, "desktop");
+            a.always = Flag(o, "always");
+            ReadAddonSettings(o, a);
             addons_.push_back(std::move(a));
         }
+    }
+    // An Update's error goes once its add-on is changed or uninstalled elsewhere (the command line).
+    if (!link_update_error_.empty()) {
+        const auto it = std::find_if(addons_.begin(), addons_.end(),
+                                     [&](const AddonView& a) { return !a.dev && a.id == link_update_; });
+        if (it != addons_.end() && !link_update_failed_on_)
+            link_update_failed_on_.emplace(it->version, it->link);
+        else if (it == addons_.end() || *link_update_failed_on_ != std::pair(it->version, it->link))
+            ForgetLinkUpdateError(std::string(link_update_));
     }
     // A switch staged for an add-on that has gone, or that now matches what is saved, is no edit.
     std::erase_if(addon_switches_, [&](const auto& kv) {
         const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == kv.first; });
         return it == addons_.end() || !it->Switchable() || it->Enabled() == kv.second;
+    });
+    std::erase_if(addon_updates_, [&](const auto& kv) {
+        const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == kv.first; });
+        return it == addons_.end() || !it->catalog || it->updates == kv.second;
     });
     if (!addon_page_.empty() &&
         std::none_of(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == addon_page_; }))
@@ -187,15 +210,23 @@ JsonValue SettingsScreen::AddonsPatch(const JsonValue& staged) const {
     auto known = [&](const std::string& id) {
         return !listed || std::any_of(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == id; });
     };
+    // Stored values the add-on no longer takes are no difference: an edit drops them on its way.
+    auto fitting = [&](const std::string& id, JsonValue values) {
+        DropUnfit(id, values);
+        return values;
+    };
     if (staged.type == JsonValue::Type::Object)
         for (const auto& [id, values] : staged.obj) {
+            if (!known(id)) continue;
             const JsonValue* was = saved_obj ? saved->Find(id) : nullptr;
-            if ((!was || !ombra::JsonEquals(*was, values)) && known(id)) patch.Set(id, values);
+            JsonValue        now = fitting(id, values);
+            if (!was || !ombra::JsonEquals(fitting(id, *was), now)) patch.Set(id, std::move(now));
         }
     if (saved_obj)
         for (const auto& [id, values] : saved->obj) {
-            (void)values;
-            if ((staged.type != JsonValue::Type::Object || !staged.Find(id)) && known(id)) patch.Set(id, JsonValue{});
+            if ((staged.type == JsonValue::Type::Object && staged.Find(id)) || !known(id)) continue;
+            const JsonValue was = fitting(id, values);
+            if (was.type != JsonValue::Type::Object || !was.obj.empty()) patch.Set(id, JsonValue{});
         }
     return patch;
 }
@@ -217,10 +248,18 @@ void SettingsScreen::StageAddonValues(const JsonValue& all) {
     ApplySettingChange(spec, all);
 }
 
+// Leaves out what is stored for settings `addon` no longer has, and values its settings no longer
+// take: the engine refuses the whole edit over one.
+void SettingsScreen::DropUnfit(const std::string& addon, JsonValue& values) const {
+    const auto a = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& v) { return v.id == addon; });
+    if (a != addons_.end()) ombra_ui::DropUnfit(*a, values);
+}
+
 void SettingsScreen::StageAddonValue(const std::string& addon, const std::string& setting, JsonValue value) {
     JsonValue all = StagedAddonValues();
     JsonValue mine = JsonValue::MakeObject();
     if (const auto* cur = all.Find(addon); cur && cur->type == JsonValue::Type::Object) mine = *cur;
+    DropUnfit(addon, mine);
     mine.Set(setting, std::move(value));
     all.Set(addon, std::move(mine));
     StageAddonValues(all);
@@ -234,21 +273,40 @@ void SettingsScreen::StageAddonSwitch(const AddonView& a, bool on) {
     if (host_) host_->RequestRepaint();
 }
 
+void SettingsScreen::StageAddonUpdates(const AddonView& a, bool on) {
+    if (on == a.updates) addon_updates_.erase(a.id);
+    else addon_updates_[a.id] = on;
+    save_error_.clear();
+    RebuildGroupRows(current_dpi_scale_);
+    if (host_) host_->RequestRepaint();
+}
+
 void SettingsScreen::SendAddonSwitches(std::map<std::string, bool> sent) {
+    SendAddonFlags("addon_set_enabled", "enabled", &SettingsScreen::addon_switches_, std::move(sent));
+}
+
+void SettingsScreen::SendAddonUpdates(std::map<std::string, bool> sent) {
+    SendAddonFlags("addon_set_updates", "updates", &SettingsScreen::addon_updates_, std::move(sent));
+}
+
+void SettingsScreen::SendAddonFlags(const char* type, const char* field, std::map<std::string, bool> SettingsScreen::*staged,
+                                    std::map<std::string, bool> sent) {
+    if (!host_ || sent.empty()) return;
     auto left = std::make_shared<size_t>(sent.size());
     for (const auto& [id, on] : sent) {
         JsonValue req = JsonValue::MakeObject();
-        req.Set("type", JsonValue::MakeStr("addon_set_enabled"));
+        req.Set("type", JsonValue::MakeStr(type));
         req.Set("addon", JsonValue::MakeStr(id));
-        req.Set("enabled", JsonValue::MakeBool(on));
-        host_->RequestAsync(std::move(req), 3000, [this, left, id, on](std::optional<JsonValue> resp) {
+        req.Set(field, JsonValue::MakeBool(on));
+        host_->RequestAsync(std::move(req), 3000, [this, left, type, staged, id, on](std::optional<JsonValue> resp) {
             std::wstring error;
+            auto& mine = this->*staged;
             if (!ReplyOk(resp, &error)) {
                 // Stays staged: Save tries it again.
-                ombra::Log::Warn("addon_set_enabled %s refused", id.c_str());
+                ombra::Log::Warn("%s %s refused", type, id.c_str());
                 save_error_ = error;
-            } else if (const auto it = addon_switches_.find(id); it != addon_switches_.end() && it->second == on) {
-                addon_switches_.erase(it);  // flipped again since Save: that is the next edit
+            } else if (const auto it = mine.find(id); it != mine.end() && it->second == on) {
+                mine.erase(it);  // flipped again since Save: that is the next edit
             }
             // The list says what each one is doing now: fetch it once every answer is in.
             if (--*left == 0) FetchAddonsAsync();
@@ -256,6 +314,58 @@ void SettingsScreen::SendAddonSwitches(std::map<std::string, bool> sent) {
             if (host_) host_->RequestRepaint();
         });
     }
+}
+
+void SettingsScreen::CheckAddonUpdates() {
+    if (!host_ || addon_check_busy_) return;
+    addon_check_busy_ = true;
+    addon_check_done_ = false;
+    addon_check_failed_ = false;
+    addon_check_note_.clear();
+    link_update_.clear();  // an Update that failed: this look may find it a new release
+    link_update_error_.clear();
+    const uint32_t seq = ++addon_check_seq_;
+    JsonValue req = JsonValue::MakeObject();
+    req.Set("type", JsonValue::MakeStr("addon_check_updates"));
+    // Downloads: minutes on a slow line, as an install from the catalog.
+    host_->RequestAsync(std::move(req), 600000, [this, seq](std::optional<JsonValue> resp) {
+        if (seq != addon_check_seq_) return;  // cancelled, or from before this open
+        addon_check_busy_ = false;
+        addon_check_done_ = true;
+        std::wstring error;
+        std::vector<std::wstring> updated;
+        if (ReplyOk(resp, &error)) {
+            for (const auto& entry : Strings(*resp, "installed")) {  // "<id> <version>"
+                const size_t space = entry.find(L' ');
+                const std::string id = ombra::NarrowUtf8(entry.substr(0, space));
+                const std::wstring version = space == std::wstring::npos ? std::wstring() : entry.substr(space + 1);
+                const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == id; });
+                const std::wstring name = it != addons_.end() && !it->name.empty() ? it->name : entry.substr(0, space);
+                updated.push_back(version.empty() ? name : ombra::TrF(L"{0} to {1}", {name, version}));
+            }
+            error = Wide(*resp, "fetch_error");
+        }
+        if (!updated.empty()) {
+            std::wstring list;
+            for (size_t i = 0; i < updated.size(); ++i) list += (i ? L", " : L"") + updated[i];
+            addon_check_note_ = error.empty() ? ombra::TrF(L"Updated {0}.", {list})
+                                              : ombra::TrF(L"Updated {0}, but couldn't look for the rest: {1}", {list, error});
+            addon_check_failed_ = !error.empty();
+        } else if (!error.empty()) {
+            addon_check_note_ = ombra::TrF(L"Couldn't look for updates: {0}", {error});
+            addon_check_failed_ = true;
+        }
+        FetchAddonsAsync();  // the versions now installed, and what waits
+        RequestUpdateStatus();  // for those that need a newer Onset
+        RebuildGroupRows(current_dpi_scale_);
+        if (host_) host_->RequestRepaint();
+    });
+    RebuildGroupRows(current_dpi_scale_);
+    host_->RequestRepaint();
+}
+
+bool SettingsScreen::ShowsOmbraRow() const {
+    return addon_check_done_ && rail_.selected == kRailAddons && subtab_[kRailAddons] == 0 && addon_page_.empty();
 }
 
 void SettingsScreen::UnlinkAddon(const std::string& id) {
@@ -295,6 +405,8 @@ void SettingsScreen::ApplyAddonOfferReply(const JsonValue* resp) {
     o.author = Wide(*resp, "author");
     o.version = Wide(*resp, "version");
     o.folder = Wide(*resp, "folder");
+    o.icon = Wide(*resp, "icon");
+    ForgetOldPicture(o.icon, Num(*resp, "icon_time"));
     o.replaces = Wide(*resp, "replaces");
     o.full_access = Narrow(*resp, "access") == "full";
     o.new_full_access = Flag(*resp, "new_full_access");
@@ -309,6 +421,9 @@ void SettingsScreen::ApplyAddonOfferReply(const JsonValue* resp) {
     o.new_scopes = narrow_list("new_scopes");
     o.clip_actions = Strings(*resp, "clip_actions");
     o.games = Strings(*resp, "games");
+    o.on_save = Flag(*resp, "on_save");
+    o.desktop = Flag(*resp, "desktop");
+    o.new_on_save = Flag(*resp, "new_on_save");
     if (o.token.empty()) {
         addon_folder_error_ = Tr(L"" OMBRA_PRODUCT_NAME "'s engine didn't answer.");
         return;
@@ -355,9 +470,10 @@ void SettingsScreen::InstallAddonOffer() {
     JsonValue req = JsonValue::MakeObject();
     req.Set("type", JsonValue::MakeStr("addon_install"));
     req.Set("token", JsonValue::MakeStr(addon_offer_->token));
-    host_->RequestAsync(std::move(req), 30000, [this, token = addon_offer_->token](std::optional<JsonValue> resp) {
+    host_->RequestAsync(std::move(req), 30000, [this, token = addon_offer_->token, id = addon_offer_->id](std::optional<JsonValue> resp) {
         std::wstring error;
         const bool ok = ReplyOk(resp, &error);
+        if (ok) ForgetLinkUpdateError(id);
         if (!addon_offer_ || addon_offer_->token != token) {  // the page was left meanwhile
             if (ok) FetchAddonsAsync();                       // installed all the same
             return;
@@ -399,6 +515,13 @@ void SettingsScreen::OrphanLinkLookup() {
     link_busy_ = link_update_busy_ = false;
 }
 
+// The version its Update failed on is no longer the one installed.
+void SettingsScreen::ForgetLinkUpdateError(const std::string& id) {
+    if (link_update_ != id || link_update_busy_) return;
+    link_update_.clear();
+    link_update_error_.clear();
+}
+
 void SettingsScreen::UninstallAddon(const std::string& id) {
     if (!host_ || addon_uninstall_busy_) return;
     addon_uninstall_error_.clear();
@@ -414,6 +537,8 @@ void SettingsScreen::UninstallAddon(const std::string& id) {
             if (addon_uninstall_ask_ == id) addon_uninstall_ask_.clear();
             if (addon_page_ == id) addon_page_.clear();
             addon_switches_.erase(id);
+            addon_updates_.erase(id);
+            ForgetLinkUpdateError(id);
         } else if (addon_uninstall_ask_ == id) {
             addon_uninstall_error_ = error;  // the question stays, with why
         }
@@ -433,6 +558,8 @@ std::shared_ptr<TextFieldControl> SettingsScreen::FocusedAddonTextField() const 
 
 void SettingsScreen::OpenAddonPage(const std::string& id) {
     addon_page_ = id;
+    addon_open_games_.clear();
+    addon_access_open_ = false;
     addon_text_edit_.reset();
     scroll_area_.scroll_y = 0;
     RebuildGroupRows(current_dpi_scale_);
@@ -445,13 +572,14 @@ namespace {
 
 // The row an add-on gets in the list and atop its own page: its switch as staged, its status from
 // the staged settings (a required one just filled in stops asking).
-std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& values, const std::map<std::string, bool>& staged) {
+std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& values, const std::map<std::string, bool>& staged,
+                                       std::shared_ptr<const FileIcon> picture) {
     auto row = std::make_shared<AddonRow>();
     row->name = a.name;
-    row->tint = AddonTint(a.id);
-    row->glyph = a.dev ? IconType::Folder : IconType::Puzzle;
+    row->icon = {std::move(picture), a.dev ? IconType::Folder : IconType::Puzzle, AddonTint(a.id)};
+    row->official = a.bundled || a.catalog;  // the flags, never the author its manifest claims
     if (a.dev) row->by = Tr(L"From a folder");
-    else if (!a.author.empty()) row->by = ombra::TrF(L"by {0}", {a.author});
+    else if (!row->official && !a.author.empty()) row->by = ombra::TrF(L"by {0}", {a.author});
     if (!a.link.empty()) row->by = (row->by.empty() ? L"" : row->by + L"  ·  ") + a.link;
     if (a.full_access) row->tag = Tr(L"Full access");
     row->description = a.description;
@@ -467,22 +595,55 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     } else if (a.state == "not_allowed") {
         row->status = Tr(L"Not allowed yet");
         row->tone = Tone::Warning;
+    } else if (a.state == "too_new") {
+        row->status = !a.newer.empty() ? ombra::TrF(L"Update to {0} to use it", {a.newer}) : NeedsOmbraText(a.needs_ombra);
+        row->tone = Tone::Warning;
+    } else if (a.state == "outdated") {
+        row->status = !a.error.empty()    ? a.error  // its developer's: the API version to move to
+                      : !a.newer.empty()   ? ombra::TrF(L"Update to {0} to use it", {a.newer})
+                      : !a.blocked.empty() ? NeedsOmbraText(a.needs_ombra)
+                                           : Tr(L"Needs an update from its author");
+        row->tone = Tone::Warning;
     } else if (a.state == "crashed" && !on) {
         row->status = Tr(L"Turned off: it crashed 3 times in 5 minutes");
         row->tone = Tone::Danger;
     } else if (!missing.empty()) {
         row->status = ombra::TrF(L"Needs {0} before it can run", {missing});
         row->tone = Tone::Warning;
+    } else if (on && WaitsForCs2(a, values)) {
+        row->status = Tr(L"Restart Counter-Strike 2 to get its events");
+        row->tone = Tone::Warning;
     } else if (!a.newer.empty()) {
         row->status = ombra::TrF(L"{0} installed  ·  {1} is out", {a.version, a.newer});
+    } else if (!a.blocked.empty()) {
+        row->status = NextNeedsOmbraText(a.version, a.blocked, a.needs_ombra);
     } else if (!on) {
         row->status = Tr(L"Off");
     } else if (!a.clip_actions.empty()) {
         row->status = ombra::TrF(L"In a clip's menu: {0}", {JoinList(a.clip_actions)});
+        if (a.on_save) row->status = std::wstring(Tr(L"Runs on every saved clip")) + L"  ·  " + row->status;
+        row->tone = Tone::Good;
+    } else if (a.on_save) {
+        row->status = Tr(L"Runs on every saved clip");
+        row->tone = Tone::Good;
+    } else if (a.always) {
+        row->status = Tr(L"Runs all the time");
         row->tone = Tone::Good;
     } else if (!a.games.empty()) {
-        row->status = ombra::TrF(L"Runs while you play {0}", {JoinList(a.games)});
-        row->tone = Tone::Good;
+        // Less the games switched off on its page: it doesn't start with those.
+        std::vector<std::wstring> games = a.games;
+        for (const AddonView::Game& g : a.game_settings) {
+            if (GameOn(a, g, values)) continue;
+            // One entry: another of its games can have the same title.
+            if (const auto it = std::find(games.begin(), games.end(), g.title); it != games.end()) games.erase(it);
+        }
+        if (games.empty()) {
+            row->status = Tr(L"All its games are off");
+        } else {
+            row->status = AnyGame(games) ? std::wstring(Tr(L"Runs while you play any game"))
+                                         : ombra::TrF(L"Runs while you play {0}", {JoinList(games)});
+            row->tone = Tone::Good;
+        }
     } else {
         row->status = Tr(L"On");
         row->tone = Tone::Good;
@@ -490,16 +651,67 @@ std::shared_ptr<AddonRow> MakeAddonRow(const AddonView& a, const JsonValue& valu
     return row;
 }
 
-// One plain sentence per permission (protocol.h scope names), as browser stores list them.
-AccessCard::Line ScopeLine(const std::string& scope) {
-    if (scope == "clips") return {IconType::Save, Tr(L"Save clips from what " OMBRA_PRODUCT_NAME " keeps")};
+// One plain sentence per permission (protocol.h scope names), as browser stores list them. Which
+// clips it reads depends on what starts it: a clip's menu, or (`on_save`) every saved clip.
+AccessCard::Line ScopeLine(const std::string& scope, bool on_save, bool in_menu) {
+    if (scope == "clip_read" && on_save)
+        return {IconType::Film, in_menu ? Tr(L"Read every clip " OMBRA_PRODUCT_NAME " saves, and any clip you use it on")
+                                        : Tr(L"Read every clip " OMBRA_PRODUCT_NAME " saves")};
+    if (scope == "clips") return {IconType::Save, Tr(L"Save clips from Instant Replay, and mark game moments in your clips and recordings")};
     if (scope == "recording") return {IconType::Record, Tr(L"Start and stop recordings of its own, and mark moments in them")};
     if (scope == "observe") return {IconType::Eye, Tr(L"See what " OMBRA_PRODUCT_NAME " is recording, and when games start and end")};
     if (scope == "control") return {IconType::Toggle, Tr(L"Turn Instant Replay on and off")};
     if (scope == "clip_read") return {IconType::Film, Tr(L"Read the clip you use it on")};
     if (scope == "clip_write") return {IconType::Plus, Tr(L"Save a new clip made from it, beside it in Clips")};
     if (scope == "progress") return {IconType::Bell, Tr(L"Show its progress while it works")};
+    if (scope == "cs2_data") return {IconType::Eye, Tr(L"Read your live Counter-Strike 2 match. " OMBRA_PRODUCT_NAME " keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off")};
+    if (scope == "internet") return {IconType::Globe, Tr(L"Use the internet and your local network. It can send out anything it can read")};
+    if (scope == "window") return {IconType::AppWindow, Tr(L"Show its own windows. While it runs, it can see your screen")};
+    if (scope == "performance") return {IconType::Eye, Tr(L"Read your game's fps and GPU stats")};
+    if (scope == "panels") return {IconType::Monitor, Tr(L"Show things over your game")};
+    if (scope == "media") return {IconType::Music, Tr(L"See and control media playback (music/video)")};
     return {IconType::Alert, ombra::WideFromUtf8(scope)};  // a newer engine's scope: its name, not nothing
+}
+
+std::wstring KeptApart() {
+    return Tr(L"Kept apart: it can't open your other files, programs or games.");
+}
+
+// "What it can do" on an installed add-on's page: its permissions, then when it runs.
+std::shared_ptr<AccessLines> MakeAccessLines(const AddonView& a) {
+    auto list = std::make_shared<AccessLines>();
+    for (const std::string& s : a.scopes) list->lines.push_back(ScopeLine(s, a.on_save, !a.clip_actions.empty()));
+    for (const std::wstring& c : a.clip_actions)
+        list->lines.push_back({IconType::Play, ombra::TrF(L"Runs when you pick “{0}” on a clip", {c})});
+    if (a.on_save) list->lines.push_back({IconType::Save, Tr(L"Runs every time a clip is saved")});
+    if (!a.games.empty())
+        list->lines.push_back({IconType::Gamepad2,
+                               !a.clip_actions.empty() || a.desktop ? (AnyGame(a.games) ? std::wstring(Tr(L"Runs while you play any game"))
+                                                                           : ombra::TrF(L"Runs while you play {0}", {JoinList(a.games)}))
+                               : AnyGame(a.games)      ? std::wstring(Tr(L"Runs only while you play a game"))
+                                                       : std::wstring(Tr(L"Runs only while you play a game it covers"))});
+    if (a.desktop) list->lines.push_back({IconType::Monitor, Tr(L"Runs all the time once you set one of its panels to Always")});
+    if (!a.full_access) list->kept = KeptApart();
+    return list;
+}
+
+// What a game's events come to, folded: "5 marked, 1 clipped, 1 off".
+std::wstring EventSummary(const AddonView& a, const AddonView::Game& g, const JsonValue& values) {
+    if (!GameOn(a, g, values)) return Tr(L"Off");
+    size_t marked = 0, clipped = 0, off = 0;
+    for (const std::string& id : g.settings) {
+        const AddonView::Setting* s = FindSetting(a, id);
+        if (!s || s->type != "event") continue;
+        const JsonValue* v = ValueOf(values, *s);
+        if (v->str == "clip") ++clipped;
+        else if (v->str == "marker") ++marked;
+        else ++off;
+    }
+    std::vector<std::wstring> parts;
+    if (marked) parts.push_back(ombra::TrNF(marked, L"{0} marked", L"{0} marked", {std::to_wstring(marked)}));
+    if (clipped) parts.push_back(ombra::TrNF(clipped, L"{0} clipped", L"{0} clipped", {std::to_wstring(clipped)}));
+    if (off) parts.push_back(ombra::TrNF(off, L"{0} off", L"{0} off", {std::to_wstring(off)}));
+    return JoinList(parts);
 }
 
 }  // namespace
@@ -511,6 +723,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
         row->note = addon_folder_error_;
         row->note_tone = SettingRow::Tone::Error;
         auto close = std::make_shared<ButtonControl>();
+        close->id = "addon-folder-error-ok";
         close->label = Tr(L"OK");
         close->in_row = true;
         close->on_click = [this] {
@@ -530,8 +743,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     // An update warns about full access only when it newly asks for it.
     const bool warn = o.full_access && (!update || o.new_full_access);
     auto card = std::make_shared<AccessCard>();
-    card->glyph = IconType::Puzzle;
-    card->tint = AddonTint(o.id);
+    card->icon = {AddonPicture(o.icon), IconType::Puzzle, AddonTint(o.id)};
     card->title = update ? ombra::TrF(L"Update {0}?", {o.name}) : ombra::TrF(L"Install {0}?", {o.name});
     const std::wstring version = update ? o.replaces + L" → " + o.version : o.version;
     card->by = o.author.empty() ? version : ombra::TrF(L"by {0}", {o.author}) + L"  ·  " + version;
@@ -552,9 +764,13 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     }
     std::vector<AccessCard::Line> can, already;
     for (const auto& s : o.scopes) {
-        const bool is_new = !update || std::find(o.new_scopes.begin(), o.new_scopes.end(), s) != o.new_scopes.end();
-        (is_new ? can : already).push_back(ScopeLine(s));
+        // An update that now runs on every saved clip reads clips it couldn't before.
+        const bool is_new = !update || std::find(o.new_scopes.begin(), o.new_scopes.end(), s) != o.new_scopes.end() ||
+                            (o.new_on_save && s == "clip_read");
+        (is_new ? can : already).push_back(ScopeLine(s, o.on_save, !o.clip_actions.empty()));
     }
+    const bool run_is_new = update && o.new_on_save;
+    if (run_is_new) can.push_back({IconType::Save, Tr(L"Run every time a clip is saved")});
     if (update) {
         card->sections.push_back({ombra::TrF(L"NEW IN {0}", {o.version}), can, false});
         card->sections.push_back({Tr(L"ALREADY ALLOWED"), already, true});
@@ -563,14 +779,18 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     }
     AccessCard::Section runs{Tr(L"WHEN IT RUNS"), {}, false};
     for (const auto& a : o.clip_actions) runs.lines.push_back({IconType::Play, ombra::TrF(L"When you pick “{0}” on a clip", {a})});
-    if (!o.games.empty()) runs.lines.push_back({IconType::Gamepad2, ombra::TrF(L"While you play {0}", {JoinList(o.games)})});
-    card->sections.push_back(std::move(runs));
+    if (!o.games.empty())
+        runs.lines.push_back({IconType::Gamepad2, AnyGame(o.games) ? std::wstring(Tr(L"While you play any game"))
+                                                                   : ombra::TrF(L"While you play {0}", {JoinList(o.games)})});
+    if (o.desktop) runs.lines.push_back({IconType::Monitor, Tr(L"All the time, once you set one of its panels to Always")});
+    if (o.on_save && !run_is_new) runs.lines.push_back({IconType::Save, Tr(L"Every time a clip is saved")});
+    if (!runs.lines.empty()) card->sections.push_back(std::move(runs));
     // Nothing vouches for the next release of a repo or a shared list: whoever controls it ships it.
     // So those never update by themselves (the catalog's pinned hashes are what allow that).
     if (!o.link.empty() || list)
         card->sections.push_back({Tr(L"UPDATES"), {{IconType::Replay, Tr(L"Its new releases wait for you to press Update: nobody checks them")}}, true});
     if (!o.full_access)
-        card->kept = Tr(L"Kept apart: it reaches only what is listed here, not your other files, programs or games.");
+        card->kept = KeptApart();
     card->error = addon_offer_error_;
     if (addon_offer_reveal_) {
         reveal_ = card;
@@ -578,6 +798,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     }
 
     card->install = std::make_shared<ButtonControl>();
+    card->install->id = "addon-offer-install";
     card->install->kind = ButtonControl::Kind::Primary;
     card->install->in_row = true;
     card->install->label = addon_offer_busy_ && update ? Tr(L"Updating…")
@@ -588,6 +809,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeAddonAccessCard() {
     card->install->enabled = !addon_offer_busy_ && (!warn || addon_offer_trust_);
     card->install->on_click = [this] { InstallAddonOffer(); };
     card->cancel = std::make_shared<ButtonControl>();
+    card->cancel->id = "addon-offer-cancel";
     card->cancel->label = Tr(L"Cancel");
     card->cancel->in_row = true;
     card->cancel->enabled = !addon_offer_busy_;  // the install is already under way
@@ -643,9 +865,11 @@ void SettingsScreen::BuildAddonsPage() {
         card->help = Tr(L"They add to what " OMBRA_PRODUCT_NAME " does, each in a process of its own.");
         // Install sits in the header, so it is there with or without Developer, and the access
         // card opens right under it.
-        auto install = std::make_shared<ButtonControl>();
-        install->label = Tr(L"Install from a folder…");
+        auto install = std::make_shared<IconButtonControl>();
+        install->id = "addon-from-folder";
+        install->glyph = IconButtonControl::Glyph::Icon;
         install->icon = IconType::Folder;
+        install->tooltip = Tr(L"Install from a folder");
         install->enabled = !addon_offer_busy_;
         install->on_click = [this] { PickAddonFolder(); };
         card->actions = {install};
@@ -658,8 +882,8 @@ void SettingsScreen::BuildAddonsPage() {
             if (a.dev) continue;
             ++n;
             const JsonValue* mine = values.Find(a.id);
-            auto row = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_);
-            if (std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
+            auto row = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
+            if (a.HasPage()) {
                 auto link = std::make_shared<LinkControl>();
                 link->id = "addon-settings:" + a.id;
                 link->icon = IconType::Sliders;
@@ -667,7 +891,37 @@ void SettingsScreen::BuildAddonsPage() {
                 link->on_click = [this, id = a.id] { OpenAddonPage(id); };
                 row->controls.push_back(link);
             }
-            if (!a.newer.empty()) {  // from a link: a new release waits for the user
+            if (!a.newer.empty() && a.catalog) {  // the catalog's newer version: as Browse's Update
+                const bool fetching = catalog_fetching_ == a.id;
+                const auto refused  = catalog_refusals_.find(a.id);
+                auto update = std::make_shared<ButtonControl>();
+                update->id = "addon-update:" + a.id;
+                update->in_row = true;
+                if (fetching) {
+                    row->status = Tr(L"Downloading and checking it…");
+                    update->label = Tr(L"Cancel");
+                    update->on_click = [this] {
+                        CancelCatalogFetch();
+                        RebuildGroupRows(current_dpi_scale_);
+                        if (host_) host_->RequestRepaint();
+                    };
+                } else {
+                    if (refused != catalog_refusals_.end()) {
+                        row->status = refused->second;
+                        row->tone = AddonRow::Tone::Danger;
+                    }
+                    update->label = refused != catalog_refusals_.end() ? Tr(L"Try again") : Tr(L"Update");
+                    update->enabled = catalog_fetching_.empty() && !addon_offer_busy_ && !addon_check_busy_;
+                    update->on_click = [this, id = a.id, version = ombra::NarrowUtf8(a.newer)] {
+                        CatalogAddon c;
+                        c.id = id;
+                        c.version = version;
+                        InstallFromCatalog(c, true);
+                    };
+                }
+                const bool offered = addon_offer_ && addon_offer_->id == a.id && addon_offer_->on_installed;
+                if (!offered) row->controls.push_back(update);
+            } else if (!a.newer.empty()) {  // from a link: a new release waits for the user
                 auto update = std::make_shared<ButtonControl>();
                 update->id = "addon-update:" + a.id;
                 update->label = Tr(L"Update");
@@ -677,31 +931,58 @@ void SettingsScreen::BuildAddonsPage() {
                 const bool offered = addon_offer_ && addon_offer_->id == a.id;  // its card answers instead
                 if (!offered) row->controls.push_back(update);
                 if (link_update_ == a.id && link_update_busy_) row->status = ombra::TrF(L"Looking at {0}…", {a.link});
-                if (link_update_ == a.id && !link_update_error_.empty()) {
-                    row->status = link_update_error_;
-                    row->tone = AddonRow::Tone::Danger;
-                }
+            }
+            // Outlives the button: a release found to hold nothing newer is no longer offered. One
+            // that needs a newer Onset already says so in the row's status.
+            if (link_update_ == a.id && !link_update_error_.empty() && a.blocked.empty()) {
+                row->status = link_update_error_;
+                row->tone = AddonRow::Tone::Danger;
             }
             switch_for(a, *row);
             // Uninstall: from the row's menu, then a question in place under the row.
             auto more = std::make_shared<IconButtonControl>();
             more->glyph = IconButtonControl::Glyph::More;
+            more->id = "addon-menu:" + a.id;
             more->tooltip = Tr(L"More");
             IconButtonControl* raw = more.get();
-            more->on_click = [this, raw, id = a.id] {
+            more->on_click = [this, raw, id = a.id, catalog = a.catalog] {
                 if (!host_) return;
                 D2D1_RECT_F at = raw->bounds;
                 at.top -= scroll_area_.scroll_y;
                 at.bottom -= scroll_area_.scroll_y;
+                std::vector<MenuItem> items;
+                // A catalog add-on's own say in Update add-ons automatically: a tick, staged like
+                // its switch; greyed while that switch, as staged, is off for all of them.
+                int upd_row = -1;
+                bool upd_on = true;
+                if (catalog) {
+                    const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& v) { return v.id == id; });
+                    if (it != addons_.end()) upd_on = it->updates;
+                    if (const auto st = addon_updates_.find(id); st != addon_updates_.end()) upd_on = st->second;
+                    const auto* all = EffectiveConfigValue("updates.addons");
+                    MenuItem upd;
+                    upd.label = Tr(L"Update by itself");
+                    upd.icon = upd_on ? IconType::Check : IconType::None;
+                    upd.enabled = !(all && all->type == JsonValue::Type::Bool && !all->b);
+                    upd_row = static_cast<int>(items.size());
+                    items.push_back(upd);
+                }
                 MenuItem un;
                 un.label = Tr(L"Uninstall");
                 un.icon = IconType::Trash;
                 un.danger = true;
                 un.enabled = !addon_uninstall_busy_;
+                items.push_back(un);
+                const int un_row = static_cast<int>(items.size()) - 1;
                 host_->ShowMenu(
-                    at, {un},
-                    [this, id](int row, int) {
-                        if (row != 0) return;
+                    at, items,
+                    [this, id, un_row, upd_row, upd_on](int row, int) {
+                        if (row == upd_row) {
+                            const auto it = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& v) { return v.id == id; });
+                            if (it != addons_.end()) StageAddonUpdates(*it, !upd_on);
+                            return;
+                        }
+                        if (row != un_row) return;
                         addon_uninstall_ask_ = id;
                         addon_uninstall_error_.clear();
                         RebuildGroupRows(current_dpi_scale_);
@@ -709,10 +990,13 @@ void SettingsScreen::BuildAddonsPage() {
                     },
                     nullptr, true);
             };
-            row->controls.push_back(more);
+            if (!a.bundled) row->controls.push_back(more);
+            else row->menu_gap = std::any_of(addons_.begin(), addons_.end(), [](const AddonView& o) { return !o.dev && !o.bundled; });
             card->rows.push_back(row);
-            // An update from its repo: the card opens under the add-on it replaces.
-            if (addon_offer_ && !addon_offer_->link.empty() && addon_offer_->id == a.id) card->rows.push_back(MakeAddonAccessCard());
+            // An update from its repo, or one pressed here from the catalog: the card opens under
+            // the add-on it replaces.
+            if (addon_offer_ && addon_offer_->id == a.id && (!addon_offer_->link.empty() || addon_offer_->on_installed))
+                card->rows.push_back(MakeAddonAccessCard());
             if (addon_uninstall_ask_ == a.id) card->rows.push_back(MakeUninstallAsk(a));
         }
         if (n == 0) {
@@ -725,13 +1009,116 @@ void SettingsScreen::BuildAddonsPage() {
         sec.AddRow(card);
     }
 
+    // Updates: the switch for all catalog add-ons (each can opt out from its ⋯ menu), and Check
+    // now, which also looks up the releases of add-ons installed from a link.
+    if (const FieldSpec* spec = FindSpec("updates.addons")) {
+        auto card = std::make_shared<CardContainer>();
+        card->title = Tr(L"Updates");
+        auto check = std::make_shared<ButtonControl>();
+        check->id = "addon-check-updates";
+        check->icon = addon_check_busy_ ? IconType::None : IconType::Replay;
+        check->label = addon_check_busy_ ? Tr(L"Cancel") : Tr(L"Check now");
+        check->also = {{Tr(L"Check now"), IconType::Replay}, {Tr(L"Cancel"), IconType::None}};
+        // The engine checks with the saved switches: an unsaved one would be ignored.
+        const bool unsaved = pending_changes_.count("updates.addons") || !addon_updates_.empty();
+        check->enabled = addon_check_busy_ || (catalog_fetching_.empty() && !addon_offer_busy_ && !link_update_busy_ && !unsaved);
+        check->on_click = [this] {
+            if (!addon_check_busy_) {
+                CheckAddonUpdates();
+                return;
+            }
+            addon_check_busy_ = false;
+            ++addon_check_seq_;  // its reply, cancelled or not, says nothing more
+            if (host_) {
+                JsonValue req = JsonValue::MakeObject();
+                req.Set("type", JsonValue::MakeStr("addon_fetch_cancel"));
+                host_->RequestAsync(std::move(req), 3000, [this](std::optional<JsonValue>) { FetchAddonsAsync(); });
+            }
+            RebuildGroupRows(current_dpi_scale_);
+            if (host_) host_->RequestRepaint();
+        };
+        card->actions = {check};
+        auto row = std::make_shared<SettingRow>();
+        row->title = Tr(L"Update add-ons automatically");
+        std::wstring help = Tr(L"Add-ons from " OMBRA_PRODUCT_NAME "'s catalog update when " OMBRA_PRODUCT_NAME
+                               " looks for its own updates. One that asks for more access waits for you.");
+        const auto* looks = EffectiveConfigValue("updates.check");
+        if (looks && looks->type == JsonValue::Type::Bool && !looks->b)
+            help = help + L" " + Tr(L"Looking for " OMBRA_PRODUCT_NAME "'s updates is off (Advanced), so they update only from Check now.");
+        row->help = std::move(help);
+        row->controls.push_back(MakeSwitch(*spec));
+        if (addon_check_busy_) {
+            row->note = Tr(L"Looking for updates\u2026");
+        } else if (addon_check_failed_) {
+            row->note = addon_check_note_;
+            row->note_tone = SettingRow::Tone::Error;
+        } else if (!addon_check_note_.empty()) {
+            row->note = addon_check_note_;
+            row->note_tone = SettingRow::Tone::Good;
+        } else if (addon_check_done_ && !addons_pending_) {
+            // Each add-on counts once. One that needs a newer Onset has the row below, and isn't up
+            // to date. A linked folder is its developer's.
+            size_t waiting = 0, outdated = 0;
+            bool   behind = false;
+            std::wstring outdated_name;
+            for (const AddonView& a : addons_) {
+                if (a.dev) continue;
+                if (!a.newer.empty()) {
+                    ++waiting;
+                } else if (!a.blocked.empty() || a.state == "too_new") {
+                    behind = true;
+                } else if (a.state == "outdated") {
+                    ++outdated;
+                    outdated_name = a.name;
+                }
+            }
+            if (waiting == 1) {
+                row->note = Tr(L"An update waits for you above.");
+            } else if (waiting > 1) {
+                row->note = ombra::TrF(L"{0} updates wait for you above.", {std::to_wstring(waiting)});
+            } else if (outdated == 1) {
+                row->note = ombra::TrF(L"{0} needs an update from its author.", {outdated_name});
+            } else if (outdated > 1) {
+                row->note = ombra::TrF(L"{0} add-ons need an update from their authors.", {std::to_wstring(outdated)});
+            } else if (!behind) {
+                row->note = Tr(L"Every add-on is up to date.");
+                row->note_tone = SettingRow::Tone::Good;
+            }
+        }
+        card->rows.push_back(row);
+        // Its own row, beside whatever the check itself had to say.
+        if (addon_check_done_ && !addon_check_busy_ && !addons_pending_) {
+            OmbraRowText text = AddonsNeedOmbra(addons_, update_, static_cast<int64_t>(std::time(nullptr)));
+            if (!text.title.empty()) {
+                auto needs = std::make_shared<SettingRow>();
+                needs->title = std::move(text.title);
+                needs->help = std::move(text.help);
+                if (text.button != OmbraRowText::Button::None) {
+                    const bool update = text.button == OmbraRowText::Button::Update;
+                    auto button = std::make_shared<ButtonControl>();
+                    button->id = "addon-update-ombra";
+                    button->label = update ? Tr(L"Update " OMBRA_PRODUCT_NAME) : Tr(L"Look for it");
+                    if (update) button->kind = ButtonControl::Kind::Primary;
+                    button->in_row = true;
+                    button->on_click = [this, update] {
+                        if (update) ShowWhatsNew(host_, update_, update_seeded_, [this] { RequestUpdateStatus(); });
+                        else SendUpdateCommand("update_check");
+                    };
+                    needs->controls.push_back(button);
+                }
+                card->rows.push_back(needs);
+            }
+        }
+        sec.AddRow(card);
+    }
+
     // Developer: the switch, then each linked folder.
     if (const FieldSpec* spec = FindSpec("developer.addons")) {
         auto card = std::make_shared<CardContainer>();
         card->title = Tr(L"Developer");
         auto row = std::make_shared<SettingRow>();
-        row->title = Tr(L"Run add-ons from a folder");
-        row->help = Tr(L"For add-ons you're making: \"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
+        row->title = Tr(L"Run add-ons you're making");
+        row->help = Tr(L"\"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
         auto sw = MakeSwitch(*spec);
         row->controls.push_back(sw);
         card->rows.push_back(row);
@@ -741,9 +1128,10 @@ void SettingsScreen::BuildAddonsPage() {
             for (const auto& a : addons_) {
                 if (!a.dev) continue;
                 const JsonValue* mine = values.Find(a.id);
-                auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_);
+                auto r = MakeAddonRow(a, mine ? *mine : JsonValue::MakeObject(), addon_switches_, AddonPicture(a.icon));
                 r->by = a.folder;
-                if (a.state != "broken" && std::any_of(a.settings.begin(), a.settings.end(), [](const AddonView::Setting& s) { return s.type != "info"; })) {
+                r->by_is_folder = true;
+                if (a.state != "broken" && a.HasPage()) {
                     auto link = std::make_shared<LinkControl>();
                     link->id = "addon-settings:" + a.id;
                     link->icon = IconType::Sliders;
@@ -752,6 +1140,7 @@ void SettingsScreen::BuildAddonsPage() {
                     r->controls.push_back(link);
                 }
                 auto unlink = std::make_shared<ButtonControl>();
+                unlink->id = "addon-unlink:" + a.id;
                 unlink->label = Tr(L"Unlink");
                 unlink->in_row = true;
                 unlink->on_click = [this, id = a.id] { UnlinkAddon(id); };
@@ -781,7 +1170,8 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
     sec.name = L"Add-on";
     const JsonValue all = StagedAddonValues();
     const JsonValue* mine_p = all.Find(a.id);
-    const JsonValue mine = mine_p && mine_p->type == JsonValue::Type::Object ? *mine_p : JsonValue::MakeObject();
+    JsonValue mine = mine_p && mine_p->type == JsonValue::Type::Object ? *mine_p : JsonValue::MakeObject();
+    DropUnfit(a.id, mine);
 
     auto back = std::make_shared<LinkControl>();
     back->id = "addons-back";
@@ -793,118 +1183,237 @@ void SettingsScreen::BuildAddonSettingsPage(const AddonView& a) {
 
     {
         auto card = std::make_shared<CardContainer>();
-        auto row = MakeAddonRow(a, mine, addon_switches_);
+        auto row = MakeAddonRow(a, mine, addon_switches_, AddonPicture(a.icon));
+        row->chevron_gap = !a.game_settings.empty();
         if (a.Switchable()) {
             auto sw = std::make_shared<SwitchControl>();
             sw->id = "addon:" + a.id;
+            sw->large = !a.game_settings.empty();  // as the games' under it
             const auto st = addon_switches_.find(a.id);
             sw->on = st != addon_switches_.end() ? st->second : a.Enabled();
             sw->on_change = [this, a](bool on) { StageAddonSwitch(a, on); };
             row->controls.push_back(sw);
         }
         card->rows.push_back(row);
+        if (a.ShowsPanels() && (a.state == "ready" || !a.Enabled())) {
+            auto hud = std::make_shared<SettingRow>();
+            hud->title = Tr(L"In your HUD");
+            hud->help  = a.Enabled() ? Tr(L"Where it shows over your game, its size and its look.") : Tr(L"Turn it on and save to arrange it.");
+            auto arrange = std::make_shared<ButtonControl>();
+            arrange->id = "addon-arrange";
+            arrange->label = Tr(L"Arrange");
+            arrange->icon = IconType::Layout;
+            arrange->in_row = true;
+            arrange->enabled = a.state == "ready";
+            arrange->on_click = [this, id = a.id, name = a.name] { host_->ArrangeAddon(id, name); };
+            hud->controls.push_back(arrange);
+            card->rows.push_back(hud);
+        }
+        if (auto access = MakeAccessLines(a); !access->lines.empty()) {
+            auto fold = std::make_shared<FoldRow>();
+            fold->id = "addon-access";
+            fold->title = a.full_access ? Tr(L"What it says it does") : Tr(L"What it can do");
+            fold->open = addon_access_open_;
+            fold->on_toggle = [this] {
+                addon_access_open_ = !addon_access_open_;
+                RebuildGroupRows(current_dpi_scale_);
+                if (host_) host_->RequestRepaint();
+            };
+            card->rows.push_back(fold);
+            if (addon_access_open_) card->rows.push_back(access);
+        }
         sec.AddRow(card);
     }
 
+    std::set<std::string> in_a_game;
+    for (const AddonView::Game& g : a.game_settings) {
+        in_a_game.insert(g.switch_id);
+        in_a_game.insert(g.settings.begin(), g.settings.end());
+        auto card = std::make_shared<CardContainer>();
+        card->rows.push_back(MakeAddonGameRow(a, g, mine));
+        sec.AddRow(card);
+    }
+
+    // The settings no game has.
     auto card = std::make_shared<CardContainer>();
     card->title = Tr(L"Settings");
-    auto reset = std::make_shared<ButtonControl>();
-    reset->label = Tr(L"Reset to defaults");
-    reset->enabled = mine_p != nullptr;
-    reset->on_click = [this, id = a.id] {
-        addon_text_edit_.reset();
-        JsonValue staged = StagedAddonValues();
-        std::erase_if(staged.obj, [&](const auto& kv) { return kv.first == id; });
-        StageAddonValues(staged);
-    };
-    card->actions = {reset};
-
-    for (const auto& s : a.settings) {
-        if (s.type == "info") {
-            auto info = std::make_shared<InfoLine>();
-            info->text = s.title;
-            card->rows.push_back(info);
-            continue;
-        }
-        const JsonValue* v = ValueOf(mine, s);
-        auto row = std::make_shared<SettingRow>();
-        row->title = s.title;
-        row->help = s.description;
-        const std::string addon = a.id, setting = s.id;
-        if (s.type == "checkbox") {
-            auto sw = std::make_shared<SwitchControl>();
-            sw->id = "addon:" + addon + ":" + setting;
-            sw->on = v && v->type == JsonValue::Type::Bool && v->b;
-            sw->on_change = [this, addon, setting](bool on) { StageAddonValue(addon, setting, JsonValue::MakeBool(on)); };
-            row->controls.push_back(sw);
-        } else if (s.type == "number") {
-            auto sl = std::make_shared<SliderControl>();
-            sl->id = "addon:" + addon + ":" + setting;
-            sl->min = s.min;
-            sl->max = s.max;
-            sl->step = s.step;
-            sl->value = v && v->type == JsonValue::Type::Number ? v->num : s.min;
-            sl->on_change = [this, addon, setting](double x) { StageAddonValue(addon, setting, JsonValue::MakeNum(x)); };
-            row->controls.push_back(sl);
-        } else if (s.type == "dropdown") {
-            auto sel = std::make_shared<SelectControl>();
-            sel->id = "addon:" + addon + ":" + setting;
-            std::vector<std::string> values;
-            for (const auto& [value, title] : s.options) {
-                sel->options.push_back(title.empty() ? ombra::WideFromUtf8(value) : title);
-                values.push_back(value);
-                if (v && v->type == JsonValue::Type::String && v->str == value) sel->selected = static_cast<int>(values.size()) - 1;
-            }
-            sel->on_change = [this, addon, setting, values](int i) {
-                if (i >= 0 && i < static_cast<int>(values.size())) StageAddonValue(addon, setting, JsonValue::MakeStr(values[i]));
-            };
-            row->controls.push_back(sel);
-        } else if (s.type == "text") {
-            auto field = std::make_shared<TextFieldControl>();
-            field->id = "addon:" + addon + ":" + setting;
-            field->text = v && v->type == JsonValue::Type::String ? ombra::WideFromUtf8(v->str) : std::wstring();
-            field->placeholder = s.required ? Tr(L"Required") : std::wstring();
-            // What the engine would refuse never gets typed: control characters, past max_length bytes.
-            field->accept_char = [](wchar_t c) { return c >= 0x20 && c != 0x7f; };
-            field->width_dip = 260.0f;
-            field->max_length = s.max_length;  // characters; the bytes are checked below
-            if (addon_text_edit_ && addon_text_edit_->field_id == field->id) {
-                field->focused = true;
-                field->SetCaret(addon_text_edit_->caret);
-            }
-            addon_text_fields_.push_back(field);
-            const size_t max_bytes = s.max_length;
-            const std::wstring built = field->text;
-            const size_t built_caret = field->focused ? field->Caret() : built.size();
-            std::weak_ptr<TextFieldControl> weak = field;
-            field->on_edit = [this, addon, setting, max_bytes, built, built_caret, weak](const std::wstring& text) {
-                std::string utf8 = ombra::NarrowUtf8(text);
-                if (max_bytes && utf8.size() > max_bytes) {
-                    // Past the engine's limit in UTF-8 bytes: the edit doesn't land. Every landed edit
-                    // rebuilds the page, so `built` is the text just before this one.
-                    if (auto f = weak.lock()) {
-                        f->text = built;
-                        f->SetCaret((std::min)(built_caret, built.size()));
-                    }
-                    return;
-                }
-                StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(utf8)));
-            };
-            if (s.required && field->text.empty()) {
-                row->note = Tr(L"Needed before it can run");
-                row->note_tone = SettingRow::Tone::Warning;
-            }
-            row->controls.push_back(field);
-        }
-        card->rows.push_back(row);
-    }
-    if (card->rows.empty()) {
+    for (const auto& s : a.settings)
+        if (!in_a_game.count(s.id)) card->rows.push_back(MakeAddonSettingRow(a.id, s, mine, true));
+    if (card->rows.empty() && a.game_settings.empty()) {
         auto info = std::make_shared<InfoLine>();
         info->text = Tr(L"It has no settings.");
         card->rows.push_back(info);
     }
-    sec.AddRow(card);
+    if (!card->rows.empty()) {
+        const auto ours = [in_a_game](const auto& kv) { return !in_a_game.count(kv.first); };
+        auto reset = std::make_shared<ButtonControl>();
+        reset->id = "addon-reset:" + a.id;
+        reset->label = Tr(L"Reset to defaults");
+        reset->enabled = std::any_of(mine.obj.begin(), mine.obj.end(), ours);
+        reset->on_click = [this, id = a.id, ours] { ResetAddonValues(id, ours); };
+        card->actions = {reset};
+        sec.AddRow(card);
+    }
     groups_.push_back(std::move(sec));
+}
+
+void SettingsScreen::ResetAddonValues(const std::string& addon,
+                                      const std::function<bool(const std::pair<std::string, JsonValue>&)>& which) {
+    addon_text_edit_.reset();
+    JsonValue staged = StagedAddonValues();
+    for (auto& [id, values] : staged.obj)
+        if (id == addon) {
+            std::erase_if(values.obj, which);
+            DropUnfit(addon, values);
+        }
+    std::erase_if(staged.obj, [&](const auto& kv) { return kv.first == addon && kv.second.obj.empty(); });
+    StageAddonValues(staged);
+}
+
+std::shared_ptr<Widget> SettingsScreen::MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const JsonValue& mine) {
+    auto row = std::make_shared<GameSettingsRow>();
+    row->name = g.title;
+    row->summary = EventSummary(a, g, mine);
+    row->help = g.description;
+    row->icon = AddonPicture(g.icon);
+    const bool on = GameOn(a, g, mine);
+    row->on = std::make_shared<SwitchControl>();
+    row->on->id = "addon:" + a.id + ":" + g.switch_id;
+    row->on->large = true;
+    row->on->on = on;
+    row->on->on_change = [this, addon = a.id, setting = g.switch_id](bool v) { StageAddonValue(addon, setting, JsonValue::MakeBool(v)); };
+    row->open = addon_open_games_.count(g.exe) != 0;
+    row->head->id = row->on->id + ":fold";
+    row->head->on_click = [this, exe = g.exe] {
+        if (!addon_open_games_.erase(exe)) addon_open_games_.insert(exe);
+        RebuildGroupRows(current_dpi_scale_);
+        if (host_) host_->RequestRepaint();
+    };
+    if (!row->open) return row;
+
+    // Only what is under it: the switch stays as the user put it, and so do the other games.
+    const auto ours = [ids = g.settings](const auto& kv) { return std::find(ids.begin(), ids.end(), kv.first) != ids.end(); };
+    row->reset = std::make_shared<ButtonControl>();
+    row->reset->id = row->on->id + ":reset";
+    row->reset->label = Tr(L"Reset to defaults");
+    row->reset->in_row = true;
+    row->reset->enabled = on && std::any_of(mine.obj.begin(), mine.obj.end(), ours);
+    row->reset->on_click = [this, id = a.id, ours] { ResetAddonValues(id, ours); };
+    for (const std::string& id : g.settings)
+        if (const AddonView::Setting* s = FindSetting(a, id)) row->rows.push_back(MakeAddonSettingRow(a.id, *s, mine, on));
+    return row;
+}
+
+std::shared_ptr<Widget> SettingsScreen::MakeAddonSettingRow(const std::string& addon, const AddonView::Setting& s,
+                                                            const JsonValue& mine, bool enabled) {
+    if (s.type == "info") {
+        auto info = std::make_shared<InfoLine>();
+        info->text = s.title;
+        return info;
+    }
+    const JsonValue* v = ValueOf(mine, s);
+    auto row = std::make_shared<SettingRow>();
+    row->title = s.title;
+    row->help = s.description;
+    row->enabled = enabled;
+    const std::string setting = s.id;
+    auto add = [&](std::shared_ptr<Control> c) {
+        c->id = "addon:" + addon + ":" + setting;
+        c->enabled = enabled;
+        row->controls.push_back(std::move(c));
+    };
+    // The stored value's place among `values`, and what picking another stages.
+    auto picked = [&](const std::vector<std::string>& values, int fallback) {
+        const auto it = std::find(values.begin(), values.end(), v && v->type == JsonValue::Type::String ? v->str : std::string());
+        return it == values.end() ? fallback : static_cast<int>(it - values.begin());
+    };
+    auto pick = [this, addon, setting](std::vector<std::string> values) {
+        return [this, addon, setting, values = std::move(values)](int i) {
+            if (i >= 0 && i < static_cast<int>(values.size())) StageAddonValue(addon, setting, JsonValue::MakeStr(values[i]));
+        };
+    };
+    const auto needed = [&](const std::wstring& text) {
+        if (!s.required || !text.empty()) return;
+        row->note = Tr(L"Needed before it can run");
+        row->note_tone = SettingRow::Tone::Warning;
+    };
+    if (s.type == "checkbox") {
+        auto sw = std::make_shared<SwitchControl>();
+        sw->on = v && v->type == JsonValue::Type::Bool && v->b;
+        sw->on_change = [this, addon, setting](bool on) { StageAddonValue(addon, setting, JsonValue::MakeBool(on)); };
+        add(sw);
+    } else if (s.type == "number") {
+        auto sl = std::make_shared<SliderControl>();
+        sl->min = s.min;
+        sl->max = NearestFit(s, s.max);
+        sl->step = s.step;
+        sl->value = v && v->type == JsonValue::Type::Number ? v->num : s.min;
+        sl->on_change = [this, addon, s](double x) { StageAddonValue(addon, s.id, JsonValue::MakeNum(NearestFit(s, x))); };
+        add(sl);
+    } else if (s.type == "event") {
+        const std::vector<std::string> values{"off", "marker", "clip"};
+        auto seg = std::make_shared<SegmentedControl>();
+        seg->options = {Tr(L"Off"), Tr(L"Marker"), Tr(L"Clip")};
+        seg->selected = picked(values, 0);
+        seg->on_change = pick(values);
+        row->mark = s.marker;
+        row->mark_important = s.important;
+        row->faded = seg->selected == 0;  // places none
+        add(seg);
+    } else if (s.type == "dropdown") {
+        auto sel = std::make_shared<SelectControl>();
+        std::vector<std::string> values;
+        for (const auto& [value, title] : s.options) {
+            sel->options.push_back(title.empty() ? ombra::WideFromUtf8(value) : title);
+            values.push_back(value);
+        }
+        sel->selected = picked(values, sel->selected);
+        sel->on_change = pick(values);
+        OpenMenuFrom(sel);
+        add(sel);
+    } else if (s.type == "text") {
+        auto field = std::make_shared<TextFieldControl>();
+        add(field);
+        field->text = v && v->type == JsonValue::Type::String ? ombra::WideFromUtf8(v->str) : std::wstring();
+        field->placeholder = s.required ? Tr(L"Required") : std::wstring();
+        // What the engine would refuse never gets typed: control characters, past max_length bytes.
+        field->accept_char = [](wchar_t c) { return c >= 0x20 && c != 0x7f; };
+        field->width_dip = 260.0f;
+        field->max_length = s.max_length;  // characters; the bytes are checked below
+        if (enabled && addon_text_edit_ && addon_text_edit_->field_id == field->id) {
+            field->focused = true;
+            field->SetCaret(addon_text_edit_->caret);
+        }
+        addon_text_fields_.push_back(field);
+        const size_t max_bytes = field->max_paste_bytes = s.max_length;
+        const std::wstring built = field->text;
+        const size_t built_caret = field->focused ? field->Caret() : built.size();
+        std::weak_ptr<TextFieldControl> weak = field;
+        field->on_edit = [this, addon, setting, max_bytes, built, built_caret, weak](const std::wstring& text) {
+            std::optional<std::string> utf8 = TextWithin(text, max_bytes);
+            if (!utf8) {
+                // Past the engine's limit: the edit doesn't land. Every landed edit
+                // rebuilds the page, so `built` is the text just before this one.
+                if (auto f = weak.lock()) {
+                    f->text = built;
+                    f->SetCaret((std::min)(built_caret, built.size()));
+                }
+                return;
+            }
+            StageAddonValue(addon, setting, JsonValue::MakeStr(std::move(*utf8)));
+        };
+        needed(field->text);
+    } else if (s.type == "template") {
+        auto field = std::make_shared<TemplateFieldControl>();
+        add(field);
+        FillTemplateField(s, *field);
+        field->text = v && v->type == JsonValue::Type::String ? ombra::WideFromUtf8(v->str) : std::wstring();
+        WireTemplateField(field, s.def.type == JsonValue::Type::String ? s.def.str : std::string(),
+                          [this, addon, setting](const std::string& text) { StageAddonValue(addon, setting, JsonValue::MakeStr(text)); });
+        row->align_top = true;
+        needed(field->text);
+    }
+    return row;
 }
 
 std::shared_ptr<Widget> SettingsScreen::MakeUninstallAsk(const AddonView& a) {
@@ -916,6 +1425,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeUninstallAsk(const AddonView& a) {
         row->note_tone = SettingRow::Tone::Error;
     }
     auto cancel = std::make_shared<ButtonControl>();
+    cancel->id = "addon-uninstall-cancel";
     cancel->label = Tr(L"Cancel");
     cancel->in_row = true;
     cancel->on_click = [this] {
@@ -925,6 +1435,7 @@ std::shared_ptr<Widget> SettingsScreen::MakeUninstallAsk(const AddonView& a) {
         if (host_) host_->RequestRepaint();
     };
     auto go = std::make_shared<ButtonControl>();
+    go->id = "addon-uninstall";
     go->label = addon_uninstall_busy_ ? Tr(L"Uninstalling…") : Tr(L"Uninstall");
     go->kind = ButtonControl::Kind::Danger;
     go->in_row = true;
@@ -961,7 +1472,10 @@ void SettingsScreen::ApplyCatalogReply(const JsonValue* resp) {
             c.author = Wide(o, "author");
             c.description = Wide(o, "description");
             c.source = Narrow(o, "source");
+            c.icon = Wide(o, "icon");
             c.full_access = Narrow(o, "access") == "full";
+            if (o.Find("needs_ombra")) c.needs_ombra = Wide(o, "needs_ombra");
+            c.outdated = Flag(o, "outdated");
             catalog_.push_back(std::move(c));
         }
     }
@@ -994,12 +1508,38 @@ void SettingsScreen::FetchCatalogAsync(bool refresh) {
     host_->RequestAsync(std::move(req), 60000, [this, gen](std::optional<JsonValue> resp) {
         if (gen != catalog_generation_) return;
         ApplyCatalogReply(resp ? &*resp : nullptr);
+        if (resp && Flag(*resp, "icons_missing")) FetchCatalogIconsAsync();
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     });
 }
 
-void SettingsScreen::InstallFromCatalog(const CatalogAddon& c) {
+void SettingsScreen::FetchCatalogIconsAsync() {
+    if (!host_) return;
+    JsonValue req = JsonValue::MakeObject();
+    req.Set("type", JsonValue::MakeStr("addon_catalog"));
+    req.Set("icons", JsonValue::MakeBool(true));
+    // Only the pictures: this reply knows nothing of how the refresh went. Those that failed wait
+    // for the next listing.
+    host_->RequestAsync(std::move(req), 65000, [this, gen = catalog_generation_](std::optional<JsonValue> resp) {
+        if (gen != catalog_generation_ || !resp || !Flag(*resp, "ok")) return;
+        const auto* arr = resp->Find("addons");
+        if (!arr || arr->type != JsonValue::Type::Array) return;
+        bool any = false;
+        for (const auto& o : arr->arr)
+            for (CatalogAddon& c : catalog_)
+                if (const std::wstring icon = Wide(o, "icon"); !icon.empty() && c.icon != icon && c.source.empty() &&
+                                                               c.id == Narrow(o, "addon") && c.version == Narrow(o, "version")) {
+                    c.icon = icon;
+                    any = true;
+                }
+        if (!any) return;
+        RebuildGroupRows(current_dpi_scale_);
+        if (host_) host_->RequestRepaint();
+    });
+}
+
+void SettingsScreen::InstallFromCatalog(const CatalogAddon& c, bool on_installed) {
     if (!host_ || !catalog_fetching_.empty() || addon_offer_busy_) return;
     DropAddonOffer();  // one card at a time
     addon_folder_error_.clear();
@@ -1012,7 +1552,7 @@ void SettingsScreen::InstallFromCatalog(const CatalogAddon& c) {
     if (!c.source.empty()) req.Set("source", JsonValue::MakeStr(c.source));
     // Downloading and checking the zip may take minutes. A reply after Cancel or leaving the page
     // (both bump the sequence) opens nothing, and its staged copy is dropped.
-    host_->RequestAsync(std::move(req), 600000, [this, id = c.id, seq = addon_offer_seq_](std::optional<JsonValue> resp) {
+    host_->RequestAsync(std::move(req), 600000, [this, id = c.id, on_installed, seq = addon_offer_seq_](std::optional<JsonValue> resp) {
         if (seq != addon_offer_seq_) {
             if (resp && Flag(*resp, "ok") && host_) {
                 JsonValue drop = JsonValue::MakeObject();
@@ -1036,6 +1576,7 @@ void SettingsScreen::InstallFromCatalog(const CatalogAddon& c) {
             ApplyAddonOfferReply(&*resp);
             if (addon_offer_) {
                 addon_offer_->catalog_id = id;
+                addon_offer_->on_installed = on_installed;
             } else {  // a reply it couldn't use: say so under the row, not on the other tab
                 catalog_refusals_[id] = addon_folder_error_.empty() ? Tr(L"It couldn't be installed.") : addon_folder_error_;
                 addon_folder_error_.clear();
@@ -1132,6 +1673,73 @@ bool Contains(const std::wstring& text, const std::wstring& lower_query) {
 
 }  // namespace
 
+OmbraRowText AddonsNeedOmbra(const std::vector<AddonView>& addons, const UpdateView& update, int64_t now_unix) {
+    // `latest`: a newer version needs it. A too_new one needs it to run, whatever waits behind that.
+    struct Need { const AddonView* a; bool latest; };
+    std::vector<Need> all, covered;
+    const bool offered = HomeUpdateOffer(update) != UpdateOffer::None;
+    const std::wstring latest = ombra::WideFromUtf8(update.latest);
+    for (const AddonView& a : addons) {
+        if (a.dev || !a.newer.empty() || (a.blocked.empty() && a.state != "too_new")) continue;
+        const Need need{&a, a.state != "too_new"};
+        all.push_back(need);
+        if (offered && !a.needs_ombra.empty() && CompareVersions(latest, a.needs_ombra) >= 0) covered.push_back(need);
+    }
+    OmbraRowText out;
+    if (all.empty()) return out;
+
+    const auto pick = [](const std::vector<Need>& needs, std::wstring for_latest, std::wstring to_run, std::wstring both) {
+        const auto latest_of = static_cast<size_t>(std::count_if(needs.begin(), needs.end(), [](const Need& n) { return n.latest; }));
+        return latest_of == needs.size() ? for_latest : latest_of == 0 ? to_run : both;
+    };
+    if (!covered.empty()) {
+        const std::wstring n = std::to_wstring(covered.size());
+        const std::wstring& name = covered[0].a->name;
+        out.title = covered.size() == 1
+                        ? pick(covered, ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to get the latest version of {0}", {name}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use {0}", {name}), {})
+                        : pick(covered, ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to get the latest version of {0} add-ons", {n}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use {0} add-ons", {n}),
+                               ombra::TrF(L"Update " OMBRA_PRODUCT_NAME " to use or update {0} add-ons", {n}));
+        out.help = HomeUpdateOffer(update) == UpdateOffer::Install
+                       ? ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is ready to install.", {latest})
+                       : ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is out.", {latest});
+        out.button = OmbraRowText::Button::Update;
+        return out;
+    }
+
+    bool unsaid = false;
+    for (const Need& n : all) unsaid = unsaid || n.a->needs_ombra.empty();
+    if (all.size() == 1) {
+        const std::wstring &name = all[0].a->name, &version = all[0].a->needs_ombra;
+        out.title = version.empty()
+                        ? pick(all, ombra::TrF(L"The latest version of {0} needs a newer " OMBRA_PRODUCT_NAME, {name}),
+                               ombra::TrF(L"{0} needs a newer " OMBRA_PRODUCT_NAME, {name}), {})
+                        : pick(all, ombra::TrF(L"The latest version of {0} needs " OMBRA_PRODUCT_NAME " {1}", {name, version}),
+                               ombra::TrF(L"{0} needs " OMBRA_PRODUCT_NAME " {1}", {name, version}), {});
+    } else {
+        const std::wstring n = std::to_wstring(all.size());
+        out.title = pick(all, ombra::TrF(L"The latest versions of {0} add-ons need a newer " OMBRA_PRODUCT_NAME, {n}),
+                         ombra::TrF(L"{0} add-ons need a newer " OMBRA_PRODUCT_NAME, {n}),
+                         ombra::TrF(L"{0} add-ons need a newer " OMBRA_PRODUCT_NAME " to run or update", {n}));
+    }
+    const std::string& s = update.state;
+    if (offered && unsaid) {  // may be enough: the add-on doesn't say which it needs
+        out.help = ombra::TrF(L"" OMBRA_PRODUCT_NAME " {0} is out and may be enough.", {latest});
+        out.button = OmbraRowText::Button::Update;
+    } else if (s == "up_to_date" || s == "ready" || s == "available") {
+        // Only a look from the last hour can say what isn't out.
+        const bool fresh = update.last_check_unix > 0 && now_unix - update.last_check_unix < 3600;
+        out.help = fresh ? Tr(L"It isn't out yet.") : Tr(L"It wasn't out when " OMBRA_PRODUCT_NAME " last looked.");
+        if (!fresh) out.button = OmbraRowText::Button::Look;
+    } else {
+        bool is_error = false;
+        out.help = UpdateStatusLine(update, false, now_unix, &is_error);
+        if (s == "idle" || s == "failed") out.button = OmbraRowText::Button::Look;
+    }
+    return out;
+}
+
 void SettingsScreen::AddFromLink() {
     if (!host_ || link_busy_) return;
     const std::wstring link = NormalizeAddonLink(link_text_);
@@ -1153,6 +1761,7 @@ void SettingsScreen::RequestLinkOffer(const std::wstring& link, const std::strin
     (update_id.empty() ? link_busy_ : link_update_busy_) = true;
     link_update_ = update_id;
     link_update_error_.clear();
+    link_update_failed_on_.reset();
     {
         JsonValue req = JsonValue::MakeObject();
         req.Set("type", JsonValue::MakeStr("addon_link"));
@@ -1173,6 +1782,11 @@ void SettingsScreen::RequestLinkOffer(const std::wstring& link, const std::strin
             std::wstring error;
             if (!ReplyOk(resp, &error)) {
                 (update_id.empty() ? link_error_ : link_update_error_) = error;
+                // Back to the field, disabled meanwhile, to correct it, unless the user is elsewhere.
+                if (update_id.empty() && link_open_ && !PlaceOfFocus() && !(key_place_ && key_place_->ring) &&
+                    !rail_.focused && !tabs_.focused)
+                    addon_text_edit_ = AddonTextEdit{"addon-link", link_text_.size(), true};
+                FetchAddonsAsync();  // the download may have shown an installed one has no update
             } else if (!update_id.empty()) {
                 if (offer) {
                     ApplyAddonOfferReply(&*resp);
@@ -1282,6 +1896,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
         field->on_commit = [this](const std::wstring&) { AddFromLink(); };
         panel->field = field;
         panel->cancel = std::make_shared<ButtonControl>();
+        panel->cancel->id = "addon-link-cancel";
         panel->cancel->label = Tr(L"Cancel");
         panel->cancel->in_row = true;
         panel->cancel->on_click = [this, refresh] {
@@ -1292,6 +1907,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             refresh();
         };
         panel->add = std::make_shared<ButtonControl>();
+        panel->add->id = "addon-link-add";
         panel->add->kind = ButtonControl::Kind::Primary;
         panel->add->in_row = true;
         panel->add->label = Tr(L"Add");  // the busy line says it's checking; the field keeps its width
@@ -1322,6 +1938,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
             row->note = catalog_error_;
             row->note_tone = SettingRow::Tone::Error;
             auto again = std::make_shared<ButtonControl>();
+            again->id = "catalog-retry";
             again->label = Tr(L"Try again");
             again->in_row = true;
             again->on_click = [this] { FetchCatalogAsync(true); RebuildGroupRows(current_dpi_scale_); if (host_) host_->RequestRepaint(); };
@@ -1359,22 +1976,39 @@ void SettingsScreen::BuildAddonsBrowsePage() {
     auto add_row = [&](CardContainer& card, const CatalogAddon& c) {
             auto row = std::make_shared<AddonRow>();
             row->name = c.name;
-            row->tint = AddonTint(c.id);
+            row->icon.tint = AddonTint(c.id);
+            row->icon.picture = AddonPicture(c.icon);
             row->official = c.source.empty();
             if (!row->official && !c.author.empty()) row->by = ombra::TrF(L"by {0}", {c.author});
             if (c.full_access) row->tag = Tr(L"Full access");
             row->description = c.description;
             using Tone = AddonRow::Tone;
-            const auto installed = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) { return a.id == c.id && !a.dev; });
             const std::wstring version = ombra::WideFromUtf8(c.version);
-            const bool newer = installed != addons_.end() && CompareVersions(version, installed->version) > 0;
+            // One too new for this Onset gives way to any that runs, as if it weren't installed.
+            const auto installed = std::find_if(addons_.begin(), addons_.end(), [&](const AddonView& a) {
+                return a.id == c.id && !a.dev && (a.state != "too_new" || CompareVersions(version, a.version) > 0);
+            });
+            // One that comes with Onset updates with it.
+            const bool newer = installed != addons_.end() && !installed->bundled && CompareVersions(version, installed->version) > 0;
             auto button = std::make_shared<ButtonControl>();
-            button->id = "catalog:" + c.id;
+            button->id = "catalog:" + (c.source.empty() ? c.id : c.source + "/" + c.id);  // two lists can have the same one
             button->in_row = true;
             if (catalog_fetching_ == c.id) {
                 row->status = Tr(L"Downloading and checking it…");
                 button->label = Tr(L"Cancel");
                 button->on_click = [this, refresh] { CancelCatalogFetch(); refresh(); };
+            } else if (c.needs_ombra && (installed == addons_.end() || newer)) {
+                if (installed != addons_.end() && installed->FitsOmbra() && installed->state != "broken") {
+                    row->status = NextNeedsOmbraText(installed->version, version, *c.needs_ombra);
+                } else {
+                    row->status = NeedsOmbraText(*c.needs_ombra);
+                    row->tone = Tone::Warning;
+                }
+                button = nullptr;
+            } else if (c.outdated && (installed == addons_.end() || newer || installed->state == "outdated")) {
+                row->status = Tr(L"Needs an update from its author");
+                row->tone = Tone::Warning;
+                button = nullptr;
             } else if (const auto why = catalog_refusals_.find(c.id); why != catalog_refusals_.end()) {
                 row->status = why->second;
                 row->tone = Tone::Danger;
@@ -1392,7 +2026,8 @@ void SettingsScreen::BuildAddonsBrowsePage() {
                 button->enabled = catalog_fetching_.empty() && !addon_offer_busy_;
                 button->on_click = [this, c] { InstallFromCatalog(c); };
             }
-            const bool offered = addon_offer_ && addon_offer_->catalog_id == c.id;  // its card answers instead
+            // Its card answers instead (under its row on Installed when its Update was pressed there).
+            const bool offered = addon_offer_ && addon_offer_->catalog_id == c.id && !addon_offer_->on_installed;
             if (button && !offered) row->controls.push_back(button);
             card.rows.push_back(row);
             // The access card opens under the add-on it is for.
@@ -1420,6 +2055,7 @@ void SettingsScreen::BuildAddonsBrowsePage() {
                                         : ombra::TrF(L"A list shared by {0}  ·  not checked by " OMBRA_PRODUCT_NAME, {src.author});
         auto more = std::make_shared<IconButtonControl>();
         more->glyph = IconButtonControl::Glyph::More;
+        more->id = "catalog-source:" + src.id;
         more->tooltip = Tr(L"More");
         IconButtonControl* raw = more.get();
         more->on_click = [this, raw, id = src.id] {
@@ -1469,6 +2105,50 @@ void SettingsScreen::BuildAddonsBrowsePage() {
 // --- Fixtures -----------------------------------------------------------------------------------
 
 bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
+    if (kind == "blocked") {  // the updates that waited turned out to need a newer Onset
+        for (AddonView& a : addons_) {
+            if (a.newer.empty()) continue;
+            a.blocked = std::move(a.newer);
+            a.newer.clear();
+            if (!a.catalog) a.needs_ombra = L"0.6.0";  // the catalog's says only its API
+        }
+        RebuildGroupRows(current_dpi_scale_);
+        return true;
+    }
+    // Check now has answered: what is left needs a newer Onset to run (checkedrun), for its latest
+    // version (checkedlatest) or both (checkedboth), or needs its author (checkedauthor).
+    if (kind.rfind("checked", 0) == 0) {
+        const std::string left = kind.substr(7);
+        if (left != "run" && left != "latest" && left != "both" && left != "author") return false;
+        for (AddonView& a : addons_) {
+            if (a.link == L"github.com/kairo-dev/ombra-valorant" && (left == "latest" || left == "both")) {
+                a.blocked = a.newer;
+                a.needs_ombra = L"0.6.0";
+            }
+            a.newer.clear();
+        }
+        std::erase_if(addons_, [&](const AddonView& a) {
+            return !a.dev && ((a.state == "too_new" && left != "run" && left != "both") || (a.state == "outdated" && left != "author"));
+        });
+        addon_check_done_ = true;
+        RebuildGroupRows(current_dpi_scale_);
+        return true;
+    }
+    if (kind == "cs2restart") {  // switched on while Counter-Strike 2 runs
+        for (AddonView& a : addons_) a.cs2_restart = a.id == "game-events";
+        RebuildGroupRows(current_dpi_scale_);
+        return true;
+    }
+    if (kind == "linkbehind") {  // Update pressed: the release holds no newer version, so none is offered
+        for (AddonView& a : addons_) {
+            if (a.link.empty()) continue;
+            a.newer.clear();
+            link_update_ = a.id;
+            link_update_error_ = L"Can't update: the latest release contains version " + a.version + L", and you already have " + a.version + L".";
+        }
+        RebuildGroupRows(current_dpi_scale_);
+        return true;
+    }
     auto strs = [](std::initializer_list<const char*> items) {
         JsonValue arr = JsonValue::MakeArray();
         for (const char* s : items) arr.arr.push_back(JsonValue::MakeStr(s));
@@ -1485,10 +2165,33 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
     if (kind == "confined") {
         r.Set("addon", JsonValue::MakeStr("callout-captions"));
         r.Set("name", JsonValue::MakeStr("Callout captions"));
+        r.Set("icon", JsonValue::MakeStr("sample:dark"));
         r.Set("author", JsonValue::MakeStr("mira"));
         r.Set("version", JsonValue::MakeStr("0.3.1"));
         r.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
         r.Set("clip_actions", strs({"Make captions"}));
+    } else if (kind == "internet") {
+        r.Set("addon", JsonValue::MakeStr("clip-uploader"));
+        r.Set("name", JsonValue::MakeStr("Clip uploader"));
+        r.Set("author", JsonValue::MakeStr("tidyfox"));
+        r.Set("version", JsonValue::MakeStr("1.0.0"));
+        r.Set("scopes", strs({"clip_read", "progress", "internet", "window"}));
+        r.Set("clip_actions", strs({"Upload"}));
+        folder = L"C:\\Users\\you\\Downloads\\clip-uploader";
+    } else if (kind == "onsave" || kind == "onsaveupdate") {
+        r.Set("addon", JsonValue::MakeStr("watermark"));
+        r.Set("name", JsonValue::MakeStr("Watermark"));
+        r.Set("author", JsonValue::MakeStr("mira"));
+        r.Set("version", JsonValue::MakeStr("1.2.0"));
+        r.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
+        r.Set("on_save", JsonValue::MakeBool(true));
+        if (kind == "onsaveupdate") {  // the version before only had its clip menu item
+            r.Set("replaces", JsonValue::MakeStr("1.1.0"));
+            r.Set("new_scopes", JsonValue::MakeArray());
+            r.Set("new_on_save", JsonValue::MakeBool(true));
+            r.Set("clip_actions", strs({"Add watermark"}));
+        }
+        folder = L"C:\\Users\\you\\Downloads\\watermark";
     } else if (kind == "full" || kind == "fullanon") {
         r.Set("addon", JsonValue::MakeStr("frame-stats"));
         r.Set("name", JsonValue::MakeStr("Frame-time stats"));
@@ -1498,6 +2201,14 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
         r.Set("scopes", strs({"observe", "clips"}));
         r.Set("games", strs({"Counter-Strike 2", "Valorant"}));
         folder = L"D:\\addons\\frame-stats";
+    } else if (kind == "cs2") {
+        r.Set("addon", JsonValue::MakeStr("game-events"));
+        r.Set("name", JsonValue::MakeStr("Game events"));
+        r.Set("author", JsonValue::MakeStr("Onset"));
+        r.Set("version", JsonValue::MakeStr("0.1.0"));
+        r.Set("scopes", strs({"clips", "cs2_data"}));
+        r.Set("games", strs({"Counter-Strike 2"}));
+        folder = L"D:\\addons\\game-events";
     } else if (kind == "update" || kind == "updaterunning") {
         r.Set("addon", JsonValue::MakeStr("clip-uploader"));
         r.Set("name", JsonValue::MakeStr("Clip uploader"));
@@ -1508,6 +2219,15 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
         r.Set("new_scopes", strs({"clips"}));
         r.Set("clip_actions", strs({"Upload"}));
         folder = L"C:\\Users\\you\\Downloads\\clip-uploader-1.1.0";
+    } else if (kind == "catalogupdate") {  // Update pressed on Installed: Motion blur from the catalog
+        r.Set("addon", JsonValue::MakeStr("motion-blur"));
+        r.Set("name", JsonValue::MakeStr("Motion blur"));
+        r.Set("author", JsonValue::MakeStr("Onset"));
+        r.Set("version", JsonValue::MakeStr("1.1.0"));
+        r.Set("replaces", JsonValue::MakeStr("1.0.0"));
+        r.Set("scopes", strs({"clip_read", "clip_write", "progress", "control"}));
+        r.Set("new_scopes", strs({"control"}));
+        r.Set("clip_actions", strs({"Add motion blur"}));
     } else if (kind == "refused") {
         r = JsonValue::MakeObject();
         r.Set("ok", JsonValue::MakeBool(false));
@@ -1517,6 +2237,10 @@ bool SettingsScreen::SeedAddonOfferForSnapshot(const std::string& kind) {
     }
     ApplyAddonOfferReply(&r);
     if (addon_offer_) addon_offer_->folder = folder;
+    if (addon_offer_ && kind == "catalogupdate") {
+        addon_offer_->catalog_id = "motion-blur";
+        addon_offer_->on_installed = true;
+    }
     if (kind == "updaterunning") addon_offer_error_ = L"Clip uploader is running: try again once it finishes.";
     RebuildGroupRows(current_dpi_scale_);
     return true;
@@ -1554,9 +2278,57 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     };
     JsonValue list = JsonValue::MakeArray();
 
+    JsonValue events = addon("game-events", "ready", "Game events", "Onset",
+                             "Marks your kills, deaths and wins in what you record, and can save a clip of the big ones. "
+                             "Counter-Strike 2 for now.");
+    events.Set("icon", JsonValue::MakeStr("sample:full"));
+    events.Set("bundled", JsonValue::MakeBool(true));
+    events.Set("scopes", strs({"clips", "cs2_data"}));
+    events.Set("games", strs({"Counter-Strike 2"}));
+    {
+        JsonValue sets = JsonValue::MakeArray(), ids = JsonValue::MakeArray();
+        JsonValue on = setting("cs2", "checkbox", "Counter-Strike 2", nullptr);
+        on.Set("default", JsonValue::MakeBool(true));
+        sets.arr.push_back(on);
+        struct Event { const char *id, *title, *kind; bool important; };
+        for (const auto& [id, title, kind, important] : std::initializer_list<Event>{
+                 {"cs2_kill", "Kill", "kill", false}, {"cs2_3k", "3K", "kill", true}, {"cs2_4k", "4K", "kill", true},
+                 {"cs2_ace", "Ace (5K)", "kill", true}, {"cs2_death", "Death", "death", false},
+                 {"cs2_assist", "Assist", "assist", false}, {"cs2_match", "Match won or lost", "win", false}}) {
+            JsonValue s = setting(id, "event", title, nullptr);
+            s.Set("default", JsonValue::MakeStr(std::string(id) == "cs2_assist" ? "off" : "marker"));
+            s.Set("kind", JsonValue::MakeStr(kind));
+            s.Set("important", JsonValue::MakeBool(important));
+            sets.arr.push_back(s);
+            ids.arr.push_back(JsonValue::MakeStr(id));
+        }
+        events.Set("settings", sets);
+        JsonValue cs2 = JsonValue::MakeObject();
+        cs2.Set("game", JsonValue::MakeStr("cs2.exe"));
+        cs2.Set("title", JsonValue::MakeStr("Counter-Strike 2"));
+        cs2.Set("description", JsonValue::MakeStr("Marker marks the moment in what you record. Clip also saves it as a clip, from 10 s "
+                                                  "before (for kills, before the round's first kill) to 10 s after."));
+        cs2.Set("switch", JsonValue::MakeStr("cs2"));
+        cs2.Set("settings", ids);
+        // A file every Windows install has: a snapshot never pumps the async load, so it is loaded here.
+        cs2.Set("icon", JsonValue::MakeStr("C:\\Windows\\explorer.exe"));
+        const UINT px = IconPixels(Sizes{}.control_lg());
+        game_icons_[{L"C:\\Windows\\explorer.exe", px}] =
+            std::make_shared<const FileIcon>(LoadFileIcon(L"C:\\Windows\\explorer.exe", px));
+        for (const wchar_t* sample : {L"sample:full", L"sample:dark", L"sample:white"})
+            game_icons_[{sample, px}] = std::make_shared<const FileIcon>(SampleAddonPicture(sample, px));
+        JsonValue games = JsonValue::MakeArray();
+        games.arr.push_back(cs2);
+        events.Set("game_settings", games);
+    }
+    list.arr.push_back(events);
+
     JsonValue blur = addon("motion-blur", "ready", "Motion blur", "Onset",
                            "Blends each frame with the frames around it, like a camera's shutter, and saves the clip at 60 fps.");
     blur.Set("clip_actions", strs({"Add motion blur"}));
+    blur.Set("catalog", JsonValue::MakeBool(true));
+    blur.Set("updates", JsonValue::MakeBool(false));  // so 1.1.0 waits for Update
+    blur.Set("newer", JsonValue::MakeStr("1.1.0"));  // as Browse lists it
     {
         JsonValue sets = JsonValue::MakeArray();
         JsonValue amount = setting("amount", "number", "Amount", "How much of each frame's time the blur covers: 1 is the whole frame.");
@@ -1588,11 +2360,13 @@ void SettingsScreen::SeedAddonsForSnapshot() {
 
     JsonValue lol = addon("lol-events", "ready", "League of Legends events", "Onset",
                           "Clips kills, multikills and objectives on its own.");
+    lol.Set("catalog", JsonValue::MakeBool(true));
     lol.Set("games", strs({"League of Legends"}));
     list.arr.push_back(lol);
 
     JsonValue val = addon("valorant-highlights", "ready", "VALORANT highlights", "kairo-dev",
                           "Clips aces, clutches and round wins from the game's events.");
+    val.Set("icon", JsonValue::MakeStr("sample:white"));
     val.Set("version", JsonValue::MakeStr("0.4.0"));
     val.Set("games", strs({"VALORANT"}));
     val.Set("link", JsonValue::MakeStr("github.com/kairo-dev/ombra-valorant"));
@@ -1601,6 +2375,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
 
     JsonValue up = addon("clip-uploader", "needs_setting", "Clip uploader", "tidyfox",
                          "Sends each clip you mark to your channel as a draft.");
+    up.Set("icon", JsonValue::MakeStr("sample:dark"));
     up.Set("missing_setting", JsonValue::MakeStr("Channel key"));
     up.Set("clip_actions", strs({"Upload"}));
     {
@@ -1619,15 +2394,41 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     list.arr.push_back(up);
 
     JsonValue feed = addon("kill-feed", "crashed", "Kill-feed overlay", "nightowl", "A bigger kill feed, drawn over any game.");
+    feed.Set("icon", JsonValue::MakeStr("sample:full"));
     feed.Set("access", JsonValue::MakeStr("full"));
     list.arr.push_back(feed);
 
-    list.arr.push_back(addon("clip-sorter", "not_allowed", "Clip sorter", "tidyfox",
+    JsonValue mark = addon("watermark", "ready", "Watermark", "mira", "Saves a copy of each clip with your name in a corner.");
+    mark.Set("scopes", strs({"clip_read", "clip_write", "progress"}));
+    mark.Set("on_save", JsonValue::MakeBool(true));
+    {
+        JsonValue sets = JsonValue::MakeArray();
+        JsonValue text = setting("text", "text", "Text", "Drawn in the clip's bottom right corner.");
+        text.Set("default", JsonValue::MakeStr("mira"));
+        text.Set("max_length", JsonValue::MakeNum(40));
+        sets.arr.push_back(text);
+        mark.Set("settings", sets);
+    }
+    list.arr.push_back(mark);
+
+    list.arr.push_back(addon("clip-sorter", "not_allowed","Clip sorter", "tidyfox",
                              "Files each saved clip into a folder per game and day."));
+
+    list.arr.push_back(addon("round-timer", "outdated", "Round timer", "mirelle",
+                             "Marks where each round starts and ends in a recording."));
+    JsonValue old = addon("map-namer", "outdated", "Map namer", "tidyfox", "Puts the map's name in each clip's title.");
+    old.Set("link", JsonValue::MakeStr("github.com/tidyfox/map-namer"));
+    old.Set("newer", JsonValue::MakeStr("2.0.0"));
+    list.arr.push_back(old);
+
+    JsonValue ahead = addon("scene-tagger", "too_new", "Scene tagger", "mirelle", "Tags each clip with the map it was played on.");
+    ahead.Set("needs_ombra", JsonValue::MakeStr("0.6.0"));
+    list.arr.push_back(ahead);
 
     JsonValue dev = addon("my-trimmer", "off", "My trimmer", "", "Cuts the quiet start off a clip.");
     dev.Set("dev", JsonValue::MakeBool(true));
-    dev.Set("folder", JsonValue::MakeStr("E:\\Projects\\ombra-addons\\my-trimmer"));
+    dev.Set("folder", JsonValue::MakeStr("E:\\Projects\\ombra-addons\\build\\Release\\addons\\my-trimmer"));
+    dev.Set("icon", JsonValue::MakeStr("sample:dark"));
     list.arr.push_back(dev);
     JsonValue broken = JsonValue::MakeObject();
     broken.Set("addon", JsonValue::MakeStr("half-done"));
@@ -1643,6 +2444,23 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     ApplyAddonsReply(&resp);
     current_config_.Set("developer.addons", JsonValue::MakeBool(true));
     RebuildGroupRows(current_dpi_scale_);
+}
+
+bool SettingsScreen::SeedAddonsReplyForSnapshot(const JsonValue& reply) {
+    const JsonValue* list = reply.Find("addons");
+    if (!Flag(reply, "ok") || !list || list->type != JsonValue::Type::Array) return false;
+    ++addons_generation_;
+    ApplyAddonsReply(&reply);
+    const UINT px = IconPixels(Sizes{}.control_lg());
+    const auto load = [&](const std::wstring& icon) {
+        if (!icon.empty()) game_icons_[{icon, px}] = std::make_shared<const FileIcon>(LoadFileIcon(icon, px));
+    };
+    for (const AddonView& a : addons_) {
+        load(a.icon);
+        for (const AddonView::Game& g : a.game_settings) load(g.icon);
+    }
+    RebuildGroupRows(current_dpi_scale_);
+    return true;
 }
 
 bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
@@ -1702,11 +2520,19 @@ bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
         entry("cs2-events", "1.2.0", "games", "Counter-Strike 2 events", "Saves a clip on a clutch, an ace or a knife kill, from the game's own state feed.");
         entry("clip-uploader", "1.1.0", "clips", "Clip uploader", "Uploads a clip and copies its link, from the clip's menu.");
         entry("callout-captions", "0.3.1", "clips", "Callout captions", "Writes what was said in a clip as captions you can burn in.");
-        entry("motion-blur", "1.0.0", "playing", "Motion blur", "Smooths fast pans in saved clips.");
+        entry("motion-blur", "1.1.0", "playing", "Motion blur", "Smooths fast pans in saved clips.");
         entry("session-notes", "0.2.0", "", "Session notes", "A note per play session, kept beside its clips.");
+        for (JsonValue& e : list.arr) {
+            // One not installed, one whose installed version works.
+            if (Narrow(e, "addon") == "callout-captions" || Narrow(e, "addon") == "clip-uploader") e.Set("needs_ombra", JsonValue::MakeStr("0.4.2"));
+            if (Narrow(e, "addon") == "session-notes") e.Set("outdated", JsonValue::MakeBool(true));
+            const std::string id = Narrow(e, "addon");
+            if (const char* icon = id == "lol-events" ? "sample:full" : id == "cs2-events" ? "sample:dark" : id == "clip-uploader" ? "sample:white" : nullptr)
+                e.Set("icon", JsonValue::MakeStr(icon));
+        }
         if (state.rfind("listed", 0) == 0) {
             entry("valorant-rounds", "1.0.0", "", "VALORANT round markers", "Marks each round's start and result on the clip timeline.");
-            entry("obs-bridge", "1.0.0", "", "OBS bridge", "Starts an OBS recording when Ombra saves a clip.");
+            entry("obs-bridge", "1.0.0", "", "OBS bridge", "Starts an OBS recording when Onset saves a clip.");
         }
         r.Set("addons", std::move(list));
         if (state == "stale") r.Set("fetch_error", JsonValue::MakeStr("the computer looks offline"));

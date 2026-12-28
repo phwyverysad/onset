@@ -13,7 +13,8 @@
 // WER, past every in-process handler.
 //
 // Not installed under a debugger, under ASan (it has its own reports), in ombra-tests' own process
-// (doctest has its handlers) or in the amfprobe child (its parent handles its crashes). Without
+// (doctest has its handlers) or in the probe children (amfprobe, qsvprobe, encprobe: their parent
+// handles their crashes). Without
 // Install(), Fatal() keeps the old behaviour: log, then exit(1).
 #pragma once
 
@@ -90,6 +91,9 @@ void RecheckFilter();
 
 // Minidump user stream type holding one FlightRecorder object's bytes (flight_recorder.h layout).
 constexpr unsigned kFlightRecorderStream = 0x4F4D0001;  // 'OM' 1; above LastReservedStream
+
+// A dump over this is neither uploaded nor put in the diagnostics zip (a normal one is under 1 MB).
+inline constexpr size_t kMaxDumpBytes = 32u * 1024 * 1024;
 
 // For the crash tests' child mode.
 std::wstring CrashesDir();

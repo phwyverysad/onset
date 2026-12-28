@@ -27,8 +27,10 @@ namespace {
 // The child's deadlines (EndChildWhenStuck), and the parent's (longer, so the child's report of a hang
 // wins when it can). A healthy run takes 0.6 to 1.1 s on a 10th gen iGPU. A PC busy starting up was
 // seen spending ~3.4 s from launch to the first encoder open, through steps that are single blocking
-// calls (device, runtime, open), so a step may take 4 s; one that keeps moving may run to 12 s.
-constexpr DWORD kChildStallMs    = 4000;
+// calls (device, runtime, open). A step may take 6 s, longer than QsvEncoder waits for a frame
+// (kLateFrameBudgetMs plus one blocking ask): a codec whose frame never comes then fails alone instead
+// of taking the whole probe with it. One that keeps moving may run to 12 s.
+constexpr DWORD kChildStallMs    = 6000;
 constexpr DWORD kChildCapMs      = 12000;
 constexpr DWORD kParentTimeoutMs = 13500;
 // The child's "error=" values the parent tells apart.

@@ -33,6 +33,9 @@ struct AmfRuntime {
 // nullptr with `error` set when the runtime is missing or refuses the header version.
 const AmfRuntime* LoadAmfRuntime(std::string* error);
 std::string AmfVersionString(uint64_t version);  // "1.4.36"
+// The version LoadAmfRuntime loaded in this process, as AmfVersionString; "none" when its one try
+// failed, empty before that. Never loads it. Any thread.
+std::string LoadedAmfRuntimeVersion();
 
 // Pure helpers, exposed for headless tests.
 // Lowest H.264 level (AMF_H264_LEVEL__*) whose frame size and macroblock rate fit the stream.
@@ -104,12 +107,15 @@ public:
 
     // Test seam: count a frame as submitted and never returned, as a stuck encode leaves one.
     void TestLoseFrame() { ++in_flight_; }
+    // Test seam: the driver returns no frame for the next `ms`, as an overloaded or stuck GPU does.
+    void TestHoldOutput(int64_t ms);
 
 private:
     bool OpenFailed(const std::string& what, AMF_RESULT res);  // die()s unless opened via TryOpen
     void ReportFault(const char* what, AMF_RESULT res);
     std::string ResultText(AMF_RESULT res) const;
     HRESULT AwaitOutstanding();
+    AMF_RESULT QueryOutput(amf::AMFData** data);
     bool PrimeSequenceParams(ID3D11Device* device, uint32_t w, uint32_t h);
 
     bool                          nonfatal_open_ = false;
@@ -127,6 +133,8 @@ private:
     // Frames SubmitInput took that QueryOutput hasn't returned. One frame in, one out keeps it at
     // 0 between ticks; a timed-out QueryOutput leaves 1. Pacer thread, then Close after its join.
     uint32_t                      in_flight_ = 0;
+    int64_t                       test_hold_until_ = 0;  // QPC, TestHoldOutput
+    bool                          waited_out_ = false;  // EncodeSlot spent its whole wait on that frame
     // The next submit must be a key frame carrying its headers: Open encoded a scratch frame.
     bool                          force_key_ = false;
 

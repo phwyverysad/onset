@@ -1,10 +1,15 @@
 #include "ombra/addon_manifest.h"
 
+#include "ombra/addon_path.h"
+
 #include "ombra/app_name.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
+#include "ombra/panel_layout.h"
 #include "ombra/paths.h"
+#include "ombra/protocol.h"
 #include "ombra/util.h"
+#include "ombra/version.h"
 
 #include <algorithm>
 #include <cctype>
@@ -22,7 +27,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr size_t kDescriptionMaxBytes = 500;
-constexpr size_t kEntryMaxChars       = 200;
 constexpr size_t kGameMaxChars        = 260;
 constexpr size_t kListMax             = 32;  // clip actions, games
 
@@ -34,7 +38,10 @@ constexpr ScopeName kScopeNames[] = {
     {AddonScope::kClips, "clips"},          {AddonScope::kRecording, "recording"},
     {AddonScope::kObserve, "observe"},      {AddonScope::kControl, "control"},
     {AddonScope::kClipRead, "clip_read"},   {AddonScope::kClipWrite, "clip_write"},
-    {AddonScope::kProgress, "progress"},
+    {AddonScope::kProgress, "progress"},    {AddonScope::kCs2Data, "cs2_data"},
+    {AddonScope::kInternet, "internet"},    {AddonScope::kWindow, "window"},
+    {AddonScope::kPerformance, "performance"}, {AddonScope::kPanels, "panels"},
+    {AddonScope::kMedia, "media"},
 };
 
 struct TriggerName {
@@ -45,6 +52,7 @@ constexpr TriggerName kTriggerNames[] = {
     {AddonTrigger::kClipAction, "clip_action"},
     {AddonTrigger::kClipSaved, "clip_saved"},
     {AddonTrigger::kGame, "game"},
+    {AddonTrigger::kDesktop, "desktop"},
 };
 
 bool IsLowerAlnum(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
@@ -63,31 +71,35 @@ std::optional<std::string> StringOf(const JsonValue& root, const char* key, std:
     return v->str;
 }
 
-// A relative path inside the add-on's folder to an .exe: printable ASCII, no drive, no "." or ".."
-// parts, no empty parts. '/' becomes '\'.
-std::optional<std::string> NormalizeEntry(std::string entry) {
-    if (entry.empty() || entry.size() > kEntryMaxChars) return std::nullopt;
-    for (char& c : entry) {
-        if (c == '/') c = '\\';
-        if (c < 0x20 || c > 0x7e) return std::nullopt;
-        if (std::string_view(":*?\"<>|").find(c) != std::string_view::npos) return std::nullopt;
+// "icon" as a path inside the folder. A mistake only costs the add-on its picture: a warning.
+void ParseIcon(const JsonValue& root, AddonManifest& m) {
+    const JsonValue* icon = root.Find("icon");
+    if (!icon) return;
+    std::optional<std::string> path;
+    if (icon->type == JsonValue::Type::String) path = AddonFilePath(icon->str, ".png");
+    if (path) m.icon = *path;
+    else m.warnings.push_back("\"icon\" must be a relative path to a .png inside the add-on's folder; left out");
+}
+
+// Leaves out a picture whose file in `dir` isn't one CheckAddonIcon takes.
+void CheckIconFile(const std::wstring& dir, AddonManifest& m) {
+    if (m.icon.empty()) return;
+    const fs::path  path = AddonIconPath(dir, m);
+    std::error_code ec;
+    std::string     error;
+    if (!fs::is_regular_file(path, ec)) {
+        error = "\"icon\", " + m.icon + ", isn't in the folder";
+    } else {
+        const uintmax_t size = fs::file_size(path, ec);
+        std::string     head(kAddonIconHeadBytes, '\0');
+        std::ifstream   in(path, std::ios::binary);
+        in.read(head.data(), static_cast<std::streamsize>(head.size()));
+        head.resize(static_cast<size_t>(in.gcount()));
+        if (!ec && CheckAddonIcon(head, size, error)) return;
+        if (error.empty()) error = "\"icon\" can't be read";
     }
-    size_t start = 0;
-    for (;;) {
-        const size_t end  = entry.find('\\', start);
-        const std::string part = entry.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        // Windows drops trailing dots and spaces from names, so "x." would reach another file.
-        if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ' ||
-            part.front() == ' ')
-            return std::nullopt;
-        if (end == std::string::npos) break;
-        start = end + 1;
-    }
-    if (entry.size() < 5) return std::nullopt;
-    std::string ext = entry.substr(entry.size() - 4);
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext != ".exe") return std::nullopt;
-    return entry;
+    m.warnings.push_back(error + "; left out");
+    m.icon.clear();
 }
 
 constexpr size_t kSettingIdMaxChars      = 32;
@@ -141,11 +153,13 @@ bool FitsSetting(const AddonSetting& s, const JsonValue& v) {
         case AddonSettingKind::kNumber:
             return v.type == JsonValue::Type::Number && v.num >= s.min && v.num <= s.max && OnStep(v.num, s);
         case AddonSettingKind::kDropdown:
+        case AddonSettingKind::kEvent:
             if (v.type != JsonValue::Type::String) return false;
             for (const AddonSettingOption& o : s.options)
                 if (o.value == v.str) return true;
             return false;
         case AddonSettingKind::kText:
+        case AddonSettingKind::kTemplate:  // a `{word}` that is no variable is text
             return v.type == JsonValue::Type::String && v.str.size() <= s.max_length && PlainText(v.str);
         case AddonSettingKind::kInfo: return false;
     }
@@ -157,6 +171,30 @@ bool NumberField(const JsonValue& obj, const char* key, double& out) {
     if (!v) return true;
     if (v->type != JsonValue::Type::Number || !std::isfinite(v->num)) return false;
     out = v->num;
+    return true;
+}
+
+// A template's "variables", into `s.options`.
+bool ParseVariables(const JsonValue& e, AddonSetting& s, const std::string& named, std::string& error) {
+    const JsonValue* variables = e.Find("variables");
+    if (!variables || variables->type != JsonValue::Type::Array || variables->arr.empty() || variables->arr.size() > kListMax) {
+        error = named + "a template needs 1-" + std::to_string(kListMax) + " \"variables\"";
+        return false;
+    }
+    const auto shown = [](const JsonValue* v) { return v && v->type == JsonValue::Type::String && ValidAppName(v->str); };
+    for (const JsonValue& v : variables->arr) {
+        const JsonValue *id = v.Find("id"), *title = v.Find("title"), *sample = v.Find("sample");
+        if (!id || id->type != JsonValue::Type::String || !ValidSettingId(id->str) || !shown(title) || !shown(sample)) {
+            error = named + "each variable needs an \"id\" (as a setting's), a \"title\" and a \"sample\" (1-64 visible bytes)";
+            return false;
+        }
+        for (const AddonSettingOption& seen : s.options)
+            if (seen.value == id->str) {
+                error = named + "variable \"" + id->str + "\" is listed twice";
+                return false;
+            }
+        s.options.push_back({id->str, title->str, sample->str});
+    }
     return true;
 }
 
@@ -178,12 +216,16 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
     else if (kind == "number") s.kind = AddonSettingKind::kNumber;
     else if (kind == "dropdown") s.kind = AddonSettingKind::kDropdown;
     else if (kind == "text") s.kind = AddonSettingKind::kText;
+    else if (kind == "template") s.kind = AddonSettingKind::kTemplate;
     else if (kind == "info") s.kind = AddonSettingKind::kInfo;
-    else if (kind == "password" || kind == "file" || kind == "folder") {
+    else if (kind == "event") {
+        s.kind    = AddonSettingKind::kEvent;
+        s.options = {{"off", "Off"}, {"marker", "Marker"}, {"clip", "Clip"}};
+    } else if (kind == "password" || kind == "file" || kind == "folder") {
         error = named + "\"" + kind + "\" settings aren't supported yet";
         return std::nullopt;
     } else {
-        error = named + "\"type\" must be checkbox, number, dropdown, text or info";
+        error = named + "\"type\" must be checkbox, number, dropdown, text, template, event or info";
         return std::nullopt;
     }
 
@@ -233,7 +275,8 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
                 }
             s.options.push_back({value->str, otitle->str});
         }
-    } else if (s.kind == AddonSettingKind::kText) {
+    } else if (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate) {
+        if (s.kind == AddonSettingKind::kTemplate && !ParseVariables(e, s, named, error)) return std::nullopt;
         double length = static_cast<double>(kTextDefaultMaxLength);
         if (!NumberField(e, "max_length", length) || length < 1 || length > static_cast<double>(kTextMaxLength) ||
             length != std::floor(length)) {
@@ -248,11 +291,27 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
             }
             s.required = req->b;
         }
+    } else if (s.kind == AddonSettingKind::kEvent) {
+        if (const JsonValue* marks = e.Find("kind")) {
+            const auto marker = marks->type == JsonValue::Type::String ? ParseMarkerType(marks->str) : std::nullopt;
+            if (!marker) {
+                error = named + "\"kind\" must be one of the marker request's kinds";
+                return std::nullopt;
+            }
+            s.marker = *marker;
+        }
+        if (const JsonValue* important = e.Find("important")) {
+            if (important->type != JsonValue::Type::Bool) {
+                error = named + "\"important\" must be true or false";
+                return std::nullopt;
+            }
+            s.important = important->b;
+        }
     }
 
-    // A text may start empty; everything else has a value from the start.
+    // A text or template may start empty; everything else has a value from the start.
     const JsonValue* def = e.Find("default");
-    if (!def && s.kind == AddonSettingKind::kText) {
+    if (!def && (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate)) {
         s.def = JsonValue::MakeStr("");
     } else if (!def || !FitsSetting(s, *def)) {
         error = named + "\"default\" is missing or doesn't fit the setting";
@@ -261,6 +320,126 @@ std::optional<AddonSetting> ParseSetting(const JsonValue& e, std::string& error)
         s.def = *def;
     }
     return s;
+}
+
+// "panels", once `m` has its scopes.
+bool ParsePanels(const JsonValue& list, AddonManifest& m, std::string& error) {
+    if (!HasScope(m.scopes, AddonScope::kPanels)) {
+        error = "\"panels\" needs the \"panels\" scope";
+        return false;
+    }
+    if (list.type != JsonValue::Type::Array || list.arr.size() > kListMax) {
+        error = "\"panels\" must be a list of at most " + std::to_string(kListMax) + " panels";
+        return false;
+    }
+    for (const JsonValue& e : list.arr) {
+        const JsonValue *id = e.Find("id"), *title = e.Find("title");
+        if (!id || id->type != JsonValue::Type::String || !ValidPanelId(id->str) || !title ||
+            title->type != JsonValue::Type::String || !ValidAppName(title->str)) {
+            error = "each panel needs an \"id\" (1-32 of a-z, 0-9, - and _) and a \"title\" (1-64 visible bytes)";
+            return false;
+        }
+        if (std::any_of(m.panels.begin(), m.panels.end(), [&](const AddonPanel& p) { return p.id == id->str; })) {
+            error = "panel \"" + id->str + "\" is listed twice";
+            return false;
+        }
+        AddonPanel panel{id->str, title->str, {}};
+        // Only seen while arranging, so a mistake in it costs the sample, not the add-on.
+        if (const JsonValue* sample = e.Find("sample")) {
+            std::string why = "must be an object";
+            if (sample->type == JsonValue::Type::Object) {
+                panel.sample = *sample;
+                std::erase_if(panel.sample.obj, [](const auto& f) { return f.first == "type" || f.first == "id"; });  // a pasted request's
+                panel.sample.Set("panel", JsonValue::MakeStr(panel.id));
+                if (const auto layout = ParsePanelLayout(panel.sample, why))
+                    why = GivenPictures(*layout).empty() ? "" : "its pictures must be files in the add-on's folder";
+            }
+            if (!why.empty()) {
+                panel.sample = {};
+                m.warnings.push_back("panel \"" + panel.id + "\" has a sample Onset can't draw: " + why);
+            }
+        }
+        m.panels.push_back(std::move(panel));
+    }
+    return true;
+}
+
+// "game_settings", once `m` has its games and settings.
+bool ParseGameSettings(const JsonValue& list, AddonManifest& m, std::string& error) {
+    if (list.type != JsonValue::Type::Array || list.arr.size() > kListMax) {
+        error = "\"game_settings\" must be a list of at most " + std::to_string(kListMax) + " games";
+        return false;
+    }
+    const auto text = [](const JsonValue& e, const char* key) {
+        const JsonValue* v = e.Find(key);
+        return v && v->type == JsonValue::Type::String ? v->str : std::string();
+    };
+    std::vector<std::string> used;  // ids some game already has
+    const auto claim = [&](const std::string& id) {
+        if (std::find(used.begin(), used.end(), id) != used.end()) return false;
+        used.push_back(id);
+        return true;
+    };
+    const auto setting = [&](const std::string& id) -> const AddonSetting* {
+        for (const AddonSetting& s : m.settings)
+            if (s.id == id) return &s;
+        return nullptr;
+    };
+    for (const JsonValue& e : list.arr) {
+        AddonGameSettings g;
+        g.game = text(e, "game");
+        const auto declared = std::find_if(m.games.begin(), m.games.end(), [&](const std::string& name) {
+            return SameFileName(name, g.game);
+        });
+        if (g.game == kAddonAnyGame || declared == m.games.end()) {
+            error = "each of \"game_settings\" needs a \"game\" that \"games\" names";
+            return false;
+        }
+        const std::string named = "game \"" + g.game + "\": ";
+        for (const AddonGameSettings& seen : m.game_settings)
+            if (SameFileName(seen.game, g.game)) {
+                error = named + "listed twice in \"game_settings\"";
+                return false;
+            }
+        g.title = text(e, "title");
+        if (!ValidAppName(g.title)) {
+            error = named + "\"title\" must be 1-64 bytes of visible text";
+            return false;
+        }
+        g.name = g.title;
+        if (const JsonValue* d = e.Find("description")) {
+            if (d->type != JsonValue::Type::String || (!d->str.empty() && !ValidShownText(d->str, kDescriptionMaxBytes))) {
+                error = named + "\"description\" must be at most " + std::to_string(kDescriptionMaxBytes) + " bytes of text";
+                return false;
+            }
+            g.description = d->str;
+        }
+        g.switch_id = text(e, "switch");
+        const AddonSetting* sw = setting(g.switch_id);
+        if (!sw || sw->kind != AddonSettingKind::kCheckbox || !claim(g.switch_id)) {
+            error = named + "\"switch\" must be the \"id\" of a checkbox setting only this game has";
+            return false;
+        }
+        const JsonValue* ids = e.Find("settings");
+        if (ids && ids->type != JsonValue::Type::Array) {
+            error = named + "\"settings\" must be a list of setting ids";
+            return false;
+        }
+        for (const JsonValue& id : ids ? ids->arr : std::vector<JsonValue>{}) {
+            if (id.type != JsonValue::Type::String || !setting(id.str) || !claim(id.str)) {
+                error = named + "each of its \"settings\" must be the \"id\" of a setting no other game has";
+                return false;
+            }
+            // It would keep the add-on from every other game too, even with this one switched off.
+            if (setting(id.str)->required) {
+                error = named + "\"" + id.str + "\" can't be \"required\"";
+                return false;
+            }
+            g.settings.push_back(id.str);
+        }
+        m.game_settings.push_back(std::move(g));
+    }
+    return true;
 }
 
 // A shown string of an l10n entry into `out`; text that wouldn't pass where the manifest's own does
@@ -314,14 +493,50 @@ void ParseL10n(const JsonValue& l10n, AddonManifest& m) {
                 L10nString(st, "title", declared->kind == AddonSettingKind::kInfo ? kSettingTextMaxBytes : kAppNameMaxBytes,
                            text.title, where, m.warnings);
                 L10nString(st, "description", kSettingTextMaxBytes, text.description, where, m.warnings);
-                if (const JsonValue* options = st.Find("options"); options && options->type == JsonValue::Type::Object) {
+                const bool is_template = declared->kind == AddonSettingKind::kTemplate;
+                if (const JsonValue* options = st.Find(is_template ? "variables" : "options");
+                    options && options->type == JsonValue::Type::Object) {
                     for (const auto& [value, title] : options->obj) {
                         std::string otitle;
-                        L10nText(title, kAppNameMaxBytes, otitle, where + "option \"" + value + "\"", m.warnings);
+                        L10nText(title, kAppNameMaxBytes, otitle, where + (is_template ? "variable \"" : "option \"") + value + "\"", m.warnings);
                         if (!otitle.empty()) text.options[value] = otitle;
                     }
                 }
                 t.settings[sid] = std::move(text);
+            }
+        }
+        if (const JsonValue* games = entry.Find("game_settings"); games && games->type == JsonValue::Type::Object) {
+            for (const auto& [exe, gt] : games->obj) {
+                const auto declared = std::find_if(m.game_settings.begin(), m.game_settings.end(), [&](const AddonGameSettings& g) {
+                    return SameFileName(g.game, exe);
+                });
+                if (declared == m.game_settings.end() || gt.type != JsonValue::Type::Object) {
+                    m.warnings.push_back("l10n " + at + "names game \"" + exe + "\", which \"game_settings\" doesn't");
+                    continue;
+                }
+                AddonSettingText  text;
+                const std::string where = at + "game \"" + exe + "\" ";
+                L10nString(gt, "title", kAppNameMaxBytes, text.title, where, m.warnings);
+                L10nString(gt, "description", kDescriptionMaxBytes, text.description, where, m.warnings);
+                t.games[declared->game] = std::move(text);
+            }
+        }
+        const JsonValue* panels = entry.Find("panels");
+        if (panels && panels->type != JsonValue::Type::Object) {
+            m.warnings.push_back("l10n " + at + "\"panels\" isn't an object of panels; left out");
+        } else if (panels) {
+            for (const auto& [pid, pt] : panels->obj) {
+                if (std::none_of(m.panels.begin(), m.panels.end(), [&](const AddonPanel& p) { return p.id == pid; })) {
+                    m.warnings.push_back("l10n " + at + "names panel \"" + pid + "\", which isn't declared");
+                    continue;
+                }
+                if (pt.type != JsonValue::Type::Object) {
+                    m.warnings.push_back("l10n " + at + "panel \"" + pid + "\" must be an object with a \"title\"; left out");
+                    continue;
+                }
+                std::string title;
+                L10nString(pt, "title", kAppNameMaxBytes, title, at + "panel \"" + pid + "\" ", m.warnings);
+                if (!title.empty()) t.panels[pid] = std::move(title);
             }
         }
         m.l10n[code] = std::move(t);
@@ -392,7 +607,46 @@ const char* AddonScopeName(AddonScope scope) {
     return "?";
 }
 
-std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::string& error) {
+const AddonPlatform& ThisAddonPlatform() {
+    static const AddonPlatform platform{kApiVersionMax, ParseAddonVersion(AppVersion()).value_or(AddonVersion{}),
+                                        kApiVersionMin};
+    return platform;
+}
+
+std::string AddonTooNew(int api, const std::optional<AddonVersion>& min_ombra, const AddonPlatform& platform) {
+    if (const std::string needs = AddonNeedsOmbra(min_ombra, platform); !needs.empty()) return "it needs Onset " + needs + " or newer";
+    if (api > platform.api_max) return "it needs a newer Onset";
+    return {};
+}
+
+std::string AddonNeedsOmbra(const std::optional<AddonVersion>& min_ombra, const AddonPlatform& platform) {
+    return min_ombra && *min_ombra > platform.ombra ? AddonVersionText(*min_ombra) : std::string();
+}
+
+bool AddonOutdated(int api, const AddonPlatform& platform) { return api < platform.api_min; }
+
+// "api" and the optional "min_ombra".
+static bool ParseNeeds(const JsonValue& root, int& api_out, std::optional<AddonVersion>& min_ombra_out, std::string& error) {
+    const JsonValue* api = root.Find("api");
+    if (!api || api->type != JsonValue::Type::Number || !(api->num >= 1 && api->num <= 1e6) ||
+        api->num != static_cast<double>(static_cast<int>(api->num))) {
+        error = "\"api\" must be the lowest Onset API version the add-on needs, a whole number from 1";
+        return false;
+    }
+    api_out = static_cast<int>(api->num);
+    if (const JsonValue* min_ombra = root.Find("min_ombra")) {
+        if (min_ombra->type == JsonValue::Type::String) min_ombra_out = ParseAddonVersion(min_ombra->str);
+        if (!min_ombra_out) {
+            error = "\"min_ombra\" must be the lowest Onset version the add-on needs, as MAJOR.MINOR.PATCH";
+            return false;
+        }
+    }
+    return true;
+}
+
+// `too_new`: the manifest itself may be fine, for a newer Onset.
+static std::optional<AddonManifest> ParseManifest(const std::string& text, std::string& error,
+                                                  const AddonPlatform& platform, bool& too_new) {
     JsonValue root;
     try {
         root = ParseJson(text);
@@ -406,6 +660,14 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
     }
 
     AddonManifest m;
+    // First: what a newer Onset added (a scope, a trigger) would otherwise be refused as a mistake.
+    if (!ParseNeeds(root, m.api, m.min_ombra, error)) return std::nullopt;
+    if (std::string why = AddonTooNew(m.api, m.min_ombra, platform); !why.empty()) {
+        error   = std::move(why);
+        too_new = true;
+        return std::nullopt;
+    }
+
     const std::optional<std::string> type = StringOf(root, "type", error, false);
     if (!type) return std::nullopt;
     if (*type == "skin") {
@@ -459,22 +721,15 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
     }
     m.description = *description;
 
-    const JsonValue* api = root.Find("api");
-    if (!api || api->type != JsonValue::Type::Number || !(api->num >= 1 && api->num <= 1e6) ||
-        api->num != static_cast<double>(static_cast<int>(api->num))) {
-        error = "\"api\" must be the lowest Onset API version the add-on needs, a whole number from 1";
-        return std::nullopt;
-    }
-    m.api = static_cast<int>(api->num);
-
     const std::optional<std::string> entry = StringOf(root, "entry", error, true);
     if (!entry) return std::nullopt;
-    const std::optional<std::string> normalized = NormalizeEntry(*entry);
+    const std::optional<std::string> normalized = AddonFilePath(*entry, ".exe");
     if (!normalized) {
         error = "\"entry\" must be a relative path to an .exe inside the add-on's folder";
         return std::nullopt;
     }
     m.entry = *normalized;
+    ParseIcon(root, m);
 
     if (const JsonValue* scopes = root.Find("scopes")) {
         if (scopes->type != JsonValue::Type::Array) {
@@ -554,8 +809,10 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
             return std::nullopt;
         }
         for (const JsonValue& g : games->arr) {
-            if (g.type != JsonValue::Type::String || g.str.empty() || g.str.size() > kGameMaxChars) {
-                error = "each game must be a non-empty string";
+            // The exe's name alone: where a game is installed is the Games list's to know.
+            if (g.type != JsonValue::Type::String || g.str.empty() || g.str.size() > kGameMaxChars ||
+                g.str.find_first_of("\\/") != std::string::npos) {
+                error = "each game must be its exe's name, like \"game.exe\", or \"*\" for every game";
                 return std::nullopt;
             }
             m.games.push_back(g.str);
@@ -563,6 +820,11 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
     }
     if (HasTrigger(m.triggers, AddonTrigger::kGame) != !m.games.empty()) {
         error = "the \"game\" trigger and \"games\" go together";
+        return std::nullopt;
+    }
+    // An add-on has one run at a time, and one that lasts as long as the game would keep every clip waiting.
+    if (HasTrigger(m.triggers, AddonTrigger::kGame) && HasTrigger(m.triggers, AddonTrigger::kClipSaved)) {
+        error = "the \"game\" and \"clip_saved\" triggers can't be used together yet";
         return std::nullopt;
     }
 
@@ -580,6 +842,31 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
                     return std::nullopt;
                 }
             m.settings.push_back(std::move(*s));
+        }
+    }
+    if (const JsonValue* games = root.Find("game_settings"); games && !ParseGameSettings(*games, m, error))
+        return std::nullopt;
+    if (const JsonValue* panels = root.Find("panels"); panels && !ParsePanels(*panels, m, error)) return std::nullopt;
+    if (const JsonValue* preview = root.Find("preview_settings")) {
+        if (preview->type != JsonValue::Type::Bool || (preview->b && (m.panels.empty() || m.settings.empty()))) {
+            error = "\"preview_settings\" must be true or false, and needs \"panels\" and \"settings\"";
+            return std::nullopt;
+        }
+        m.preview_settings = preview->b;
+    }
+    if (HasTrigger(m.triggers, AddonTrigger::kDesktop)) {
+        if (!HasTrigger(m.triggers, AddonTrigger::kGame) || m.panels.empty()) {
+            error = "the \"desktop\" trigger needs the \"game\" trigger and \"panels\"";
+            return std::nullopt;
+        }
+        // A run that never ends would keep every clip waiting.
+        if (HasTrigger(m.triggers, AddonTrigger::kClipAction)) {
+            error = "the \"desktop\" and \"clip_action\" triggers can't be used together yet";
+            return std::nullopt;
+        }
+        if (HasScope(m.scopes, AddonScope::kPerformance)) {
+            error = "the \"desktop\" trigger can't be used with the \"performance\" scope: its numbers are a game's";
+            return std::nullopt;
         }
     }
     // Only changes what is shown, so a mistake in it costs that text, not the add-on.
@@ -608,6 +895,14 @@ AddonManifest LocalizedAddonManifest(const AddonManifest& m, const std::string& 
         for (AddonSettingOption& o : s.options)
             if (auto ot = it->second.options.find(o.value); ot != it->second.options.end()) o.title = ot->second;
     }
+    for (AddonGameSettings& g : out.game_settings) {
+        const auto it = t.games.find(g.game);
+        if (it == t.games.end()) continue;
+        if (!it->second.title.empty()) g.title = it->second.title;
+        if (!it->second.description.empty()) g.description = it->second.description;
+    }
+    for (AddonPanel& p : out.panels)
+        if (const auto it = t.panels.find(p.id); it != t.panels.end()) p.title = it->second;
     return out;
 }
 
@@ -642,6 +937,30 @@ bool CheckAddonSettingValues(const AddonManifest& m, const JsonValue& values, st
     return true;
 }
 
+bool SameFileName(const std::string& a, const std::string& b) {
+    const std::wstring wa = WideFromUtf8(a), wb = WideFromUtf8(b);
+    return CompareStringOrdinal(wa.c_str(), static_cast<int>(wa.size()), wb.c_str(), static_cast<int>(wb.size()), TRUE) ==
+           CSTR_EQUAL;
+}
+
+bool AddonGameSwitchedOff(const AddonManifest& m, const std::string& exe, const JsonValue* stored) {
+    for (const AddonGameSettings& g : m.game_settings) {
+        if (!SameFileName(g.game, exe)) continue;
+        const JsonValue  values = AddonSettingValues(m, stored);
+        const JsonValue* on     = values.Find(g.switch_id);
+        return on && !on->b;
+    }
+    return false;
+}
+
+bool AddonOnlyShowsPanels(const AddonManifest& m) {
+    constexpr AddonScopes kFeedsPanels = static_cast<AddonScopes>(AddonScope::kPanels) |
+                                         static_cast<AddonScopes>(AddonScope::kPerformance) |
+                                         static_cast<AddonScopes>(AddonScope::kObserve) |
+                                         static_cast<AddonScopes>(AddonScope::kCs2Data);
+    return m.access == AddonAccess::kConfined && HasScope(m.scopes, AddonScope::kPanels) && !(m.scopes & ~kFeedsPanels);
+}
+
 const AddonSetting* MissingRequiredSetting(const AddonManifest& m, const JsonValue& values) {
     for (const AddonSetting& s : m.settings) {
         if (!s.required) continue;
@@ -651,17 +970,92 @@ const AddonSetting* MissingRequiredSetting(const AddonManifest& m, const JsonVal
     return nullptr;
 }
 
-std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::string& error) {
+std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::string& error, const AddonPlatform& platform) {
+    bool too_new = false;
+    return ParseManifest(text, error, platform, too_new);
+}
+
+std::optional<AddonManifest> ReadAddonManifest(const std::wstring& dir, std::string& error, const AddonPlatform& platform) {
     bool              read_ok = false;
     const std::string text    = ReadSmallFile(dir + L"\\addon.json", read_ok);
     if (!read_ok) {
         error = "addon.json is missing, unreadable or over " + std::to_string(kAddonManifestMaxBytes / 1024) + " KB";
         return std::nullopt;
     }
-    return ParseAddonManifest(text, error);
+    bool                         too_new = false;
+    std::optional<AddonManifest> m       = ParseManifest(text, error, platform, too_new);
+    if (!m && !too_new) error = "addon.json: " + error;
+    if (m) CheckIconFile(dir, *m);
+    return m;
 }
 
-std::vector<InstalledAddon> ScanAddons(const std::wstring& root, int api_max) {
+std::wstring AddonIconPath(const std::wstring& dir, const AddonManifest& m) {
+    return m.icon.empty() ? std::wstring() : dir + L"\\" + WideFromUtf8(m.icon);
+}
+
+// `<dir>\addon.json` as an object, nothing in it checked.
+static std::optional<JsonValue> ReadManifestObject(const std::wstring& dir) {
+    bool              read_ok = false;
+    const std::string text    = ReadSmallFile(dir + L"\\addon.json", read_ok);
+    if (!read_ok) return std::nullopt;
+    try {
+        JsonValue root = ParseJson(text);
+        if (root.type == JsonValue::Type::Object) return root;
+    } catch (const std::string&) {
+    }
+    return std::nullopt;
+}
+
+static std::optional<AddonHeader> HeaderOf(const JsonValue& root) {
+    AddonHeader                       h;
+    std::string                       ignored;
+    const std::optional<std::string>  id      = StringOf(root, "id", ignored, true);
+    const std::optional<std::string>  text_v  = StringOf(root, "version", ignored, true);
+    const std::optional<AddonVersion> version = text_v ? ParseAddonVersion(*text_v) : std::nullopt;
+    if (!id || !ValidAddonId(*id) || !version || !ParseNeeds(root, h.api, h.min_ombra, ignored)) return std::nullopt;
+    h.id      = *id;
+    h.version = *version;
+    return h;
+}
+
+std::optional<AddonHeader> ReadAddonHeader(const std::wstring& dir) {
+    const std::optional<JsonValue> root = ReadManifestObject(dir);
+    return root ? HeaderOf(*root) : std::nullopt;
+}
+
+// What can be shown of an add-on too new for `platform`: a newer Onset's fields can't be judged, so
+// it gets no triggers, scopes, games, actions or settings. nullopt when it isn't too new, or its
+// header isn't valid.
+static std::optional<AddonManifest> ReadTooNewManifest(const std::wstring& dir, const AddonPlatform& platform) {
+    const std::optional<JsonValue>   root   = ReadManifestObject(dir);
+    const std::optional<AddonHeader> header = root ? HeaderOf(*root) : std::nullopt;
+    if (!header || AddonTooNew(header->api, header->min_ombra, platform).empty()) return std::nullopt;
+    std::string ignored;
+    const auto  text = [&](const char* key) { return StringOf(*root, key, ignored, false).value_or(std::string()); };
+    AddonManifest m;
+    m.id        = header->id;
+    m.version   = header->version;
+    m.api       = header->api;
+    m.min_ombra = header->min_ombra;
+    m.name      = text("name");
+    if (!ValidAppName(m.name)) m.name = m.id;
+    m.author = text("author");
+    if (!ValidAppName(m.author)) m.author.clear();
+    m.description = text("description");
+    if (!ValidShownText(m.description, kDescriptionMaxBytes)) m.description.clear();
+    if (text("access") == "full") m.access = AddonAccess::kFull;
+    ParseIcon(*root, m);
+    CheckIconFile(dir, m);
+    return m;
+}
+
+// Which of an id's versions to keep: one that runs, else one a newer Onset runs, else an outdated one.
+static int ScanRank(const AddonManifest& m, const AddonPlatform& platform) {
+    if (!AddonTooNew(m.api, m.min_ombra, platform).empty()) return 1;
+    return AddonOutdated(m.api, platform) ? 0 : 2;
+}
+
+std::vector<InstalledAddon> ScanAddons(const std::wstring& root, const AddonPlatform& platform) {
     std::map<std::string, InstalledAddon> best;  // by id: sorted, one each
     std::error_code ec;
     if (root.empty() || !fs::is_directory(root, ec)) return {};
@@ -674,7 +1068,12 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, int api_max) {
             const std::wstring manifest = dir + L"\\addon.json";
             if (!fs::is_regular_file(manifest, ec2)) continue;
             std::string                  error;
-            std::optional<AddonManifest> m = ReadAddonManifest(dir, error);
+            std::optional<AddonManifest> m = ReadAddonManifest(dir, error, platform);
+            bool                         too_new = false;
+            if (!m) {
+                m       = ReadTooNewManifest(dir, platform);
+                too_new = m.has_value();
+            }
             if (!m) {
                 Log::Warn("addons: skipped %ls: %s", dir.c_str(), error.c_str());
                 continue;
@@ -686,18 +1085,17 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, int api_max) {
                           AddonVersionText(m->version).c_str());
                 continue;
             }
-            if (m->api > api_max) {
-                Log::Warn("addons: skipped %s %s: needs API %d, this Onset speaks up to %d", m->id.c_str(),
-                          AddonVersionText(m->version).c_str(), m->api, api_max);
-                continue;
-            }
             for (const std::string& w : m->warnings) Log::Warn("addons: %ls: %s", dir.c_str(), w.c_str());
-            auto it = best.find(m->id);
-            if (it != best.end() && it->second.manifest.version >= m->version) continue;
+            if (too_new) Log::Info("addons: %ls can't run: %s", dir.c_str(), error.c_str());
+            if (const auto it = best.find(m->id); it != best.end()) {
+                const AddonManifest& kept = it->second.manifest;
+                const int            was = ScanRank(kept, platform), now = ScanRank(*m, platform);
+                if (was > now || (was == now && kept.version >= m->version)) continue;
+            }
             InstalledAddon addon;
-            addon.dir        = dir;
-            addon.entry_path = dir + L"\\" + WideFromUtf8(m->entry);
-            addon.manifest   = std::move(*m);
+            addon.dir = dir;
+            if (!too_new) addon.entry_path = dir + L"\\" + WideFromUtf8(m->entry);
+            addon.manifest = std::move(*m);
             best[addon.manifest.id] = std::move(addon);
         }
     }
@@ -705,6 +1103,52 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, int api_max) {
     out.reserve(best.size());
     for (auto& [id, addon] : best) out.push_back(std::move(addon));
     return out;
+}
+
+std::vector<InstalledAddon> ScanBundledAddons(const std::wstring& root, const AddonPlatform& platform) {
+    std::vector<InstalledAddon> out;
+    std::error_code             ec;
+    if (root.empty() || !fs::is_directory(root, ec)) return out;
+    for (const fs::directory_entry& entry : fs::directory_iterator(root, ec)) {
+        std::error_code ec2;
+        if (!entry.is_directory(ec2)) continue;
+        const std::wstring           dir = entry.path().wstring();
+        std::string                  error;
+        std::optional<AddonManifest> m = ReadAddonManifest(dir, error, platform);
+        if (m && WideFromUtf8(m->id) != entry.path().filename().wstring()) {
+            error = "it says it is " + m->id;
+            m.reset();
+        } else if (m && m->access != AddonAccess::kConfined) {
+            error = "it asks for full access";
+            m.reset();
+        } else if (m && !fs::is_regular_file(dir + L"\\" + WideFromUtf8(m->entry), ec2)) {
+            error = "its " + m->entry + " is missing";  // it would replace an installed one that runs
+            m.reset();
+        }
+        if (!m) {
+            Log::Warn("addons: skipped %ls: %s", dir.c_str(), error.c_str());
+            continue;
+        }
+        for (const std::string& w : m->warnings) Log::Warn("addons: %ls: %s", dir.c_str(), w.c_str());
+        InstalledAddon addon;
+        addon.dir        = dir;
+        addon.entry_path = dir + L"\\" + WideFromUtf8(m->entry);
+        addon.manifest   = std::move(*m);
+        addon.bundled    = true;
+        out.push_back(std::move(addon));
+    }
+    return out;
+}
+
+std::wstring BundledAddonsRoot() {
+    wchar_t buf[MAX_PATH * 2];
+    if (Instance().isolated) {
+        const DWORD n = GetEnvironmentVariableW(L"OMBRA_TEST_BUNDLED_ADDONS", buf, ARRAYSIZE(buf));
+        return n > 0 && n < ARRAYSIZE(buf) ? std::wstring(buf, n) : std::wstring();
+    }
+    const DWORD n = GetModuleFileNameW(nullptr, buf, ARRAYSIZE(buf));
+    if (n == 0 || n >= ARRAYSIZE(buf)) return {};
+    return fs::path(std::wstring(buf, n)).parent_path().wstring() + L"\\addons";
 }
 
 std::wstring AddonsRoot() {

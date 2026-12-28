@@ -1,5 +1,6 @@
 #include "ombra/window_target.h"
 #include "ombra/brand.h"
+#include "ombra/util.h"
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -103,7 +104,8 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
             auto* c = reinterpret_cast<Ctx*>(lparam);
             if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
             if (hwnd == GetShellWindow()) return TRUE;
-            if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+            const LONG ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if (ex_style & WS_EX_TOOLWINDOW) return TRUE;
             // Cloaked: e.g. UWP shell surfaces that report visible but are never composited.
             BOOL cloaked = FALSE;
             if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
@@ -117,28 +119,24 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
 
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
-            if (pid != 0) {
-                if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-                    wchar_t image[MAX_PATH]{};
-                    DWORD   len = MAX_PATH;
-                    if (QueryFullProcessImageNameW(proc, 0, image, &len)) w.image_path.assign(image, len);
-                    CloseHandle(proc);
-                }
-            }
+            w.pid        = pid;
+            w.click_through = (ex_style & WS_EX_LAYERED) && (ex_style & WS_EX_TRANSPARENT);
+            w.image_path = ProcessImagePath(pid);
             if (IsOmbraImage(Lower(w.image_path))) return TRUE;
 
             w.minimized  = IsIconic(hwnd) != FALSE;
+            w.maximized  = IsZoomed(hwnd) && (GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
             w.foreground = hwnd == c->foreground;
             RECT rc{};
             // A minimized window's rect is its taskbar icon -- the normal position is its real size
-            // (the picker's tile previews it at its true aspect).
+            // (the picker's tile previews it at its true aspect, and the rect feeds its layout).
             if (w.minimized) {
                 WINDOWPLACEMENT wp{sizeof(wp)};
                 if (GetWindowPlacement(hwnd, &wp)) rc = wp.rcNormalPosition;
             } else if (GetWindowRect(hwnd, &rc)) {
-                // rc set below
+                w.left = rc.left, w.top = rc.top, w.right = rc.right, w.bottom = rc.bottom;
             }
-            if ((rc.right > rc.left && rc.bottom > rc.top)) {
+            if (rc.right > rc.left && rc.bottom > rc.top) {
                 w.width  = rc.right - rc.left;
                 w.height = rc.bottom - rc.top;
                 w.area   = static_cast<int64_t>(w.width) * w.height;

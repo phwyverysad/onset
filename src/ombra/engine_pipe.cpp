@@ -11,6 +11,7 @@
 #include "ombra/capturebench.h"
 #include "ombra/clip.h"
 #include "ombra/conditions.h"
+#include "ombra/displays_down.h"
 #include "ombra/config.h"
 #include "ombra/crash.h"
 #include "ombra/crash_upload.h"
@@ -22,6 +23,7 @@
 #include "ombra/gputopo.h"
 #include "ombra/hotkeys.h"
 #include "ombra/json.h"
+#include "ombra/last_resort.h"
 #include "ombra/log.h"
 #include "ombra/mux.h"
 #include "ombra/pacer.h"
@@ -55,6 +57,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <cmath>
 #include <condition_variable>
@@ -153,14 +156,7 @@ std::vector<std::pair<std::string, std::string>> ListRunningProcessesUtf8() {
             if (!windowed_names_lower.count(name_lower)) continue;
             if (!seen_lower.insert(name_lower).second) continue;
 
-            std::wstring path;
-            if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
-                wchar_t image[MAX_PATH]{};
-                DWORD   len = MAX_PATH;
-                if (QueryFullProcessImageNameW(proc, 0, image, &len)) path.assign(image, len);
-                CloseHandle(proc);
-            }
-            out.emplace_back(NarrowUtf8(name), NarrowUtf8(path));
+            out.emplace_back(NarrowUtf8(name), NarrowUtf8(ProcessImagePath(pe.th32ProcessID)));
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
@@ -169,6 +165,12 @@ std::vector<std::pair<std::string, std::string>> ListRunningProcessesUtf8() {
 }
 
 }  // namespace
+
+namespace {
+std::atomic<const char*> g_self_restart_reason{nullptr};  // string literals
+}  // namespace
+
+const char* SelfRestartReason() { return g_self_restart_reason.load(); }
 
 // A documented gap ("no live-rebuild path for capture.monitors -- the pipelines
 // vector is built once in wmain") is deliberately not closed by making that vector mutable at
@@ -234,6 +236,7 @@ bool EngineSelfRestart(const char* reason) {
     }
     Log::Info("engine self-restart: %s", reason);
     Telemetry::Event("self_restart", "reason=%s", reason);
+    g_self_restart_reason = reason;  // before the quit: the exit reads it
     PostThreadMessage(pump, WM_QUIT, 0, 0);
     return true;
 }
@@ -480,6 +483,7 @@ struct PipeRequest {
     JsonValue OnGetStatus();
     JsonValue OnApiStatus();
     JsonValue OnApiClip();
+    JsonValue OnApiClipRelease();
     JsonValue OnApiMarker();
     JsonValue OnApiRecordStart();
     JsonValue OnApiRecordStop();
@@ -506,12 +510,18 @@ struct PipeRequest {
     JsonValue OnUpdateStatus();
     JsonValue OnUpdateCheck();
     JsonValue OnUploadSoon();
+    JsonValue OnCheckFolder();
     JsonValue OnAddonRun();
     JsonValue OnAddonRuns();
     JsonValue OnAddonClipActions();
     JsonValue OnAddonList();
+    JsonValue OnAddonPanels();
+    JsonValue OnPanelsHold();
+    JsonValue OnPanelPress();
     JsonValue OnAddonSetEnabled();
     JsonValue OnAddonUnlink();
+    JsonValue OnAddonSetUpdates();
+    JsonValue OnAddonCheckUpdates();
     JsonValue OnAddonInstallOffer();
     JsonValue OnAddonInstall();
     JsonValue OnAddonInstallDrop();
@@ -528,6 +538,10 @@ struct PipeRequest {
     JsonValue OnApiProgress();
     JsonValue OnApiLog();
     JsonValue OnApiFail();
+    JsonValue OnApiCs2Data();
+    JsonValue OnApiNumbers();
+    JsonValue OnApiPanel();
+    JsonValue OnApiPicture();
     JsonValue OnApiAddonDev();
     JsonValue OnApiAddonDevRun();
     JsonValue OnApiAddonDevStatus();
@@ -708,6 +722,8 @@ JsonValue PipeRequest::OnSetConfig() {
         }
         if (std::find(raw_written.begin(), raw_written.end(), "ui.themes") != raw_written.end())
             SetTrayUserThemes(ParseUserThemes((*raw_store)["ui.themes"]));
+        if (api && api->addons && std::find(raw_written.begin(), raw_written.end(), "ui.hud_layout") != raw_written.end())
+            api->addons->SetHudLayout(ParseHudLayout((*raw_store)["ui.hud_layout"]));
         // Each changed add-on's next run gets its values; a running one hears them now. Not when
         // config.json kept the old ones: a run would use values the next start forgets.
         if (!raw_save_failed && std::find(raw_written.begin(), raw_written.end(), "addons") != raw_written.end() &&
@@ -839,6 +855,15 @@ JsonValue PipeRequest::OnSetConfig() {
         memory->file_backed = live_res.realloc_file_backed;
     }
 
+    if (api && api->addons && live_res.ok &&
+        std::find(live_res.accepted.begin(), live_res.accepted.end(), "developer.addons") != live_res.accepted.end())
+        api->addons->DevSwitched();
+    if (api && api->addons && live_res.ok &&
+        std::find(live_res.accepted.begin(), live_res.accepted.end(), "ui.toast_position") != live_res.accepted.end())
+        api->addons->RefreshPanels();  // they keep out of the toasts' corner
+    if (api && api->addons && live_res.ok &&
+        std::find(live_res.accepted.begin(), live_res.accepted.end(), "ui.panels") != live_res.accepted.end())
+        api->addons->SetPanelsOn(cfg.ui_panels);
     if (HotkeyRegistry* hk = g_hotkeys_for_engine.load(); hk && live_res.ok &&
         std::any_of(live_res.accepted.begin(), live_res.accepted.end(),
                     [](const std::string& key) { return key.rfind("hotkeys.", 0) == 0; })) {
@@ -942,6 +967,11 @@ namespace {
 // and the marker cap: "--as" only names its toasts.
 constexpr const char* kCommandLineApp = "command line";
 
+bool MayMarkAndClip(const PipeCaller* caller) { return caller && (caller->command_line || caller->addon_run_id != 0); }
+
+// Whose clip or marker it is: an add-on's id, which has no space and so is never the command line's.
+std::string AppKeyOf(const PipeCaller& caller) { return caller.addon_run_id ? caller.addon : kCommandLineApp; }
+
 }  // namespace
 
 std::vector<SaveContext*> PipeRequest::Contexts() const {
@@ -1011,10 +1041,21 @@ std::optional<double> SecondsField(const JsonValue& req, const char* key, double
 
 }  // namespace
 
-// The public API's clip (protocol.h, clip.h): only Onset's command line until consent exists.
+// Ends this connection's hold on its app's clip. Nothing held is an answer, not an error: the hold
+// may have run into its limit.
+JsonValue PipeRequest::OnApiClipRelease() {
+    if (!MayMarkAndClip(caller))
+        return ApiError("not_allowed", "only Onset's command line and add-ons can hold a clip");
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("released", JsonValue::MakeBool(api && api->clips && api->clips->Release(caller->connection)));
+    return resp;
+}
+
+// The public API's clip (protocol.h, clip.h): Onset's command line, and add-ons with scope "clips"
+// (the transport checked it); apps once consent for them exists.
 JsonValue PipeRequest::OnApiClip() {
     const int64_t event_qpc = QpcNow();  // the moment asked for: before anything below takes time
-    if (!caller || !caller->command_line)
+    if (!MayMarkAndClip(caller))
         return ApiError("not_allowed", "apps need the user's approval to save clips, which this Onset "
                                        "can't ask for yet; only Onset's command line can");
     const double buffer_seconds = ReadLiveConfig(cfg, [](const Config& c) { return c.buffer_seconds; });
@@ -1028,20 +1069,31 @@ JsonValue PipeRequest::OnApiClip() {
     const JsonValue* wait_v = req.Find("wait");
     if (wait_v && wait_v->type != JsonValue::Type::Bool)
         return ApiError("bad_request", "\"wait\" must be true or false");
+    const JsonValue* hold_v = req.Find("hold");
+    if (hold_v && hold_v->type != JsonValue::Type::Bool)
+        return ApiError("bad_request", "\"hold\" must be true or false");
+    if (hold_v && hold_v->b && wait_v && wait_v->b)  // it would wait for a release it can't send
+        return ApiError("bad_request", "\"hold\" and \"wait\" don't go together: a waiting connection can't release");
     if (!api || !api->clips) return ApiError("not_allowed", "this engine takes no clips");
+    if (wait_v && wait_v->b && api->clips->Holds(caller->connection))
+        return ApiError("bad_request", "this connection holds a clip: release it before a request with \"wait\"");
     if (!controller.UserEnabled())
         return ApiError("replay_off", "Instant Replay is off: there is no footage to clip");
 
     ClipRequest request;
     request.event_qpc      = event_qpc;
     request.before_seconds = *before;
+    request.before_given   = req.Find("before") != nullptr;
     request.after_seconds  = *after;
     if (title_v) request.title = WideFromUtf8(title_v->str);
     request.app = caller->app;
+    request.from_saved_run = caller->addon_on_save;
+    request.hold   = hold_v && hold_v->b;
+    request.holder = caller->connection;
     const std::vector<SaveContext*> contexts = Contexts();
     // A tool's clip is never silent: its toast doesn't follow the user's save-toast setting. Every
     // script using the command line is one app ("--as" only names it), so they share one open clip.
-    const auto started = api->clips->Request(kCommandLineApp, contexts, request, api->clip_feedback);
+    const auto started = api->clips->Request(AppKeyOf(*caller), contexts, request, api->clip_feedback);
     if (!started) return ApiError("failed", "Onset is exiting");
 
     JsonValue resp = JsonValue::MakeObject();
@@ -1079,7 +1131,9 @@ JsonValue PipeRequest::OnApiClip() {
         resp.Set("ok", JsonValue::MakeBool(false));
         resp.Set("error", JsonValue::MakeStr(SaveOutcomeName(outcome)));
         resp.Set("message", JsonValue::MakeStr(
-            outcome == SaveOutcome::kNothingNew ? "no footage in reach: Onset isn't recording right now"
+            outcome == SaveOutcome::kNothingNew && result.down_seconds > 0
+                ? "no footage in reach: recording is down and Onset keeps trying to start it again"
+            : outcome == SaveOutcome::kNothingNew ? "no footage in reach: Onset isn't recording right now"
             : outcome == SaveOutcome::kBusy     ? "the buffer is being resized; try again in a moment"
                                                 : "one or more monitors couldn't write the clip; see the log"));
     }
@@ -1124,7 +1178,8 @@ Recordings::Started StartHeldRecording(Recordings& recordings, BufferController&
 }
 
 // The public API's recording (protocol.h, recording.h): only Onset's command line until consent
-// exists. Answers once the first file opens, or with why none did (at most kRecordStartSeconds).
+// exists. Answers once the first file opens, or with why none did, or after record_answer_seconds for
+// one still waiting for the picture to come back: it runs, and record_stop ends it as any other.
 // It runs with Instant Replay off too: then it starts now, and the ring keeps only its tail.
 JsonValue PipeRequest::OnApiRecordStart() {
     const int64_t start_qpc = QpcNow();
@@ -1156,7 +1211,10 @@ JsonValue PipeRequest::OnApiRecordStart() {
         return resp;
     }
     // Outside the registry's lock: another app's start or stop doesn't wait out this one's footage.
-    if (!started.group->Started().get()) {
+    const auto first_file = started.group->Started();
+    const bool answered = first_file.wait_for(std::chrono::duration<double>(api->record_answer_seconds)) ==
+                          std::future_status::ready;
+    if (answered && !first_file.get()) {
         // Answered here, so forgotten here: a later record_stop says not_recording, not this again.
         api->recordings->Stop(kCommandLineApp, started.id);
         JsonValue resp = RecordFailure(started.group->Done().get());
@@ -1215,10 +1273,10 @@ JsonValue PipeRequest::OnApiRecordStop() {
     return resp;
 }
 
-// The public API's marker (protocol.h, marker.h): only Onset's command line until consent exists.
+// The public API's marker (protocol.h, marker.h): from the same callers as clip.
 JsonValue PipeRequest::OnApiMarker() {
     const int64_t now = QpcNow();  // "at" counts back from the moment asked, as clip's event does
-    if (!caller || !caller->command_line)
+    if (!MayMarkAndClip(caller))
         return ApiError("not_allowed", "apps need the user's approval to place markers, which this Onset "
                                        "can't ask for yet; only Onset's command line can");
     const double buffer_seconds = ReadLiveConfig(cfg, [](const Config& c) { return c.buffer_seconds; });
@@ -1270,8 +1328,9 @@ JsonValue PipeRequest::OnApiMarker() {
     marker.label     = std::move(label);
     marker.owner     = caller->app;
     marker.important = important_v && important_v->b;
+    marker.bundled   = caller->addon_bundled;
     // Every script using the command line is one app ("--as" only names it), so they share a cap.
-    const MarkerTimeline::AddResult added = save_ctx.markers->Add(marker, kCommandLineApp, reach.oldest_qpc);
+    const MarkerTimeline::AddResult added = save_ctx.markers->Add(marker, AppKeyOf(*caller), reach.oldest_qpc);
     if (added != MarkerTimeline::AddResult::kAdded)
         return ApiError("too_many_markers",
                         (added == MarkerTimeline::AddResult::kAppFull
@@ -1404,6 +1463,13 @@ JsonValue PipeRequest::OnGetStatus() {
     }
     resp.Set("my_recording", std::move(mine));
     resp.Set("app_recordings", std::move(apps));
+    // The user's switch for add-ons' panels, null while no add-on has any.
+    JsonValue panels = JsonValue{};
+    if (api && api->addons && api->addons->HasPanels()) {
+        panels = JsonValue::MakeObject();
+        panels.Set("on", JsonValue::MakeBool(cfg.ui_panels));
+    }
+    resp.Set("panels", std::move(panels));
     // The rate the pipeline was built at: "match display" resolved at the last build/rebuild.
     resp.Set("fps", JsonValue::MakeNum(save_ctx.fps.load()));
     {
@@ -1441,10 +1507,22 @@ JsonValue PipeRequest::OnGetStatus() {
     // What hurts clips now (conditions.h). Frames only while recording: a disarmed ring still
     // holds the last game's footage. Not of a game in exclusive fullscreen, which isn't in the picture.
     JsonValue conditions = JsonValue::MakeArray();
+    // A display that's down comes without a frame verdict: its ring only holds frames from before it.
+    const std::optional<RecordingOutage> outage = supervisor.CurrentOutage();
+    if (const RecordingDown down = RecordingDownNow(Contexts()); down.displays.Any()) {
+        const bool some = down.displays.Partial();  // the others still record, and it says which don't
+        JsonValue c = JsonValue::MakeObject();
+        c.Set("kind", JsonValue::MakeStr("recording_down"));
+        c.Set("severity", JsonValue::MakeStr(some ? "warning" : "danger"));
+        c.Set("cause", JsonValue::MakeStr(down.gpu ? "gpu" : "other"));
+        c.Set("seconds", JsonValue::MakeNum(down.Seconds()));
+        if (some) c.Set("displays", DisplaysDownToJson(down.displays));
+        conditions.arr.push_back(std::move(c));
+    }
     if (Ring* r = supervisor.GetRing()) {
         const FrameCounts counts = CountFrames(*r, cfg.buffer_seconds);
         resp.Set("frames", FrameHealthJson(counts));
-        if (supervisor.Armed() && !controller.CurrentExclusiveGame()) {
+        if (!outage && supervisor.Armed() && !controller.CurrentExclusiveGame()) {
             const bool judge_source = cfg.capture_target == "game" && !game.empty();
             FrameCondition frames = JudgeFrames(counts, save_ctx.fps.load(), judge_source);
             // "Use Auto" is the fix, so only a preset Auto could beat: not Auto itself, nor p1, the
@@ -1607,8 +1685,11 @@ JsonValue PipeRequest::OnSaveNow() {
         entry.Set("monitor", JsonValue::MakeStr(contexts[i]->monitor_device));
         entry.Set("reason", JsonValue::MakeStr(SaveOutcomeName(monitor.outcome)));
         entry.Set("path", monitor.path.empty() ? JsonValue{} : JsonValue::MakeStr(NarrowUtf8(monitor.path)));
+        JsonValue paths = JsonValue::MakeArray();
+        for (const std::wstring& path : monitor.paths) paths.arr.push_back(JsonValue::MakeStr(NarrowUtf8(path)));
+        entry.Set("paths", std::move(paths));
         entry.Set("fell_back", JsonValue::MakeBool(monitor.fell_back));
-        if (monitor.outcome == SaveOutcome::kSaved) {
+        if (!monitor.paths.empty()) {
             any_saved = true;
             if (first_path.empty()) first_path = monitor.path;
         }
@@ -1621,6 +1702,8 @@ JsonValue PipeRequest::OnSaveNow() {
     if (result.outcome == SaveOutcome::kSaved) resp.Set("error", JsonValue{});
     else resp.Set("error", JsonValue::MakeStr(
         result.outcome == SaveOutcome::kBusy ? "a save is already in progress"
+        : result.outcome == SaveOutcome::kNothingNew && result.down_seconds > 0
+            ? "nothing to save: recording is down and Onset keeps trying to start it again"
         : result.outcome == SaveOutcome::kNothingNew ? "nothing new to save: under 1 s of footage"
         : "one or more monitors could not be saved completely - see monitor results and the log"));
     return resp;
@@ -1748,6 +1831,7 @@ JsonValue PipeRequest::OnAddonRuns() {
             run.Set("path", JsonValue::MakeStr(NarrowUtf8(r.clip)));
             run.Set("fraction", r.fraction < 0 ? JsonValue() : JsonValue::MakeNum(r.fraction));
             run.Set("text", JsonValue::MakeStr(r.text));
+            run.Set("waiting", JsonValue::MakeNum(static_cast<double>(r.waiting)));
             runs.arr.push_back(std::move(run));
         }
     }
@@ -1755,6 +1839,18 @@ JsonValue PipeRequest::OnAddonRuns() {
     resp.Set("runs", std::move(runs));
     resp.Set("ended", JsonValue::MakeNum(static_cast<double>(api && api->addons ? api->addons->EndedRuns() : 0)));
     return resp;
+}
+
+// An add-on's picture, for the overlay to read. `icon_time` changes when the file does: a linked
+// folder's picture can change at the same path.
+static void SetAddonIcon(JsonValue& entry, const std::wstring& icon) {
+    if (icon.empty()) return;
+    entry.Set("icon", JsonValue::MakeStr(NarrowUtf8(icon)));
+    std::error_code ec;
+    const auto      time = std::filesystem::last_write_time(icon, ec).time_since_epoch();
+    if (ec) return;
+    entry.Set("icon_time", JsonValue::MakeNum(static_cast<double>(
+                               std::chrono::duration_cast<std::chrono::milliseconds>(time).count())));
 }
 
 // The clip menu's Add-ons submenu: what each add-on offers and whether it would start.
@@ -1774,9 +1870,12 @@ JsonValue PipeRequest::OnAddonClipActions() {
             }
             entry.Set("actions", std::move(actions));
             entry.Set("dev", JsonValue::MakeBool(a.dev));
+            SetAddonIcon(entry, a.icon);
             const char* state = a.state == AddonActionsState::kOff          ? "off"
+                                : a.state == AddonActionsState::kCrashed      ? "crashed"
                                 : a.state == AddonActionsState::kNotAllowed   ? "not_allowed"
                                 : a.state == AddonActionsState::kNeedsSetting ? "needs_setting"
+                                : a.state == AddonActionsState::kOutdated     ? "outdated"
                                                                               : "ready";
             entry.Set("state", JsonValue::MakeStr(state));
             list.arr.push_back(std::move(entry));
@@ -1793,6 +1892,8 @@ namespace {
 const char* AddonListStateName(AddonListState s) {
     switch (s) {
     case AddonListState::kReady:        return "ready";
+    case AddonListState::kTooNew:       return "too_new";
+    case AddonListState::kOutdated:     return "outdated";
     case AddonListState::kNotAllowed:   return "not_allowed";
     case AddonListState::kCrashed:      return "crashed";
     case AddonListState::kTurnedOff:    return "off";
@@ -1808,7 +1909,9 @@ const char* AddonSettingKindName(AddonSettingKind k) {
     case AddonSettingKind::kNumber:   return "number";
     case AddonSettingKind::kDropdown: return "dropdown";
     case AddonSettingKind::kText:     return "text";
+    case AddonSettingKind::kTemplate: return "template";
     case AddonSettingKind::kInfo:     return "info";
+    case AddonSettingKind::kEvent:    return "event";
     }
     return "info";
 }
@@ -1835,18 +1938,85 @@ JsonValue AddonSettingJson(const AddonSetting& s) {
             options.arr.push_back(std::move(option));
         }
         out.Set("options", std::move(options));
-    } else if (s.kind == AddonSettingKind::kText) {
+    } else if (s.kind == AddonSettingKind::kText || s.kind == AddonSettingKind::kTemplate) {
+        if (s.kind == AddonSettingKind::kTemplate) {
+            JsonValue variables = JsonValue::MakeArray();
+            for (const AddonSettingOption& o : s.options) {
+                JsonValue variable = JsonValue::MakeObject();
+                variable.Set("id", JsonValue::MakeStr(o.value));
+                variable.Set("title", JsonValue::MakeStr(o.title));
+                variable.Set("sample", JsonValue::MakeStr(o.sample));
+                variables.arr.push_back(std::move(variable));
+            }
+            out.Set("variables", std::move(variables));
+        }
         out.Set("max_length", JsonValue::MakeNum(static_cast<double>(s.max_length)));
         out.Set("required", JsonValue::MakeBool(s.required));
+    } else if (s.kind == AddonSettingKind::kEvent) {
+        out.Set("kind", JsonValue::MakeStr(MarkerTypeName(s.marker)));
+        out.Set("important", JsonValue::MakeBool(s.important));
     }
     return out;
+}
+
+JsonValue ScopeNames(AddonScopes set) {
+    JsonValue names = JsonValue::MakeArray();
+    for (uint32_t bit = 1; bit; bit <<= 1)
+        if (set & bit) names.arr.push_back(JsonValue::MakeStr(AddonScopeName(static_cast<AddonScope>(bit))));
+    return names;
+}
+
+// A game's settings as the page draws them, with the picture it has in the Games list.
+JsonValue AddonGameJson(const AddonGameSettings& g, const std::vector<GameEntry>& games) {
+    JsonValue out = JsonValue::MakeObject();
+    out.Set("game", JsonValue::MakeStr(g.game));
+    out.Set("title", JsonValue::MakeStr(g.title));
+    if (!g.description.empty()) out.Set("description", JsonValue::MakeStr(g.description));
+    out.Set("switch", JsonValue::MakeStr(g.switch_id));
+    JsonValue ids = JsonValue::MakeArray();
+    for (const std::string& id : g.settings) ids.arr.push_back(JsonValue::MakeStr(id));
+    out.Set("settings", std::move(ids));
+    for (const GameEntry& e : games) {
+        // The user's own entry is the exe itself; a launcher's is a folder, under the game's name.
+        const std::string path = NarrowUtf8(e.path);
+        const bool        exe  = SameFileName(path.substr(path.find_last_of('\\') + 1), g.game);
+        if (!exe && !SameFileName(NarrowUtf8(e.name), g.name)) continue;
+        const std::string icon = !e.icon.empty() ? NarrowUtf8(e.icon) : exe ? path : std::string();
+        if (icon.empty()) continue;
+        out.Set("icon", JsonValue::MakeStr(icon));
+        break;
+    }
+    return out;
+}
+
+// The games an add-on starts with, to show: its manifest names exes. One with settings of its own
+// has a title there, one whose exe says too little goes by its title, any other by the exe's name;
+// kAddonAnyGame stays.
+JsonValue GameTitles(const AddonManifest& m) {
+    JsonValue titles = JsonValue::MakeArray();
+    for (std::string name : m.games) {
+        const auto own = std::find_if(m.game_settings.begin(), m.game_settings.end(), [&](const AddonGameSettings& g) {
+            return SameFileName(g.game, name);
+        });
+        if (own != m.game_settings.end()) name = own->title;
+        else if (_stricmp(name.c_str(), "cs2.exe") == 0) name = "Counter-Strike 2";
+        else if (name.size() > 4 && _stricmp(name.c_str() + name.size() - 4, ".exe") == 0) name.resize(name.size() - 4);
+        titles.arr.push_back(JsonValue::MakeStr(std::move(name)));
+    }
+    return titles;
 }
 
 }  // namespace
 
 // The Add-ons page: every add-on, what it declares and where it stands. Values are config's.
 JsonValue PipeRequest::OnAddonList() {
-    JsonValue list = JsonValue::MakeArray();
+    JsonValue  list      = JsonValue::MakeArray();
+    const auto set_newer = [](JsonValue& entry, const AddonNewer& newer) {
+        if (!newer.version.empty()) entry.Set("newer", JsonValue::MakeStr(newer.version));
+        if (newer.blocked.empty()) return;
+        entry.Set("blocked", JsonValue::MakeStr(newer.blocked));
+        entry.Set("needs_ombra", JsonValue::MakeStr(newer.needs_ombra));
+    };
     if (api && api->addons) {
         for (const AddonListing& a : api->addons->List()) {
             const AddonManifest& m     = a.manifest;
@@ -1855,8 +2025,9 @@ JsonValue PipeRequest::OnAddonList() {
             entry.Set("state", JsonValue::MakeStr(AddonListStateName(a.state)));
             entry.Set("dev", JsonValue::MakeBool(a.dev));
             if (a.dev) entry.Set("folder", JsonValue::MakeStr(NarrowUtf8(a.dev_folder)));
+            if (a.bundled) entry.Set("bundled", JsonValue::MakeBool(true));
+            if (!a.error.empty()) entry.Set("error", JsonValue::MakeStr(a.error));
             if (a.state == AddonListState::kBroken) {
-                entry.Set("error", JsonValue::MakeStr(a.error));
                 list.arr.push_back(std::move(entry));
                 continue;
             }
@@ -1864,22 +2035,40 @@ JsonValue PipeRequest::OnAddonList() {
             entry.Set("author", JsonValue::MakeStr(m.author));
             entry.Set("version", JsonValue::MakeStr(AddonVersionText(m.version)));
             entry.Set("description", JsonValue::MakeStr(m.description));
+            SetAddonIcon(entry, a.icon);
             entry.Set("access", JsonValue::MakeStr(m.access == AddonAccess::kFull ? "full" : "confined"));
             if (!a.missing_setting.empty()) entry.Set("missing_setting", JsonValue::MakeStr(a.missing_setting));
+            if (a.cs2_restart) entry.Set("cs2_restart", JsonValue::MakeBool(true));
             if (!a.link.empty()) {
                 entry.Set("link", JsonValue::MakeStr(a.link));
-                const std::string newer = api->addon_catalog ? api->addon_catalog->NewerRelease(a.link, m.version) : "";
-                if (!newer.empty()) entry.Set("newer", JsonValue::MakeStr(newer));
+                if (api->addon_catalog) set_newer(entry, api->addon_catalog->NewerRelease(a.link, m.id, m.version));
+            } else if (!a.dev && !a.source.empty() && a.source == NarrowUtf8(AddonCatalogSource())) {
+                // From the catalog: it may update by itself ("updates"), else waits on Update.
+                entry.Set("catalog", JsonValue::MakeBool(true));
+                entry.Set("updates", JsonValue::MakeBool(a.updates));
+                if (api->addon_catalog) set_newer(entry, api->addon_catalog->NewerInCatalog(m.id, m.version));
             }
+            // What the installed version needs, also when a newer one is blocked too.
+            if (a.state == AddonListState::kTooNew)
+                entry.Set("needs_ombra", JsonValue::MakeStr(AddonNeedsOmbra(m.min_ombra, api->addons->Platform())));
             JsonValue actions = JsonValue::MakeArray();
             for (const AddonClipAction& c : m.clip_actions) actions.arr.push_back(JsonValue::MakeStr(c.title));
             entry.Set("clip_actions", std::move(actions));
-            JsonValue games = JsonValue::MakeArray();
-            for (const std::string& g : m.games) games.arr.push_back(JsonValue::MakeStr(g));
-            entry.Set("games", std::move(games));
+            entry.Set("games", GameTitles(m));
+            entry.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
+            entry.Set("desktop", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kDesktop)));
+            if (a.always) entry.Set("always", JsonValue::MakeBool(true));
+            entry.Set("scopes", ScopeNames(m.scopes));
             JsonValue settings = JsonValue::MakeArray();
             for (const AddonSetting& s : m.settings) settings.arr.push_back(AddonSettingJson(s));
             entry.Set("settings", std::move(settings));
+            if (!m.game_settings.empty()) {
+                const GameLibrary* library = g_games_for_engine.load(std::memory_order_acquire);
+                const std::vector<GameEntry> games = library ? library->Games() : std::vector<GameEntry>{};
+                JsonValue per_game = JsonValue::MakeArray();
+                for (const AddonGameSettings& g : m.game_settings) per_game.arr.push_back(AddonGameJson(g, games));
+                entry.Set("game_settings", std::move(per_game));
+            }
             list.arr.push_back(std::move(entry));
         }
     }
@@ -1887,6 +2076,57 @@ JsonValue PipeRequest::OnAddonList() {
     resp.Set("ok", JsonValue::MakeBool(true));
     resp.Set("addons", std::move(list));
     return resp;
+}
+
+// The panels to arrange. Where each one goes is config's ui.hud_layout.
+JsonValue PipeRequest::OnAddonPanels() {
+    AddonPanelList found;
+    if (api && api->addons) found = api->addons->ListPanels();
+    JsonValue list = JsonValue::MakeArray();
+    for (AddonPanelList::Item& p : found.panels) {
+        JsonValue entry = JsonValue::MakeObject();
+        entry.Set("addon", JsonValue::MakeStr(std::move(p.addon)));
+        entry.Set("id", JsonValue::MakeStr(std::move(p.id)));
+        entry.Set("name", JsonValue::MakeStr(std::move(p.name)));
+        if (!p.title.empty()) entry.Set("title", JsonValue::MakeStr(std::move(p.title)));
+        entry.Set("folder", JsonValue::MakeStr(NarrowUtf8(p.dir)));
+        entry.Set("up", JsonValue::MakeBool(p.up));
+        if (p.desktop) entry.Set("desktop", JsonValue::MakeBool(true));
+        if (p.panel.type == JsonValue::Type::Object) entry.Set("panel", std::move(p.panel));
+        list.arr.push_back(std::move(entry));
+    }
+    JsonValue resp = JsonValue::MakeObject();
+    resp.Set("ok", JsonValue::MakeBool(true));
+    if (!found.game.empty()) {
+        JsonValue game = JsonValue::MakeObject();
+        game.Set("exe", JsonValue::MakeStr(std::move(found.game)));
+        game.Set("name", JsonValue::MakeStr(std::move(found.game_name)));
+        if (found.game_window) game.Set("window", JsonValue::MakeNum(static_cast<double>(found.game_window)));
+        resp.Set("game", std::move(game));
+    }
+    resp.Set("panels", std::move(list));
+    return resp;
+}
+
+JsonValue PipeRequest::OnPanelsHold() {
+    if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
+    const JsonValue* on = req.Find("on");
+    if (!on || on->type != JsonValue::Type::Bool) return InternalResult(false, "expected {\"on\":bool}");
+    const JsonValue* settings = req.Find("settings");
+    if (settings && settings->type != JsonValue::Type::Object) return InternalResult(false, "\"settings\" must be an object");
+    if (!caller || !caller->connection) return InternalResult(false, "no connection to hold them for");
+    api->addons->HoldPanels(caller->connection, on->b, settings ? *settings : JsonValue{});
+    return InternalResult(true, nullptr);
+}
+
+JsonValue PipeRequest::OnPanelPress() {
+    if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
+    const JsonValue *addon = req.Find("addon"), *panel = req.Find("panel"), *button = req.Find("button");
+    for (const JsonValue* v : {addon, panel, button})
+        if (!v || v->type != JsonValue::Type::String)
+            return InternalResult(false, "expected {\"addon\":string, \"panel\":string, \"button\":string}");
+    const bool ok = api->addons->PressPanelButton(addon->str, panel->str, button->str);
+    return InternalResult(ok, ok ? nullptr : "no such button to press now");
 }
 
 JsonValue PipeRequest::OnAddonSetEnabled() {
@@ -1900,6 +2140,31 @@ JsonValue PipeRequest::OnAddonSetEnabled() {
     return InternalResult(ok, ok ? nullptr : error.c_str());
 }
 
+JsonValue PipeRequest::OnAddonSetUpdates() {
+    if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
+    const JsonValue* addon   = req.Find("addon");
+    const JsonValue* updates = req.Find("updates");
+    if (!addon || addon->type != JsonValue::Type::String || !updates || updates->type != JsonValue::Type::Bool)
+        return InternalResult(false, "expected {\"addon\":string, \"updates\":bool}");
+    std::string error;
+    const bool  ok = api->addons->SetUpdates(addon->str, updates->b, error);
+    return InternalResult(ok, ok ? nullptr : error.c_str());
+}
+
+// The Add-ons page's "Check for updates": what the scheduled check does, now.
+JsonValue PipeRequest::OnAddonCheckUpdates() {
+    if (!api || !api->addons || !api->addon_catalog) return InternalResult(false, "this engine has no add-on catalog");
+    const bool updates_on = ReadLiveConfig(cfg, [](const Config& c) { return c.updates_addons; });
+    const AddonCatalogService::UpdateCheck check = api->addon_catalog->CheckUpdates(updates_on);
+    api->addon_catalog->CheckLinkReleases();
+    JsonValue resp = InternalResult(true);
+    if (!check.fetch.ok) resp.Set("fetch_error", JsonValue::MakeStr(check.fetch.error));
+    JsonValue installed = JsonValue::MakeArray();
+    for (const std::string& s : check.installed) installed.arr.push_back(JsonValue::MakeStr(s));
+    resp.Set("installed", std::move(installed));
+    return resp;
+}
+
 JsonValue PipeRequest::OnAddonUnlink() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon = req.Find("addon");
@@ -1908,15 +2173,6 @@ JsonValue PipeRequest::OnAddonUnlink() {
     const bool  ok = api->addons->UnlinkDev(addon->str, error);
     return InternalResult(ok, ok ? nullptr : error.c_str());
 }
-
-namespace {
-JsonValue ScopeNames(AddonScopes set) {
-    JsonValue names = JsonValue::MakeArray();
-    for (uint32_t bit = 1; bit; bit <<= 1)
-        if (set & bit) names.arr.push_back(JsonValue::MakeStr(AddonScopeName(static_cast<AddonScope>(bit))));
-    return names;
-}
-}  // namespace
 
 // Install from a folder, or from the catalog ({"addon", "version"} as addon_catalog listed it:
 // downloaded first, so it may take minutes; addon_fetch_cancel ends it). The add-on as its access
@@ -1955,19 +2211,21 @@ JsonValue AddonOfferJson(const AddonInstallOffer& offer) {
     resp.Set("author", JsonValue::MakeStr(m.author));
     resp.Set("version", JsonValue::MakeStr(AddonVersionText(m.version)));
     resp.Set("description", JsonValue::MakeStr(m.description));
+    SetAddonIcon(resp, offer.icon);
     resp.Set("access", JsonValue::MakeStr(m.access == AddonAccess::kFull ? "full" : "confined"));
     resp.Set("scopes", ScopeNames(m.scopes));
     if (offer.replaces) {
         resp.Set("replaces", JsonValue::MakeStr(AddonVersionText(*offer.replaces)));
         resp.Set("new_scopes", ScopeNames(offer.new_scopes));
         resp.Set("new_full_access", JsonValue::MakeBool(offer.new_full_access));
+        resp.Set("new_on_save", JsonValue::MakeBool(offer.new_on_save));
     }
     JsonValue actions = JsonValue::MakeArray();
     for (const AddonClipAction& c : m.clip_actions) actions.arr.push_back(JsonValue::MakeStr(c.title));
     resp.Set("clip_actions", std::move(actions));
-    JsonValue games = JsonValue::MakeArray();
-    for (const std::string& g : m.games) games.arr.push_back(JsonValue::MakeStr(g));
-    resp.Set("games", std::move(games));
+    resp.Set("games", GameTitles(m));
+    resp.Set("on_save", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kClipSaved)));
+    resp.Set("desktop", JsonValue::MakeBool(HasTrigger(m.triggers, AddonTrigger::kDesktop)));
     resp.Set("settings", JsonValue::MakeNum(static_cast<double>(m.settings.size())));
     return resp;
 }
@@ -1984,13 +2242,18 @@ JsonValue PipeRequest::OnAddonInstall() {
 }
 
 // The catalog's add-ons, the newest version of each this Ombra runs, its text in Ombra's language;
-// {"refresh": true} fetches it first (seconds). "missing": nothing is published at its address.
+// {"refresh": true} fetches it first (seconds), {"icons": true} the pictures an earlier reply's
+// "icons_missing" said aren't here yet. "missing": nothing is published at its address.
 JsonValue PipeRequest::OnAddonCatalog() {
     if (!api || !api->addons || !api->addon_catalog) return InternalResult(false, "this engine has no add-on catalog");
-    const JsonValue*                    refresh = req.Find("refresh");
-    const AddonCatalogService::Listing  listing =
-        api->addon_catalog->List(refresh && refresh->type == JsonValue::Type::Bool && refresh->b);
-    JsonValue resp = InternalResult(true);
+    const auto asked = [&](const char* key) {
+        const JsonValue* v = req.Find(key);
+        return v && v->type == JsonValue::Type::Bool && v->b;
+    };
+    if (asked("icons")) api->addon_catalog->FetchIcons();
+    const AddonCatalogService::Listing listing = api->addon_catalog->List(asked("refresh"));
+    bool      icons_missing = false;
+    JsonValue resp          = InternalResult(true);
     if (!listing.fetch.ok) resp.Set("fetch_error", JsonValue::MakeStr(listing.fetch.error));
     if (listing.fetch.missing) resp.Set("missing", JsonValue::MakeBool(true));
     JsonValue         list     = JsonValue::MakeArray();
@@ -2002,11 +2265,18 @@ JsonValue PipeRequest::OnAddonCatalog() {
         for (const AddonCatalogEntry& e : catalog.entries) {
             if (std::find(seen.begin(), seen.end(), e.id) != seen.end()) continue;
             seen.push_back(e.id);
-            const AddonCatalogEntry* newest = NewestAddonEntry(catalog, e.id, kApiVersionMax);
-            if (!newest) continue;
+            // One this Ombra can't run is listed all the same, with why.
+            const auto [newest, fit] = BrowseAddonEntry(catalog, e.id);
             const AddonCatalogText text = LocalizedCatalogText(*newest, language);
             JsonValue              item = JsonValue::MakeObject();
             if (!source.empty()) item.Set("source", JsonValue::MakeStr(source));
+            // A shared list's pictures are never fetched.
+            if (const std::wstring icon = source.empty() ? AddonCatalogIconPath(*newest) : std::wstring(); !icon.empty()) {
+                if (GetFileAttributesW(icon.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    item.Set("icon", JsonValue::MakeStr(NarrowUtf8(icon)));
+                else
+                    icons_missing = true;
+            }
             if (!newest->access.empty()) item.Set("access", JsonValue::MakeStr(newest->access));
             item.Set("addon", JsonValue::MakeStr(newest->id));
             item.Set("version", JsonValue::MakeStr(AddonVersionText(newest->version)));
@@ -2017,12 +2287,17 @@ JsonValue PipeRequest::OnAddonCatalog() {
             item.Set("size", JsonValue::MakeNum(static_cast<double>(newest->size)));
             if (newest->published_unix)
                 item.Set("published", JsonValue::MakeNum(static_cast<double>(newest->published_unix)));
+            if (fit == AddonFit::kOutdated) item.Set("outdated", JsonValue::MakeBool(true));
+            if (fit == AddonFit::kTooNew) {
+                item.Set("needs_ombra", JsonValue::MakeStr(AddonNeedsOmbra(newest->min_ombra)));
+            }
             list.arr.push_back(std::move(item));
         }
     };
     if (listing.catalog) {
         resp.Set("fetched", JsonValue::MakeNum(static_cast<double>(listing.fetched_unix)));
         add(*listing.catalog, {});
+        if (icons_missing) resp.Set("icons_missing", JsonValue::MakeBool(true));
     }
     // The kept lists: "url" as people know it, a list in a GitHub repo by its repo.
     JsonValue sources = JsonValue::MakeArray();
@@ -2101,6 +2376,7 @@ JsonValue PipeRequest::OnAddonUninstall() {
     if (!addon || addon->type != JsonValue::Type::String) return InternalResult(false, "expected {\"addon\"}");
     std::string error;
     if (!api->addons->Uninstall(addon->str, error)) return InternalResult(false, error.c_str());
+    config_lock.lock();
     const auto stored = raw_store ? raw_store->find("addons") : RawConfigMap::iterator{};
     if (raw_store && stored != raw_store->end() && stored->second.type == JsonValue::Type::Object &&
         std::erase_if(stored->second.obj, [&](const auto& kv) { return kv.first == addon->str; }) > 0) {
@@ -2115,7 +2391,10 @@ JsonValue PipeRequest::OnAddonCancel() {
     if (!api || !api->addons) return InternalResult(false, "this engine runs no add-ons");
     const JsonValue* addon = req.Find("addon");
     if (!addon || addon->type != JsonValue::Type::String) return InternalResult(false, "expected {\"addon\"}");
-    const bool cancelled = api->addons->Cancel(addon->str);
+    const JsonValue* path = req.Find("path");
+    if (path && (path->type != JsonValue::Type::String || path->str.empty()))
+        return InternalResult(false, "\"path\" must be a clip's path");
+    const bool cancelled = api->addons->Cancel(addon->str, path ? WideFromUtf8(path->str) : std::wstring());
     return InternalResult(cancelled, cancelled ? nullptr : "that add-on isn't running");
 }
 
@@ -2154,6 +2433,26 @@ JsonValue PipeRequest::OnApiLog() {
 JsonValue PipeRequest::OnApiFail() {
     if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
     return api->addons->FailText(caller->addon_run_id, req);
+}
+
+JsonValue PipeRequest::OnApiCs2Data() {
+    if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
+    return api->addons->Cs2Socket(caller->addon_run_id);
+}
+
+JsonValue PipeRequest::OnApiNumbers() {
+    if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
+    return api->addons->Numbers(caller->addon_run_id, req);
+}
+
+JsonValue PipeRequest::OnApiPanel() {
+    if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
+    return api->addons->Panel(caller->addon_run_id, req);
+}
+
+JsonValue PipeRequest::OnApiPicture() {
+    if (!api || !api->addons || !caller || !caller->addon_run_id) return ApiError("not_allowed", "only an add-on has a run");
+    return api->addons->Picture(caller->addon_run_id, req);
 }
 
 // A developer's add-on (addon_dev.h), through `ombra addon dev|run`: only Onset's command line,
@@ -2196,13 +2495,17 @@ JsonValue PipeRequest::OnApiAddonDevRun() {
     const JsonValue* addon  = req.Find("addon");
     const JsonValue* path   = req.Find("path");
     const JsonValue* action = req.Find("action");
-    if (!addon || addon->type != JsonValue::Type::String || !path || path->type != JsonValue::Type::String ||
-        (action && action->type != JsonValue::Type::String))
-        return ApiError("bad_request", "expected {\"addon\", \"path\", \"action\"?} strings");
+    const JsonValue* game   = req.Find("game");  // instead of a clip: as that game would start it
+    const auto       text   = [](const JsonValue* v) { return v && v->type == JsonValue::Type::String; };
+    if (!text(addon) || text(path) == text(game) || (action && !text(action)))
+        return ApiError("bad_request", "expected {\"addon\", \"path\", \"action\"?} or {\"addon\", \"game\"} strings");
     if (!api->addons->IsDevLinked(addon->str))
         return ApiError("not_found", "no add-on is linked with that id: link its folder with `addon dev` first");
     std::string error;
-    if (!api->addons->RunClipAction(addon->str, action ? action->str : std::string(), WideFromUtf8(path->str), error))
+    const bool  started =
+        game ? api->addons->RunForGame(addon->str, game->str, error)
+             : api->addons->RunClipAction(addon->str, action ? action->str : std::string(), WideFromUtf8(path->str), error);
+    if (!started)
         return ApiError(ReadLiveConfig(cfg, [](const Config& c) { return c.developer_addons; }) ? "failed" : "not_allowed",
                         error);
     return JsonValue::MakeObject();
@@ -2575,6 +2878,85 @@ JsonValue PipeRequest::OnUntickFullscreenFlag() {
     return resp;
 }
 
+namespace {
+
+// Writes and deletes a file in `root` (a resolved path without a trailing slash), creating the
+// folders it needs and removing the ones it made while they are empty.
+FolderCheck ProbeFolder(const std::wstring& root) {
+    std::vector<std::wstring> missing;  // deepest first
+    for (std::wstring dir = root;;) {
+        const size_t first = FirstCreatableDirOffset(dir);
+        if (first == std::wstring::npos || dir.size() <= first + 1) break;
+        if (GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES) break;
+        missing.push_back(dir);
+        const size_t slash = dir.find_last_of(L"\\/");
+        if (slash == std::wstring::npos || slash <= first) break;
+        dir.resize(slash);
+    }
+    // Each check its own probe name: two at once mustn't refuse each other's file.
+    static std::atomic<uint32_t> checks{0};
+    const bool         slash = !root.empty() && (root.back() == L'\\' || root.back() == L'/');
+    const std::wstring probe = root + (slash ? L"" : L"\\") + OMBRA_PRODUCT_NAME L"-check-" + std::to_wstring(++checks);
+    const FolderCheck  check = CheckFolder(probe, 0);
+    for (const std::wstring& dir : missing) RemoveDirectoryW(dir.c_str());  // only an empty folder goes
+    return check;
+}
+
+std::wstring TrimSlashes(std::wstring path) {
+    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+    return path;
+}
+
+}  // namespace
+
+// Whether this process can write clips under `root`, written as output.root holds it, asked by
+// the setup before it settles on a folder. Here and not in the UI: Controlled Folder Access and
+// anti-ransomware tools allow or block per executable, and ombra.exe is the one that writes.
+// The folders the check had to create are removed again while they are empty. A refused root
+// also answers `instead`: where a save would go, in the order the save path tries (the default
+// folder, then a drive's last-resort folder); absent when none of them takes a file either.
+// Those are tried for a few seconds at most (a sleeping disk wakes slowly, and the setup waits
+// for this answer); `instead_unchecked` says the time ran out before one took a file.
+JsonValue PipeRequest::OnCheckFolder() {
+    const ULONGLONG  until = GetTickCount64() + 3000;
+    const JsonValue* raw  = req.Find("root");
+    JsonValue        resp = JsonValue::MakeObject();
+    if (!raw || raw->type != JsonValue::Type::String) {
+        resp.Set("ok", JsonValue::MakeBool(false));
+        resp.Set("error", JsonValue::MakeStr("expected {\"root\":string}"));
+        return resp;
+    }
+    const std::wstring root  = TrimSlashes(ResolveOutputRoot(raw->str));
+    const FolderCheck  check = ProbeFolder(root);
+    resp.Set("ok", JsonValue::MakeBool(true));
+    resp.Set("writable", JsonValue::MakeBool(check.refusal.empty()));
+    if (check.refusal.empty()) return resp;
+    resp.Set("reason", JsonValue::MakeStr(RefusalName(RefusalOf(check))));
+    resp.Set("error_code", JsonValue::MakeNum(static_cast<double>(check.error)));
+    resp.Set("controlled_folder_access", JsonValue::MakeStr(ControlledFolderAccessMode()));
+    Log::Warn("check_folder: \"%ls\" refused (%s %lu, volume read-only %d)", root.c_str(), check.refusal.c_str(),
+              check.error, check.volume_read_only);
+    std::vector<std::wstring> tried = {root};
+    bool                      late  = false;
+    const auto take = [&](const std::wstring& dir) {
+        for (const std::wstring& t : tried)
+            if (_wcsicmp(t.c_str(), dir.c_str()) == 0) return false;  // it has just refused
+        if (GetTickCount64() >= until) {
+            late = true;
+            return true;  // stop looking
+        }
+        tried.push_back(dir);
+        if (!ProbeFolder(dir).refusal.empty()) return false;
+        resp.Set("instead", JsonValue::MakeStr(NarrowUtf8(dir)));
+        return true;
+    };
+    if (!take(TrimSlashes(FallbackClipsDir())))
+        for (const std::wstring& dir : LastResortClipsDirs(0))
+            if (take(TrimSlashes(dir))) break;
+    if (late) resp.Set("instead_unchecked", JsonValue::MakeBool(true));
+    return resp;
+}
+
 JsonValue PipeRequest::OnUploadSoon() {
     crash_upload::UploadSoon();
     JsonValue resp = JsonValue::MakeObject();
@@ -2617,12 +2999,18 @@ constexpr PipeCommand kPipeCommands[] = {
     {"update_install",            false, &PipeRequest::OnUpdateInstall},
     {"untick_fullscreen_flag",    false, &PipeRequest::OnUntickFullscreenFlag},
     {"upload_soon",               false, &PipeRequest::OnUploadSoon},
+    {"check_folder",              false, &PipeRequest::OnCheckFolder},  // a dead share stalls only this caller
     {"addon_run",                 false, &PipeRequest::OnAddonRun},  // a launch: hashes the entry
     {"addon_runs",                false, &PipeRequest::OnAddonRuns},
     {"addon_clip_actions",        false, &PipeRequest::OnAddonClipActions},
     {"addon_list",                false, &PipeRequest::OnAddonList},
+    {"addon_panels",              false, &PipeRequest::OnAddonPanels},
+    {"panels_hold",               false, &PipeRequest::OnPanelsHold},
+    {"panel_press",               false, &PipeRequest::OnPanelPress},
     {"addon_set_enabled",         false, &PipeRequest::OnAddonSetEnabled},
     {"addon_unlink",              false, &PipeRequest::OnAddonUnlink},
+    {"addon_set_updates",         false, &PipeRequest::OnAddonSetUpdates},
+    {"addon_check_updates",       false, &PipeRequest::OnAddonCheckUpdates},  // downloads: runs children
     {"addon_install_offer",       false, &PipeRequest::OnAddonInstallOffer},
     {"addon_install",             false, &PipeRequest::OnAddonInstall},
     {"addon_install_drop",        false, &PipeRequest::OnAddonInstallDrop},
@@ -2630,7 +3018,7 @@ constexpr PipeCommand kPipeCommands[] = {
     {"addon_fetch_cancel",        false, &PipeRequest::OnAddonFetchCancel},
     {"addon_link",                false, &PipeRequest::OnAddonLink},  // runs a child
     {"addon_list_remove",         false, &PipeRequest::OnAddonListRemove},
-    {"addon_uninstall",          true,  &PipeRequest::OnAddonUninstall},  // drops its stored settings
+    {"addon_uninstall",          false, &PipeRequest::OnAddonUninstall},  // may wait for a run to end; locks to drop its settings
     {"addon_cancel",              false, &PipeRequest::OnAddonCancel},
 };
 
@@ -2638,6 +3026,7 @@ constexpr PipeCommand kPipeCommands[] = {
 constexpr PipeCommand kApiCommands[] = {
     {"status", true, &PipeRequest::OnApiStatus},
     {"clip",   false, &PipeRequest::OnApiClip},  // not the pipe's lock: a rebuild would delay the event
+    {"clip_release", false, &PipeRequest::OnApiClipRelease},
     {"marker", false, &PipeRequest::OnApiMarker},  // likewise: it marks the moment asked
     {"record_start", false, &PipeRequest::OnApiRecordStart},  // waits for footage, up to kRecordStartSeconds
     {"record_stop",  false, &PipeRequest::OnApiRecordStop},   // waits for the files
@@ -2651,6 +3040,10 @@ constexpr PipeCommand kApiCommands[] = {
     {"progress",          false, &PipeRequest::OnApiProgress},
     {"log",               false, &PipeRequest::OnApiLog},
     {"fail",              false, &PipeRequest::OnApiFail},
+    {"cs2_data",          false, &PipeRequest::OnApiCs2Data},
+    {"numbers",           false, &PipeRequest::OnApiNumbers},
+    {"panel",             false, &PipeRequest::OnApiPanel},
+    {"picture",           false, &PipeRequest::OnApiPicture},
     // A developer's add-on, Onset's command line only: a link reads a manifest, a run copies a folder.
     {"addon_dev",         false, &PipeRequest::OnApiAddonDev},
     {"addon_dev_run",     false, &PipeRequest::OnApiAddonDevRun},

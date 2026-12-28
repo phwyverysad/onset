@@ -41,7 +41,7 @@
 //
 //   clip            -> {"before"?:number (seconds before now; default buffer_seconds, capped at it),
 //                       "after"?:number (seconds after now; default 0, capped at 120),
-//                       "title"?:string, "wait"?:bool}
+//                       "title"?:string, "wait"?:bool, "hold"?:bool}
 //                   <- {"clip":number (this engine run's id), "extended":bool}
 //                      at once; with "wait" (or when every monitor refused at once) also
 //                      "path":string|null (the first file), "monitors":[{"monitor", "reason",
@@ -51,8 +51,20 @@
 //                      ombra.com/ombra.exe beside the engine, until consent exists), replay_off,
 //                      nothing_new, busy (the buffer is being resized: retry), failed (also while
 //                      the engine exits). A request while the same app's clip is still taking
-//                      footage extends that clip to now + after ("extended", same id, one file);
-//                      its title and before are ignored.
+//                      footage joins that clip ("extended", same id, one file): the clip runs to
+//                      now + after, starts earlier when a `before` given reaches further back and that
+//                      footage is still kept, and takes the request's title if it has one. Past 120 s
+//                      after the clip's first request, a new clip starts instead.
+//                      With "hold" more may follow: the clip stays open past its end for requests to
+//                      join, until clip_release, the end of this connection or 300 s after its first
+//                      request; then what no request asked for is cut and the file is finished. A hold
+//                      also moves the 120 s to 300. Not with "wait", nor "wait" from a connection
+//                      that holds a clip (bad_request).
+//
+//   clip_release    -> {}
+//                   <- {"released":bool (false: this connection held no clip)}
+//                      Ends this connection's hold on its clip.
+//                      Errors: not_allowed (as clip).
 //
 //   marker          -> {"label"?:string (at most 64 characters; control characters dropped),
 //                       "kind"?:"generic"|"kill"|"death"|"assist"|"win"|"loss"|"objective"|
@@ -83,7 +95,8 @@
 //                   <- {"recording":number (this engine run's id)}
 //                      Records every monitor until record_stop (or the disk runs low), a file each
 //                      (a new "part" after a resolution change); answered once the first file
-//                      opens. Runs with Instant Replay off too: then nothing before the start.
+//                      opens, or after 12 s if the picture is gone for now: it then starts by itself
+//                      once that is back. Runs with Instant Replay off too: then nothing before the start.
 //                      Errors: bad_request, not_allowed (only Onset's command line until consent
 //                      exists), already_recording (one per app; "recording" names it),
 //                      nothing_new (no footage within 10 s), busy, failed.
@@ -133,11 +146,16 @@
 //                      be written within 5 s, is closed (catch up with status after reconnecting).
 //
 // Add-ons (addon_host.h) speak this API over the connection Onset hands them; their hello reply
-// adds "run":{"trigger":"clip_action", "action":string, "path"?:string (with clip_read)},
+// adds "run":{"trigger":"clip_action", "action":string, "path"?:string (with clip_read)} or
+// {"trigger":"game", "game":string (the exe's name), "name":string (as the Games list shows it)} or
+// {"trigger":"desktop"},
 // "settings":{"<setting id>":value} (each setting addon.json declares, the user's value or its
 // default; none for an info) and "language":string (the code Onset shows, "en", "pt-BR", ...).
 // When the user saves the add-on's settings mid-run it hears, subscribed or not,
 //   {"type":"event", "event":"settings", "settings":{...as in the hello}}
+// and a game run whose game ended, or that is to end for another reason, hears
+//   {"type":"event", "event":"stopping"}
+// and is ended 3 s later. With scope clips an add-on may also send clip and marker (above).
 // The user's values live in config.json's "addons":{"<add-on id>":{"<setting id>":value}};
 // set_config's "addons" patch replaces each named add-on's object (null removes it), checked
 // against its manifest, and never reaches a log or crash report. Each
@@ -186,6 +204,44 @@
 //                        -> {"type":"done"} or {"type":"error", "message":string}, then it closes
 //                      Any other answer, or none within 10 s (an answer or a texture), fails the
 //                      clip.
+//   cs2_data        -> {}                                     (scope cs2_data)
+//                   <- {"socket":string, "token":string}   the listening socket on 127.0.0.1 that
+//                      Counter-Strike 2 posts its state to (Valve's Game State Integration, JSON
+//                      over HTTP), once per run: a WSAPROTOCOL_INFOW as hex, for WSASocketW in the
+//                      add-on's process. Every post of CS2's has "auth":{"token":<token>}; refuse
+//                      any other. Errors: failed (CS2 isn't installed, its port was taken...).
+//   numbers         -> {"want":[string]}                      (scope performance; a game's run)
+//                   <- {"unreadable":[string]}   the wanted ones this game doesn't let Onset read
+//                      From then on, once a second until the run is asked to stop:
+//                        {"type":"event","event":"numbers","numbers":{<name>:number, ...}}
+//                      with the wanted ones that could be read just then; the rest are left out,
+//                      never 0. Asking again replaces the list, [] ends it. Names: "fps" (the
+//                      game's), "gpu_load" (percent, of the GPU the game renders on, every program
+//                      counted), "gpu_temp" (Celsius), "gpu_power" (percent of what it may draw),
+//                      "gpu_memory_clock" (MHz), "dropped" (frames Onset's clips lost in the last
+//                      10 s). Errors: bad_request (an unknown name), no_game (started from the command
+//                      line, before its game), not_allowed (not a game's run).
+//   panel           -> {"panel":string, "layout":{...}, ...}  (scope panels; a game's or a desktop run)
+//                   <- {}
+//                      Puts up a panel over the game, or replaces that one whole; "panel" alone takes
+//                      it down. What it can hold: panel_layout.h. At most 4 per add-on; all go when the
+//                      run is asked to stop. After the first one goes up, and at each change while one is, comes
+//                        {"type":"event","event":"panels","shown":bool}
+//                      with whether one can be seen now: over the game, on another display the user put
+//                      it on, also with the game behind, or on the desktop if it is always up (never while the user has all panels switched
+//                      off, `ui.panels`, or hid every one this run has up).
+//                      A press of one of its buttons comes as
+//                        {"type":"event","event":"panel_button","panel":string,"button":string}
+//                      each time, whether subscribed or not. While eight of them wait to be read, more are dropped.
+//                      Errors: bad_request (with the mistake's place, or a fifth panel), not_allowed
+//                      (not a game's or a desktop run).
+//   picture         -> {"image":string}   (scope panels; a game's or a desktop run)
+//                   <- {"picture":string}
+//                      Hands over a picture made while running: a PNG or JPEG file of at most 45 KB, in padded base64
+//                      without spaces. The answer is the name for "picture" in this run's layouts, the same
+//                      one for the same picture. Kept until the run ends: the last 40, and any a panel shows.
+//                      Errors: bad_request (neither, too big, couldn't be kept), not_allowed (not a game's
+//                      or a desktop run). A message over 64 KB ends the connection, as any does.
 //
 // Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
 // ombra-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,
@@ -231,7 +287,16 @@
 //                       "my_recording":{"recording", "seconds", "seconds_left":number|null (until
 //                       the disk runs low; null before the first disk check)}|null,
 //                       "app_recordings":[{"recording", "app" (its name), "exe":string|null,
-//                       "seconds"}, ...]}
+//                       "seconds"}, ...],
+//                       "panels":{"on":bool (`ui.panels`)}|null (no add-on has on-screen panels),
+//                       "conditions":[{"kind", "severity":"warning"|"danger", "seconds":number, ...},
+//                       ...] (what hurts clips now; empty: nothing)}
+//                      Conditions by kind: "recording_down" (seconds down so far) has "cause":
+//                      "gpu"|"other" and, only while other displays still record, "displays":{"down",
+//                      "total", "number"? (Windows' own), "primary"?:true}. At most one of the rest,
+//                      over the last "seconds" of footage: "frames_dropped" has "dropped_pct",
+//                      "source_fps" (the game renders below the output rate) "dropped_pct",
+//                      "sent_fps" and "fps", "preset_slow" "dropped_pct" and "preset":"p1".."p7".
 //
 //   untick_fullscreen_flag -> {"exe":string}   (exclusive_fullscreen.exe, when its flag is "user")
 //                   <- {"ok":bool, "error"?:string}
@@ -251,9 +316,11 @@
 //   save_now        -> {}
 //                   <- {"saved":bool, "path":string|null, "error":string|null,
 //                       "reason":"saved"|"nothing_new"|"failed"|"busy"}
-//                      Also returns monitors:[{monitor,reason,path}] for every configured monitor.
-//                      saved means at least one file was saved; reason is failed if any monitor
-//                      failed or was busy. path is the first saved file, or null. Uses the same
+//                      Also returns monitors:[{monitor,reason,path,paths,fell_back}] for every
+//                      configured monitor. paths: every file it wrote, oldest first, more than one
+//                      when the video format changed in between (another GPU, codec or size).
+//                      saved means at least one file was saved; reason is failed if any file or
+//                      monitor failed or was busy. path is the first saved file, or null. Uses the same
 //                      grouped save and optional toast as the hotkey. Never automatically retry:
 //                      a lost response does not mean the files were not written.
 //                      nothing_new: under 1 s of footage since the last truncate save or engine
@@ -296,46 +363,112 @@
 //                      Starts an allowed add-on's clip action on a clip inside output.root.
 //   addon_runs      -> {}
 //                   <- {"ok":true, "runs":[{"addon", "name", "action", "path", "fraction":number|null,
-//                       "text":string}], "ended":number (runs ended since start: a change may
-//                       mean a new clip)}
+//                       "text":string, "waiting":number (saved clips queued for it, which
+//                       addon_cancel drops)}], "ended":number (runs ended since start: a change
+//                       may mean a new clip)}
 //   addon_clip_actions -> {}   (the clip menu's Add-ons submenu)
 //                   <- {"ok":true, "addons":[{"addon", "name", "actions":[{"id", "title"}], "dev":bool,
-//                       "state":"ready"|"off"|"not_allowed"|"needs_setting"}]}
+//                       "icon"?, "icon_time"? (as addon_list's),
+//                       "state":"ready"|"off"|"crashed"|"not_allowed"|"needs_setting"|"outdated"}]}
 //                      Installed add-ons with a clip action, then a linked developer's while
 //                      developer.addons is on; text in ui.language. "state" says why addon_run
-//                      would refuse it now ("off": turned off after crashing).
+//                      would refuse it now ("off": its switch; "crashed": turned off after crashing).
 //   addon_list      -> {}   (the Add-ons page)
 //                   <- {"ok":true, "addons":[{"addon", "state", "dev":bool, "folder" (dev),
 //                       "name", "author", "version", "description", "access":"confined"|"full",
+//                       "icon"? (its picture's path, a square PNG) with "icon_time" (changes when
+//                       the file does),
 //                       "missing_setting" (needs_setting: its title), "link"? (the GitHub repo
-//                       it updates from, "github.com/owner/repo"), "newer"? (that repo's latest
-//                       release, when newer than the installed version), "clip_actions":[title],
-//                       "games":[string], "settings":[{"id", "type", "title", "description"?,
+//                       it updates from, "github.com/owner/repo"), "catalog"?:true (installed from
+//                       the catalog) with "updates":bool (whether it updates by itself while
+//                       updates.addons is on), "newer"? (the repo's latest release, or the catalog's newest
+//                       version, when newer than the installed one), "blocked"? (instead of "newer":
+//                       one that needs a newer Onset) with "needs_ombra" (which; "" when unsaid;
+//                       with state "too_new", what the installed version needs),
+//                       "bundled"?:true (comes with Onset: only its switch and settings change),
+//                       "cs2_restart"?:true (the running Counter-Strike 2 posts to it only once
+//                       restarted),
+//                       "clip_actions":[title], "games":[name to show, "*" for any],
+//                       "on_save":bool (it runs for every saved clip),
+//                       "desktop":bool (it runs all the time once a panel of it is set to),
+//                       "always"?:true (one is),
+//                       "scopes":[name], "settings":[{"id", "type", "title", "description"?,
 //                       "default", "min"/"max"/"step" | "options":[{"value", "title"}] |
-//                       "max_length"/"required"}]}]}
-//                      Installed add-ons, then the linked developer's while developer.addons is
-//                      on; text in ui.language. "state": "ready", "not_allowed", "crashed" (turned
-//                      off after crashing), "off" (its switch), "needs_setting", or "broken" (a
-//                      linked folder it can't run: only "addon", "dev", "folder" and "error"; no
-//                      switch, its id may be an installed add-on's).
+//                       "max_length"/"required", a template's "variables":[{"id", "title",
+//                       "sample"}] | "kind"/"important" (an event's marker)}],
+//                       "game_settings"?:[{"game" (its exe), "title", "description"?, "switch" (the
+//                       id of its checkbox), "settings":[id], "icon"? (a local image or exe)}]}]}
+//                      A setting's "type": "checkbox", "number", "dropdown", "text", "template"
+//                      (text with its variables in it as `{id}`), "info" or
+//                      "event" (value "off", "marker" or "clip"; the page names them).
+//                      Bundled and installed add-ons, then the linked developer's while developer.addons is
+//                      on; text in ui.language. "state": "ready", "too_new" (needs a newer Onset,
+//                      "needs_ombra": no switch, and no actions, games, scopes or settings are
+//                      given), "outdated" (made for an API version
+//                      this Onset no longer speaks: no switch, only an update helps; dev: "error" says why),
+//                      "not_allowed", "crashed" (turned off after crashing), "off" (its switch),
+//                      "needs_setting", or "broken" (a linked folder it can't run: only "addon",
+//                      "dev", "folder" and "error"; no switch, its id may be an installed add-on's).
 //                      The values are config's "addons".
+//   addon_panels    -> {}   (arranging the on-screen panels)
+//                   <- {"ok":true, "game"?:{"exe", "name", "window"? (its HWND, while
+//                       it is on screen)} (the one running),
+//                       "panels":[{"addon", "id", "name" (the add-on's), "title"? (when its
+//                       manifest lists it), "folder" (its pictures'), "up":bool,
+//                       "desktop"?:true (ui.hud_layout's "always" works for it),
+//                       "panel"? (as `panel` takes it: what it holds now, else its sample)}]}
+//                      Of the add-ons that can run, in the running game if there is one, and
+//                      any panel that is up; also with ui.panels off. Text in ui.language. Where
+//                      they go is config's ui.hud_layout, which may name panels not given here
+//                      (an add-on that is off, or for another game): keep those when saving it.
+//   panels_hold     -> {"on":bool, "settings"?:{"<add-on id>":{"<setting id>":value}}}
+//                      (while the overlay shows the panels itself, to arrange them)
+//                   <- {"ok":true} | {"ok":false, "error":string}
+//                      On, none are drawn over the game until off or this connection's end, so clips of
+//                      that time lack them too. They go just after the reply. Add-ons aren't told:
+//                      their "panels" event still says shown. Keep the connection open.
+//                      `settings`: unsaved changes, all of them each time (none: none). A running add-on
+//                      whose addon.json has "preview_settings" hears them as its `settings` event, and the
+//                      saved ones again once they are left out or the hold ends.
+//   panel_press     -> {"addon":string, "panel":string, "button":string}   (the user pressed it)
+//                   <- {"ok":true} | {"ok":false, "error":string}
+//                      The add-on hears "panel_button". Refused if that panel has no such button to
+//                      press as it is now: it may have changed since it was drawn.
 //   addon_set_enabled -> {"addon":string, "enabled":bool}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      An allowed add-on's switch; on also undoes "crashed". Allows nothing.
+//   addon_set_updates -> {"addon":string, "updates":bool}
+//                   <- {"ok":true} | {"ok":false, "error":string}
+//                      Whether an installed add-on updates by itself while updates.addons is on
+//                      (off stops them all). Only catalog add-ons ever do (addon_catalog.h CheckUpdates).
+//   addon_check_updates -> {}
+//                   <- {"ok":true, "installed":["<id> <version>"], "fetch_error"?:string}
+//                      Fetches the catalog (with a catalog add-on installed) and installs the
+//                      updates allowed to install by themselves; looks up link add-ons' releases.
+//                      Seconds to minutes (downloads); addon_fetch_cancel ends them. addon_list
+//                      shows what waits ("newer").
 //   addon_unlink    -> {"addon":string}
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      Ends a developer's link (a "broken" one too): the link, its permission, its
 //                      last run's log and copy; its sandbox and settings stay. Refused while it runs.
-//   addon_catalog   -> {"refresh"?:bool}
+//   addon_catalog   -> {"refresh"?:bool, "icons"?:bool}
 //                   <- {"ok":true, "addons":[{"addon", "version", "name", "author", "description",
-//                       "group"?, "size", "published"?, "source"?, "access"?}],
+//                       "group"?, "size", "published"?, "source"?, "access"?, "needs_ombra"?,
+//                       "outdated"?:true, "icon"?:path}],
 //                       "sources":[{"id", "name", "author", "url"}], "fetched"?:number,
+//                       "icons_missing"?:true,
 //                       "fetch_error"?:string, "missing"?:true} | {"ok":false, "error":string}
 //                      The cached catalog's and the kept lists' newest runnable version of each
-//                      add-on, text in ui.language; "refresh" fetches them first (a child; seconds)
-//                      and looks up link add-ons' latest releases. "missing": the catalog's address
-//                      answers 404 (nothing published there). "source": the kept list it is from
-//                      (none: the catalog); "access": what the list says, the download decides.
+//                      add-on, else one with why it can't run, text in ui.language; "refresh"
+//                      fetches them first (a child; seconds) and looks up link add-ons' latest
+//                      releases. "missing": the catalog's address answers 404 (nothing published
+//                      there). "source": the kept list it is from (none: the catalog); "access":
+//                      what the list says, the download decides.
+//                      "needs_ombra": every version of it is too new for this Onset; the version
+//                      it needs, "" when the list doesn't say. "outdated": this Onset runs none of
+//                      them and only its author's update helps (an API version no longer spoken).
+//                      "icon": its picture, once downloaded. "icons_missing": some of the catalog's
+//                      aren't; "icons" downloads them first (a child; seconds).
 //   addon_link      -> {"link":string, "addon"?:string}
 //                   <- addon_install_offer's reply plus "release" (the tag) | {"ok":true} (a list
 //                      kept) | {"ok":false, "error":string}
@@ -351,9 +484,11 @@
 //                          addon_catalog's list: the zip is downloaded and checked first, which
 //                          may take minutes)
 //                   <- {"ok":true, "token", "addon", "name", "author", "version", "description",
+//                       "icon"?, "icon_time"? (as addon_list's; gone once the offer is),
 //                       "access":"confined"|"full", "scopes":[string], "clip_actions":[title],
-//                       "games":[string], "settings":number, "replaces"?, "new_scopes"?:[string],
-//                       "new_full_access"?:bool} | {"ok":false, "error":string}
+//                       "games", "on_save", "desktop" (as addon_list's), "settings":number,
+//                       "replaces"?, "new_scopes"?:[string], "new_full_access"?:bool,
+//                       "new_on_save"?:bool} | {"ok":false, "error":string}
 //                      Copies the folder aside (any link or hard-linked file refuses it) and reads
 //                      the copy; text in ui.language. "replaces" (an update: the installed version)
 //                      comes with what it asks beyond that version's permission. Refused when a
@@ -370,9 +505,11 @@
 //                   <- {"ok":true} | {"ok":false, "error":string}
 //                      Removes an installed add-on: its folder, permission, sandbox (with the data
 //                      it kept) and stored settings. Refused while it runs or a file of it is in use.
-//   addon_cancel    -> {"addon":string}
+//   addon_cancel    -> {"addon":string, "path"?:string}
 //                   <- {"ok":true} | {"ok":false, "error":string}
-//                      Ends that add-on's run at once; what it was writing is deleted.
+//                      Ends that add-on's run at once; what it was writing is deleted, and the
+//                      saved clips waiting for the add-on are dropped. With "path" (addon_runs'),
+//                      ends only a run on that clip, and those waiting still get theirs.
 //
 //   shutdown        -> {}
 //                   <- {"ok":true} | {"ok":false, "error":string}

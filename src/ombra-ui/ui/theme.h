@@ -71,13 +71,6 @@ struct TextOpts {
     bool vcenter = true;   // centred in its box; false = top-aligned (wrapping paragraphs)
 };
 
-// Motion: hover/selection fades, popups fade in, press is instant. Nothing loops or moves layout,
-// and all of it is off when Windows "Animation effects" is off (AnimationsEnabled). Performance first
-//: frames only during a transition, none at rest. Not built yet.
-constexpr int kFadeMs      = 100;
-constexpr int kPopupFadeMs = 120;
-bool AnimationsEnabled();  // SPI_GETCLIENTAREAANIMATION, read per call (cheap)
-
 // Colours named by job. Hover and pressed are layers of `text` at hover_a / pressed_a over
 // whatever surface is underneath. The accent roles all derive from the one picked colour
 // (ui/color.h DeriveAccent); status hues are never the accent.
@@ -95,7 +88,7 @@ struct ColorRoles {
     D2D1_COLOR_F accent_text;                  // accent as text/icon: 4.5:1 on card, raised, hover
     D2D1_COLOR_F accent_soft, accent_line;     // picked colour at soft_a / line_a
     bool accent_near_danger = false;           // the picker shows a note
-    D2D1_COLOR_F HoverLayer(float k = 1.0f) const { return D2D1::ColorF(text.r, text.g, text.b, hover_a * k); }  // k: a hover fade
+    D2D1_COLOR_F HoverLayer(float k = 1.0f) const { return D2D1::ColorF(text.r, text.g, text.b, hover_a * k); }  // k: how much of it
     D2D1_COLOR_F PressedLayer() const { return D2D1::ColorF(text.r, text.g, text.b, pressed_a); }
 };
 
@@ -107,6 +100,7 @@ struct Sizes {
     bool card_lines = true;  // ui.card_borders: a card's 1 DIP outline (Paint::CardEdge); controls keep theirs
     float S(float dip) const { return static_cast<float>(static_cast<int>(dip * density + 0.5f)); }
     float space_xxs() const { return S(2); }
+    float focus_room() const { return 2 * space_xxs(); }  // how far the focus ring reaches outside its control
     float space_xs() const  { return S(4); }
     float space_sm() const  { return S(8); }
     float space_md() const  { return S(12); }
@@ -120,6 +114,8 @@ struct Sizes {
     float card_padding() const { return S(16); }
     float switch_w() const { return S(36); }
     float switch_h() const { return S(20); }
+    float switch_lg_w() const { return S(48); }  // a switch over a whole card (a game's, SwitchControl::large)
+    float switch_lg_h() const { return S(26); }
     float row_text_min() const { return S(160); }  // a row narrower than this for its text wraps its control under it
     // Glyphs sit with the text, so like type they ignore density: icon box (also the caret's
     // height) and drawn marks (chevron, +/-). Stroke weights (1, 1.5, 2 DIP) stay literal.

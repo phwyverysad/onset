@@ -179,6 +179,7 @@ std::string WriteOpenRecordingJson(const OpenRecordingInfo& info) {
     root.Set("v", JsonValue::MakeNum(1));
     root.Set("path", JsonValue::MakeStr(NarrowUtf8(info.path)));
     root.Set("file_id", JsonValue::MakeStr(info.file_id));
+    if (info.clip) root.Set("kind", JsonValue::MakeStr("clip"));  // absent: a recording
     root.Set("app", JsonValue::MakeStr(info.app));
     root.Set("owner", JsonValue::MakeStr(info.owner));
     root.Set("recording", JsonValue::MakeStr(info.recording));
@@ -214,6 +215,7 @@ bool ParseOpenRecordingJson(const std::string& text, OpenRecordingInfo& out) {
     out      = {};
     out.path = WideFromUtf8(*path);
     if (const std::string* s = str("file_id")) out.file_id = *s;
+    if (const std::string* s = str("kind")) out.clip = *s == "clip";
     if (const std::string* s = str("app")) out.app = *s;
     if (const std::string* s = str("owner")) out.owner = *s;
     if (const std::string* s = str("recording")) out.recording = *s;
@@ -237,11 +239,12 @@ bool ParseOpenRecordingJson(const std::string& text, OpenRecordingInfo& out) {
 
 bool OpenRecording::Begin(const std::wstring& dir, const std::wstring& path, const std::string& app,
                           const std::string& owner, uint64_t id, const std::string& monitor,
-                          const std::string& title) {
+                          const std::string& title, bool clip) {
     record_.clear();  // a part whose Finish failed leaves its record for the next start
     if (dir.empty()) return false;
     info_           = {};
     info_.path      = path;
+    info_.clip      = clip;
     info_.app       = app;
     info_.owner     = owner;
     info_.recording = RunToken() + "-" + std::to_string(id);
@@ -359,7 +362,8 @@ std::vector<RecoveredRecording> RecoverLeftRecordings(const std::vector<LeftReco
                   static_cast<unsigned long long>(r.cut_bytes));
         switch (r.result) {
             case Recovery::kRecovered:
-                done.push_back({path, r.video_ms / 1000.0, info.app, info.owner, info.recording, info.monitor});
+                done.push_back({path, r.video_ms / 1000.0, info.app, info.owner, info.recording, info.monitor,
+                                info.clip, info.title});
                 drop();
                 break;
             case Recovery::kInUse:

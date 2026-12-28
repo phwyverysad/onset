@@ -76,7 +76,7 @@ struct SettingMeta {
     /* recordings always pop up (their sound follows the row); its save_now follows Clip saved. */ \
     X(ui_toast_on_save, "ui.toast_on_save", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
-      "Clip saved popup", "A popup when a clip or a trim is saved, or there was nothing new to save.", "") \
+      "Clip saved popup", "A popup when a clip or a trim is saved, a clip is recovered after a crash, or there was nothing new to save.", "") \
     X(ui_toast_on_record, "ui.toast_on_record", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Recording popup", "A popup when a recording starts, is saved, or is recovered after a crash.", "") \
@@ -95,7 +95,7 @@ struct SettingMeta {
       "recording on the CPU.", "") \
     X(ui_toast_sound_on_save, "ui.toast_sound_on_save", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
-      "Clip saved sound", "A sound when a clip or a trim is saved, or there was nothing new to save.", "") \
+      "Clip saved sound", "A sound when a clip or a trim is saved, a clip is recovered after a crash, or there was nothing new to save.", "") \
     X(ui_toast_sound_on_record, "ui.toast_sound_on_record", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Recording sound", "A sound when a recording starts, is saved, or is recovered after a crash.", "") \
@@ -118,6 +118,10 @@ struct SettingMeta {
     X(ui_toast_time_bar, "ui.toast_time_bar", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Time bar", "A thin bar along the popup's foot that runs down until it leaves.", "") \
+    X(ui_toast_animate, "ui.toast_animate", true, Tier::Common, "Notifications", \
+      "", "", ApplyTier::Free, true, \
+      "Animate notifications", "Popups slide in and out, and a panel in their spot makes way smoothly.", \
+      "Off shows and hides them at once. The time bar still runs down. Windows' animation setting doesn't matter.") \
     /* On by default: a popup seen in streams, screen shares and later clips shows what Onset did.
        A buffer save never holds its own popup (it saves what came before); a recording's start
        and a clip still recording (--after) do. The overlay stays hidden. */ \
@@ -134,6 +138,12 @@ struct SettingMeta {
       "Screen frame", "Round off the screen's corners while the overlay is open, so it reads as one " \
       "contained surface.", \
       "Only drawn while the overlay is open. It is not a permanent window, so it never touches games.") \
+    X(ui_panels, "ui.panels", true, Tier::Common, "Add-ons", \
+      "", "", ApplyTier::Free, true, \
+      "Show your HUD", \
+      "Add-ons' panels over the game. Off, they cost nothing: an add-on that only shows panels doesn't " \
+      "run. Set by the eye at the top of the overlay.", \
+      "") \
     X(ui_memory_card, "ui.memory_card", true, Tier::Common, "Appearance", \
       "", "", ApplyTier::Free, true, \
       "Memory card", "Show a card beside Settings with what the replay buffer costs in RAM, updating " \
@@ -167,6 +177,13 @@ struct SettingMeta {
       "Installs a downloaded update while you're away from the PC and no game is running. " \
       "Off waits for Install now.", \
       "Installing restarts " OMBRA_PRODUCT_NAME ", which empties the replay buffer.") \
+    /* addon_catalog.h CheckUpdates: rides on the update check above. */ \
+    X(updates_addons, "updates.addons", true, Tier::Advanced, "Add-ons", \
+      "", "", ApplyTier::Free, true, \
+      "Update add-ons automatically", \
+      "Installs a catalog add-on's new version 3 days after it's out, when it asks for no more access. " \
+      "Others wait for Update, as does an add-on whose Update by itself is off.", \
+      "Add-ons are checked along with " OMBRA_PRODUCT_NAME "'s own updates, so this needs Check for updates on.") \
     X(developer_addons, "developer.addons", false, Tier::Advanced, "Add-ons", \
       "", "", ApplyTier::Free, true, \
       "Developer", \
@@ -269,7 +286,7 @@ struct SettingMeta {
       "Placeholders: {game} {date} {time} {monitor_suffix}.", "") \
     X(hotkeys_save_replay, "hotkeys.save_replay", "Alt+F10", Tier::Preset, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Save replay hotkey", "Saves the last buffer.seconds of footage.", \
+      "Save replay hotkey", "Saves the last buffer.seconds of footage. Empty: no shortcut.", \
       "Alt+F10 is also ShadowPlay's default — sharing it is a known interaction, not a bug.") \
     X(hotkeys_toggle_buffer, "hotkeys.toggle_buffer", "", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
@@ -283,10 +300,10 @@ struct SettingMeta {
       "Empty: no shortcut.", "") \
     X(hotkeys_screenshot, "hotkeys.screenshot", "Alt+F1", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Screenshot hotkey", "Saves a single frame from the newest buffered access unit.", "") \
+      "Screenshot hotkey", "Saves a single frame from the newest buffered access unit. Empty: no shortcut.", "") \
     X(hotkeys_overlay, "hotkeys.overlay", "Alt+Z", Tier::Common, "Hotkeys", \
       "", "", ApplyTier::Free, true, \
-      "Overlay hotkey", "Opens the in-game overlay.", "")
+      "Overlay hotkey", "Opens the in-game overlay. Empty: no shortcut; the tray menu opens it.", "")
 
 // field, key, default, allowed, tier, group, presets, unit, apply, implemented, title, help, tradeoff
 #define OMBRA_CONFIG_ENUMS(X) \
@@ -400,13 +417,19 @@ struct SettingMeta {
       "compact|default|comfortable", "", ApplyTier::Free, true, \
       "Density", "Spacing and control heights. Text size never changes.", "") \
     X(ui_toast_position, "ui.toast_position", "top_right", \
-      "top_right|bottom_right|top_left|bottom_left", Tier::Common, "Notifications", \
-      "top_right|bottom_right|top_left|bottom_left", "", ApplyTier::Free, true, \
+      "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", Tier::Common, "Notifications", \
+      "top_right|bottom_right|top_left|bottom_left|top_center|bottom_center", "", ApplyTier::Free, true, \
       "Notification position", "Where save/buffer popups appear on screen.", \
-      "Toasts slide in from the screen edge nearest their corner.") \
+      "Toasts come in from the screen edge nearest their place.") \
+    X(ui_toast_attach, "ui.toast_attach", "attached", "floating|attached", Tier::Common, "Notifications", \
+      "floating|attached", "", ApplyTier::Free, true, \
+      "Notification edge", "Attached: popups grow out of the screen's edge. Floating: just inside it.", "") \
     X(ui_toast_style, "ui.toast_style", "card", "card|compact", Tier::Common, "Notifications", \
       "card|compact", "", ApplyTier::Free, true, \
-      "Notification style", "Card: a full-width card. Compact: a pill as wide as its text.", "")
+      "Notification style", "Card: a full-width card. Compact: a pill as wide as its text.", "") \
+    X(ui_toast_with_panel, "ui.toast_with_panel", "beside", "beside|replace", Tier::Common, "Notifications", \
+      "beside|replace", "", ApplyTier::Free, true, \
+      "Notifications and panels", "With an add-on's panel in the notification's spot. Beside: next to it. Replace: the panel makes way.", "")
 
 // key, tier, group, apply, implemented, title, help, tradeoff
 #define OMBRA_CONFIG_RAW(X) \
@@ -437,6 +460,11 @@ struct SettingMeta {
        by id in ui.theme (a rename keeps the selection). Drawn by the theme gallery, never a row. */ \
     X("ui.themes", Tier::Common, "Appearance", ApplyTier::Free, true, "Your themes", \
       "Themes you made: a name and six colours each.", "") \
+    /* hud_layout.h: where the user put add-ons' panels, for all games and for single ones, and how
+       each looks. The engine's AddonHost takes it live. Never logged or reported beyond its length:
+       it names games and add-ons. Never a row. */ \
+    X("ui.hud_layout", Tier::Common, "Add-ons", ApplyTier::Free, true, "HUD layout", \
+      "Where add-ons' panels go over the game, and how each one looks.", "") \
     /* {<add-on id>: {<setting id>: value}}: what each add-on's declared settings hold (addon_manifest.h).
        Its own key and no dots below it, because add-on ids have dots. set_config replaces one
        add-on's object at a time (null removes it), checked against that add-on's manifest; values
@@ -662,6 +690,7 @@ struct ConfigLoadResult {
     Config                   config;
     std::vector<ConfigIssue> issues;
     bool                     file_existed = false;
+    bool                     unreadable   = false;  // it is there but couldn't be opened: SaveConfig refuses
     std::wstring             path;
     // wmain resolves pipelines from raw.at("capture.monitors") via ResolveCaptureMonitors() below.
     RawConfigMap             raw;

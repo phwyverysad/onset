@@ -1,5 +1,6 @@
 #include "ombra-ui/engine_events.h"
 
+#include "ombra-ui/pipe_io.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
@@ -36,7 +37,7 @@ public:
     bool Open() {
         if (!io_) return false;
         pipe_ = CreateFileW(ombra::Instance().pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                            OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+                            OPEN_EXISTING, kPipeClientFlags, nullptr);
         return pipe_ != INVALID_HANDLE_VALUE;
     }
 
@@ -78,18 +79,7 @@ public:
 
 private:
     bool Io(bool write, char* data, DWORD size, DWORD* done, DWORD timeout_ms) {
-        OVERLAPPED ov{};
-        ov.hEvent = io_;
-        ResetEvent(io_);
-        const BOOL started = write ? WriteFile(pipe_, data, size, nullptr, &ov) : ReadFile(pipe_, data, size, nullptr, &ov);
-        if (!started && GetLastError() != ERROR_IO_PENDING) return false;
-        const HANDLE waits[] = {io_, stop_};
-        if (WaitForMultipleObjects(2, waits, FALSE, timeout_ms) != WAIT_OBJECT_0) {
-            CancelIoEx(pipe_, &ov);
-            GetOverlappedResult(pipe_, &ov, done, TRUE);  // the buffer stays ours until the cancel lands
-            return false;
-        }
-        return GetOverlappedResult(pipe_, &ov, done, FALSE) != FALSE;
+        return PipeTransfer(pipe_, io_, stop_, write, data, size, done, timeout_ms);
     }
 
     HANDLE      stop_;

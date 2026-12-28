@@ -109,6 +109,7 @@ private:
     std::optional<SizeRange> size_limits_;
     std::vector<uint8_t>     sequence_params_;
     bool                     av1_checked_ = false;  // the first AV1 access unit parsed as OBUs
+    bool                     waited_out_  = false;  // EncodeSlot spent its whole wait on the pending frame
 
     Nv12Converter                                         converter_;
     std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> srvs_;  // one per registered slot

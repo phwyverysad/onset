@@ -2,9 +2,8 @@
 //
 // A small, synchronous, blocking client: ombra-ui has exactly one thing to talk to (the one
 // engine instance it either found or spawned) and no concurrent-request need, so
-// there is nothing here pipe.h's own worker-per-client model needs mirroring. Uses the same raw
-// Win32 CreateFileW/ReadFile/WriteFile calls and retry-on-ERROR_FILE_NOT_FOUND/ERROR_PIPE_BUSY
-// logic as the pipe tests' raw client (tests/instance_tests.cpp).
+// there is nothing here pipe.h's own worker-per-client model needs mirroring. The handle is
+// overlapped, so every read and write goes through PipeTransfer (pipe_io.h).
 #pragma once
 
 #include "ombra/json.h"
@@ -76,8 +75,12 @@ private:
     // instead of hanging the UI thread.
     bool Reconnect(DWORD timeout_ms);
 
-    HANDLE pipe_ = INVALID_HANDLE_VALUE;
-    int    next_id_ = 1;
+    // Sends `msg` as a line and reads the reply line. False on a transport failure or timeout.
+    bool Exchange(const ombra::JsonValue& msg, std::string& reply, DWORD timeout_ms);
+
+    const HANDLE io_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // PipeTransfer's wait
+    HANDLE       pipe_ = INVALID_HANDLE_VALUE;
+    int          next_id_ = 1;
 };
 
 }  // namespace ombra_ui

@@ -47,6 +47,7 @@ struct SyntheticScene {
     float fresh_slot_rgba[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 
     std::atomic<int>      opens{0};
+    std::atomic<uint64_t> window_id{0};  // what the source says it records; 0: a display
     std::atomic<uint64_t> presents{0};
 
     // Fault injection for the supervisor's nonfatal-rebuild contract (Capture::TryOpen's real
@@ -96,6 +97,7 @@ public:
 
     bool        IsHealthy() const override;
     const char* HealthIssue() const override;
+    uint64_t    TargetWindowId() const override { return scene_->window_id.load(); }
 
     void ReadSlotRegionBGRA(uint32_t slot, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                             std::vector<uint8_t>& out_bgra, uint32_t& out_row_pitch) override;

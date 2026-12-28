@@ -36,6 +36,14 @@ public:
     void Stop();
     // The window took the queued tick, so the next one may be posted.
     void TickHandled();
+    // Called on taking a tick, before painting: runs the thread's other waiting messages. Windows
+    // hands out posted messages before input and timers, so when each paint lasts a whole refresh
+    // (a clip at the display's rate, Present waiting for vsync) the next tick is always queued and
+    // input would never run. Takes no more once kOthersMs has passed, so input that repaints costs the
+    // clip a frame or so per tick and can't stop it.
+    // The window may be gone when this returns.
+    void RunOtherMessages();
+    static constexpr int kOthersMs = 4;
 
 private:
     struct State;

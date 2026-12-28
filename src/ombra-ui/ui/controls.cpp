@@ -1,9 +1,11 @@
 #include "ombra-ui/ui/controls.h"
+
 #include "ombra/brand.h"
 
 #include "ombra-ui/ui/color.h"
 #include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/layout.h"
+#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra/hotkey_spec.h"
 #include "ombra/i18n.h"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace ombra_ui {
 
@@ -49,13 +52,13 @@ bool Control::OnMouseUp(D2D1_POINT_2F) {
 
 D2D1_SIZE_F SwitchControl::Measure(const LayoutConstraints&, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
-    return D2D1::SizeF(z.switch_w() * ctx.dpi_scale, z.control_sm() * ctx.dpi_scale);
+    return D2D1::SizeF((large ? z.switch_lg_w() : z.switch_w()) * ctx.dpi_scale, z.control_sm() * ctx.dpi_scale);
 }
 
 void SwitchControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible) return;
     const Paint p{dc, t, s, enabled ? 1.0f : 0.4f};
-    const float w = t.size.switch_w() * s, h = t.size.switch_h() * s;
+    const float w = (large ? t.size.switch_lg_w() : t.size.switch_w()) * s, h = (large ? t.size.switch_lg_h() : t.size.switch_h()) * s;
     const D2D1_RECT_F r = RowBox(bounds, bounds.left, w, h);
     const ColorRoles& c = t.color;
     const float hv = Hover(), rad = t.size.radius_full(h, s);
@@ -92,8 +95,13 @@ D2D1_SIZE_F ButtonControl::Measure(const LayoutConstraints&, const LayoutContext
         const float d = (in_row ? t.size.control_sm() : t.size.control()) * ctx.dpi_scale;
         return D2D1::SizeF(d, d);
     }
-    float tw = t.MeasureText(t.Font(TypeRole::Label), label).width;
-    if (icon != IconType::None) tw += (t.size.icon() + t.size.space_sm()) * ctx.dpi_scale;
+    const auto face = [&](const std::wstring& text, IconType with) {
+        float w = t.MeasureText(t.Font(TypeRole::Label), text).width;
+        if (with != IconType::None) w += (t.size.icon() + t.size.space_sm()) * ctx.dpi_scale;
+        return w;
+    };
+    float tw = face(label, icon);
+    for (const auto& [text, with] : also) tw = std::max(tw, face(text, with));
     return D2D1::SizeF(tw + 2 * t.size.space_lg() * ctx.dpi_scale,
                        (in_row ? t.size.control_sm() : t.size.control()) * ctx.dpi_scale);
 }
@@ -169,11 +177,11 @@ void SplitButtonControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const D2D1_RECT_F r = bounds;
     const float rad = t.size.control_radius(r.bottom - r.top, s);
     const float sx = std::round(r.right - arrow_w_);
-    TrackItems(open ? kArrow : hovered_part_);
+    const int lit = open ? kArrow : hovered_part_;
     for (int part : {kAction, kArrow}) {
         dc->PushAxisAlignedClip(part == kArrow ? D2D1::RectF(sx, r.top, r.right, r.bottom) : D2D1::RectF(r.left, r.top, sx, r.bottom),
                                 D2D1_ANTIALIAS_MODE_ALIASED);
-        p.Fill(r, rad, FieldFill(t, item_hover_.Amount(part), pressed && pressed_part_ == part));
+        p.Fill(r, rad, FieldFill(t, ItemHover(part, lit), pressed && pressed_part_ == part));
         dc->PopAxisAlignedClip();
     }
     p.Stroke(r, rad, c.line_strong);
@@ -256,7 +264,7 @@ void IconButtonControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
                      (icon_size > 0.0f ? icon_size : t.size.icon()) * s, p.B(ink).Get());
             break;
     }
-    if (focus_visible) p.Focus(r, rad);
+    if (focus_visible) ring_inside ? p.FocusInside(r, rad) : p.Focus(r, rad);
 }
 
 void IconButtonControl::Press(D2D1_POINT_2F) {
@@ -304,13 +312,12 @@ void ChipGroupControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Paint p{dc, t, s, enabled ? 1.0f : 0.4f};
     const ColorRoles& c = t.color;
     const float h = t.size.control_xs() * s;
-    TrackItems(hovered_index);
     float x = bounds.left;
     for (size_t i = 0; i < options.size(); ++i) {
         const D2D1_RECT_F r = RowBox(bounds, x, chip_w_[i] * s, h);
         const float rad = t.size.radius_full(h, s);
         const bool sel = static_cast<int>(i) == selected, hov = static_cast<int>(i) == hovered_index;
-        const float hv = item_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_index);
         const D2D1_COLOR_F layer = pressed && hov ? c.PressedLayer() : c.HoverLayer(hv);
         D2D1_COLOR_F ink = Mix(c.text2, c.text, hv);
         if (sel) {
@@ -424,23 +431,16 @@ void VolumeControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const ColorRoles& c = t.color;
     const D2D1_RECT_F sp = Speaker();
     const float rad = t.size.radius_control() * s;
-    const float reveal = reveal_.Track(Shown() && enabled, kFadeMs);
     const float hv = Hover();
     p.Fill(sp, rad, pressed && !dragging_ ? c.PressedLayer() : c.HoverLayer(hv));
     DrawIcon(dc, t, muted ? IconType::VolumeOff : IconType::Volume, (sp.left + sp.right) * 0.5f, Cy(sp), t.size.icon() * s,
              p.B(Mix(c.text2, c.text, hv)).Get());
     if (focus_visible) p.Focus(sp, rad);
-    if (reveal <= 0.0f) return;
+    if (!Shown() || !enabled) return;
 
     const D2D1_RECT_F box = SliderBox();
     const float th = 2.0f * s, v = static_cast<float>(std::clamp(muted ? 0.0 : value, 0.0, 1.0));
     const D2D1_COLOR_F fill = muted ? c.text_off : c.text;
-    // Fades in with the column, shadow included (a layer, so the shadow bitmap fades too).
-    const bool fading = reveal < 1.0f;
-    if (fading)
-        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                             D2D1::IdentityMatrix(), reveal),
-                      nullptr);
     shadow_.Draw(dc, t, s, box, rad);
     p.Fill(box, rad, c.raised);
     p.Stroke(box, rad, c.line_strong);
@@ -448,7 +448,6 @@ void VolumeControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Fill(D2D1::RectF(cx - th, top, cx + th, b), th, c.HoverLayer(2.0f));
     p.Fill(D2D1::RectF(cx - th, ky, cx + th, b), th, fill);
     p.Circle(cx, ky, (dragging_ ? 6.0f : 5.0f) * s, fill);
-    if (fading) dc->PopLayer();
 }
 
 void VolumeControl::SetFrom(D2D1_POINT_2F pt) {
@@ -539,11 +538,10 @@ void SegmentedControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Stroke(r, rad, c.line_strong);
     float x = r.left + inset;
     const float inner = (std::max)(0.0f, rad - inset);
-    TrackItems(hovered_index);
     for (size_t i = 0; i < options.size(); ++i) {
         const auto seg = D2D1::RectF(x, r.top + inset, x + seg_w_[i] * s, r.bottom - inset);
         const bool sel = static_cast<int>(i) == selected, hov = static_cast<int>(i) == hovered_index;
-        const float hv = item_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_index);
         D2D1_COLOR_F ink = Mix(c.text2, c.text, hv);
         if (sel) {
             p.Fill(seg, inner, c.accent);
@@ -633,11 +631,10 @@ void LevelTilesControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float rad = z.radius_control() * s, pad = z.space_md() * s, lh = LineHeight(TypeRole::Label) * s;
     const float rr = kRadioR * s, tx = pad + (2 * kRadioR + z.space_sm()) * s;
     const TextOpts wrap{TextAlign::Leading, true};
-    TrackItems(hovered_index);
     for (int i = 0; i < static_cast<int>(options.size()); ++i) {
         const D2D1_RECT_F r = TileRect(i);
         const bool on = i == selected;
-        const float hover = item_hover_.Amount(i);
+        const float hover = ItemHover(i, hovered_index);
         // TileControl's chosen look: accent tint and a 1.5 DIP accent outline.
         p.Fill(r, rad, c.raised);
         if (on) p.Fill(r, rad, c.accent_soft);
@@ -740,7 +737,6 @@ int g_shadow_renders = 0;
 int SoftShadow::RendersForTest() { return g_shadow_renders; }
 
 void Popup::Opened() {
-    appear_.Snap(false);
     shadow_.Reset();
     closed_ = false;
     visible = true;
@@ -759,7 +755,7 @@ float MenuPopup::MeasureRows(const Theme& t, float s) {
     rows_ = items;
     if (rows_.empty())
         for (const auto& o : options) rows_.emplace_back().label = o;
-    icons_ = std::any_of(rows_.begin(), rows_.end(), [](const MenuItem& r) { return r.icon != IconType::None; });
+    icons_ = std::any_of(rows_.begin(), rows_.end(), [](const MenuItem& r) { return r.icon != IconType::None || r.picture; });
 
     // Widths: label weight (the current item draws in it, and it's the wider of the two), the
     // icon lane, and the detail after a gap.
@@ -773,7 +769,7 @@ float MenuPopup::MeasureRows(const Theme& t, float s) {
         case MenuItem::Kind::Separator: y += z.space_sm() * s; break;
         case MenuItem::Kind::Heading:
             y += item_h_ * 0.75f;
-            rw = t.MeasureText(t.Font(TypeRole::Caption), r.label).width;
+            rw = (r.picture ? lane : 0.0f) + t.MeasureText(t.Font(TypeRole::Caption), r.label).width;
             break;
         case MenuItem::Kind::Action:
             y += item_h_;
@@ -853,7 +849,7 @@ bool MenuPopup::InChild(D2D1_POINT_2F pt) const { return child_ && child_->visib
 void MenuPopup::OpenSubmenu(int i, bool enter) {
     if (!HasSubmenu(i) || !theme_) return;
     if (child_row_ != i || !child_ || !child_->visible) {
-        child_ = std::make_unique<MenuPopup>();  // fresh: no hover fade left over from another row's
+        child_ = std::make_unique<MenuPopup>();
         child_->items = rows_[i].children;
         for (MenuItem& c : child_->items) c.children.clear();  // one level
         child_->options.clear();
@@ -1003,14 +999,8 @@ void DrawTooltip(ID2D1DeviceContext* dc, const Theme& t, float s, const std::wst
     p.Text(text, TypeRole::Caption, D2D1::RectF(r.left + px, r.top + py, r.right - px, r.bottom - py), t.color.text, wrap);
 }
 
-void Popup::BeginSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
+void Popup::DrawSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const Sizes& z = t.size;
-    const float a = appear_.Track(true, kPopupFadeMs);
-    fading_ = a < 1.0f;
-    if (fading_)
-        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                             D2D1::IdentityMatrix(), a),
-                      nullptr);
     shadow_.Draw(dc, t, s, bounds, z.radius_card() * s);
     const Paint p{dc, t, s};
     p.Fill(bounds, z.radius_card() * s, t.color.raised);
@@ -1018,28 +1008,23 @@ void Popup::BeginSurface(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (g_draw_probe) g_draw_probe->Occlude(dc, bounds);  // text under the popup can't be seen or clicked
 }
 
-void Popup::EndSurface(ID2D1DeviceContext* dc) {
-    if (fading_) dc->PopLayer();
-    fading_ = false;
-}
-
 void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible || rows_.empty()) return;
     SettleSubmenu();  // a hover delay that ran out since the last event
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     const float rad = z.radius_control() * s;
 
     // Clipped to the padded inside: a scrolled list has rows partly out of it.
     const auto inner = D2D1::RectF(bounds.left + pad_, bounds.top + pad_, bounds.right - pad_, bounds.bottom - pad_);
     dc->PushAxisAlignedClip(inner, D2D1_ANTIALIAS_MODE_ALIASED);
-    TrackItems(hovered_index >= 0 ? hovered_index : child_row_);  // an open submenu keeps its row lit
+    const int lit = hovered_index >= 0 ? hovered_index : child_row_;  // an open submenu keeps its row lit
     const float irad = (std::max)(0.0f, rad - pad_ * 0.5f);
     const float inset = z.space_sm() * s, ic = z.icon() * s;
     for (size_t i = 0; i < rows_.size(); ++i) {
-        const MenuItem& r = rows_[i];
+        MenuItem& r = rows_[i];
         const float y = inner.top + tops_[i] - scroll_y, bottom = inner.top + tops_[i + 1] - scroll_y;
         if (bottom < inner.top || y > inner.bottom) continue;
         const auto item = D2D1::RectF(inner.left, y, inner.right, bottom);
@@ -1049,8 +1034,13 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             continue;
         }
         if (r.kind == MenuItem::Kind::Heading) {  // sits on the rows under it
-            p.Text(r.label, TypeRole::Caption, D2D1::RectF(item.left + inset, item.top + z.space_xxs() * s, item.right - inset, item.bottom),
-                   c.text3, {TextAlign::Leading, false, true});
+            auto text = D2D1::RectF(item.left + inset, item.top + z.space_xxs() * s, item.right - inset, item.bottom);
+            if (r.picture) {
+                const float top = std::round(Cy(text) - ic * 0.5f);
+                r.picture->Draw(dc, t, s, D2D1::RectF(text.left, top, text.left + ic, top + ic), c.raised, r.enabled ? 1.0f : 0.5f);
+                text.left += ic + inset;
+            }
+            p.Text(r.label, TypeRole::Caption, text, c.text3, {TextAlign::Leading, false, true});
             continue;
         }
         const bool sel = static_cast<int>(i) == selected;
@@ -1060,7 +1050,7 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             p.Fill(item, irad, c.accent_soft);
             ink = icon_ink = c.accent_text;
         }
-        p.Fill(item, irad, c.HoverLayer(item_hover_.Amount(static_cast<int>(i))));
+        p.Fill(item, irad, c.HoverLayer(ItemHover(static_cast<int>(i), lit)));
         if (sel) {  // a short accent bar sets the current item apart from a hovered one
             const float bh = z.icon() * s, bw = z.space_xxs() * s;
             p.Fill(D2D1::RectF(item.left, Cy(item) - bh * 0.5f, item.left + bw, Cy(item) + bh * 0.5f), bw * 0.5f, c.accent);
@@ -1087,7 +1077,6 @@ void MenuPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
                {TextAlign::Leading, false, true});
     }
     dc->PopAxisAlignedClip();
-    EndSurface(dc);
     if (child_ && child_->visible) child_->Draw(dc, t, s);
 }
 
@@ -1215,7 +1204,7 @@ D2D1_SIZE_F SliderControl::Measure(const LayoutConstraints&, const LayoutContext
     const float s = ctx.dpi_scale;
     // One value column for every slider, so tracks on a page end level whatever their numbers.
     float vw = t.MeasureText(t.Font(TypeRole::Body), L"00.00").width;
-    for (double v : {min, max}) vw = (std::max)(vw, t.MeasureText(t.Font(TypeRole::Body), Format(v)).width);
+    for (double v : {min, max}) vw = (std::max)(vw, t.MeasureText(t.Font(TypeRole::Body), Format(v) + suffix).width);
     return D2D1::SizeF((width_dip + t.size.space_md()) * s + std::ceil(vw), t.size.control_sm() * s);
 }
 
@@ -1228,6 +1217,7 @@ void SliderControl::SetFromX(float x) {
     const D2D1_RECT_F tr = Track();
     const double f = (std::clamp)((x - tr.left) / (std::max)(1.0f, tr.right - tr.left), 0.0f, 1.0f);
     value = Snap(min + f * (max - min));
+    if (mark && std::fabs(value - *mark) <= 0.02 * (max - min)) value = *mark;
 }
 
 void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
@@ -1238,6 +1228,10 @@ void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const D2D1_RECT_F tr = Track();
     const float f = max > min ? static_cast<float>((value - min) / (max - min)) : 0.0f;
     const float x = tr.left + f * (tr.right - tr.left), h = 4 * s, r = 7 * s;
+    if (mark && max > min) {
+        const float mx = tr.left + static_cast<float>((*mark - min) / (max - min)) * (tr.right - tr.left);
+        p.Fill(D2D1::RectF(mx - s, tr.top + 9 * s, mx + s, tr.top + 13 * s), 0, c.text3);
+    }
     p.Fill(D2D1::RectF(tr.left, tr.top - h * 0.5f, tr.right, tr.top + h * 0.5f), h * 0.5f, c.line_strong);
     p.Fill(D2D1::RectF(tr.left, tr.top - h * 0.5f, x, tr.top + h * 0.5f), h * 0.5f, c.accent);
     const float hr = r + 4 * s * (pressed ? 1.0f : Hover());
@@ -1246,13 +1240,14 @@ void SliderControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     p.Stroke(D2D1::RectF(x - r, tr.top - r, x + r, tr.top + r), r, c.line_strong);
     if (focus_visible) p.Focus(D2D1::RectF(x - r, tr.top - r, x + r, tr.top + r), r);
     const float vx = bounds.left + (width_dip + t.size.space_md()) * s;
-    p.Text(Format(value), TypeRole::Body, D2D1::RectF(vx, bounds.top, bounds.right, bounds.bottom), c.text,
+    p.Text(Format(value) + suffix, TypeRole::Body, D2D1::RectF(vx, bounds.top, bounds.right, bounds.bottom), c.text,
            {TextAlign::Trailing, false, true});
 }
 
 void SliderControl::Press(D2D1_POINT_2F pt) {
     pressed_value_ = value;
     SetFromX(pt.x);
+    if (live && value != pressed_value_ && on_change) on_change(value);
 }
 
 bool SliderControl::OnMouseMove(D2D1_POINT_2F pt) {
@@ -1260,6 +1255,7 @@ bool SliderControl::OnMouseMove(D2D1_POINT_2F pt) {
     if (!pressed) return rep;
     const double was = value;
     SetFromX(pt.x);
+    if (live && value != was && on_change) on_change(value);
     return rep || value != was;
 }
 
@@ -1392,13 +1388,13 @@ void StepperControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const auto minus = D2D1::RectF(r.left, r.top, r.left + h, r.bottom);
     const auto plus = D2D1::RectF(r.right - h, r.top, r.right, r.bottom);
     const float inset = t.size.space_xxs() * s;
-    TrackItems(hovered_side == 0 ? -1 : hovered_side + 1);  // sides -1/+1 as items 0/2
+    const int lit = hovered_side == 0 ? -1 : hovered_side + 1;  // sides -1/+1 as items 0/2
     auto side = [&](const D2D1_RECT_F& b, int which, bool at_limit) {
         const auto in = D2D1::RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
         if (!at_limit)
             p.Fill(in, (std::max)(0.0f, rad - inset),
                    pressed && pressed_side == which && hovered_side == which ? c.PressedLayer()
-                                                                             : c.HoverLayer(item_hover_.Amount(which + 1)));
+                                                                             : c.HoverLayer(ItemHover(which + 1, lit)));
         const D2D1_COLOR_F ink = at_limit ? c.text_off : c.text2;
         const float cx = (b.left + b.right) * 0.5f, cy = Cy(b), a = t.size.glyph() * 0.5f * s;
         p.Line(cx - a, cy, cx + a, cy, ink);
@@ -1478,20 +1474,25 @@ void TextFieldControl::Press(D2D1_POINT_2F pt) {
 bool TextFieldControl::OnKeyDown(UINT vk) {
     if (!focused) return false;
     size_t c = Caret();
+    // A surrogate pair (an emoji) is one character: never step into it or delete half.
+    const auto   pair   = [this](size_t i) { return i + 1 < text.size() && IS_SURROGATE_PAIR(text[i], text[i + 1]); };
+    const size_t before = c >= 2 && pair(c - 2) ? 2 : c > 0 ? 1 : 0;
+    const size_t after  = pair(c) ? 2 : c < text.size() ? 1 : 0;
     switch (vk) {
-        case VK_LEFT:  if (c > 0) --c; break;
-        case VK_RIGHT: if (c < text.size()) ++c; break;
+        case VK_LEFT:  c -= before; break;
+        case VK_RIGHT: c += after; break;
         case VK_HOME:  c = 0; break;
         case VK_END:   c = text.size(); break;
         case VK_BACK:
             if (c == 0) return true;
-            text.erase(--c, 1);
+            c -= before;
+            text.erase(c, before);
             caret_ = c;
             if (on_edit) on_edit(text);
             return true;
         case VK_DELETE:
             if (c >= text.size()) return true;
-            text.erase(c, 1);
+            text.erase(c, after);
             if (on_edit) on_edit(text);
             return true;
         case VK_RETURN:
@@ -1503,13 +1504,68 @@ bool TextFieldControl::OnKeyDown(UINT vk) {
     return true;
 }
 
+namespace {
+// Its length in UTF-8, half a surrogate pair counted as half of the pair's four.
+size_t Utf8Bytes(const std::wstring& s) {
+    size_t n = 0;
+    for (const wchar_t c : s) n += c < 0x80 ? 1 : c < 0x800 || IS_HIGH_SURROGATE(c) || IS_LOW_SURROGATE(c) ? 2 : 3;
+    return n;
+}
+
+// What a field takes of a pasted line: the characters it accepts, cut where it is full, never
+// through a surrogate pair. `has` is what the field already holds.
+std::wstring PastePart(const std::wstring& line, const std::function<bool(wchar_t)>& accept, const std::wstring& has,
+                       size_t max_length, size_t max_bytes) {
+    const auto high = [](wchar_t c) { return c >= 0xD800 && c < 0xDC00; };
+    size_t bytes = Utf8Bytes(has);
+    std::wstring out;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const size_t n = high(line[i]) && i + 1 < line.size() ? 2 : 1;
+        bool ok = n == 2 || !high(line[i]);  // a lone half: the clipboard's text was cut there
+        size_t add = 0;
+        for (size_t k = i; k < i + n; ++k) {
+            ok = ok && line[k] >= 0x20 && line[k] != 0x7f && (!accept || accept(line[k]));
+            add += Utf8Bytes(line.substr(k, 1));
+        }
+        if (ok) {
+            if (max_length && has.size() + out.size() + n > max_length) break;
+            if (max_bytes && bytes + add > max_bytes) break;
+            out.append(line, i, n);
+            bytes += add;
+        }
+        i += n - 1;
+    }
+    return out;
+}
+}  // namespace
+
+// The character a WM_CHAR completes: an emoji comes in two halves, and nothing is typed until both are
+// here. `half` keeps the first.
+static std::wstring TypedCharacter(wchar_t ch, wchar_t& half) {
+    const wchar_t first = std::exchange(half, IS_HIGH_SURROGATE(ch) ? ch : L'\0');
+    if (IS_HIGH_SURROGATE(ch) || (IS_LOW_SURROGATE(ch) && !first)) return {};
+    return IS_LOW_SURROGATE(ch) ? std::wstring{first, ch} : std::wstring(1, ch);
+}
+
+bool TextFieldControl::Paste(const std::wstring& line) {
+    if (!focused) return false;
+    const std::wstring part = PastePart(line, accept_char, text, max_length, max_paste_bytes);
+    if (part.empty()) return true;
+    const size_t c = Caret();
+    text.insert(c, part);
+    caret_ = c + part.size();
+    if (on_edit) on_edit(text);
+    return true;
+}
+
 bool TextFieldControl::OnChar(wchar_t ch) {
     if (!focused || ch < 0x20 || ch == 0x7f) return false;  // control characters come as keys
     if (accept_char && !accept_char(ch)) return true;
-    if (max_length && text.size() >= max_length) return true;
+    const std::wstring typed = TypedCharacter(ch, typed_half_);
+    if (typed.empty() || (max_length && text.size() + typed.size() > max_length)) return true;
     const size_t c = Caret();
-    text.insert(c, 1, ch);
-    caret_ = c + 1;
+    text.insert(c, typed);
+    caret_ = c + typed.size();
     if (on_edit) on_edit(text);
     return true;
 }
@@ -1547,8 +1603,21 @@ void TemplateFieldControl::Changed() {
 void TemplateFieldControl::InsertToken(int token) {
     if (token < 0 || token >= static_cast<int>(tokens.size())) return;
     SetCaret(caret_);
-    text.insert(caret_, tokens[token].key);
-    caret_ += tokens[token].key.size();
+    std::wstring key = tokens[token].key;
+    size_t       end = key.size();  // where the caret goes: before a space put after it
+    if (spaced) {
+        bool before = caret_ > 0 && IsCharAlphaNumericW(text[caret_ - 1]);
+        bool after  = caret_ < text.size() && IsCharAlphaNumericW(text[caret_]);
+        for (const Chip& ch : Chips()) {
+            before |= ch.pos + ch.len == caret_;
+            after |= ch.pos == caret_;
+        }
+        if (before) key.insert(0, 1, L' '), ++end;
+        if (after) key += L' ';
+    }
+    if (max_bytes && Utf8Bytes(text) + Utf8Bytes(key) > max_bytes) return;
+    text.insert(caret_, key);
+    caret_ += end;
     selected_chip = -1;
     Changed();
 }
@@ -1569,10 +1638,33 @@ std::wstring TemplateFieldControl::Preview() const {
     return out + suffix;
 }
 
+// The insert chips' boxes, wrapped at `width`; Reset, the last, at the far end of the last row.
+std::vector<D2D1_RECT_F> TemplateFieldControl::InsertRow(const Theme& t, float s, float width) const {
+    const float px = t.size.space_sm() * s, h = t.size.control_xs() * s, gap = t.size.space_xs() * s;
+    std::vector<D2D1_RECT_F> out;
+    float x = 0, y = 0;
+    const auto place = [&](const std::wstring& label, bool at_end) {
+        const float w = t.MeasureText(t.Font(TypeRole::Caption, {}), label).width + 2 * px;
+        if (x > 0 && x + w > width) {
+            x = 0;
+            y += h + gap;
+        }
+        if (at_end) x = (std::max)(x, width - w);
+        out.push_back(D2D1::RectF(x, y, x + w, y + h));
+        x += w + gap;
+    };
+    for (const Token& token : tokens) place(L"+ " + token.label, false);
+    place(ombra::Tr(L"Reset"), true);  // its room also while there's nothing to reset: the page doesn't jump
+    return out;
+}
+
 D2D1_SIZE_F TemplateFieldControl::Measure(const LayoutConstraints&, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
-    const float h = z.control() + z.space_sm() + z.control_xs() + z.space_xs() + LineHeight(TypeRole::Caption);
-    return D2D1::SizeF(width_dip * ctx.dpi_scale, h * ctx.dpi_scale);
+    float insert = z.control_xs() * ctx.dpi_scale;
+    if (ctx.theme)
+        if (const auto boxes = InsertRow(*ctx.theme, ctx.dpi_scale, width_dip * ctx.dpi_scale); !boxes.empty()) insert = boxes.back().bottom;
+    const float h = z.control() + z.space_sm() + z.space_xs() + LineHeight(TypeRole::Caption);
+    return D2D1::SizeF(width_dip * ctx.dpi_scale, h * ctx.dpi_scale + insert);
 }
 
 void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
@@ -1584,76 +1676,97 @@ void TemplateFieldControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     field_ = D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + h);
     const D2D1_RECT_F& r = field_;
     p.Fill(r, rad, focused ? c.card : FieldFill(t, Hover(hovered && hovered_chip < 0 && hovered_insert < 0), false));
-    TrackItems(hovered_chip);
-    insert_hover_.Track(enabled ? hovered_insert : -1, kFadeMs);
     p.Stroke(r, rad, c.line_strong);
     if (focused) p.Typing(r, rad);
 
-    // Walk the text: plain runs as Body text, known placeholders as chips.
+    // Walk the text: plain runs as Body text, known placeholders as chips. First where it all goes...
     const std::vector<Chip> chips = Chips();
     chip_boxes_.assign(chips.size(), {});
     caret_x_.assign(text.size() + 1, std::nanf(""));
     const float chip_h = h - z.space_md() * s, chip_px = z.space_sm() * s, chip_gap = z.space_xxs() * s;
-    float x = r.left + px;
+    const float left = r.left + px, limit = r.right - px - (suffix.empty() ? 0.0f : p.TextW(suffix, TypeRole::Body) + z.space_xs() * s);
+    struct Run { size_t from, to; float x, w; };
+    std::vector<Run> runs;
+    float x = 0;
     size_t at = 0;
-    const float suffix_w = p.TextW(suffix, TypeRole::Body);
-    const float limit = r.right - px - suffix_w;
-    dc->PushAxisAlignedClip(D2D1::RectF(r.left + 1, r.top, limit, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
     auto run = [&](size_t from, size_t to) {
-        for (size_t i = from; i <= to; ++i)
+        for (size_t i = from; i <= to; ++i) {
+            if (i > from && i < to && IS_SURROGATE_PAIR(text[i - 1], text[i])) continue;  // no place inside an emoji
             caret_x_[i] = x + (i == from ? 0.0f : p.TextW(text.substr(from, i - from), TypeRole::Body));
+        }
         if (to > from) {
-            const std::wstring seg = text.substr(from, to - from);
-            const float w = p.TextW(seg, TypeRole::Body);
-            p.Text(seg, TypeRole::Body, D2D1::RectF(x, r.top, x + std::ceil(w) + 1, r.bottom), c.text);
-            x += w;
+            runs.push_back({from, to, x, p.TextW(text.substr(from, to - from), TypeRole::Body)});
+            x += runs.back().w;
         }
     };
     for (size_t k = 0; k < chips.size(); ++k) {
         run(at, chips[k].pos);
-        const std::wstring& label = tokens[chips[k].token].label;
         x += chip_gap;
-        const float w = p.TextW(label, TypeRole::Label) + 2 * chip_px;
-        const auto box = D2D1::RectF(x, Cy(r) - chip_h / 2, x + w, Cy(r) + chip_h / 2);
-        chip_boxes_[k] = box;
-        const bool sel = static_cast<int>(k) == selected_chip, hov = static_cast<int>(k) == hovered_chip;
-        // A soft pill: tint only, no outline, regular weight.
-        const float pr = (box.bottom - box.top) / 2;
-        p.Fill(box, pr, c.accent_soft);
-        p.Fill(box, pr, pressed && hov ? c.PressedLayer() : c.HoverLayer(item_hover_.Amount(static_cast<int>(k))));
-        if (sel) p.Stroke(box, pr, c.accent_text, 1.5f);
-        p.Text(label, TypeRole::Body, box, c.accent_text, {TextAlign::Center});
-        x = box.right + chip_gap;
+        const float w = p.TextW(tokens[chips[k].token].label, TypeRole::Label) + 2 * chip_px;
+        chip_boxes_[k] = D2D1::RectF(x, Cy(r) - chip_h / 2, x + w, Cy(r) + chip_h / 2);
+        x += w + chip_gap;
         at = chips[k].pos + chips[k].len;
         caret_x_[at] = x;
     }
     run(at, text.size());
+
+    // ...then how far it is moved, so that a text longer than the field shows the caret.
+    const float room = limit - left - 2 * s;
+    float scroll = scroll_ * s;
+    if (focused && caret_ < caret_x_.size() && !std::isnan(caret_x_[caret_]))
+        scroll = std::clamp(scroll, caret_x_[caret_] - room, (std::max)(caret_x_[caret_] - room, caret_x_[caret_]));
+    scroll = focused ? std::clamp(scroll, 0.0f, (std::max)(0.0f, x - room)) : 0.0f;
+    scroll_ = scroll / s;
+    const float origin = left - scroll;
+    for (float& cx : caret_x_) cx += origin;
+
+    const auto clip = D2D1::RectF(scroll > 0 ? left - 1 : r.left + 1, r.top, limit, r.bottom);
+    const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
+    dc->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    for (const Run& seg : runs)
+        p.Text(text.substr(seg.from, seg.to - seg.from), TypeRole::Body,
+               D2D1::RectF(origin + seg.x, r.top, origin + seg.x + std::ceil(seg.w) + 1, r.bottom), c.text);
+    for (size_t k = 0; k < chips.size(); ++k) {
+        const std::wstring& label = tokens[chips[k].token].label;
+        auto box = chip_boxes_[k];
+        box.left += origin;
+        box.right += origin;
+        // What is moved out of the field isn't there for the mouse.
+        chip_boxes_[k] = D2D1::RectF((std::max)(box.left, left), box.top, (std::max)(left, (std::min)(box.right, limit)), box.bottom);
+        const bool sel = static_cast<int>(k) == selected_chip, hov = static_cast<int>(k) == hovered_chip;
+        // A soft pill: tint only, no outline, regular weight.
+        const float pr = (box.bottom - box.top) / 2;
+        p.Fill(box, pr, c.accent_soft);
+        p.Fill(box, pr, pressed && hov ? c.PressedLayer() : c.HoverLayer(ItemHover(static_cast<int>(k), hovered_chip)));
+        if (sel) p.Stroke(box, pr, c.accent_text, 1.5f);
+        p.Text(label, TypeRole::Body, box, c.accent_text, {TextAlign::Center});
+    }
     if (focused && selected_chip < 0 && caret_ < caret_x_.size() && !std::isnan(caret_x_[caret_])) {
         p.Bar(caret_x_[caret_], r, c.text);
     }
     dc->PopAxisAlignedClip();
+    if (g_draw_probe) g_draw_probe->ClipSince(probe_first, dc, clip);
+    if (text.empty()) p.Text(placeholder, TypeRole::Body, D2D1::RectF(left, r.top, limit, r.bottom), c.text3, {TextAlign::Leading, false, true});
     p.Text(suffix, TypeRole::Body, D2D1::RectF(limit, r.top, r.right - px, r.bottom), c.text3, {TextAlign::Trailing});
     if (focus_visible) p.Focus(r, rad);
 
-    // Insert row: "+ Game" chips, Reset at the far end, then the preview.
+    // Insert chips, then the preview.
     const float iy = r.bottom + z.space_sm() * s, ih = z.control_xs() * s;
-    const size_t n_insert = tokens.size() + (on_reset ? 1 : 0);
-    insert_boxes_.assign(n_insert, {});
-    float ix = r.left;
-    for (size_t i = 0; i < n_insert; ++i) {
-        const bool reset = i == tokens.size();
-        const std::wstring label = reset ? std::wstring(ombra::Tr(L"Reset")) : L"+ " + tokens[i].label;
-        const float w = p.TextW(label, TypeRole::Caption) + 2 * chip_px;
-        if (reset) ix = r.right - w;
-        const auto box = D2D1::RectF(ix, iy, ix + w, iy + ih);
-        insert_boxes_[i] = box;
+    insert_boxes_ = InsertRow(t, s, r.right - r.left);
+    float insert_bottom = iy + ih;
+    for (size_t i = 0; i < insert_boxes_.size(); ++i) {
+        const std::wstring label = i == tokens.size() ? std::wstring(ombra::Tr(L"Reset")) : L"+ " + tokens[i].label;
+        D2D1_RECT_F& box = insert_boxes_[i];
+        box = D2D1::RectF(box.left + r.left, box.top + iy, box.right + r.left, box.bottom + iy);
+        insert_bottom = box.bottom;
+        if (i == tokens.size() && !on_reset) continue;
         const bool hov = static_cast<int>(i) == hovered_insert;
-        const float hv = insert_hover_.Amount(static_cast<int>(i));
+        const float hv = ItemHover(static_cast<int>(i), hovered_insert);
         p.Fill(box, ih / 2, pressed && hov ? c.PressedLayer() : c.HoverLayer(hv));
         p.Text(label, TypeRole::Caption, box, Mix(c.text2, c.text, hv), {TextAlign::Center});
-        ix = box.right + z.space_xs() * s;
     }
-    p.Text(Preview(), TypeRole::Caption, D2D1::RectF(r.left, iy + ih + z.space_xs() * s, bounds.right, bounds.bottom),
+    if (!on_reset) insert_boxes_.pop_back();
+    p.Text(Preview(), TypeRole::Caption, D2D1::RectF(r.left, insert_bottom + z.space_xs() * s, bounds.right, bounds.bottom),
            c.text3, {TextAlign::Leading, false, true});
 }
 
@@ -1718,25 +1831,29 @@ bool TemplateFieldControl::OnKeyDown(UINT vk) {
         return true;
     }
     selected_chip = -1;
+    caret_ = (std::min)(caret_, text.size());
+    // A surrogate pair (an emoji) is one character, as in TextFieldControl.
+    const auto   pair   = [this](size_t i) { return i + 1 < text.size() && IS_SURROGATE_PAIR(text[i], text[i + 1]); };
+    const size_t before = caret_ >= 2 && pair(caret_ - 2) ? 2 : 1, after = pair(caret_) ? 2 : 1;
     switch (vk) {
         case VK_LEFT:
-            if (caret_ > 0) { const Chip* ch = chip_ending_at(caret_); caret_ = ch ? ch->pos : caret_ - 1; }
+            if (caret_ > 0) { const Chip* ch = chip_ending_at(caret_); caret_ = ch ? ch->pos : caret_ - before; }
             return true;
         case VK_RIGHT:
-            if (caret_ < text.size()) { const Chip* ch = chip_starting_at(caret_); caret_ = ch ? ch->pos + ch->len : caret_ + 1; }
+            if (caret_ < text.size()) { const Chip* ch = chip_starting_at(caret_); caret_ = ch ? ch->pos + ch->len : caret_ + after; }
             return true;
         case VK_HOME: caret_ = 0; return true;
         case VK_END: caret_ = text.size(); return true;
         case VK_BACK:
             if (caret_ == 0) return true;
             if (const Chip* ch = chip_ending_at(caret_)) { text.erase(ch->pos, ch->len); caret_ = ch->pos; }
-            else text.erase(--caret_, 1);
+            else { caret_ -= before; text.erase(caret_, before); }
             Changed();
             return true;
         case VK_DELETE:
             if (caret_ >= text.size()) return true;
             if (const Chip* ch = chip_starting_at(caret_)) text.erase(ch->pos, ch->len);
-            else text.erase(caret_, 1);
+            else text.erase(caret_, after);
             Changed();
             return true;
     }
@@ -1747,8 +1864,26 @@ bool TemplateFieldControl::OnChar(wchar_t ch) {
     if (!focused || ch < 0x20 || ch == 0x7f) return false;
     if (accept_char && !accept_char(ch)) return true;  // refused, but consumed
     SetCaret(caret_);
-    text.insert(caret_, 1, ch);
-    ++caret_;  // closing a "}" may have just made a chip; the caret already sits after it
+    const std::wstring typed = TypedCharacter(ch, typed_half_);
+    if (typed.empty() || (max_bytes && Utf8Bytes(text) + Utf8Bytes(typed) > max_bytes)) return true;
+    text.insert(caret_, typed);
+    caret_ += typed.size();  // closing a "}" may have just made a chip; the caret already sits after it
+    selected_chip = -1;
+    Changed();
+    return true;
+}
+
+bool TemplateFieldControl::Paste(const std::wstring& line) {
+    if (!focused) return false;
+    std::wstring part = PastePart(line, accept_char, text, 0, max_bytes);
+    // Full in the middle of a variable: up to it, not half of it.
+    const std::wstring all = PastePart(line, accept_char, text, 0, 0);
+    for (const Chip& ch : ChipsIn(all))
+        if (ch.pos < part.size() && ch.pos + ch.len > part.size()) part.resize(ch.pos);
+    if (part.empty()) return true;
+    SetCaret(caret_);
+    text.insert(caret_, part);
+    caret_ += part.size();
     selected_chip = -1;
     Changed();
     return true;
@@ -1781,31 +1916,36 @@ void PathControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float is = z.icon() * s;
     DrawIcon(dc, t, IconType::Folder, r.left + px + is * 0.5f, Cy(r), is, icon.Get());
     const auto text_box = D2D1::RectF(r.left + px + is + z.space_sm() * s, r.top, b.left - z.space_sm() * s, r.bottom);
-    // Too long: the drive, "…", then as many of the last folders as fit; the folder a path ends in is
-    // the part that tells two apart. The whole path is the tooltip.
-    std::wstring shown = path;
+    // Too long: shortened, the whole path in the tooltip.
     const float room = text_box.right - text_box.left;
-    if (p.TextW(path, TypeRole::Mono) > room) {
-        const size_t head_end = path.find_first_of(L"\\/");
-        if (head_end != std::wstring::npos) {
-            const std::wstring head = path.substr(0, head_end + 1) + L"\x2026";
-            for (size_t cut = path.find_first_of(L"\\/", head_end + 1); cut != std::wstring::npos;
-                 cut = path.find_first_of(L"\\/", cut + 1)) {
-                const std::wstring candidate = head + path.substr(cut);
-                if (p.TextW(candidate, TypeRole::Mono) <= room) {
-                    shown = candidate;
-                    break;
-                }
-            }
-        }
-    }
+    const std::wstring shown = ShortenPath(path, [&](const std::wstring& t) { return p.TextW(t, TypeRole::Mono) <= room; });
     tooltip = shown == path ? std::wstring() : path;
     p.Text(shown, TypeRole::Mono, text_box, c.text, {TextAlign::Leading, false, true});
     if (focus_visible) p.Focus(r, rad);
 }
 
+std::wstring ShortenPath(const std::wstring& path, const std::function<bool(const std::wstring&)>& fits) {
+    if (fits(path)) return path;
+    const size_t head_end = path.find_first_of(L"\\/");
+    if (head_end == std::wstring::npos) return path;
+    const std::wstring head = path.substr(0, head_end + 1) + L"\x2026";
+    for (size_t cut = path.find_first_of(L"\\/", head_end + 1); cut != std::wstring::npos;
+         cut = path.find_first_of(L"\\/", cut + 1)) {
+        std::wstring candidate = head + path.substr(cut);
+        if (fits(candidate)) return candidate;
+    }
+    return path;
+}
+
 void PathControl::Press(D2D1_POINT_2F) {
-    if (on_browse) on_browse();
+    auto f = on_browse;  // a picked folder rebuilds the page, this control included
+    if (f) f();
+}
+
+bool PathControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    Press({});
+    return true;
 }
 
 // --- Key capture --------------------------------------------------------------------------------
@@ -1858,8 +1998,9 @@ void KeyCaptureControl::OnCaptureKey(UINT vk, bool down) {
     if (!recording_) return;
     held_mods_ = ModsHeldNow();
     if (!down || ombra::IsModifierVk(vk)) return;
-    if (vk == VK_ESCAPE && held_mods_ == 0) {
+    if ((vk == VK_ESCAPE || (vk == VK_BACK && can_clear)) && held_mods_ == 0) {
         EndRecording();
+        if (vk == VK_BACK && !spec.empty() && on_commit) on_commit(L"");
         return;
     }
     const ombra::HotkeyCombo combo{held_mods_, vk};
@@ -1889,6 +2030,12 @@ bool KeyCaptureControl::OnMouseDown(D2D1_POINT_2F pt) {
 }
 
 void KeyCaptureControl::Press(D2D1_POINT_2F) { BeginRecording(); }
+
+bool KeyCaptureControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || recording_ || (vk != VK_SPACE && vk != VK_RETURN)) return false;
+    BeginRecording();
+    return true;
+}
 
 D2D1_SIZE_F KeyCaptureControl::Measure(const LayoutConstraints&, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
@@ -1921,11 +2068,15 @@ void KeyCaptureControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     for (size_t i = 0; i < caps.size(); ++i) total += cap_w(caps[i]) + (i ? gap : 0.0f);
     if (recording_) total += (caps.empty() ? 0.0f : gap) + h;
     float x = r.right - px - total;
+    // Hover and the focus ring go round the keys (or "Not set") only, so the row still reads as text and keys.
+    const float g = z.space_xs() * s;
+    const bool unset = !recording_ && caps.empty();
+    const float left = unset ? r.right - px - p.TextW(ombra::Tr(L"Not set"), TypeRole::Body) - g : x;
+    const auto ring = D2D1::RectF(left, r.top, r.right - px + (unset ? g : 0.0f), r.bottom);
 
-    if (!caps.empty() && !recording_) {
-        // Hover: a layer behind the keys only, so the row still reads as text and keys.
-        const float g = z.space_xs() * s;
-        p.Fill(D2D1::RectF(x - g, r.top - g, x + total + g, r.bottom + g), rad, pressed ? c.PressedLayer() : c.HoverLayer(Hover()));
+    if (!recording_) {
+        p.Fill(D2D1::RectF(ring.left - g, ring.top - g, ring.right + g, ring.bottom + g), rad,
+               pressed ? c.PressedLayer() : c.HoverLayer(Hover()));
     }
     auto draw_cap = [&](const std::wstring& k, float w, bool waiting) {
         const auto cap = D2D1::RectF(x, r.top, x + w, r.bottom);
@@ -1942,7 +2093,7 @@ void KeyCaptureControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (recording_) draw_cap(L"\x2026", h, true);
     else if (caps.empty())
         p.Text(ombra::Tr(L"Not set"), TypeRole::Body, D2D1::RectF(r.left, r.top, r.right - px, r.bottom), c.text3, {TextAlign::Trailing});
-    if (focus_visible) p.Focus(r, rad);
+    if (focus_visible) p.Focus(ring, kr);
 }
 
 // --- Colour picker ------------------------------------------------------------------------------
@@ -1999,7 +2150,6 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const float ring = d / 2 + z.space_xxs() * s + 1 * s;  // a 2 DIP ring with a gap outside the swatch
     const int n = static_cast<int>(presets.size()) + 1;
     auto divider = [&](float x) { p.Line(x, cy - d / 2 + pad, x, cy + d / 2 - pad, c.line_strong, 1.0f); };
-    TrackItems(hovered_index);
     for (int i = 0; i < n; ++i) {
         const bool custom_slot = i == n - 1;
         const uint32_t hex = custom_slot ? custom : presets[i];
@@ -2007,7 +2157,7 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const auto col = D2D1::ColorF(rgb.r, rgb.g, rgb.b);
         const float x = SlotLeft(i, s), cx = x + d / 2;
         const bool sel = i == selected;
-        if (!sel) p.Ring(cx, cy, ring, Faded(c.line_strong, item_hover_.Amount(i)), 2.0f);
+        if (!sel) p.Ring(cx, cy, ring, Faded(c.line_strong, ItemHover(i, hovered_index)), 2.0f);
         p.Circle(cx, cy, d / 2, col);
         if (i < lead && lead_backdrop) {  // the left half: the colour this one comes from
             const Rgb b = RgbFromHex(*lead_backdrop);
@@ -2033,7 +2183,10 @@ void ColorPickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
            selected == static_cast<int>(presets.size()) ? c.text : c.text3);
     if (ShowsNote(t))
         p.Note(ombra::Tr(L"Close to the red " OMBRA_PRODUCT_NAME " uses for errors"), bounds.left, cy + d / 2 + pad + z.space_xxs() * s, c.warning);
-    if (focus_visible) p.Focus(D2D1::RectF(bounds.left, cy - d / 2 - pad, x - gap, cy + d / 2 + pad), d);
+    if (focus_visible) {
+        const float kx = SlotLeft(KeyIndex(), s);
+        p.Focus(D2D1::RectF(kx, cy - d / 2, kx + d, cy + d / 2), z.radius_inner() * s);
+    }
 }
 
 void ColorPickerControl::SetDims(const Sizes& z, float s) {
@@ -2055,9 +2208,32 @@ bool ColorPickerControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void ColorPickerControl::Press(D2D1_POINT_2F pt) {
-    const int i = IndexAt(pt, last_s_);
+void ColorPickerControl::Press(D2D1_POINT_2F pt) { Choose(IndexAt(pt, last_s_)); }
+
+int ColorPickerControl::KeyIndex() const {
+    return std::clamp(cursor >= 0 ? cursor : selected, 0, static_cast<int>(presets.size()));
+}
+
+bool ColorPickerControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled) return false;
+    const int at = KeyIndex(), last = static_cast<int>(presets.size());
+    if (vk == VK_SPACE || vk == VK_RETURN) {
+        Choose(at);
+        return true;
+    }
+    if (vk != VK_LEFT && vk != VK_RIGHT) return false;
+    const int to = at + (vk == VK_LEFT ? -1 : 1);
+    if (to < 0 || to > last) return false;
+    focus_visible = true;  // the custom swatch isn't chosen by getting there, so show where the keys are
+    if (to == last) cursor = to;
+    else Choose(to);
+    return true;
+}
+
+void ColorPickerControl::Choose(int i) {
+    cursor = -1;
     if (i == static_cast<int>(presets.size()) && on_edit_custom) {  // chosen or not: it's where you edit it
+        cursor = i;  // the editor closes back onto it
         on_edit_custom(CustomSwatchRect());
         return;
     }
@@ -2187,7 +2363,6 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
     const float rad = z.radius_control() * s, ring_gap = z.space_xxs() * s + 1 * s;
-    TrackItems(hovered_index);
     ComPtr<ID2D1Factory> factory;
     dc->GetFactory(&factory);
     auto col = [](uint32_t hex) { return D2d(RgbFromHex(hex)); };
@@ -2204,7 +2379,7 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
         const Tile& tile = tiles[i];
         const D2D1_RECT_F& r = tile_rects_[i];
         const bool sel = static_cast<int>(i) == selected;
-        const float hover = item_hover_.Amount(static_cast<int>(i));
+        const float hover = ItemHover(static_cast<int>(i), hovered_index);
         ComPtr<ID2D1RoundedRectangleGeometry> clip;
         if (factory) factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(r, rad, rad), &clip);
         if (clip) dc->PushLayer(D2D1::LayerParameters1(r, clip.Get()), nullptr);
@@ -2241,7 +2416,7 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     }
     for (int i = 0; i < static_cast<int>(field_rects_.size()); ++i) {
         const D2D1_RECT_F& r = field_rects_[i];
-        const float hover = item_hover_.Amount(static_cast<int>(tiles.size()) + i);
+        const float hover = ItemHover(static_cast<int>(tiles.size()) + i, hovered_index);
         if (hover > 0) p.Fill(r, rad, c.HoverLayer(hover));
         const uint32_t rgb = FieldOf(tiles[selected].colors, i);
         const float d = z.control_xs() * s * 0.75f, pad = z.space_xs() * s, cy = paint::Cy(r);
@@ -2254,7 +2429,51 @@ void ThemePickerControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
                {TextAlign::Leading, false, true});
         p.Text(hex, TypeRole::Mono, D2D1::RectF(r.right - pad - hw, r.top, r.right - pad, r.bottom), c.text2);
     }
-    if (focus_visible && selected >= 0 && selected < static_cast<int>(tile_rects_.size())) p.Focus(tile_rects_[selected], rad);
+    if (focus_visible && !tile_rects_.empty()) p.Focus(PartRect(KeyIndex()), rad);
+}
+
+D2D1_RECT_F ThemePickerControl::PartRect(int i) const {
+    const int n = static_cast<int>(tile_rects_.size());
+    return i >= 0 && i < n ? tile_rects_[i] : FieldRect(i - n);
+}
+
+int ThemePickerControl::KeyIndex() const {
+    const int parts = static_cast<int>(tile_rects_.size() + field_rects_.size());
+    return std::clamp(cursor >= 0 ? cursor : selected, 0, (std::max)(0, parts - 1));
+}
+
+bool ThemePickerControl::OnKeyDown(UINT vk) {
+    const int n = static_cast<int>(tile_rects_.size()), parts = n + static_cast<int>(field_rects_.size());
+    if (!focused || !enabled || parts == 0) return false;
+    const int at = KeyIndex();
+    if (vk == VK_SPACE || vk == VK_RETURN) {
+        Choose(at);
+        return true;
+    }
+    int to = -1;
+    if (vk == VK_LEFT || vk == VK_RIGHT) {
+        to = at + (vk == VK_LEFT ? -1 : 1);
+    } else if (vk == VK_UP || vk == VK_DOWN) {  // the nearest part of the next line that way
+        const D2D1_RECT_F from = PartRect(at);
+        float best_line = 0, best_x = 0;
+        for (int i = 0; i < parts; ++i) {
+            const D2D1_RECT_F r = PartRect(i);
+            const float line = vk == VK_UP ? from.top - r.top : r.top - from.top;
+            const float x = std::abs((r.left + r.right) - (from.left + from.right));
+            if (line < 1.0f || (to >= 0 && (line > best_line + 1.0f || (line > best_line - 1.0f && x >= best_x)))) continue;
+            to = i;
+            best_line = line;
+            best_x = x;
+        }
+    } else {
+        return false;
+    }
+    if (to < 0 || to >= parts) return false;
+    focus_visible = true;  // New and the fields aren't chosen by getting there, so show where the keys are
+    if (to < n && at >= n) cursor = -1;  // out of the fields: back on the theme they belong to
+    else if (to >= n || tiles[to].kind == Kind::New) cursor = to;
+    else Choose(to);
+    return true;
 }
 
 bool ThemePickerControl::OnMouseMove(D2D1_POINT_2F pt) {
@@ -2264,10 +2483,13 @@ bool ThemePickerControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void ThemePickerControl::Press(D2D1_POINT_2F pt) {
-    const int i = IndexAt(pt);
+void ThemePickerControl::Press(D2D1_POINT_2F pt) { Choose(IndexAt(pt)); }
+
+void ThemePickerControl::Choose(int i) {
+    cursor = -1;
     const int n = static_cast<int>(tiles.size());
     if (i >= n) {
+        cursor = i;  // the editor closes back onto it
         if (on_edit_field) on_edit_field(i - n, field_rects_[i - n]);
         return;
     }
@@ -2417,7 +2639,7 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     theme_ = &t;
     s_ = s;
     Layout(t, s);
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     const ColorRoles& c = t.color;
     const Sizes& z = t.size;
@@ -2442,7 +2664,6 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
 
     hex_.Draw(dc, t, s);
     if (!accent_foot) {
-        EndSurface(dc);
         return;
     }
 
@@ -2474,7 +2695,6 @@ void ColorEditorPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     why = ombra::Tr(why);
     p.Text(why, TypeRole::Caption, D2D1::RectF(foot_.left, foot_.top + line + z.space_xxs() * s, foot_.right, foot_.bottom),
            c.text3, {TextAlign::Leading, false, true});
-    EndSurface(dc);
 }
 
 CursorKind ColorEditorPopup::CursorAt(D2D1_POINT_2F pt) const {
@@ -2556,10 +2776,20 @@ bool ColorEditorPopup::OnKeyDown(UINT vk) {
     return true;  // modal
 }
 
+void ColorEditorPopup::OnPaste(const std::wstring& line) {
+    uint32_t v = 0;
+    if (!ParseHex(line, &v)) return;
+    hex_.focused = true;
+    hex_.text = HexText(v);  // in place of what is there
+    hex_.SetCaret(std::wstring::npos);
+    if (hex_.on_edit) hex_.on_edit(hex_.text);
+}
+
 bool ColorEditorPopup::OnChar(wchar_t ch) {
-    if (!hex_.focused) {  // typing anywhere goes to the hex, starting over
+    if (!hex_.focused) {  // typing a colour anywhere goes to the hex, starting over
+        if (ch != L'#' && !iswxdigit(ch)) return true;  // the Enter or Space that opened this, too
         hex_.focused = true;
-        if (ch == L'#' || iswxdigit(ch)) hex_.text.clear();
+        hex_.text.clear();
         hex_.SetCaret(std::wstring::npos);
     }
     hex_.OnChar(ch);
@@ -2630,11 +2860,10 @@ void TextPromptPopup::Layout(const Theme& t, float s) {
 void TextPromptPopup::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     if (!visible) return;
     Layout(t, s);
-    BeginSurface(dc, t, s);
+    DrawSurface(dc, t, s);
     const Paint p{dc, t, s};
     p.Text(caption, TypeRole::Caption, caption_, t.color.text2, {TextAlign::Leading, false, true});
     field_.Draw(dc, t, s);
-    EndSurface(dc);
 }
 
 CursorKind TextPromptPopup::CursorAt(D2D1_POINT_2F pt) const {
@@ -2664,6 +2893,11 @@ bool TextPromptPopup::OnKeyDown(UINT vk) {
     field_.focused = true;
     field_.OnKeyDown(vk);  // Enter reaches field_.on_commit
     return true;
+}
+
+void TextPromptPopup::OnPaste(const std::wstring& line) {
+    field_.focused = true;
+    field_.Paste(line);
 }
 
 bool TextPromptPopup::OnChar(wchar_t ch) {
@@ -2737,7 +2971,7 @@ void PanelPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
     p.Fill(sr, rad, c.panel);
     p.Stroke(sr, rad, screen_frame ? c.text2 : c.line_strong, screen_frame ? 3.0f : 1.0f);
 
-    // The other slots: dashed outlines like a DropSlot; the hovered one fades to the accent tint.
+    // The other slots: dashed outlines like a DropSlot; the hovered one takes the accent tint.
     ComPtr<ID2D1Factory> factory;
     dc->GetFactory(&factory);
     ComPtr<ID2D1StrokeStyle> dash;
@@ -2746,12 +2980,11 @@ void PanelPositionControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s)
         factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
                                                                D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_CUSTOM),
                                    dashes, 2, &dash);
-    TrackItems(hovered_index);
     const float r = t.size.radius_inner() * s, i = 0.5f * s;
     for (int k = 0; k < static_cast<int>(options.size()); ++k) {
         if (k == selected) continue;
         const D2D1_RECT_F slot = PanelRect(options[k], attached && options[k] != L"center");
-        const float hov = item_hover_.Amount(k);
+        const float hov = ItemHover(k, hovered_index);
         if (hov > 0.0f) p.Fill(slot, r, Faded(pressed && k == hovered_index ? c.accent_line : c.accent_soft, hov));
         const auto in = D2D1::RectF(slot.left + i, slot.top + i, slot.right - i, slot.bottom - i);
         dc->DrawRoundedRectangle(D2D1::RoundedRect(in, r - i, r - i), p.B(Mix(c.line_strong, c.accent, hov)).Get(), 1.0f * s,
@@ -2780,11 +3013,26 @@ bool PanelPositionControl::OnMouseMove(D2D1_POINT_2F pt) {
     return was != hovered_index;
 }
 
-void PanelPositionControl::Press(D2D1_POINT_2F pt) {
-    const int z = ZoneAt(pt);
-    if (z < 0 || z == selected) return;
-    selected = z;
-    if (on_change) on_change(z);
+void PanelPositionControl::Press(D2D1_POINT_2F pt) { Choose(ZoneAt(pt)); }
+
+void PanelPositionControl::Choose(int i) {
+    if (i < 0 || i == selected) return;
+    selected = i;
+    if (on_change) on_change(i);
+}
+
+bool PanelPositionControl::OnKeyDown(UINT vk) {
+    if (!focused || !enabled || selected < 0 || selected >= static_cast<int>(options.size())) return false;
+    const wchar_t *toward = nullptr, *away = nullptr;
+    if (vk == VK_LEFT) toward = L"left", away = L"right";
+    else if (vk == VK_RIGHT) toward = L"right", away = L"left";
+    else if (vk == VK_UP) toward = L"top", away = L"bottom";
+    else if (vk == VK_DOWN) toward = L"bottom", away = L"top";
+    else return false;
+    const auto it = std::find(options.begin(), options.end(), options[selected] == away ? L"center" : toward);
+    if (it == options.end() || it - options.begin() == selected) return false;
+    Choose(static_cast<int>(it - options.begin()));
+    return true;
 }
 
 }  // namespace ombra_ui

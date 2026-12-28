@@ -16,6 +16,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -47,8 +49,8 @@ SYSTEMTIME LocalTimeAtQpc(int64_t qpc) {
 
 namespace {
 
-// Filled in by DoSaveImpl when non-null and folded into DoSave's telemetry event, so a real save
-// leaves numbers behind instead of a guess about where its time and memory go.
+// Filled in by DoSaveImpl and folded into DoSave's telemetry event, so a real save leaves numbers
+// behind instead of a guess about where its time and memory go. Summed over a save's parts.
 struct SaveTiming {
     int64_t audio_ms             = 0;  // collecting the hub's encoded frames (and the last few ms)
     int64_t mux_ms               = 0;  // ring -> file, one AU at a time: a large mux_ms with a
@@ -56,170 +58,171 @@ struct SaveTiming {
     int64_t pin_ms               = 0;  // Pin to Unpin: how long eviction was held back
     double  output_mb            = 0;
     bool    have_output_mb       = false;
-    double  private_mb_delta_mux = 0;  // private bytes halfway through the mux minus before it
-    const char* codec            = "";  // the pinned segment's, i.e. what the file holds
-    bool    fell_back            = false;
-    LastResort last_resort;
-    double  clip_seconds         = 0;  // ticks / fps of the pinned window
+    double  private_mb_delta_mux = 0;  // private bytes halfway through the mux minus before it; the largest growth
+    const char* codec            = "";  // the newest part's, i.e. what the file holds
 };
 
-// The save's ring pin, timed: released on every path out of a save (RingPin's destructor). The
-// outer DoSave retains save_in_flight through telemetry and result collection, so
-// shutdown/reconfiguration cannot retire ctx early.
-class SavePin {
-public:
-    explicit SavePin(RingPin pin) : pin_(std::move(pin)), pinned_at_(std::chrono::steady_clock::now()) {}
+// How soon a user saves again after a failed save, at the latest: a file whose footage is gone from
+// the window by then isn't worth offering.
+constexpr double kRetryPressSeconds = 10.0;
 
-    RingPin& Pin() { return pin_; }
-
-    // Milliseconds the pin was held.
-    int64_t Release() {
-        if (!released_) {
-            pin_.Unpin();
-            released_ = true;
-            held_ms_  = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now() - pinned_at_).count();
-        }
-        return held_ms_;
-    }
-
-private:
-    RingPin                               pin_;
-    std::chrono::steady_clock::time_point pinned_at_;
-    bool                                  released_ = false;
-    int64_t                               held_ms_  = 0;
+// Footage without a break: one segment of the ring.
+struct Stretch {
+    RingPin  pin;             // Aus() stays readable after it lets go
+    uint64_t first_tick = 0;  // its first frame's tick in the file (each segment counts from its own start)
+    uint64_t TickOf(const AuDescriptor& d) const { return first_tick + (d.index - pin.front().index); }
 };
 
-// `group_folder_name`, when non-null, names a subfolder (already fully formatted -- game/date/time,
-// no extension) that this save's file belongs inside, alongside every other monitor's file from the
-// same action. SaveReplay formats it once so workers scheduled across a second boundary still
-// write into the same folder.
-SaveOutcome DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
-                       SaveTiming* timing, std::wstring* saved_path) {
-    ComInit com;
-    const int64_t qpc_freq    = QpcFrequency();
-    const int64_t t_start_min = t_end - static_cast<int64_t>(ctx->buffer_seconds * qpc_freq);
+// What a save writes as its own file: one stretch, or several of the same format, with the last
+// frame held over the break between two.
+struct SavePiece {
+    std::vector<Stretch>                 stretches;
+    std::shared_ptr<const SegmentParams> segment;
+    uint32_t                             fps     = 0;
+    int64_t                              end_qpc = 0;  // where its audio stops
+    int64_t                              markers_end_qpc = 0;  // the same, or the press for the last piece
+    size_t                               bytes   = 0;
+    double                               seconds = 0;  // the file's length
+    double                               footage = 0;  // seconds of it recorded, without the breaks
+    std::vector<MuxAudioTrack>           audio;
+    int64_t StartQpc() const { return stretches.front().pin.front().qpc; }
+};
 
+// One video track has one set of decoder parameters, so only equal ones share a file.
+bool SameFormat(const SegmentParams& a, const SegmentParams& b) {
+    return a.codec == b.codec && a.codec_header == b.codec_header && a.width == b.width && a.height == b.height &&
+           a.picture_width == b.picture_width && a.picture_height == b.picture_height;
+}
+
+// The footage of [t_start_min, t_end) still in the ring, oldest first: one piece, or several when an
+// interruption (BarrierKind::kInterruption) changed the stream's format, as another GPU's encoder
+// does. A piece with under kMinClipSeconds of footage is left out.
+std::vector<SavePiece> TakePieces(SaveContext* ctx, int64_t t_start_min, int64_t t_end) {
     // Nothing before Instant Replay's floor (ApplyReplayReach): from the first keyframe after it.
     const int64_t replay_floor = ctx->replay_floor_qpc.load(std::memory_order_acquire);
-    SavePin pin(replay_floor > t_start_min ? ctx->ring->Pin(replay_floor, t_end, TruncateFloor::kRespect)
-                                           : ctx->ring->PinCovering(t_start_min, t_end, TruncateFloor::kRespect));
-    const std::vector<AuDescriptor>& descriptors = pin.Pin().Aus();  // kept after the pin is released
-    std::printf("\n  save            %zu access units pinned\n", descriptors.size());
-
-    // Checked before the truncate cut below: a skipped save must not cut the next one short.
-    const auto too_short = [&] {
-        std::printf("  save            skipped — %zu access units is under %.1f s of footage\n",
-                    descriptors.size(), kMinClipSeconds);
-        return SaveOutcome::kNothingNew;
-    };
-    if (descriptors.empty()) return too_short();
-
-    std::shared_ptr<const SegmentParams> segment = pin.Pin().Params();
-    if (!segment) {
-        auto live = ctx->supervisor->CurrentParams();
-        auto fallback = std::make_shared<SegmentParams>();
-        fallback->codec_header = std::move(live.codec_header);
-        fallback->codec        = live.codec;
-        fallback->width   = live.width;
-        fallback->height  = live.height;
-        segment = fallback;
+    const bool    floored      = replay_floor > t_start_min;
+    std::vector<RingPin> pins = ctx->ring->PinSegments(floored ? replay_floor : t_start_min, t_end,
+                                                       /*covering=*/!floored, TruncateFloor::kRespect);
+    std::vector<SavePiece> pieces;
+    for (RingPin& pin : pins) {
+        std::shared_ptr<const SegmentParams> segment = pin.Params();
+        if (!segment) {
+            auto live = ctx->supervisor->CurrentParams();
+            auto fallback = std::make_shared<SegmentParams>();
+            fallback->codec_header = std::move(live.codec_header);
+            fallback->codec        = live.codec;
+            fallback->width   = live.width;
+            fallback->height  = live.height;
+            segment = fallback;
+        }
+        // The pinned footage's rate, not the live one: a frame-rate change with Instant Replay off keeps
+        // the old footage, which at the new rate would play at the wrong speed and lose its audio sync.
+        const uint32_t fps = segment->fps ? segment->fps : ctx->fps.load();
+        // A short stay in another format is left out, so what's on either side of it can share a file.
+        while (!pieces.empty() && pieces.back().footage < kMinClipSeconds &&
+               !(pieces.back().fps == fps && SameFormat(*pieces.back().segment, *segment)))
+            pieces.pop_back();
+        uint64_t first_tick = 0;
+        if (!pieces.empty() && pieces.back().fps == fps && SameFormat(*pieces.back().segment, *segment)) {
+            // As many ticks on as the break lasted: the picture holds, the sound goes on in time.
+            const Stretch&      before = pieces.back().stretches.back();
+            const AuDescriptor& last   = before.pin.back();
+            const int64_t       gap    = (pin.front().qpc - last.qpc) * fps + QpcFrequency() / 2;
+            first_tick = before.TickOf(last) + static_cast<uint64_t>((std::max)(gap / QpcFrequency(), int64_t{1}));
+        } else {
+            pieces.emplace_back();
+            pieces.back().segment = segment;
+            pieces.back().fps     = fps;
+        }
+        SavePiece& piece = pieces.back();
+        // Its sound stops with its picture, not at the cut (when a fault was noticed, seconds after the
+        // last frame) nor at the press, which can come while recording is down.
+        piece.end_qpc = piece.markers_end_qpc = (std::min)(t_end, pin.back().qpc + QpcFrequency() / fps);
+        for (const AuDescriptor& d : pin) piece.bytes += d.length;
+        piece.stretches.push_back({std::move(pin), first_tick});
+        // By ticks, not samples: an overloaded encoder's skipped ticks are held frames, so 40 samples can
+        // span 2 s at 60 fps.
+        const Stretch& newest = piece.stretches.back();
+        const uint64_t end_tick = newest.TickOf(newest.pin.back()) + 1;
+        piece.seconds = static_cast<double>(end_tick) / fps;
+        piece.footage += static_cast<double>(end_tick - newest.first_tick) / fps;
     }
-    // The pinned footage's rate, not the live one: a frame-rate change with Instant Replay off keeps
-    // the old footage, which at the new rate would play at the wrong speed and lose its audio sync.
-    const uint32_t fps = segment->fps ? segment->fps : ctx->fps.load();
-    // By ticks, not samples: an overloaded encoder's skipped ticks are held frames, so 40 samples can
-    // span 2 s at 60 fps.
-    const uint64_t ticks = descriptors.back().index - descriptors.front().index + 1;
-    if (ticks < static_cast<uint64_t>(std::ceil(kMinClipSeconds * fps))) return too_short();
-    if (timing) timing->clip_seconds = static_cast<double>(ticks) / fps;
+    std::erase_if(pieces, [](const SavePiece& p) { return p.footage < kMinClipSeconds; });
+    // A marker placed just before the press runs ahead of the newest frame: FileClock puts it on that
+    // frame, or leaves it out when the footage stopped long before.
+    if (!pieces.empty()) pieces.back().markers_end_qpc = t_end;
+    return pieces;
+}
 
-    const int64_t video_floor_qpc = descriptors.front().qpc;
-    // The pin keeps the ring's reach, not the timeline's: a marker added during the disk checks
-    // below prunes by the reach of every ring, so hold ours until they're collected.
-    MarkerTimeline::Hold marker_hold = ctx->markers ? ctx->markers->HoldFrom(video_floor_qpc) : MarkerTimeline::Hold{};
+// `part` 1 on: "<name> part N.mp4", as a cut recording's files are named.
+std::wstring PartPath(const std::wstring& path, size_t part) {
+    const std::filesystem::path file(path);
+    const std::wstring name =
+        file.stem().wstring() + L" part " + std::to_wstring(part) + file.extension().wstring();
+    return (file.parent_path() / name).wstring();
+}
 
-    // Finished AAC frames from the hub (audio_tracks.h), trimmed to this window. Starts at the
-    // first video frame so audio and video share time zero.
-    const auto audio_started = std::chrono::steady_clock::now();
-    std::vector<MuxAudioTrack> audio_tracks;
-    if (ctx->audio) audio_tracks = ctx->audio->Collect(video_floor_qpc, t_end);
-    const auto audio_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              std::chrono::steady_clock::now() - audio_started).count();
-
-    ctx->save_count.fetch_add(1);
-    std::string overlap_policy;
-    {
-        std::lock_guard<std::mutex> lock(LiveConfigMutex());
-        overlap_policy = ctx->save_overlap_policy;
-    }
+// Muxes one piece to `path` and lets go of its footage. Adds to `timing`.
+bool WritePiece(SaveContext* ctx, SavePiece& piece, const std::wstring& path, SaveTiming& timing, bool& footage_gone) {
+    const SegmentParams& segment = *piece.segment;
+    size_t count = 0;
+    for (const Stretch& s : piece.stretches) count += s.pin.size();
 
     // Each AU is read out of the pinned ring and written before the next one is read, and the pin
     // is released behind the writer (RingPin::ReleaseThrough), so a save holds one AU in memory and
     // holds back eviction only by as much as the disk lags the encoder. A disk that stalls past
     // the ring's headroom breaks the pin and fails this save, never the engine (Ring::Append).
-    size_t   save_bytes     = 0;
-    uint32_t save_keyframes = 0;
-    std::vector<MuxVideoSample> samples(descriptors.size());
-    FileClock clock(qpc_freq, fps);
-    for (size_t i = 0; i < descriptors.size(); ++i) {
-        samples[i] = {descriptors[i].is_keyframe, descriptors[i].index};
-        clock.Add(descriptors[i].qpc, descriptors[i].index);
-        save_bytes += descriptors[i].length;
-        if (descriptors[i].is_keyframe) ++save_keyframes;
+    uint32_t keyframes = 0;
+    std::vector<MuxVideoSample> samples;
+    samples.reserve(count);
+    FileClock clock(QpcFrequency(), piece.fps);
+    for (const Stretch& s : piece.stretches) {
+        for (const AuDescriptor& d : s.pin) {
+            samples.push_back({d.is_keyframe, s.TickOf(d)});
+            clock.Add(d.qpc, s.TickOf(d));
+            if (d.is_keyframe) ++keyframes;
+        }
     }
 
-    // Decided here, before the mux: past this point the pin has let go of what it wrote, so a retry
-    // elsewhere couldn't be whole.
-    const ClipDestination dest = PickClipPath(ctx, t_end, group_folder_name, L"", ClipRoomNeeded(save_bytes), "save");
-    if (dest.path.empty()) {
-        Log::Error("save: not saved, the footage stays in the buffer for a retry");
-        ReportNoRoom(dest, "no_room", "save folder can't take the clip");
-        return SaveOutcome::kFailed;
-    }
-    const std::wstring& path = dest.path;
-    if (timing) {
-        timing->fell_back   = dest.fell_back;
-        timing->last_resort = dest.last_resort;
-    }
     double private_mb_before_mux = 0, private_mb_mid_mux = 0, ws_mb_unused = 0;
     GetProcessRssMb(ws_mb_unused, private_mb_before_mux);
     bool pin_broken = false;
+    size_t stretch = 0, stretch_start = 0;  // where sample `i` is; the mux reads them in order
     auto read = [&](size_t i, std::vector<uint8_t>& out) {
-        if (i > 0) pin.Pin().ReleaseThrough(descriptors[i - 1]);
-        if (!pin.Pin().ReadInto(descriptors[i], out)) {
+        if (i - stretch_start == piece.stretches[stretch].pin.size()) {
+            piece.stretches[stretch].pin.Unpin();
+            stretch_start = i;
+            ++stretch;
+        }
+        RingPin&     pin = piece.stretches[stretch].pin;
+        const size_t k   = i - stretch_start;
+        if (k > 0) pin.ReleaseThrough(pin[k - 1]);
+        if (!pin.ReadInto(pin[k], out)) {
             pin_broken = true;
             return false;
         }
         // The last AU is copied out: the mux's finalize must not hold back eviction.
-        if (i + 1 == descriptors.size()) pin.Pin().ReleaseThrough(descriptors[i]);
-        if (i == descriptors.size() / 2) GetProcessRssMb(ws_mb_unused, private_mb_mid_mux);
+        if (i + 1 == count) pin.ReleaseThrough(pin[k]);
+        if (i == count / 2) GetProcessRssMb(ws_mb_unused, private_mb_mid_mux);
         return true;
     };
 
-    // `segment` came from the ring at Pin() time — see the comment where it is read.
     const auto mux_started = std::chrono::steady_clock::now();
-    if (timing) timing->codec = VideoCodecName(segment->codec);
-    // Taken while the pin still holds the window's footage, so the timeline still has its markers.
-    // A replay save is the user's: every app's markers.
+    timing.codec = VideoCodecName(segment.codec);
+    // Still in the timeline: DoSaveImpl holds the window's. A replay save is the user's: every app's.
     const MuxMarkers markers =
-        ctx->markers ? MarkersForFile(ctx->markers->ForFile(video_floor_qpc, t_end), clock) : MuxMarkers{};
-    const bool ok = MuxWriteMp4(path, segment->codec_header, segment->width, segment->height, fps,
-                                samples, read, audio_tracks, segment->codec, 1,
-                                {segment->picture_width, segment->picture_height}, markers);
+        ctx->markers ? MarkersForFile(ctx->markers->ForFile(piece.StartQpc(), piece.markers_end_qpc), clock) : MuxMarkers{};
+    const bool ok = MuxWriteMp4(path, segment.codec_header, segment.width, segment.height, piece.fps,
+                                samples, read, piece.audio, segment.codec, 1,
+                                {segment.picture_width, segment.picture_height}, markers);
     const auto mux_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - mux_started).count();
-    // Only a written clip cuts the next one short: after a failure (a full disk) the footage is still
-    // in the ring for a retry.
-    if (ok && overlap_policy == "truncate") {
-        ctx->ring->Truncate(t_end);  // audio follows the video floor, so it needs no cut
-        Log::Info("save.overlap_policy=truncate: cut at t_end=%lld", static_cast<long long>(t_end));
-    }
-    const int64_t pin_ms = pin.Release();
+    for (Stretch& s : piece.stretches) s.pin.Unpin();
+    footage_gone |= pin_broken;
     if (pin_broken)
         Log::Error("save: the footage this save was writing is gone: the disk fell behind the encoder by more "
-                   "than the ring's headroom, or the buffer's drive was removed (pinned %lld ms)",
-                   static_cast<long long>(pin_ms));
+                   "than the ring's headroom, or the buffer's drive was removed (after writing for %lld ms)",
+                   static_cast<long long>(mux_ms));
 
     WIN32_FILE_ATTRIBUTE_DATA file_info{};
     const bool have_file_size = ok && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file_info);
@@ -228,18 +231,17 @@ SaveOutcome DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring* grou
               (1024.0 * 1024.0)
         : 0.0;
 
-    std::printf("  access units     %zu  (target ~%.0f for a %.1fs buffer)\n", descriptors.size(),
-                ctx->buffer_seconds * fps, ctx->buffer_seconds);
+    std::printf("  access units     %zu  (target ~%.0f for a %.1fs buffer)\n", count,
+                ctx->buffer_seconds * piece.fps, ctx->buffer_seconds);
     std::printf("  bytes            %.2f MB (Annex-B, pre-mux)\n",
-                static_cast<double>(save_bytes) / (1024.0 * 1024.0));
-    std::printf("  keyframes        %u\n", save_keyframes);
+                static_cast<double>(piece.bytes) / (1024.0 * 1024.0));
+    std::printf("  keyframes        %u\n", keyframes);
     std::printf("  segment          %ux%u  (%zu-byte SPS/PPS from the pinned segment)\n",
-                segment->width, segment->height, segment->codec_header.size());
-    std::printf("  audio frames     %zu%s\n", audio_tracks.empty() ? size_t{0} : audio_tracks[0].frames.size(),
-                audio_tracks.empty() ? " (no audio track written)" : "");
-    std::printf("  audio collect    %lld ms\n", static_cast<long long>(audio_ms));
-    std::printf("  mux+write        %lld ms%s (pinned %lld ms)\n", static_cast<long long>(mux_ms),
-                have_file_size ? "" : " (output size unavailable)", static_cast<long long>(pin_ms));
+                segment.width, segment.height, segment.codec_header.size());
+    std::printf("  audio frames     %zu%s\n", piece.audio.empty() ? size_t{0} : piece.audio[0].frames.size(),
+                piece.audio.empty() ? " (no audio track written)" : "");
+    std::printf("  mux+write        %lld ms%s\n", static_cast<long long>(mux_ms),
+                have_file_size ? "" : " (output size unavailable)");
     if (have_file_size) std::printf("  output size      %.2f MB\n", output_mb);
     std::printf("  private bytes    %.1f MB before mux, %+.1f MB halfway through\n",
                 private_mb_before_mux, private_mb_mid_mux - private_mb_before_mux);
@@ -248,27 +250,116 @@ SaveOutcome DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring* grou
                                                           : "FAILED — could not write output file");
     std::wprintf(L"  output           %s\n\n", path.c_str());
 
-    if (timing) {
-        timing->audio_ms             = audio_ms;
-        timing->mux_ms               = mux_ms;
-        timing->pin_ms               = pin_ms;
-        timing->output_mb            = output_mb;
-        timing->have_output_mb       = have_file_size;
-        timing->private_mb_delta_mux = private_mb_mid_mux - private_mb_before_mux;
-    }
-
+    timing.mux_ms += mux_ms;
+    timing.output_mb += output_mb;
+    timing.have_output_mb |= have_file_size;
+    timing.private_mb_delta_mux = (std::max)(timing.private_mb_delta_mux, private_mb_mid_mux - private_mb_before_mux);
     if (!ok)
         crash_upload::ReportError(crash_upload::ErrorKind::Save, pin_broken ? "footage_evicted" : "write_failed", "",
                                   pin_broken ? "footage gone before the save finished" : "couldn't write the clip");
-    if (ok) {
-        if (saved_path) *saved_path = path;
-        std::lock_guard<std::mutex> lock(ctx->last_save_mutex);
-        ctx->last_save_path = path;
-        ctx->last_save_qpc  = t_end;
-    }
-    return ok ? SaveOutcome::kSaved : SaveOutcome::kFailed;
+    return ok;
 }
 
+// `group_folder_name`, when non-null, names a subfolder (already fully formatted -- game/date/time,
+// no extension) that this save's files belong inside, alongside every other monitor's from the
+// same action. SaveReplay formats it once so workers scheduled across a second boundary still
+// write into the same folder.
+ReplaySaveResult DoSaveImpl(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
+                            SaveTiming& timing) {
+    ComInit com;
+    ReplaySaveResult result;
+    const auto pinned_at = std::chrono::steady_clock::now();
+    const int64_t window_start = t_end - static_cast<int64_t>(ctx->buffer_seconds * QpcFrequency());
+    std::vector<SavePiece> pieces = TakePieces(ctx, window_start, t_end);
+    // Before the truncate cut below: a skipped save must not cut the next one short.
+    if (pieces.empty()) {
+        std::printf("\n  save            skipped — under %.1f s of footage\n", kMinClipSeconds);
+        result.outcome = SaveOutcome::kNothingNew;
+        return result;
+    }
+    result.parts = static_cast<uint32_t>(pieces.size());
+    size_t breaks = 0;
+    for (const SavePiece& piece : pieces) breaks += piece.stretches.size() - 1;
+    if (breaks || pieces.size() > 1)
+        Log::Info("save: recording was interrupted: files=%zu breaks_held=%zu", pieces.size(), breaks);
+
+    // The pins keep the ring's reach, not the timeline's: a marker added during the disk checks
+    // below prunes by the reach of every ring, so hold ours until they're collected.
+    MarkerTimeline::Hold marker_hold =
+        ctx->markers ? ctx->markers->HoldFrom(pieces.front().StartQpc()) : MarkerTimeline::Hold{};
+
+    // Finished AAC frames from the hub (audio_tracks.h), trimmed to each piece. Starts at its first
+    // video frame so audio and video share time zero. All of it before the first mux: the hub
+    // doesn't wait for a slow disk.
+    const auto audio_started = std::chrono::steady_clock::now();
+    size_t     total_bytes   = 0;
+    for (SavePiece& piece : pieces) {
+        if (ctx->audio) piece.audio = ctx->audio->Collect(piece.StartQpc(), piece.end_qpc);
+        total_bytes += piece.bytes;
+    }
+    timing.audio_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - audio_started).count();
+
+    ctx->save_count.fetch_add(1);
+    std::string overlap_policy;
+    {
+        std::lock_guard<std::mutex> lock(LiveConfigMutex());
+        overlap_policy = ctx->save_overlap_policy;
+    }
+
+    // Decided here, before the mux: past this point the pin has let go of what it wrote, so a retry
+    // elsewhere couldn't be whole. One folder for every part, with room for them all.
+    const ClipDestination dest = PickClipPath(ctx, t_end, group_folder_name, L"", ClipRoomNeeded(total_bytes), "save");
+    if (dest.path.empty()) {
+        Log::Error("save: not saved, the footage stays in the buffer for a retry");
+        ReportNoRoom(dest, "no_room", "save folder can't take the clip");
+        result.outcome     = SaveOutcome::kFailed;
+        result.retry_helps = false;  // still no room then
+        return result;
+    }
+    result.fell_back   = dest.fell_back;
+    result.last_resort = dest.last_resort;
+
+    // A part that fails doesn't stop the next one: its footage is still whole.
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        std::wstring          path = dest.path;
+        std::shared_ptr<void> reservation;
+        if (pieces.size() > 1) {
+            path = PartPath(dest.path, i + 1);
+            // A fixed name reserves nothing and is overwritten. By the count: the token holds no pointer.
+            if (dest.reservation.use_count() > 0) reservation = ReserveClipName(path, L".mp4");
+        }
+        bool footage_gone = false;
+        if (!WritePiece(ctx, pieces[i], path, timing, footage_gone)) {
+            // A second press reaches back as far from its own time: a part about to leave isn't in it.
+            const int64_t left = pieces[i].end_qpc - window_start;
+            if (footage_gone || left < static_cast<int64_t>(kRetryPressSeconds * QpcFrequency())) result.retry_helps = false;
+            continue;
+        }
+        result.seconds += pieces[i].seconds;
+        result.paths.push_back(std::move(path));
+    }
+    timing.pin_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - pinned_at).count();
+
+    const bool ok  = result.paths.size() == pieces.size();
+    result.outcome = ok ? SaveOutcome::kSaved : SaveOutcome::kFailed;
+    // Only a save written whole cuts the next one short: after a failure (a full disk) the footage is
+    // still in the ring for a retry.
+    if (ok && overlap_policy == "truncate") {
+        // Where the last part ends, not t_end: newer footage too short for a part is the next save's.
+        const int64_t cut = pieces.back().end_qpc;
+        ctx->ring->Truncate(cut);  // audio follows the video floor, so it needs no cut
+        Log::Info("save.overlap_policy=truncate: cut at %lld", static_cast<long long>(cut));
+    }
+    if (!result.paths.empty()) {
+        result.path = result.paths.front();
+        std::lock_guard<std::mutex> lock(ctx->last_save_mutex);
+        ctx->last_save_path = result.paths.back();
+        ctx->last_save_qpc  = t_end;
+    }
+    return result;
+}
 
 // Names a save or clip has picked but may not have created yet: a clip's file only appears when its
 // thread opens it, so a second clip or a hotkey save in the same second would pick the same name.
@@ -327,6 +418,65 @@ std::wstring ClipTitleForName(const std::wstring& title) {
     }
     while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
     return name;
+}
+
+void RetitleClips(std::vector<std::wstring>& paths, bool folder, const std::wstring& from, const std::wstring& to) {
+    const std::wstring old_title = ClipTitleForName(from), new_title = ClipTitleForName(to);
+    if (new_title.empty() || new_title == old_title) return;
+    const std::wstring old_suffix = old_title.empty() ? L"" : L" - " + old_title;
+    // `name` without its old title (and the `_001` that kept that name free), with the new one.
+    const auto retitled = [&](std::wstring name) {
+        if (!old_suffix.empty()) {
+            const size_t at = name.rfind(old_suffix);
+            if (at != std::wstring::npos) name.resize(at);
+        }
+        return name + L" - " + new_title;
+    };
+    const std::wstring ext = folder ? L"" : L".mp4";
+    std::vector<bool>  done(paths.size());
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (done[i]) continue;
+        const size_t slash = paths[i].find_last_of(L"\\/");
+        if (slash == std::wstring::npos) continue;
+        const std::wstring from_path = folder ? paths[i].substr(0, slash) : paths[i];
+        const size_t       parent    = from_path.find_last_of(L"\\/");
+        if (parent == std::wstring::npos) continue;
+        const std::wstring stem = from_path.substr(parent + 1, from_path.size() - ext.size() - parent - 1);
+        std::wstring       to_path = from_path.substr(0, parent + 1) + retitled(stem) + ext;
+        // Only the case differs: the name is taken by the clip itself.
+        const bool same     = SamePath(from_path, to_path);
+        const auto reserved = same ? nullptr : ReserveClipName(to_path, ext);
+        // The clips this move takes along: every one in the folder, or the one file.
+        std::vector<size_t> own;
+        for (size_t k = i; k < paths.size(); ++k)
+            if (k == i || (folder && paths[k].find_last_of(L"\\/") == from_path.size() &&
+                           SamePath(paths[k].substr(0, from_path.size()), from_path)))
+                own.push_back(k);
+        for (const size_t k : own) done[k] = true;
+        const auto new_path = [&](size_t k) { return to_path + paths[k].substr(from_path.size()); };
+        DWORD error = 0;
+        if (!folder || same) {
+            if (!MoveFileW(from_path.c_str(), to_path.c_str())) error = GetLastError();
+        } else if (!CreateDirectoryW(to_path.c_str(), nullptr)) {
+            error = GetLastError();
+        } else {
+            // File by file: a save of the same second may share the old folder, and stays there.
+            size_t moved = 0;
+            while (moved < own.size() && MoveFileW(paths[own[moved]].c_str(), new_path(own[moved]).c_str())) ++moved;
+            if (moved < own.size()) {
+                error = GetLastError();
+                while (moved-- > 0)
+                    if (!MoveFileW(new_path(own[moved]).c_str(), paths[own[moved]].c_str())) paths[own[moved]] = new_path(own[moved]);
+            }
+            RemoveDirectoryW((error ? to_path : from_path).c_str());  // only when empty
+        }
+        if (error) {
+            Log::Warn("save: \"%ls\" keeps its name, renaming it to \"%ls\" failed (err=%lu)", from_path.c_str(),
+                      to_path.c_str(), error);
+            continue;
+        }
+        for (const size_t k : own) paths[k] = folder ? new_path(k) : to_path;
+    }
 }
 
 static std::string FreeMb(const FolderCheck& check) {
@@ -484,20 +634,15 @@ const char* SaveOutcomeName(SaveOutcome outcome) {
 }
 
 // Every save goes through here so each one leaves a telemetry event with its duration and result.
-SaveOutcome DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name,
-                   std::wstring* saved_path, bool* fell_back, double* clip_seconds, LastResort* last_resort) {
+ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_folder_name) {
     struct ReleaseFlight {
         SaveContext* ctx;
         ~ReleaseFlight() { ctx->save_in_flight.store(false, std::memory_order_release); }
     } release{ctx};
     const auto        started = std::chrono::steady_clock::now();
     SaveTiming         timing;
-    std::wstring path;
-    const SaveOutcome outcome = DoSaveImpl(ctx, t_end, group_folder_name, &timing, &path);
-    if (saved_path) *saved_path = path;
-    if (fell_back) *fell_back = timing.fell_back;
-    if (last_resort) *last_resort = timing.last_resort;
-    if (clip_seconds) *clip_seconds = outcome == SaveOutcome::kSaved ? timing.clip_seconds : 0.0;
+    ReplaySaveResult   result  = DoSaveImpl(ctx, t_end, group_folder_name, timing);
+    const SaveOutcome  outcome = result.outcome;
     if (Telemetry::Enabled()) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - started).count();
@@ -506,7 +651,7 @@ SaveOutcome DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_fo
                                                                   : "save_failed";
         Telemetry::Event(event,
                          "duration_ms=%lld audio_ms=%lld mux_ms=%lld pin_ms=%lld output_mb=%.2f "
-                         "private_mb_delta_mux=%+.1f monitor=%s codec=%s buffer_s=%.0f clip_s=%.1f fell_back=%d path=%s",
+                         "private_mb_delta_mux=%+.1f monitor=%s codec=%s buffer_s=%.0f clip_s=%.1f files=%zu fell_back=%d path=%s",
                          static_cast<long long>(ms), static_cast<long long>(timing.audio_ms),
                          static_cast<long long>(timing.mux_ms), static_cast<long long>(timing.pin_ms),
                          // -1.00 means the output size lookup failed (e.g. the save itself failed),
@@ -514,9 +659,74 @@ SaveOutcome DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* group_fo
                          timing.have_output_mb ? timing.output_mb : -1.0,
                          timing.private_mb_delta_mux,
                          NarrowUtf8(ctx->monitor_label).c_str(), timing.codec,
-                         ctx->buffer_seconds, timing.clip_seconds, timing.fell_back ? 1 : 0, NarrowUtf8(path).c_str());
+                         ctx->buffer_seconds, result.seconds, result.paths.size(), result.fell_back ? 1 : 0,
+                         NarrowUtf8(result.path).c_str());
     }
-    return outcome;
+    return result;
+}
+
+RecordingDown RecordingDownNow(const std::vector<SaveContext*>& contexts) {
+    std::vector<DisplayState> displays;
+    std::string primary;  // the main display's device, asked for only once one is down
+    for (const SaveContext* ctx : contexts) {
+        if (!ctx->supervisor) continue;
+        DisplayState d;
+        d.waiting = ctx->supervisor->WaitingForTarget();
+        d.outage  = ctx->supervisor->CurrentOutage();
+        if (d.outage) {
+            if (primary.empty()) {
+                MONITORINFOEXW info{};
+                info.cbSize = sizeof(info);
+                if (GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &info))
+                    primary = NarrowUtf8(info.szDevice);
+            }
+            const std::string& device = ctx->monitor_device;
+            constexpr std::string_view kPrefix = "\\\\.\\DISPLAY";
+            d.primary = device == "primary" || device == primary;
+            if (device.starts_with(kPrefix))
+                d.number = static_cast<uint32_t>(std::strtoul(device.c_str() + kPrefix.size(), nullptr, 10));
+        }
+        displays.push_back(std::move(d));
+    }
+    return JudgeDisplays(displays, std::chrono::steady_clock::now());
+}
+
+DisplaysDown SomeDisplaysDown(const std::vector<SaveContext*>& contexts) {
+    const DisplaysDown displays = RecordingDownNow(contexts).displays;
+    return displays.Partial() ? displays : DisplaysDown{};
+}
+
+void NoteOutage(ReplaySaveResults& results, const std::vector<SaveContext*>& contexts) {
+    if (results.outcome != SaveOutcome::kNothingNew) return;
+    // Every display: one that still records can have nothing new right after another save.
+    if (const RecordingDown down = RecordingDownNow(contexts); down.displays.All()) results.down_seconds = down.Seconds();
+}
+
+PartlySaved PartlySavedOf(const ReplaySaveResults& r) {
+    if (r.outcome != SaveOutcome::kFailed) return {};
+    PartlySaved p;
+    p.retry = r.can_repeat;
+    size_t displays = 0;
+    for (const ReplaySaveResult& m : r.monitors) {
+        if (m.outcome == SaveOutcome::kNothingNew) continue;
+        const uint32_t saved = static_cast<uint32_t>(m.paths.size());
+        p.saved += saved;
+        // A display that failed before its footage was looked at (or was busy) had one file to write.
+        p.of += (std::max)({m.parts, saved, 1u});
+        p.retry &= m.retry_helps;
+        ++displays;
+    }
+    p.displays = displays > 1;
+    return p.Any() ? p : PartlySaved{};
+}
+
+const wchar_t* SaveResultToast(const ReplaySaveResults& r) {
+    if (r.outcome == SaveOutcome::kBusy) return nullptr;
+    if (r.outcome == SaveOutcome::kNothingNew) return r.down_seconds > 0 ? L"save_recording_down" : L"save_nothing_new";
+    if (r.outcome == SaveOutcome::kFailed) return PartlySavedOf(r).Any() ? L"save_partly" : L"save_failed";
+    for (const auto& m : r.monitors)
+        if (m.fell_back) return L"save_elsewhere";
+    return L"save_ok";
 }
 
 std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& contexts,
@@ -526,7 +736,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
         ReplaySaveResults result{SaveOutcome::kBusy, {}, {}};
         std::atomic<size_t> remaining{0};
         SaveFeedback feedback;
-        std::vector<SaveContext*> contexts;  // the engine's: they outlive every save
+        std::vector<SaveContext*> contexts;  // the engine's: exit waits out saves_finishing
     };
     auto op = std::make_shared<Operation>();
     auto future = op->promise.get_future();
@@ -535,8 +745,10 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
     if (!contexts.empty())
         if (const int64_t off = contexts.front()->replay_off_qpc.load(std::memory_order_acquire)) t_end = (std::min)(t_end, off);
     op->contexts = contexts;
+    op->result.can_repeat = true;
     if (!contexts.empty() && contexts.front()->controller)
         op->result.game = contexts.front()->controller->CurrentGameFolder();
+    op->result.displays_down = SomeDisplaysDown(contexts);
     std::wstring folder;
     if (contexts.size() > 1) folder = FormatFilename("{game} {date} {time}", op->result.game, L"");
     op->result.monitors.resize(contexts.size());
@@ -549,28 +761,32 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
         op->promise.set_value(std::move(op->result));
         return future;  // retain the existing in-progress toast
     }
+    // Before any worker can release its save_in_flight: exit takes every one of those first.
+    for (SaveContext* ctx : contexts) ctx->saves_finishing.fetch_add(1, std::memory_order_relaxed);
     op->remaining = claimed.size();  // fixed before any worker can finish
     if (feedback) op->feedback = feedback();
     for (size_t i : claimed) {
         std::thread([op, ctx = contexts[i], i, t_end, folder] {
             Log::SetThreadName("save");
             auto& result = op->result.monitors[i];
-            result.outcome = DoSave(ctx, t_end, folder.empty() ? nullptr : &folder, &result.path,
-                                    &result.fell_back, &result.seconds, &result.last_resort);
+            result = DoSave(ctx, t_end, folder.empty() ? nullptr : &folder);
             if (result.outcome == SaveOutcome::kSaved && ctx->on_saved) ctx->on_saved(result.path);
             if (op->remaining.fetch_sub(1) != 1) return;
             bool saved = false, incomplete = false;
             for (const auto& monitor : op->result.monitors) {
-                saved |= monitor.outcome == SaveOutcome::kSaved;
+                saved |= !monitor.paths.empty();
                 incomplete |= monitor.outcome == SaveOutcome::kFailed || monitor.outcome == SaveOutcome::kBusy;
             }
             op->result.outcome = incomplete ? SaveOutcome::kFailed
                                  : saved ? SaveOutcome::kSaved : SaveOutcome::kNothingNew;
+            NoteOutage(op->result, op->contexts);
             if (saved) {
                 PlaceClipSavedMarker(op->contexts, t_end, {});
                 PublishClipSaved(op->contexts, op->result, {}, 0);
             }
             if (op->feedback) op->feedback(op->result);
+            // The last use of each context: exit may destroy them all once the last count drops.
+            for (SaveContext* c : op->contexts) c->saves_finishing.fetch_sub(1, std::memory_order_release);
             op->promise.set_value(std::move(op->result));
         }).detach();
     }
@@ -620,15 +836,21 @@ BookmarkResult PlaceBookmark(const std::vector<SaveContext*>& contexts, int64_t 
 }
 
 void PublishClipSaved(const std::vector<SaveContext*>& contexts, const ReplaySaveResults& results,
-                      const std::string& app, uint64_t clip_id) {
-    if (contexts.empty() || !contexts.front()->events) return;
+                      const std::string& app, uint64_t clip_id, bool from_saved_run) {
+    if (contexts.empty()) return;
+    if (contexts.front()->on_clip_saved && !from_saved_run) {
+        std::vector<std::wstring> files;
+        for (const ReplaySaveResult& m : results.monitors) files.insert(files.end(), m.paths.begin(), m.paths.end());
+        contexts.front()->on_clip_saved(files);
+    }
+    if (!contexts.front()->events) return;
     contexts.front()->events->PublishIfActive("clip_saved", [&](JsonValue& fields, JsonValue& private_fields) {
         double seconds = 0;
         JsonValue paths = JsonValue::MakeArray();
         for (const ReplaySaveResult& m : results.monitors) {
-            if (m.outcome != SaveOutcome::kSaved) continue;
+            if (m.paths.empty()) continue;
             seconds = (std::max)(seconds, m.seconds);
-            paths.arr.push_back(JsonValue::MakeStr(NarrowUtf8(m.path)));
+            for (const std::wstring& path : m.paths) paths.arr.push_back(JsonValue::MakeStr(NarrowUtf8(path)));
         }
         fields.Set("app", app.empty() ? JsonValue{} : JsonValue::MakeStr(app));
         if (clip_id) fields.Set("clip", JsonValue::MakeNum(static_cast<double>(clip_id)));

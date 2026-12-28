@@ -1,13 +1,14 @@
 // ombra-ui.exe --drive: the real overlay, headless and scriptable, so a UI change can be clicked
 // through and looked at without anyone at the live overlay.
 //
-//   ombra-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--out DIR] [SCRIPT|-]
+//   ombra-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--second WxH@S] [--out DIR] [SCRIPT|-]
+//   --second: a display to the right of it at scale S, for arranging the panels; full snaps then show both
 //
 // OverlayHost::StartHeadless renders into an offscreen texture; input goes through the live
 // window's own message handler; nothing appears on screen and nothing takes focus. The process is
 // always an isolated instance (OMBRA_HOME = %TEMP%\ombra-drive\home, set in main.cpp before
 // anything reads it). --engine starts an isolated ombra.exe there with a copy of the user's
-// config.json (--fresh: defaults), so Save applies to the isolated config.
+// config.json (--fresh: defaults, and no add-ons), so Save applies to the isolated config.
 // Isolated engines show no tray icon, bind no hotkeys, spawn no toasts and run no Auto-Tune
 // benchmark; this one's saves go to the sandbox (RedirectOutputs). It still captures the desktop
 // and audio like the real one. --keep leaves it running for the next --drive run. Folder pickers
@@ -16,7 +17,8 @@
 // language (`commit ui.language` doesn't).
 //
 // A target is "text" (exact match, else prefix; "text"#2 = second match in draw order, default
-// the top-most), key:<setting.key>, x,y, gear, back, close or bell. Commands (one per line, # comments):
+// the top-most; "text" in "row" = the match level with another text, as "Its settings" in "Game
+// events"), key:<setting.key>, x,y, gear, back, close, bell, hud, hudedit, hudtoast (the sample notification) or panel:ID (one being arranged). Commands (one per line, # comments):
 //   home | settings | clips | setup | rail NAME|N | tab N|"label"
 //   seedclips N [SECONDS]: N short cuts of the user's newest clips into the sandbox's clips folder
 //     (the only folder the Clips screen lists in an isolated instance); the originals are only read
@@ -25,12 +27,14 @@
 //   click T | rclick T | hover T | drag T T2|dx,dy [hold] | release | scroll T NOTCHES | key [ctrl+|alt+|shift+]NAME
 //     (NAME: any case; a letter, f1-f12, esc, enter, tab, space, arrows, home, end, pageup, comma, period,
 //     apps (the menu key), ...; rclick presses and releases, so its release opens a context menu)
+//     (key esc closes an open menu, popup or dialog; with none open it leaves the screen)
 //     ("hold" keeps the button down so a snap shows the drag in progress; release lets go there)
 //     (scroll: positive NOTCHES scroll down, negative up)
 //   type "text" | retype "text" (empties the focused field first) | wait MS | waitfor "text" [MS]
 //   set KEY JSON | commit KEY JSON (set, as if saved; no engine)
 //     (set/commit fail on a key Settings doesn't know or before Settings loaded: `fixture settings`
 //     first. A quoted JSON arg is unescaped once before parsing, so a path needs "C:\\\\x\\\\y".)
+//   A fixture opens the page or screen it fills (`fixture settings` stays on the page shown).
 //   fixture settings [panel] [game] [intel|intel-only] [1080p]: seeds illustrative devices/memory, two
 //     displays and 60 fps, no engine (panel: the iGPU drives the display and records, not the RTX;
 //     intel: an Iris Xe instead of the AMD iGPU; intel-only: an Intel Arc iGPU alone, so panel and
@@ -38,8 +42,13 @@
 //     recorded display is 1920x1080, not 2560x1440)
 //   fixture windows [SAVED]: eight fake windows and One window, SAVED the saved one (chrome.exe)
 //   fixture audio [perapp]: Desktop, Mic (off), three app tracks (two mixed), three apps playing
-//   fixture setup: the setup screen with fixed sample facts (a dGPU and an iGPU, 1080p 120 Hz, 15.3 GB)
-//   fixture update STATE [KIND]: the Updates card (Advanced > Diagnostics) in one update_status state
+//   fixture setup [folder:REASON] [instead:PATH|none|unchecked] [cfa] [floating]: the setup screen with fixed sample
+//     facts (a dGPU and an iGPU, 1080p 120 Hz, 15.3 GB); folder: as if check_folder refused the clip folder
+//     (blocked | full | missing | read_only), clips going to D:\Ombra unless instead: says otherwise
+//     (unchecked: the engine ran out of time looking); cfa: Controlled Folder Access is what blocks it;
+//     floating: the config's notifications float instead of sitting on the edge
+//   fixture update STATE [KIND [LATEST]]: the Updates card (Advanced > Diagnostics) in one update_status
+//     state, checked 2 hours ago; with LATEST (0.6.0), just now
 //   fixture monitors [plain] [IMAGE...]: three displays laid out as a desktop (one portrait, one left
 //     of the primary), with synthetic captures unless `plain`; each IMAGE (Primary, DISPLAY2,
 //     DISPLAY3) replaces that display's capture, drawn like a real grab (match its shape)
@@ -48,12 +57,21 @@
 //   fixture games: 14 detected games (two switched off), two that looked like one, three added by hand
 //   fixture catalog STATE: Add-ons > Browse (list | loading | missing | offline | stale | downloading |
 //     refused | offer) over the installed add-ons of `fixture addons`;
-//   fixture addons [OFFER]: add-ons in each state (a crash, a missing setting, not allowed), two developer links;
-//     OFFER opens the access card for a sample install: confined | full | fullanon (no author) | update |
-//     updaterunning (the install refused) | refused (the folder refused)
-//   fixture home [on|off|waiting] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]: Home
-//     with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
-//     for spaces); frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
+//   fixture addons reply:FILE: the add-ons in FILE, an engine's `addons` reply as JSON
+//   fixture addons [OFFER]: add-ons in each state (a crash, a missing setting, not allowed, too new), two developer links;
+//     OFFER opens the access card for a sample install: confined | full | fullanon (no author) | cs2 | update |
+//     catalogupdate (from the catalog, pressed on Installed) |
+//     onsave (runs on every saved clip) | onsaveupdate (an update that newly does) |
+//     updaterunning (the install refused) | refused (the folder refused); linkbehind: no card, an
+//     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
+//     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
+//     newer Ombra; checkedrun | checkedlatest | checkedboth | checkedauthor: no card, after Check now
+//     (`fixture update` before it says whether Ombra 0.6.0, which they need, is out)
+//   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]
+//     (words in any order): Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
+//     for spaces); down: recording is down, the GPU hung (other: another reason), on every display or
+//     only on WHICH: N (Display N), main (the main one), N/M (N of M displays);
+//     frames: the save window held S s, N frames, R repeated, D dropped, at 60 fps
 //     (frames:30,1800,600,0 shows the stutter notice).
 //     exclusive:user|machine|none|fixed in its place: the game runs in exclusive fullscreen, with
 //     that flag ("waiting" for a game target, which pauses)
@@ -65,12 +83,17 @@
 //     reach no engine
 //   fixture rec MINE|- [LEFT|-] [APPS] [KEYS]: after `fixture home`, the user's recording MINE s in
 //     with LEFT s of space left, APPS (0-5) sample apps' recordings as header pills, KEYS the record hotkey
+//   fixture hud on|off|-: an add-on has panels, switched on or off (- = none has): the header's eye.
+//     Click it as `hud`; `fixture rec` keeps it
+//   fixture arrange [game] [none] [off] [away] [target:game|window]: arranging four made-up panels, one with no sample and one hidden,
+//     with a game running (none: no panels at all; away: one is on a display that is off; target: capture.target)
 //   fixture run GAME|"GAME"|- TARGET MODE [off]: the status Capture > Video reads (- = no game running)
 //   fixture export PCT: the open clip shows a frame-exact save at PCT%
 //   fixture addonrun N PCT|- ["TEXT"]: the grid's first N clips show add-on runs (the first at
 //                    PCT% with TEXT, the rest without progress)
-//   fixture addonactions: the tile menu's Add-ons submenu lists sample add-ons (one ready, one
-//                    needing a setting, one turned off)
+//   fixture addonactions [plain]: the tile menu's Add-ons submenu lists sample add-ons (one ready, one
+//                    needing a setting, one turned off, one crashed, one outdated), the first three
+//                    with a picture (plain: none)
 //   fixture markers [few]: the open clip gets a sample match's markers (few: two)
 //   fixture sent [empty]: nine made-up records of what was sent (every kind; failed, unconfirmed)
 //     in the sandbox's sent_reports, then Settings; `empty` leaves none
@@ -80,12 +103,13 @@
 //   snap NAME [card|T|x,y,w,h] [SCALE] | backdrop PNG|gray   (x,y,w,h: window pixels, not the card's)
 //   text [FILTER] | lint | expect "text" | expect-not "text" | status | engine JSON | echo ...
 // Snaps go to out\drive\NAME.png, composited opaque over the backdrop (default flat gray). Every
-// snap reports text that overflows its box (lint lists overlaps too). Lint problems, failed expects
+// snap reports text that overflows its box (lint lists overlaps too, and Settings controls side by side with different heights). Lint problems, failed expects
 // and unknown commands fail the run. A snap reports bounds issues; use lint as an explicit gate.
 // Text under a popup or clipped out by a scroll view (a card scrolled under the Save bar) is
 // "hidden": `text` marks it, and find-by-text, overflow and overlap checks skip it.
 #include "ombra-ui/overlay_window.h"
 #include "ombra/brand.h"
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
@@ -95,6 +119,7 @@
 #include "ombra/clip_file.h"
 #include "ombra/conditions.h"
 #include "ombra/crash.h"
+#include "ombra/displays_down.h"
 #include "ombra/json.h"
 #include "ombra/notice_log.h"
 #include "ombra/paths.h"
@@ -194,6 +219,8 @@ struct Options {
     bool         engine = false, fresh = false, keep = false, gpu = false;
     int          width = 1920, height = 1080;
     float        dpi = 1.0f;
+    int          second_w = 0, second_h = 0;  // 0: no second display
+    float        second_dpi = 1.0f;
     std::wstring out_dir = L"out\\drive";
     std::wstring script;  // empty or "-" = stdin
 };
@@ -207,6 +234,7 @@ public:
         // Folder pickers and Explorer would land on the user's screen: report them instead.
         SetNativeWindowSink([](const std::wstring& what) { std::printf("  blocked: would open %s\n", Narrow(what).c_str()); });
         if (opt_.engine && !StartEngine()) return 2;
+        host_.SetSecondDisplayForDriver(opt_.second_w, opt_.second_h, opt_.second_dpi);
         if (!host_.StartHeadless(opt_.width, opt_.height, opt_.dpi, opt_.engine ? &client_ : nullptr)) {
             std::printf("FAIL  could not start the headless host\n");
             return 2;
@@ -265,6 +293,17 @@ private:
         const std::wstring dst = sandbox.config_dir + L"\\config.json";
         if (opt_.fresh) {
             DeleteFileW(dst.c_str());
+            // Installed and linked add-ons with their approvals, which an earlier run left. A link
+            // inside is removed, never followed.
+            for (const wchar_t* dir : {L"\\addons", L"\\addon-dev"}) {
+                std::error_code ec;
+                std::filesystem::remove_all(sandbox.data_dir + dir, ec);
+                if (ec) {
+                    std::printf("FAIL  --fresh could not clear %s%s (%s)\n", Narrow(sandbox.data_dir).c_str(), Narrow(dir).c_str(),
+                                ec.message().c_str());
+                    return false;
+                }
+            }
         } else {
             const ombra::InstancePaths real = ombra::ResolveInstancePaths(L"");
             if (!real.config_dir.empty()) CopyFileW((real.config_dir + L"\\config.json").c_str(), dst.c_str(), FALSE);
@@ -368,7 +407,7 @@ private:
 
     bool InView(const D2D1_RECT_F& r) const {
         return r.right > r.left && r.bottom > r.top && r.right > 0 && r.bottom > 0 &&
-               r.left < static_cast<float>(opt_.width) && r.top < static_cast<float>(opt_.height);
+               r.left < static_cast<float>(opt_.width + opt_.second_w) && r.top < static_cast<float>((std::max)(opt_.height, opt_.second_h));
     }
 
     // Exact (case-insensitive, trimmed) matches, else prefix matches ("Browse" finds "Browse…").
@@ -400,8 +439,32 @@ private:
         }
     }
 
+    // "text" in "row": of the texts matching TEXT, the one level with ROW's text (a title beside or
+    // just above it). A row without one is a miss, not the next row's.
+    std::optional<Hit> TargetInRow(const std::string& text, const std::string& row) {
+        const auto anchor = Target(row);
+        if (!anchor) return std::nullopt;
+        bool exact = false;
+        const std::wstring needle = Widen(Unquote(text));
+        const float y = Center(anchor->rect).y;
+        const DrawnText* best = nullptr;
+        float best_dy = 36.0f * opt_.dpi;
+        for (const DrawnText* t : FindText(needle, &exact)) {
+            const float dy = std::abs(Center(t->rect).y - y);
+            if (dy < best_dy) best = t, best_dy = dy;
+        }
+        if (!best) {
+            std::printf("  no text matching %s in the row of %s\n", text.c_str(), row.c_str());
+            PrintNearMatches(needle);
+            return std::nullopt;
+        }
+        return Hit{best->rect, "\"" + Narrow(best->text) + "\" in " + anchor->what};
+    }
+
     std::optional<Hit> Target(const std::string& spec) {
         Frame();
+        if (const size_t in = spec.find("\" in \""); spec.rfind('"', 0) == 0 && in != std::string::npos)
+            return TargetInRow(spec.substr(0, in + 1), spec.substr(in + 5));
         if (spec.size() >= 2 && spec[0] == '"') {
             const size_t close = spec.find('"', 1);
             const std::wstring needle = Widen(spec.substr(1, close - 1));
@@ -441,6 +504,22 @@ private:
         }
         if (spec == "gear" || spec == "back" || spec == "close") return Hit{host_.HeaderButtonBounds(spec == "close"), spec};
         if (spec == "bell") return Hit{host_.BellBounds(), spec};
+        if (spec == "hud" || spec == "hudedit") {
+            const D2D1_RECT_F r = spec == "hud" ? host_.HudBounds() : host_.HudEditBounds();
+            if (r.right > r.left) return Hit{r, spec};
+            std::printf("  %s doesn't show here\n", spec.c_str());
+            return std::nullopt;
+        }
+        if (spec == "hudtoast") {
+            if (const auto r = host_.GetHudScreen()->ToastRect()) return Hit{*r, spec};
+            std::printf("  notifications are off, or nothing is being arranged\n");
+            return std::nullopt;
+        }
+        if (spec.rfind("panel:", 0) == 0) {
+            if (const auto r = host_.GetHudScreen()->PanelRect(spec.substr(6))) return Hit{*r, spec};
+            std::printf("  no such panel on screen: %s\n", spec.c_str());
+            return std::nullopt;
+        }
         float x = 0, y = 0, w = 0, h = 0;
         if (sscanf_s(spec.c_str(), "%f,%f,%f,%f", &x, &y, &w, &h) == 4) return Hit{D2D1::RectF(x, y, x + w, y + h), spec};
         if (sscanf_s(spec.c_str(), "%f,%f", &x, &y) == 2) return Hit{D2D1::RectF(x, y, x + 1, y + 1), spec};
@@ -454,8 +533,15 @@ private:
         ++fails_;
     }
 
-    void Execute(const std::vector<std::string>& w) {
-        const std::string& c = w[0];
+    void Execute(std::vector<std::string> w) {
+        const std::string c = w[0];
+        // `"text" in "row"` is one target.
+        if (c == "click" || c == "rclick" || c == "hover" || c == "drag" || c == "scroll" || c == "glide")
+            for (size_t i = 2; i + 1 < w.size(); ++i)
+                if (w[i] == "in" && w[i - 1][0] == '"' && w[i + 1][0] == '"') {
+                    w[i - 1] += " in " + w[i + 1];
+                    w.erase(w.begin() + static_cast<ptrdiff_t>(i), w.begin() + static_cast<ptrdiff_t>(i) + 2);
+                }
         auto arg = [&](size_t i) -> std::string { return i < w.size() ? w[i] : std::string(); };
 
         if (c == "echo") return;
@@ -482,8 +568,22 @@ private:
         }
         if (c == "fixture") {
             if (opt_.engine) return Fail("fixtures require no engine");
-            if (arg(1) == "home") return HomeFixture(arg(2), arg(3), Unquote(arg(4)), arg(5));
+            if (arg(1) == "home") return HomeFixture(std::vector<std::string>(w.begin() + 2, w.end()));
             if (arg(1) == "rec") return RecFixture(arg(2), arg(3), arg(4), Unquote(arg(5)));
+            if (arg(1) == "hud") {
+                ombra::JsonValue status = ombra::JsonValue::MakeObject(), panels{};
+                if (arg(2) != "-") {
+                    panels = ombra::JsonValue::MakeObject();
+                    panels.Set("on", ombra::JsonValue::MakeBool(arg(2) != "off"));
+                }
+                status.Set("panels", std::move(panels));
+                host_.ApplyStatusForTest(status);
+                return Settle();
+            }
+            if (arg(1) == "arrange") {
+                const auto has = [&](const char* word) { return std::find(w.begin() + 2, w.end(), word) != w.end(); };
+                return ArrangeFixture(has("game"), has("none"), has("off"), has("away"), has("target:game") ? "game" : has("target:window") ? "window" : "monitor");
+            }
             if (arg(1) == "run") return RunFixture(Unquote(arg(2)), arg(3), arg(4), arg(5));
             if (arg(1) == "export") {  // fixture export PCT: the open clip shows a frame-exact save at PCT
                 ClipsScreen* cs = host_.GetClipsScreen();
@@ -502,6 +602,7 @@ private:
                     r.name = i == 0 ? L"Motion blur" : L"Upscale";
                     r.action = i == 0 ? "blur" : "upscale";
                     r.path = cs->ClipPathForTest(i);
+                    r.more_wait = i > 0;
                     r.text = i == 0 ? ombra::WideFromUtf8(Unquote(arg(4))) : L"";
                     r.fraction = arg(3) == "-" || i > 0 ? -1.0 : std::atoi(arg(3).c_str()) / 100.0;
                     runs.push_back(std::move(r));
@@ -509,15 +610,24 @@ private:
                 cs->SetAddonRunsForTest(std::move(runs));
                 return Settle();
             }
-            if (arg(1) == "addonactions") {  // the run fixture's add-ons (addon ids test.addon0/1) and one more
+            if (arg(1) == "addonactions") {  // the run fixture's add-ons (addon ids test.addon0/1) and three that can't run
                 ClipsScreen* cs = host_.GetClipsScreen();
                 if (!cs) return Fail("fixture addonactions: clips first");
-                std::vector<ClipAddonActions> list(3);
+                std::vector<ClipAddonActions> list(5);
                 list[0] = {"test.addon0", L"Motion blur", {{"blur", L"Blur motion"}}, "ready"};
                 list[1] = {"test.addon1", L"Upscale", {{"upscale", L"Upscale to 1440p"}, {"upscale4k", L"Upscale to 4K"}},
                            "needs_setting"};
                 list[2] = {"test.addon2", L"Watermark", {{"stamp", L"Add watermark"}}, "off"};
-                cs->SetAddonActionsForTest(std::move(list));
+                list[3] = {"test.addon3", L"GIF maker", {{"gif", L"Make a GIF"}}, "crashed"};
+                list[4] = {"test.addon4", L"Captions", {{"captions", L"Add captions"}}, "outdated"};
+                list[0].icon = L"sample:full";
+                list[1].icon = L"sample:dark";
+                list[2].icon = L"sample:white";
+                std::vector<FileIcon> pictures;
+                if (arg(2) != "plain")
+                    for (const auto& a : list)
+                        if (!a.icon.empty()) pictures.push_back(SampleAddonPicture(a.icon, 48));
+                cs->SetAddonActionsForTest(std::move(list), std::move(pictures));
                 return Settle();
             }
             if (arg(1) == "markers") {  // fixture markers [few]: the open clip gets a sample match's markers
@@ -537,17 +647,26 @@ private:
                     {0.96, T::kGameEnd, "VALORANT", "Onset", false},
                 };
                 static const M kFew[] = {
-                    {0.35, T::kKill, "", "Tracker", false}, {0.88, T::kClipSaved, "", "Onset", false},
+                    {0.35, T::kKill, "", "Tracker", false}, {0.60, T::kKill, "", "Game events", false}, {0.88, T::kClipSaved, "", "Onset", false},
                 };
                 const bool few = arg(2) == "few";
                 std::vector<ombra::FileMarker> out;
                 for (const M& m : few ? std::span<const M>(kFew) : std::span<const M>(kMatch))
-                    out.push_back({m.f * d, m.t, m.label, m.app, m.important});
+                    out.push_back({m.f * d, m.t, m.label, m.app, m.important, m.app == std::string_view("Game events")});
                 cs->SetClipMarkersForTest(i, std::move(out));
                 return Settle();
             }
             if (arg(1) == "setup") {
                 host_.SwitchScreen(ActiveScreen::Setup);
+                bool floating = false;
+                for (size_t i = 2; !arg(i).empty(); ++i) floating |= arg(i) == "floating";
+                if (floating) {
+                    ombra::JsonValue flat = ombra::SerializeConfigFlat(ombra::Config{});
+                    flat.Set("ui.toast_attach", ombra::JsonValue::MakeStr("floating"));
+                    ombra::JsonValue reply = ombra::JsonValue::MakeObject();
+                    reply.Set("config", std::move(flat));
+                    host_.GetSetupScreen()->Open(nullptr, &reply);
+                }
                 ombra::SetupFacts facts;
                 facts.display_hz = 120;
                 facts.gpus = {{"nvidia", true, 1, 1, false, true, true}, {"amd", true, 64, 16, false, true, true},
@@ -557,6 +676,24 @@ private:
                      {"amd", L"AMD Radeon 780M Graphics", true, 64, 16},
                      {"cpu", L"CPU (x264)", false, 1, 1}},
                     L"NVIDIA GeForce RTX 5060 Laptop GPU", 15.3);
+                SetupScreen::FolderCheck folder;
+                std::string instead = "D:\\Ombra";
+                for (size_t i = 2; !arg(i).empty(); ++i) {
+                    const std::string a = arg(i);
+                    if (a.rfind("folder:", 0) == 0) {
+                        folder.writable = false;
+                        folder.reason = a.substr(7);
+                    } else if (a.rfind("instead:", 0) == 0) {
+                        instead = a == "instead:none" || a == "instead:unchecked" ? std::string() : a.substr(8);
+                        folder.instead_known = a != "instead:unchecked";
+                    } else if (a == "cfa") {
+                        folder.cfa = true;
+                    } else if (a != "floating") {
+                        return Fail("fixture setup: [folder:REASON] [instead:PATH|none|unchecked] [cfa] [floating]");
+                    }
+                }
+                if (!folder.writable) folder.instead = ombra::WideFromUtf8(instead);
+                host_.GetSetupScreen()->SetFolderCheckForTest(folder);
                 return Settle();
             }
             if (arg(1) == "meters") {  // fixture meters: fixed levels for the next Audio page
@@ -576,11 +713,20 @@ private:
                 arg(1) != "update" && arg(1) != "monitors" && arg(1) != "addons" &&
                 arg(1) != "catalog")
                 return Fail("fixture: settings | windows [SAVED] | audio [perapp] | monitors [plain] | meters | games | addons | catalog STATE"
-                            " | home [on|off|waiting] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
+                            " | home [on|off|waiting|down[:other][:WHICH]] | rec MINE [LEFT] [APPS] [KEYS] | setup | update STATE [KIND]"
                             " | homeupdate STATE [KIND] [long] | sent [empty] | notices [empty|many] | ask");
             host_.SwitchScreen(ActiveScreen::Settings);
             auto* s = host_.GetSettingsScreen();
             if (!s) return Fail("no settings screen");
+            // Each fixture opens the page it fills; `settings` leaves the page as it is.
+            static const std::map<std::string, std::pair<const wchar_t*, int>> kPages = {
+                {"windows", {L"capture", 0}}, {"monitors", {L"capture", 0}}, {"audio", {L"capture", 1}},
+                {"games", {L"games", 0}},     {"update", {L"advanced", 1}},  {"addons", {L"add-ons", 0}},
+                {"catalog", {L"add-ons", 1}}};
+            if (const auto page = kPages.find(arg(1)); page != kPages.end()) {
+                s->SetActiveRail(SettingsRailByName(page->second.first));
+                s->SetActiveSubTab(page->second.second);
+            }
             if (arg(1) == "windows") {
                 // Eight fake windows, One window chosen (committed), SAVED (default chrome.exe) saved.
                 s->SeedWindowsForSnapshot(8, arg(2).empty() ? "chrome.exe" : arg(2).c_str());
@@ -593,10 +739,10 @@ private:
             if (arg(1) == "monitors") {  // fixture monitors [plain] [IMAGE...]
                 s->SeedMonitorsForSnapshot(3, true, arg(2) != "plain");
                 for (size_t i = arg(2) == "plain" ? 3 : 2, m = 0; !arg(i).empty(); ++i, ++m) {
-                    UINT w = 0, h = 0;
+                    UINT width = 0, height = 0;
                     std::vector<uint8_t> bgra;
-                    if (!LoadImage(arg(i), w, h, bgra)) return Fail(("cannot load " + arg(i)).c_str());
-                    if (!s->SetMonitorThumbForSnapshot(m, w, h, std::move(bgra))) return Fail("fixture monitors: more images than displays");
+                    if (!LoadImage(arg(i), width, height, bgra)) return Fail(("cannot load " + arg(i)).c_str());
+                    if (!s->SetMonitorThumbForSnapshot(m, width, height, std::move(bgra))) return Fail("fixture monitors: more images than displays");
                 }
                 return Settle();
             }
@@ -604,10 +750,22 @@ private:
                 s->SeedGamesForSnapshot();
                 return Settle();
             }
-            if (arg(1) == "addons") {  // fixture addons [confined|full|fullanon|update|updaterunning|refused]
+            if (arg(1) == "addons" && arg(2).rfind("reply:", 0) == 0) {
+                std::ifstream in(std::filesystem::path(ombra::WideFromUtf8(arg(2).substr(6))), std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                try {
+                    if (!s->SeedAddonsReplyForSnapshot(ombra::ParseJson(text)))
+                        return Fail("fixture addons reply: not an ok reply with an addons list");
+                } catch (const std::string& e) {
+                    return Fail(("fixture addons reply: " + e).c_str());
+                }
+                return Settle();
+            }
+            if (arg(1) == "addons") {  // fixture addons [confined|full|fullanon|cs2|update|catalogupdate|updaterunning|refused|linkbehind|cs2restart|blocked]
                 s->SeedAddonsForSnapshot();
                 if (!arg(2).empty() && !s->SeedAddonOfferForSnapshot(arg(2)))
-                    return Fail("fixture addons: confined | full | fullanon | update | updaterunning | refused");
+                    return Fail("fixture addons: confined | full | fullanon | cs2 | update | catalogupdate | updaterunning | refused | linkbehind | cs2restart | blocked | "
+                                "checkedrun | checkedlatest | checkedboth | checkedauthor");
                 return Settle();
             }
             if (arg(1) == "catalog") {  // fixture catalog STATE: Browse, over the add-ons fixture's installed list
@@ -617,7 +775,7 @@ private:
                 return Settle();
             }
             if (arg(1) == "update") {  // fixture update up_to_date|ready|available|failed|checking [installer|scoop|portable]
-                s->SeedUpdateForSnapshot(arg(2).empty() ? "up_to_date" : arg(2), arg(3));
+                s->SeedUpdateForSnapshot(arg(2).empty() ? "up_to_date" : arg(2), arg(3), arg(4));
                 return Settle();
             }
             // Reuse the snapshot seeds. Memory is illustrative, not an encode recommendation.
@@ -815,9 +973,15 @@ private:
         }
         const bool alt = std::find(mods.begin(), mods.end(), static_cast<UINT>(VK_MENU)) != mods.end();
         const UINT down = alt ? WM_SYSKEYDOWN : WM_KEYDOWN, up = alt ? WM_SYSKEYUP : WM_KEYUP;
+        // Settings reads Shift from the key state, which this thread's messages don't set.
+        BYTE keys[256] = {};
+        for (UINT m : mods) keys[m] = 0x80;
+        SetKeyboardState(keys);
         for (UINT m : mods) host_.DispatchForDriver(down, m, 0);
         host_.DispatchForDriver(down, vk, 0);
         if (host_.HeadlessOpen()) host_.DispatchForDriver(up, vk, 0);
+        for (UINT m : mods) keys[m] = 0;
+        SetKeyboardState(keys);
         for (auto it = mods.rbegin(); it != mods.rend() && host_.HeadlessOpen(); ++it) host_.DispatchForDriver(up, *it, 0);
         if (host_.HeadlessOpen()) Settle();
     }
@@ -858,8 +1022,22 @@ private:
     // Home with what an engine would report: switched on and keeping (on), switched off, or on with
     // nothing to record (waiting); real-length hotkeys, folder and stats line.
     // WHAT is what it records: game:NAME, window:NAME or displays:N (default one display).
-    void HomeFixture(const std::string& state, const std::string& seconds, const std::string& what,
-                     const std::string& frames) {
+    // The words combine in any order; one it doesn't know fails instead of showing
+    // another state.
+    void HomeFixture(const std::vector<std::string>& words) {
+        std::string state, seconds, what, frames;
+        for (const std::string& quoted : words) {
+            const std::string word = Unquote(quoted);
+            const auto starts = [&](const char* prefix) { return word.rfind(prefix, 0) == 0; };
+            std::string* slot = nullptr;
+            if (word == "on" || word == "off" || word == "waiting" || word == "down" || starts("down:")) slot = &state;
+            else if (!word.empty() && word.find_first_not_of("0123456789") == std::string::npos) slot = &seconds;
+            else if (starts("game:") || starts("window:") || starts("displays:")) slot = &what;
+            else if (starts("frames:") || starts("exclusive:") || starts("slow:")) slot = &frames;
+            else return Fail(("fixture home: unknown word " + quoted).c_str());
+            if (!slot->empty()) return Fail(("fixture home: " + quoted + " after " + *slot).c_str());
+            *slot = word;
+        }
         auto* home = host_.GetHomeScreen();
         if (!home) return Fail("no home screen");
         using ombra::JsonValue;
@@ -867,7 +1045,27 @@ private:
         const std::string kind = what.substr(0, colon), name = colon == std::string::npos ? "" : what.substr(colon + 1);
         JsonValue status = JsonValue::MakeObject();
         status.Set("enabled", JsonValue::MakeBool(state != "off"));
-        status.Set("armed", JsonValue::MakeBool(state.empty() || state == "on"));
+        // down: recording is down because the GPU hung; :other: for another reason; then which displays
+        const bool down = state == "down" || state.rfind("down:", 0) == 0;
+        if (down) {
+            std::string rest = state.substr(4);
+            const bool other = rest.rfind(":other", 0) == 0;
+            if (other) rest.erase(0, 6);
+            ombra::DisplaysDown some;
+            if (rest == ":main") some = {1, 2, 1, true};
+            else if (sscanf_s(rest.c_str(), ":%u/%u", &some.down, &some.total) == 2) {}
+            else if (sscanf_s(rest.c_str(), ":%u", &some.number) == 1) some.down = 1, some.total = 2;
+            else if (!rest.empty()) return Fail("fixture home: down[:other][:N|:main|:N/M]");
+            JsonValue e = JsonValue::MakeObject();
+            e.Set("kind", JsonValue::MakeStr("recording_down"));
+            e.Set("severity", JsonValue::MakeStr(some.Partial() ? "warning" : "danger"));
+            e.Set("cause", JsonValue::MakeStr(other ? "other" : "gpu"));
+            if (some.Partial()) e.Set("displays", ombra::DisplaysDownToJson(some));
+            JsonValue list = JsonValue::MakeArray();
+            list.arr.push_back(std::move(e));
+            status.Set("conditions", std::move(list));
+        }
+        status.Set("armed", JsonValue::MakeBool(state.empty() || state == "on" || down));
         status.Set("target", JsonValue::MakeStr(kind == "game" || kind == "window" ? kind : "monitor"));
         if (kind == "game") status.Set("current_game", JsonValue::MakeStr(name));
         status.Set("buffer_fill_pct", JsonValue::MakeNum(state == "off" ? 0 : 100));
@@ -1046,8 +1244,7 @@ private:
     // overlay alone, premultiplied BGRA, so a compositor lays it over gameplay) and `record end`
     // writes DIR\track.json: {fps, width, height, dpi, frames:[[x, y, pressed]...] (the cursor,
     // which the compositor draws), marks:{name: frame}, rects:{name: [x, y, w, h]}}, in pixels.
-    // A virtual clock (1/FPS a frame) drives the fades, which run here though --drive forces
-    // them off elsewhere. Real-time work (thumbnails, a clip loading) gets real time before a
+    // A virtual clock (1/FPS a frame) drives timers and playback. Real-time work (thumbnails, a clip loading) gets real time before a
     // frame is written, with the virtual clock stopped, so no frame shows a half-loaded screen.
     static inline double g_vclock_ms = 0;
     static double VClock() { return g_vclock_ms; }
@@ -1079,16 +1276,12 @@ private:
         if (cursor_.x < 0) cursor_ = D2D1::Point2F(opt_.width * 0.5f, opt_.height * 0.62f);
         g_vclock_ms = motion::NowMs();
         motion::SetClockForTest(&VClock);
-        motion::SetForcedOff(false);
-        motion::SetForcedOn(true);
         std::printf("  recording to %s at %d fps\n", Narrow(rec_dir_).c_str(), rec_fps_);
     }
 
     void RecordEnd() {
         if (!rec_) return Fail("not recording");
         rec_ = false;
-        motion::SetForcedOn(false);
-        motion::SetForcedOff(true);
         motion::SetClockForTest(nullptr);
         std::ofstream f(std::filesystem::path(rec_dir_) / L"track.json", std::ios::binary);
         f << "{\"fps\":" << rec_fps_ << ",\"width\":" << opt_.width << ",\"height\":" << opt_.height << ",\"dpi\":" << opt_.dpi
@@ -1151,7 +1344,7 @@ private:
     }
 
     // The cursor eases to `to` over `ms` (default from the distance), a mouse move every frame so
-    // hovers fade in and out as it passes.
+    // hovers come and go as it passes.
     void GlideTo(D2D1_POINT_2F to, int ms) {
         const float dist = std::hypot(to.x - cursor_.x, to.y - cursor_.y) / opt_.dpi;
         if (ms <= 0) ms = static_cast<int>((std::clamp)(220.0f + dist * 0.45f, 260.0f, 700.0f));
@@ -1457,11 +1650,53 @@ private:
         }
     }
 
+    void ArrangeFixture(bool game, bool none, bool off, bool away, const char* target) {
+        const auto panels = ombra::ParseJson(none ? R"({"panels":[]})" : R"({"panels":[
+            {"addon":"example.score","id":"score","name":"Match stats","title":"Score","folder":"","up":false,"panel":{"panel":"score","layout":{"column":[
+                {"text":"Match point","size":12},{"text":"13 : 9","size":22}]}}},
+            {"addon":"example.score","id":"feed","name":"Match stats","title":"Kill feed","folder":"","up":false,"panel":{"panel":"feed","layout":{"column":[
+                {"text":"Double kill"},{"text":"Headshot, 34 m"},{"text":"Round won"}]}}},
+            {"addon":"example.timer","id":"timer","name":"Round timer","title":"Timer","folder":"","up":false,"panel":{"panel":"timer","layout":{"column":[
+                {"text":"1:24","size":22}]}}},
+            {"addon":"example.plain","id":"plain","name":"Crosshair tips","folder":"","up":false,"desktop":true}]})");
+        const std::string score = away ? R"("top_left","display":"\\\\?\\DISPLAY#CCC0003#3","display_name":"DELL U2723QE")" : R"("top_left")";
+        const auto layout = ombra::ParseJson(R"([{"game":"","panels":[{"addon":"example.score","id":"score","spot":)" + score + R"(},
+            {"addon":"example.score","id":"feed","spot":"top_right"},{"addon":"example.timer","id":"timer","spot":"top_center","hidden":true},
+            {"addon":"example.plain","id":"plain","spot":"bottom_left"}]}])");
+        ombra::JsonValue reply = panels, config = ombra::JsonValue::MakeObject(), flat = ombra::SerializeConfigFlat(ombra::Config{});
+        if (game) {
+            ombra::JsonValue g = ombra::JsonValue::MakeObject();
+            g.Set("exe", ombra::JsonValue::MakeStr("cs2.exe"));
+            g.Set("name", ombra::JsonValue::MakeStr("Counter-Strike 2"));
+            reply.Set("game", std::move(g));
+        }
+        flat.Set("ui.hud_layout", layout);
+        if (off) flat.Set("ui.toast_enabled", ombra::JsonValue::MakeBool(false));
+        flat.Set("capture.target", ombra::JsonValue::MakeStr(target));
+        config.Set("config", std::move(flat));
+        const auto addons = ombra::ParseJson(R"({"addons":[{"addon":"example.score","settings":[
+            {"id":"weapons","type":"checkbox","title":"Weapon names","default":true},
+            {"id":"units","type":"dropdown","title":"Distance","default":"m","options":[{"value":"m","title":"Metres"},{"value":"ft","title":"Feet"}]},
+            {"id":"lines","type":"number","title":"Lines in the kill feed","default":4,"min":1,"max":8,"step":1},
+            {"id":"ace","type":"event","title":"Ace","default":"clip","kind":"kill"},
+            {"id":"names","type":"dropdown","title":"Names","default":"all","options":[{"value":"all","title":"Everyone"},{"value":"team","title":"My team"},
+                {"value":"enemy","title":"The enemy team"},{"value":"none","title":"Nobody"}]},
+            {"id":"tag","type":"text","title":"Your name in game","default":"","max_length":24,"required":true},
+            {"id":"note","type":"info","title":"The score comes from the game itself, so it may lag a second behind. It stays hidden while you are dead, and in the warm-up before a match starts."},
+            {"id":"cs2","type":"checkbox","title":"On","default":true},
+            {"id":"bomb","type":"checkbox","title":"Bomb timer","default":true}],
+            "game_settings":[{"game":"cs2.exe","title":"Counter-Strike 2","switch":"cs2","settings":["bomb"]}]},
+            {"addon":"example.timer","settings":[{"id":"sound","type":"checkbox","title":"Tick in the last ten seconds","default":false}]},
+            {"addon":"example.plain","settings":[]}]})");
+        if (!host_.OpenHud(reply, config, &addons)) return Fail("fixture arrange: not opened");
+        Settle();
+    }
+
     void Status() {
         Frame();
         const ActiveScreen s = host_.ActiveScreenForDriver();
         std::printf("  screen %s%s%s, %zu text items\n",
-                    s == ActiveScreen::Home ? "home" : s == ActiveScreen::Settings ? "settings" : s == ActiveScreen::Setup ? "setup" : "clips",
+                    s == ActiveScreen::Home ? "home" : s == ActiveScreen::Settings ? "settings" : s == ActiveScreen::Setup ? "setup" : s == ActiveScreen::Hud ? "arrange" : "clips",
                     host_.ModalOpen() ? ", modal open" : "", host_.PopupOpen() ? ", popup open" : "",
                     probe_->texts.size());
     }
@@ -1535,7 +1770,43 @@ private:
                     }
                 }
             }
+            problems += LintRowHeights();
             std::printf("  %d problem%s\n", problems, problems == 1 ? "" : "s");
+        }
+        return problems;
+    }
+
+    // Framed controls (buttons, fields, selects...) of the Settings page side by side on one center
+    // line whose heights differ: they read as misaligned.
+    int LintRowHeights() {
+        SettingsScreen* s = host_.GetSettingsScreen();
+        if (!s || host_.ActiveScreenForDriver() != ActiveScreen::Settings) return 0;
+        std::vector<Widget*> todo, framed;
+        for (const auto& c : s->ScrollAreaForTest().children) todo.push_back(c.get());
+        while (!todo.empty()) {
+            Widget* w = todo.back();
+            todo.pop_back();
+            if (!w || !w->visible) continue;
+            const D2D1_RECT_F& b = w->bounds;
+            const bool frame = dynamic_cast<ButtonControl*>(w) || dynamic_cast<TextFieldControl*>(w) ||
+                               dynamic_cast<SelectControl*>(w) || dynamic_cast<StepperControl*>(w) ||
+                               dynamic_cast<SegmentedControl*>(w) || dynamic_cast<PathControl*>(w) ||
+                               dynamic_cast<KeyCaptureControl*>(w);
+            if (frame && b.right > b.left && b.bottom > b.top) framed.push_back(w);
+            w->AppendChildren(todo);
+        }
+        int problems = 0;
+        for (size_t i = 0; i < framed.size(); ++i) {
+            for (size_t j = i + 1; j < framed.size(); ++j) {
+                const D2D1_RECT_F &a = framed[i]->bounds, &b = framed[j]->bounds;
+                if (a.left < b.right && b.left < a.right) continue;  // one over the other
+                const float ha = a.bottom - a.top, hb = b.bottom - b.top;
+                if (std::abs(Center(a).y - Center(b).y) > 1.5f * opt_.dpi || std::abs(ha - hb) <= 1.0f) continue;
+                ++problems;
+                const float dy = s->ScrollYForTest();
+                const auto shown = [&](D2D1_RECT_F q) { q.top -= dy; q.bottom -= dy; return RectStr(q); };
+                std::printf("  row heights %.0f and %.0f: %s beside %s\n", ha, hb, shown(a).c_str(), shown(b).c_str());
+            }
         }
         return problems;
     }
@@ -1592,6 +1863,22 @@ private:
                 px[i + c] = static_cast<uint8_t>((std::min)(255u, px[i + c] + dst * (255u - a) / 255u));
             }
             px[i + 3] = 255;
+        }
+        std::vector<uint8_t> right;
+        if (int rw = 0, rh = 0; host_.ReadFrame(right, rw, rh, true)) {
+            const int both_w = w + rw, both_h = (std::max)(h, rh);
+            std::vector<uint8_t> both(static_cast<size_t>(both_w) * both_h * 4, 0);
+            for (int y = 0; y < h; ++y) std::copy_n(&px[static_cast<size_t>(y) * w * 4], w * 4, &both[static_cast<size_t>(y) * both_w * 4]);
+            for (int y = 0; y < rh; ++y)
+                for (int x = 0; x < rw; ++x) {
+                    const uint8_t* from = &right[(static_cast<size_t>(y) * rw + x) * 4];
+                    uint8_t*       to   = &both[(static_cast<size_t>(y) * both_w + w + x) * 4];
+                    for (int c = 0; c < 3; ++c) to[c] = static_cast<uint8_t>((std::min)(255u, from[c] + 72u * (255u - from[3]) / 255u));
+                    to[3] = 255;
+                }
+            px = std::move(both);
+            w  = both_w;
+            h  = both_h;
         }
 
         D2D1_RECT_F crop = D2D1::RectF(0, 0, static_cast<float>(w), static_cast<float>(h));
@@ -1681,6 +1968,13 @@ int RunDrive(int argc, wchar_t** argv) {
                 std::printf("FAIL  size must be WxH\n");
                 return 2;
             }
+        } else if (a == L"--second" && i + 1 < argc) {
+            wchar_t extra;
+            if (swscanf_s(argv[++i], L"%dx%d@%f%c", &opt.second_w, &opt.second_h, &opt.second_dpi, &extra, 1u) != 3 || opt.second_w <= 0 ||
+                opt.second_h <= 0 || opt.second_w > 8192 || opt.second_h > 8192 || !(opt.second_dpi >= 0.5f && opt.second_dpi <= 4.0f)) {
+                std::printf("FAIL  the second display must be WxH@SCALE\n");
+                return 2;
+            }
         } else if (a == L"--dpi" && i + 1 < argc) {
             wchar_t* end = nullptr;
             opt.dpi = std::wcstof(argv[++i], &end);
@@ -1710,7 +2004,6 @@ int RunDrive(int argc, wchar_t** argv) {
     // No engine, no GPU: WARP, like --snapshots. --gpu draws on the hardware adapter instead, which
     // the Clips preview needs (WARP has no video decode).
     if (!opt.engine && !opt.gpu) SetSoftwareRendering(true);
-    SetAddonsPageShown(true);
     int rc;
     {
         Driver d(opt);

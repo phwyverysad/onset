@@ -403,11 +403,11 @@ int64_t Ring::MaxAge() const {
     return max_age_qpc_;
 }
 
-void Ring::Barrier(int64_t qpc, std::shared_ptr<const SegmentParams> params) {
+void Ring::Barrier(int64_t qpc, std::shared_ptr<const SegmentParams> params, BarrierKind kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto at = std::upper_bound(barriers_.begin(), barriers_.end(), qpc,
                                      [](int64_t q, const BarrierRec& b) { return q < b.qpc; });
-    barriers_.insert(at, BarrierRec{qpc, std::move(params)});
+    barriers_.insert(at, BarrierRec{qpc, std::move(params), kind});
 }
 
 void Ring::Truncate(int64_t qpc) {
@@ -528,36 +528,61 @@ size_t Ring::TrimCommitted() {
 }
 
 RingPin Ring::Pin(int64_t min_qpc, int64_t max_qpc, TruncateFloor truncate) {
-    return PinImpl(min_qpc, max_qpc, /*covering=*/false, truncate);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return PinSegmentLocked(barriers_.size(), min_qpc, max_qpc, /*covering=*/false, truncate);
 }
 
 RingPin Ring::PinCovering(int64_t min_qpc, int64_t max_qpc, TruncateFloor truncate) {
-    return PinImpl(min_qpc, max_qpc, /*covering=*/true, truncate);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return PinSegmentLocked(barriers_.size(), min_qpc, max_qpc, /*covering=*/true, truncate);
 }
 
-RingPin Ring::PinImpl(int64_t min_qpc, int64_t max_qpc, bool covering, TruncateFloor truncate) {
-    RingPin pin;
+std::vector<RingPin> Ring::PinSegments(int64_t min_qpc, int64_t max_qpc, bool covering, TruncateFloor truncate) {
+    // Before the lock: should the vector throw, its pins let go through Unpin, which takes the mutex.
+    std::vector<RingPin> pins;
     std::lock_guard<std::mutex> lock(mutex_);
+    size_t segment = barriers_.size();
+    while (segment > 0 && barriers_[segment - 1].kind == BarrierKind::kInterruption) --segment;
+    pins.reserve(barriers_.size() - segment + 1);
+    for (; segment <= barriers_.size(); ++segment) {
+        // A window that opens after this segment's last frame, in the gap before the next one or while
+        // recording is down: covering would bring in a GOP from outside it.
+        const int64_t from  = segment == 0 ? min_qpc : (std::max)(min_qpc, barriers_[segment - 1].qpc);
+        const int64_t to    = segment == barriers_.size() ? max_qpc : (std::min)(max_qpc, barriers_[segment].qpc);
+        const auto    first = std::lower_bound(descriptors_.begin(), descriptors_.end(), from,
+                                               [](const AuDescriptor& d, int64_t q) { return d.qpc < q; });
+        if (first == descriptors_.end() || first->qpc >= to) continue;
+        RingPin pin = PinSegmentLocked(segment, min_qpc, max_qpc, covering, truncate);
+        if (!pin.empty()) pins.push_back(std::move(pin));
+    }
+    return pins;
+}
 
-    // A save window may never reach past the newest barrier (nor the truncate cut, when asked) —
-    // clamp the requested floor up to it before searching. If nothing survives at or after it, the
-    // loop below finds no keyframe and Pin() returns an empty window, same as any other
+// Segment 0 is the footage before the first barrier; segment n starts at barriers_[n - 1].
+RingPin Ring::PinSegmentLocked(size_t segment, int64_t min_qpc, int64_t max_qpc, bool covering,
+                               TruncateFloor truncate) {
+    RingPin pin;
+
+    // The window never reaches out of its segment (nor before the truncate cut, when asked): clamp
+    // the requested floor up to the segment's start before searching. If nothing survives at or
+    // after it, the loop below finds no keyframe and the pin is empty, same as any other
     // out-of-range request; that's correct, not a bug to special-case.
-    int64_t floor_qpc = barriers_.empty() ? (std::numeric_limits<int64_t>::min)() : barriers_.back().qpc;
+    const int64_t segment_start =
+        segment == 0 ? (std::numeric_limits<int64_t>::min)() : barriers_[segment - 1].qpc;
+    int64_t floor_qpc = segment_start;
     if (truncate == TruncateFloor::kRespect) floor_qpc = (std::max)(floor_qpc, truncate_qpc_);
     min_qpc = (std::max)(min_qpc, floor_qpc);
+    if (segment < barriers_.size()) max_qpc = (std::min)(max_qpc, barriers_[segment].qpc);
 
-    // The window can only lie inside the newest barrier's segment (that is what the clamp above
-    // guarantees), so its params are the newest barrier's — walking back past a null only matters
-    // for callers that drop bare barriers with no params at all (the synthetic ring tests, and
-    // PipelineSupervisor's audio ring, which has no SPS/PPS concept).
+    // Walking back past a null only matters for callers that drop bare barriers with no params at
+    // all (the synthetic ring tests).
     pin.params_ = base_segment_params_;
-    for (auto it = barriers_.rbegin(); it != barriers_.rend(); ++it) {
-        if (it->params) { pin.params_ = it->params; break; }
+    for (size_t i = segment; i > 0; --i) {
+        if (barriers_[i - 1].params) { pin.params_ = barriers_[i - 1].params; break; }
     }
 
     // T_start = oldest keyframe with qpc >= min_qpc; covering: the newest keyframe at or before it,
-    // if one lies inside the newest barrier's segment.
+    // if one lies inside the segment.
     auto start = descriptors_.end();
     auto covering_start = descriptors_.end();
     for (auto it = descriptors_.begin(); it != descriptors_.end(); ++it) {
@@ -573,12 +598,13 @@ RingPin Ring::PinImpl(int64_t min_qpc, int64_t max_qpc, bool covering, TruncateF
     while (end != descriptors_.end() && end->qpc < max_qpc) ++end;
     if (end == start) return pin;  // max_qpc at or before the first keyframe: nothing to hold
 
-    pin.ring_ = this;
-    pin.id_   = next_reader_id_++;
-    if (!barriers_.empty()) pin.segment_floor_ = barriers_.back().qpc;
+    pin.segment_floor_ = segment_start;
     pin.aus_.assign(start, end);
     pin.tail_qpc_ = pin.aus_.back().qpc;
-    readers_.push_back(Reader{pin.id_, start->qpc, false});
+    readers_.push_back(Reader{next_reader_id_, start->qpc, false});
+    // Last: were anything above to throw, letting go of the pin would take the mutex held here.
+    pin.id_   = next_reader_id_++;
+    pin.ring_ = this;
     return pin;
 }
 

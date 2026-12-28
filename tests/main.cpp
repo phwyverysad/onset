@@ -12,10 +12,10 @@
 #include "support/test_env.h"
 #include "support/watchdog.h"
 
+#include "ombra/encoder_health.h"
 #include "ombra/log.h"
 #include "ombra/mux.h"
 #include "ombra/util.h"
-#include "ombra-ui/screens.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -48,14 +48,20 @@ int main(int argc, char** argv) {
         wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
         return wargv ? ombra::RunAddonFetchChild(wargc, wargv) : 1;
     }
+    // The encoder health child (encoder_health.h), likewise.
+    if (argc > 1 && std::strcmp(argv[1], "encprobe") == 0) {
+        int       wargc = 0;
+        wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+        std::wstring rest;
+        for (int i = 2; wargv && i < wargc; ++i) rest.append(i > 2 ? L" " : L"").append(wargv[i]);
+        return ombra::RunEncoderHealthChild(rest);
+    }
     if (argc > 3 && std::strcmp(argv[1], "--dump-stuck") == 0) {
         int       wargc = 0;
         wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
         return wargv && wargc > 3 ? ombra::test::RunDumpChild(wargv[2], wargv[3]) : 1;
     }
     ombra::test::InitTestEnvironment();
-    // UI tests cover the Add-ons page while release builds hide it (screens.h).
-    ombra_ui::SetAddonsPageShown(true);
 
     bool                gpu   = EnvOn(L"OMBRA_TEST_GPU");
     bool                audio = EnvOn(L"OMBRA_TEST_AUDIO");

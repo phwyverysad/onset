@@ -512,12 +512,13 @@ TEST_CASE("schema: implemented flags read as deliberate, not leftover") {
 
 TEST_CASE("schema: Raw key shape validation — accept and reject cases") {
     auto keys = RawConfigKeys();
-    CHECK(keys.size() == 5);
+    CHECK(keys.size() == 6);
     CHECK(std::find(keys.begin(), keys.end(), "addons") != keys.end());
     CHECK(std::find(keys.begin(), keys.end(), "capture.monitors") != keys.end());
     CHECK(std::find(keys.begin(), keys.end(), "audio.sources") != keys.end());
     CHECK(std::find(keys.begin(), keys.end(), "games.list") != keys.end());
     CHECK(std::find(keys.begin(), keys.end(), "ui.themes") != keys.end());
+    CHECK(std::find(keys.begin(), keys.end(), "ui.hud_layout") != keys.end());
 
     std::string err;
     JsonValue good_strs = JsonValue::MakeArray();
@@ -603,7 +604,7 @@ TEST_CASE("schema: ring sizing counts overshoot and scales with buffer.seconds")
     CHECK(s.audio_overshoot == static_cast<int64_t>(audio.ring_overshoot));
 
     const RingSizing half = ComputeRingSizing(cfg, 60.0);
-    CHECK(half.video_capacity * 2 == doctest::Approx(static_cast<double>(s.video_capacity)).epsilon(0.001));
+    CHECK(static_cast<double>(half.video_capacity) * 2 == doctest::Approx(static_cast<double>(s.video_capacity)).epsilon(0.001));
     CHECK(half.video_overshoot == s.video_overshoot);  // overshoot doesn't scale with the buffer
 
     // buffer.max_bytes overrides the capacity only.

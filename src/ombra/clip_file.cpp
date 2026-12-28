@@ -455,9 +455,11 @@ bool ReadMovie(const File& f, Movie& m, std::string& error) {
 // the first one's, since a save whose encoder fell behind holds a frame for several ticks and that
 // can be the first frame.
 uint64_t FrameDuration(const Track& v) {
-    if (v.samples.size() < 2) return v.duration;
-    uint64_t d = 0;
+    uint64_t d = v.samples.size() < 2 ? v.duration : 0;
     for (size_t i = 1; i < v.samples.size() && d != 1; ++i) d = std::gcd(d, v.samples[i].dts - v.samples[i - 1].dts);
+    // Under 10 fps is little but a held frame, whose durations don't tell the rate. MuxWriteMp4's
+    // timescale does; other tools' (600 for QuickTime, 10000 or more for ffmpeg) is no rate.
+    if (v.timescale < 600 && d * 10 > v.timescale) return 1;
     return d;
 }
 
@@ -600,6 +602,7 @@ bool ReadClipInfo(const std::wstring& path, ClipInfo& out, std::string* error) {
     out.fps = fps;
     out.duration_s = static_cast<double>(v.duration) / v.timescale;
     out.video_offset_s = v.TimeOf(0);
+    out.video_frames = v.samples.size();
     for (const Sample& s : v.samples) {
         if (s.sync) out.keyframes_s.push_back(v.TimeOf(s.dts));
         out.video_bytes += s.size;
@@ -691,7 +694,12 @@ TrimResult TrimClip(const std::wstring& src, const std::wstring& dst, double sta
         if (v.TimeOf(v.samples[i].dts) >= end_s - eps) { v1 = i; break; }
     }
     const uint64_t dts0 = v.samples[v0].dts;
-    const uint64_t dts1 = v1 < v.samples.size() ? v.samples[v1].dts : v.duration;
+    uint64_t dts1 = v1 < v.samples.size() ? v.samples[v1].dts : v.duration;
+    // The last frame may be held for seconds (over a GPU hang): only up to the end asked for.
+    const uint64_t last_dts = v.samples[v1 - 1].dts;
+    const uint64_t shown    = (dts1 - last_dts) / frame_dur;
+    const double   wanted   = (std::max)(std::ceil((end_s - eps - v.TimeOf(last_dts)) * fps), 1.0);
+    if (wanted < static_cast<double>(shown)) dts1 = last_dts + frame_dur * static_cast<uint64_t>(wanted);
     r.start_s = v.TimeOf(dts0);
     r.end_s = v.TimeOf(dts1);
 
@@ -731,7 +739,7 @@ TrimResult TrimClip(const std::wstring& src, const std::wstring& dst, double sta
     // exiting, a full disk) never leaves an unplayable .mp4 the Clips grid would list.
     const VideoCodec codec = *CodecOfEntry(v.entry);
     const std::wstring part = dst + L".part";
-    const uint32_t last_ticks = static_cast<uint32_t>((dts1 - v.samples[v1 - 1].dts) / frame_dur);
+    const uint32_t last_ticks = static_cast<uint32_t>((dts1 - last_dts) / frame_dur);
     // A marker's `ms` counts from the source's first frame, not its presentation time.
     const MuxMarkers markers = CutFileMarkers(m.markers_json, r.start_s - v.TimeOf(0), r.end_s - v.TimeOf(0), fps);
     if (!MuxWriteMp4(part, codec_header, v.width, v.height, fps, samples, read, audio, codec, last_ticks, PictureOf(v),

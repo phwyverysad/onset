@@ -74,7 +74,13 @@ msgstr ""
 msgid ""
 "  addon dev FOLDER\n"
 "        Link the add-on you are making in FOLDER and allow what its addon.json asks for.\n"
-"        Needs \"developer.addons\": true in Onset's config.json.\n"
+"        Needs \"Run add-ons you're making\" on in Settings > Add-ons, under Developer.\n"
+msgstr ""
+
+#: src/ombra/cli.cpp
+msgid ""
+"  addon run ID --game EXE\n"
+"        Run a linked add-on as if that game had started. Ctrl+C ends it.\n"
 msgstr ""
 
 #: src/ombra/cli.cpp
@@ -149,18 +155,93 @@ msgstr "已存在同名预设"
 msgid "another theme has that name"
 msgstr "已有其他主题使用该名称"
 
+#: src/ombra/displays_down.h
+msgid "Your main display isn't recording"
+msgstr "主显示器未在录制"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} isn't recording"
+msgstr "显示器 {0} 未在录制"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays isn't recording"
+msgid_plural "{0} of {1} displays aren't recording"
+msgstr[0] "{0}/{1} 个显示器未在录制"
+
+#: src/ombra/displays_down.h
+msgid "Main display stopped"
+msgstr "主显示器已停止"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} stopped"
+msgstr "显示器 {0} 已停止"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} stopped"
+msgid_plural "{0} of {1} stopped"
+msgstr[0] "{0}/{1} 个已停止"
+
+#: src/ombra/displays_down.h
+msgid "Your main display wasn't recording"
+msgstr "主显示器当时未在录制"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Display {0} wasn't recording"
+msgstr "显示器 {0} 当时未在录制"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "{0} of {1} displays wasn't recording"
+msgid_plural "{0} of {1} displays weren't recording"
+msgstr[0] "{1} 个显示器中有 {0} 个当时未在录制"
+
+#: src/ombra/displays_down.h
+msgid "No picture from your main display"
+msgstr "主显示器没有画面"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from Display {0}"
+msgstr "显示器 {0} 没有画面"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "No picture from {0} of {1} displays"
+msgid_plural "No picture from {0} of {1} displays"
+msgstr[0] "{1} 个显示器中有 {0} 个没有画面"
+
+#: src/ombra/displays_down.h
+msgid "Recording, except your main display"
+msgstr "正在录制，主显示器除外"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except Display {0}"
+msgstr "正在录制，显示器 {0} 除外"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/displays_down.h
+msgid "Recording, except {0} of {1} displays"
+msgid_plural "Recording, except {0} of {1} displays"
+msgstr[0] "正在录制，{1} 个显示器中有 {0} 个除外"
+
 #: src/ombra/engine_pipe.cpp
 msgid "Onset — Instant Replay on"
-msgstr ""
+msgstr "Onset — 即时回放已开启"
 
 #: src/ombra/engine_pipe.cpp
 msgid "Onset — Instant Replay off"
-msgstr ""
+msgstr "Onset — 即时回放已关闭"
 
 #: src/ombra/hotkey_spec.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Onset can't bind that key."
-msgstr ""
+msgstr "Onset 无法绑定该按键。"
 
 #: src/ombra/hotkey_spec.cpp
 msgid "Add Ctrl, Alt or Win, or it fires while you type."
@@ -171,6 +252,8 @@ msgid "Alt+F4 closes windows."
 msgstr "Alt+F4 会关闭窗口。"
 
 #: src/ombra/marker.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Marker"
 msgstr "标记"
 
@@ -254,6 +337,25 @@ msgstr "正在录制片段"
 msgid "{0} left"
 msgstr "剩余 {0}"
 
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip saves by itself"
+msgstr "片段会自动保存"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "No need to press anything"
+msgstr "无需按任何键"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Clipping {0}"
+msgstr "正在截取 {0}"
+
+#: src/ombra/save_toast.h
+msgid "Saves by itself"
+msgstr "会自动保存"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
 msgid "{0} min {1} s"
@@ -278,6 +380,16 @@ msgstr "{0} 小时"
 
 #: src/ombra/save_toast.h
 #: src/ombra-ui/toast_window.cpp
+msgid "Nothing to save"
+msgstr "没有可保存的内容"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Recording has been down for {0}"
+msgstr "录制已中断 {0}"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
 msgid "Recording saved"
 msgstr "录制已保存"
 
@@ -294,6 +406,17 @@ msgstr "录制已恢复"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
+msgid "{0} clip recovered"
+msgid_plural "{0} clips recovered"
+msgstr[0] "已恢复 {0} 个片段"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/toast_window.cpp
+msgid "Clip recovered"
+msgstr "片段已恢复"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
 msgid "{0} clip saved"
 msgid_plural "{0} clips saved"
 msgstr[0] "已保存 {0} 个片段"
@@ -302,6 +425,28 @@ msgstr[0] "已保存 {0} 个片段"
 #: src/ombra/save_toast.h
 msgid "Last {0}"
 msgstr "最近 {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} clip"
+msgid_plural "Saved {0} of {1} clips"
+msgstr[0] "已保存 {1} 个片段中的 {0} 个"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra/save_toast.h
+msgid "Saved {0} of {1} part"
+msgid_plural "Saved {0} of {1} parts"
+msgstr[0] "已保存 {1} 个部分中的 {0} 个"
+
+#: src/ombra/save_toast.h
+msgid "Save again to retry the rest"
+msgstr "再次保存以重试其余部分"
+
+#: src/ombra/save_toast.h
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "See the log"
+msgstr "查看日志"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/save_toast.h
@@ -355,6 +500,14 @@ msgstr "即时回放已关闭"
 msgid "Waiting for a game"
 msgstr "等待游戏启动"
 
+#: src/ombra/tray.cpp
+msgid "Not recording: GPU not responding"
+msgstr "未在录制：GPU 没有响应"
+
+#: src/ombra/tray.cpp
+msgid "Not recording: capture keeps failing"
+msgstr "未在录制：捕获持续失败"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra/tray.cpp
 msgid "{0} · last {1}"
@@ -401,9 +554,54 @@ msgstr "获取日志"
 msgid "Exit"
 msgstr "退出"
 
+#: src/ombra-ui/addon_settings.cpp
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Required"
+msgstr "必需权限"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Onset's engine didn't answer."
-msgstr ""
+msgstr "Onset 引擎没有响应。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs a newer Onset"
+msgstr "需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs Onset {0} or newer"
+msgstr "需要 Onset {0} 或更高版本"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs a newer Onset"
+msgstr "已安装 {0}  ·  {1} 需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} installed  ·  {1} needs Onset {2} or newer"
+msgstr "已安装 {0}  ·  {1} 需要 Onset {2} 或更高版本"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} to {1}"
+msgstr "{0} 至 {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}."
+msgstr "已更新：{0}。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Updated {0}, but couldn't look for the rest: {1}"
+msgstr "已更新：{0}。无法检查其余插件：{1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Couldn't look for updates: {0}"
+msgstr "无法检查更新：{0}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "From a folder"
@@ -426,6 +624,15 @@ msgstr "无法读取其清单文件。"
 msgid "Not allowed yet"
 msgstr "尚未允许"
 
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update to {0} to use it"
+msgstr "更新到 {0} 后即可使用"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Needs an update from its author"
+msgstr "需要作者发布更新"
+
 #: src/ombra-ui/addons_page.cpp
 msgid "Turned off: it crashed 3 times in 5 minutes"
 msgstr "已停用：5 分钟内崩溃了 3 次"
@@ -435,12 +642,17 @@ msgstr "已停用：5 分钟内崩溃了 3 次"
 msgid "Needs {0} before it can run"
 msgstr "运行前需要 {0}"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "Restart Counter-Strike 2 to get its events"
+msgstr "重启 Counter-Strike 2 以获取游戏事件"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "{0} installed  ·  {1} is out"
 msgstr "已安装 {0}  ·  {1} 已发布"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/hud_screen.cpp
 #: src/ombra-ui/screens.cpp
 msgid "Off"
 msgstr "关闭"
@@ -449,6 +661,22 @@ msgstr "关闭"
 #: src/ombra-ui/addons_page.cpp
 msgid "In a clip's menu: {0}"
 msgstr "在片段菜单中：{0}"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs on every saved clip"
+msgstr "对每个保存的片段运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time"
+msgstr "一直运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All its games are off"
+msgstr "其所有游戏均已关闭"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs while you play any game"
+msgstr "玩任意游戏时运行"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -460,8 +688,16 @@ msgid "On"
 msgstr "开启"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Save clips from what Onset keeps"
-msgstr ""
+msgid "Read every clip Onset saves, and any clip you use it on"
+msgstr "读取 Onset 保存的每个片段，以及所选中的片段"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read every clip Onset saves"
+msgstr "读取 Onset 保存的每个片段"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Save clips from Instant Replay, and mark game moments in your clips and recordings"
+msgstr "从即时回放中保存片段，并在你的片段和录制中标记游戏时刻"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Start and stop recordings of its own, and mark moments in them"
@@ -469,7 +705,7 @@ msgstr "自行开始和停止录制，并标记录制中的时刻"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "See what Onset is recording, and when games start and end"
-msgstr ""
+msgstr "查看 Onset 正在录制的内容，以及游戏的开始和结束"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Turn Instant Replay on and off"
@@ -486,6 +722,73 @@ msgstr "用它生成新片段，保存在片段库中该片段旁边"
 #: src/ombra-ui/addons_page.cpp
 msgid "Show its progress while it works"
 msgstr "工作时显示进度"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read your live Counter-Strike 2 match. Onset keeps a small config file in the Counter-Strike 2 folder for this, and removes it when you turn the add-on off"
+msgstr "读取你正在进行的 Counter-Strike 2 比赛。为此，Onset 会在 Counter-Strike 2 文件夹中保留一个小型配置文件，并在你关闭插件时将其移除"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Use the internet and your local network. It can send out anything it can read"
+msgstr "使用互联网和本地网络。它能把可读取的任何内容发送出去"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show its own windows. While it runs, it can see your screen"
+msgstr "显示自己的窗口。运行期间，它可以看到你的屏幕"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Read your game's fps and GPU stats"
+msgstr "读取游戏帧率和显卡数据"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Show things over your game"
+msgstr "在游戏画面上显示内容"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "See and control media playback (music/video)"
+msgstr "查看和控制媒体播放（音乐/视频）"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Kept apart: it can't open your other files, programs or games."
+msgstr "相互隔离：它无法打开你的其他文件、程序或游戏。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs when you pick “{0}” on a clip"
+msgstr "在片段上选择“{0}”时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs every time a clip is saved"
+msgstr "每次保存片段时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game"
+msgstr "仅在玩游戏时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs only while you play a game it covers"
+msgstr "仅在玩其支持的游戏时运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Runs all the time once you set one of its panels to Always"
+msgstr "将它的任一面板设为“始终”后，会一直运行"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} marked"
+msgid_plural "{0} marked"
+msgstr[0] "{0} 项标记"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} clipped"
+msgid_plural "{0} clipped"
+msgstr[0] "{0} 项存为片段"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} off"
+msgid_plural "{0} off"
+msgstr[0] "{0} 项关闭"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Couldn't install from that folder"
@@ -515,7 +818,7 @@ msgstr "来自 {0}，版本 {1}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "not checked by Onset"
-msgstr ""
+msgstr "未经 Onset 检查"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -524,7 +827,7 @@ msgstr "来自 {0}"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "From Onset's add-on catalog, checked against its checksum"
-msgstr ""
+msgstr "来自 Onset 插件目录，已核对校验和"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Full access to your files and network"
@@ -533,6 +836,10 @@ msgstr "完全访问你的文件和网络"
 #: src/ombra-ui/addons_page.cpp
 msgid "Like any program you install. Nothing holds it to the list below: that is its author's own description."
 msgstr "与你安装的任何程序一样。以下列表没有任何约束力：它只是作者的自行描述。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Run every time a clip is saved"
+msgstr "每次保存片段时运行"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -560,10 +867,22 @@ msgstr "运行时机"
 msgid "When you pick “{0}” on a clip"
 msgstr "在片段上选择“{0}”时"
 
+#: src/ombra-ui/addons_page.cpp
+msgid "While you play any game"
+msgstr "玩任意游戏时"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "While you play {0}"
 msgstr "玩 {0} 时"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "All the time, once you set one of its panels to Always"
+msgstr "将它的任一面板设为“始终”后，一直运行"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every time a clip is saved"
+msgstr "每次保存片段时"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "UPDATES"
@@ -572,10 +891,6 @@ msgstr "更新"
 #: src/ombra-ui/addons_page.cpp
 msgid "Its new releases wait for you to press Update: nobody checks them"
 msgstr "新版本需要你手动点击“更新”：无人审核"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Kept apart: it reaches only what is listed here, not your other files, programs or games."
-msgstr "相互隔离：它只能访问此处列出的内容，无法访问你的其他文件、程序或游戏。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Updating…"
@@ -620,15 +935,23 @@ msgstr "插件"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "They add to what Onset does, each in a process of its own."
-msgstr ""
+msgstr "它们为 Onset 扩展功能，每个插件运行在独立进程中。"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Install from a folder…"
-msgstr "从文件夹安装…"
+msgid "Install from a folder"
+msgstr "从文件夹安装"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Its settings"
 msgstr "插件设置"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Downloading and checking it…"
+msgstr "正在下载并检查…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Try again"
+msgstr "重试"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -640,12 +963,16 @@ msgid "More"
 msgstr "更多"
 
 #: src/ombra-ui/addons_page.cpp
+msgid "Update by itself"
+msgstr "自动更新"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Uninstall"
 msgstr "卸载"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Onset's engine didn't answer, so add-ons can't be listed."
-msgstr ""
+msgstr "Onset 引擎没有响应，无法列出插件。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Looking for add-ons…"
@@ -656,16 +983,73 @@ msgid "No add-ons installed yet."
 msgstr "尚未安装任何插件。"
 
 #: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Updates"
+msgstr "更新"
+
+#: src/ombra-ui/addons_page.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Check now"
+msgstr "立即检查"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update add-ons automatically"
+msgstr "自动更新插件"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Add-ons from Onset's catalog update when Onset looks for its own updates. One that asks for more access waits for you."
+msgstr "Onset 检查自身更新时，会一并更新 Onset 目录中的插件。需要更多权限的插件会等你确认。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for Onset's updates is off (Advanced), so they update only from Check now."
+msgstr "检查 Onset 更新已关闭（“高级”），因此插件只在点击“立即检查”时更新。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Looking for updates…"
+msgstr "正在检查更新…"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "An update waits for you above."
+msgstr "上方有一个更新等你确认。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} updates wait for you above."
+msgstr "上方有 {0} 个更新等你确认。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs an update from its author."
+msgstr "{0} 需要作者发布更新。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need an update from their authors."
+msgstr "{0} 个插件需要作者发布更新。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Every add-on is up to date."
+msgstr "所有插件均为最新版本。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset"
+msgstr "更新 Onset"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Look for it"
+msgstr "检查"
+
+#: src/ombra-ui/addons_page.cpp
 msgid "Developer"
 msgstr "开发者"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Run add-ons from a folder"
-msgstr "从文件夹运行插件"
+msgid "Run add-ons you're making"
+msgstr "运行你正在开发的插件"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "For add-ons you're making: \"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
-msgstr ""
+msgid "\"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed."
+msgstr "执行 \"onset addon dev FOLDER\" 可链接一个插件，无需安装即可运行。它们未经审核或签名。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Unlink"
@@ -680,20 +1064,46 @@ msgid "Linked add-ons show here once this is saved."
 msgstr "保存后，已链接的插件会显示在此处。"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Reset to defaults"
-msgstr "恢复默认值"
+msgid "In your HUD"
+msgstr "在你的 HUD 中"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Required"
-msgstr "必需权限"
+msgid "Where it shows over your game, its size and its look."
+msgstr "它在游戏上显示的位置、大小和外观。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Turn it on and save to arrange it."
+msgstr "开启并保存后即可调整。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Arrange"
+msgstr "调整布局"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "What it says it does"
+msgstr "声称的功能"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "What it can do"
+msgstr "所能做的事情"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It has no settings."
+msgstr "该插件没有可配置的设置。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "Reset to defaults"
+msgstr "恢复默认值"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Needed before it can run"
 msgstr "运行前需要"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "It has no settings."
-msgstr "该插件没有可配置的设置。"
+#: src/ombra-ui/clips_screen.cpp
+#: src/ombra-ui/hud_screen.cpp
+msgid "Clip"
+msgstr "片段"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -711,6 +1121,89 @@ msgstr "正在卸载…"
 #: src/ombra-ui/addons_page.cpp
 msgid "It couldn't be installed."
 msgstr "安装失败。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to get the latest version of {0}"
+msgstr "更新 Onset 以获取 {0} 的最新版本"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use {0}"
+msgstr "更新 Onset 以使用 {0}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to get the latest version of {0} add-ons"
+msgstr "更新 Onset 以获取 {0} 个插件的最新版本"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use {0} add-ons"
+msgstr "更新 Onset 以使用 {0} 个插件"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Update Onset to use or update {0} add-ons"
+msgstr "更新 Onset 以使用或更新 {0} 个插件"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is ready to install."
+msgstr "Onset {0} 已可安装。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is out."
+msgstr "Onset {0} 已发布。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs a newer Onset"
+msgstr "{0} 的最新版本需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs a newer Onset"
+msgstr "{0} 需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest version of {0} needs Onset {1}"
+msgstr "{0} 的最新版本需要 Onset {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} needs Onset {1}"
+msgstr "{0} 需要 Onset {1}"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "The latest versions of {0} add-ons need a newer Onset"
+msgstr "{0} 个插件的最新版本需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Onset"
+msgstr "{0} 个插件需要更新版本的 Onset"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "{0} add-ons need a newer Onset to run or update"
+msgstr "{0} 个插件需要更新版本的 Onset 才能运行或更新"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/addons_page.cpp
+msgid "Onset {0} is out and may be enough."
+msgstr "Onset {0} 已发布，可能已满足要求。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It isn't out yet."
+msgstr "该版本尚未发布。"
+
+#: src/ombra-ui/addons_page.cpp
+msgid "It wasn't out when Onset last looked."
+msgstr "Onset 上次检查时，该版本尚未发布。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "That isn't a GitHub link. Paste the address of an add-on's GitHub page, or of a list's .json file."
@@ -730,7 +1223,7 @@ msgstr "插件的 GitHub 页面，或他人分享的插件列表。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Not checked by Onset. Before anything installs, you see what it can reach."
-msgstr ""
+msgstr "未经 Onset 检查。安装前，你会看到它能够访问什么。"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Add"
@@ -747,10 +1240,6 @@ msgstr "官方插件发布后会显示在这里。"
 #: src/ombra-ui/addons_page.cpp
 msgid "Couldn't get the list of add-ons"
 msgstr "无法获取插件列表"
-
-#: src/ombra-ui/addons_page.cpp
-msgid "Try again"
-msgstr "重试"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
@@ -785,21 +1274,17 @@ msgid "Runs beside the game"
 msgstr "随游戏一起运行"
 
 #: src/ombra-ui/addons_page.cpp
-msgid "Downloading and checking it…"
-msgstr "正在下载并检查…"
-
-#: src/ombra-ui/addons_page.cpp
 msgid "Installed"
 msgstr "已安装"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Not checked by Onset"
-msgstr ""
+msgstr "未经 Onset 检查"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/addons_page.cpp
 msgid "A list shared by {0}  ·  not checked by Onset"
-msgstr ""
+msgstr "由 {0} 分享的列表  ·  未经 Onset 检查"
 
 #: src/ombra-ui/addons_page.cpp
 msgid "Remove this list"
@@ -1012,16 +1497,37 @@ msgid "Click or press"
 msgstr "点击或按键"
 
 #: src/ombra-ui/clips_screen.cpp
+msgid "You can open the clip when it's done. Stopping it now throws away what it was making, not your clip."
+msgstr "处理完成后即可打开此片段。现在停止只会丢弃正在生成的内容，不会影响原片段。"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "It also skips the other saved clips waiting for it."
+msgstr "其他等待处理的已保存片段也会被跳过。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/clips_screen.cpp
+msgid "{0} is working on this clip"
+msgstr "{0} 正在处理此片段"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Stop it"
+msgstr "停止"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Let it finish"
+msgstr "等待完成"
+
+#: src/ombra-ui/clips_screen.cpp
 msgid "Couldn't start the add-on"
 msgstr "无法启动插件"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "This clip is being trimmed"
-msgstr "此片段正在裁剪中"
+msgid "This clip is in use"
+msgstr "此片段正在使用中"
 
 #: src/ombra-ui/clips_screen.cpp
-msgid "It opens again when the trim is saved."
-msgstr "保存裁剪结果后即可再次打开。"
+msgid "A trim or an add-on is working on it. It opens again when that's done."
+msgstr "正在裁剪，或有插件正在处理它。完成后即可再次打开。"
 
 #: src/ombra-ui/clips_screen.cpp
 #: src/ombra-ui/screens.cpp
@@ -1163,6 +1669,14 @@ msgid "Turned off"
 msgstr "已停用"
 
 #: src/ombra-ui/clips_screen.cpp
+msgid "Turned off after crashing"
+msgstr "崩溃后已停用"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Needs an update"
+msgstr "需要更新"
+
+#: src/ombra-ui/clips_screen.cpp
 msgid "Not allowed"
 msgstr "未获允许"
 
@@ -1183,8 +1697,9 @@ msgid "All"
 msgstr "全部"
 
 #: src/ombra-ui/clips_screen.cpp
+#: src/ombra-ui/hud_screen.cpp
 msgid "Size"
-msgstr ""
+msgstr "大小"
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "Colors"
@@ -1212,10 +1727,6 @@ msgstr "保存的回放会显示在这里。"
 #: src/ombra-ui/screens.cpp
 msgid "Screenshot"
 msgstr "截图"
-
-#: src/ombra-ui/clips_screen.cpp
-msgid "Clip"
-msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip is HEVC. Windows plays it with Microsoft's HEVC Video Extensions."
@@ -1277,6 +1788,339 @@ msgid "+{0} more"
 msgid_plural "+{0} more"
 msgstr[0] "+{0} 项"
 
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top left"
+msgstr "左上"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom left"
+msgstr "左下"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Top middle"
+msgstr "顶部中间"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Bottom middle"
+msgstr "底部中间"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Top right"
+msgstr "右上"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Bottom right"
+msgstr "右下"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Laptop screen"
+msgstr "笔记本屏幕"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display {0}"
+msgstr "显示器 {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Game's display"
+msgstr "游戏所在显示器"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Another display"
+msgstr "另一台显示器"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Its display is off. Shown on the game's display for now."
+msgstr "它所在的显示器已关闭，暂时显示在游戏所在的显示器上。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "{0} is off. Shown on the game's display for now."
+msgstr "{0} 已关闭，暂时显示在游戏所在的显示器上。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No spot has room for it. Hide another panel first."
+msgstr "所有位置都放不下它。请先隐藏其他面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room here"
+msgstr "此处放不下"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Arrange your HUD"
+msgstr "调整 HUD 布局"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Drag a panel to another spot, or click it to change it."
+msgstr "将面板拖到其他位置，或点击面板进行修改。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Layout for"
+msgstr "布局适用于"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "All games"
+msgstr "所有游戏"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Only {0}"
+msgstr "仅 {0}"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-ons can show panels here too."
+msgstr "插件也可以在这里显示面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hidden"
+msgstr "已隐藏"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Open settings"
+msgstr "打开设置"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/overlay_window.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Notifications"
+msgstr "通知"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Turned off in Settings"
+msgstr "已在设置中关闭"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Move"
+msgstr "移动"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Show"
+msgstr "显示"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "No room in its spot"
+msgstr "所在位置放不下"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "And {0} more"
+msgstr "还有 {0} 个"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Reset layout"
+msgstr "重置布局"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Discard"
+msgstr "放弃更改"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/navigation.cpp
+msgid "Save"
+msgstr "保存"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The same in every game."
+msgstr "在所有游戏中相同。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Look"
+msgstr "视觉风格"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Attached"
+msgstr "贴边"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Floating"
+msgstr "悬浮"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Floating for now: a panel is at this edge."
+msgstr "暂时悬浮：此边缘已有面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "With a panel in this spot"
+msgstr "此位置已有面板时"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Beside it"
+msgstr "显示在旁边"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Take its place"
+msgstr "取代面板"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In a game the panel makes way until the notification is gone."
+msgstr "在游戏中，面板会让开，通知消失后再回来。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Style"
+msgstr "样式"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Card"
+msgstr "卡片"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Compact"
+msgstr "紧凑"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Details line"
+msgstr "详情行"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Time bar"
+msgstr "时间条"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Duration, sounds and events"
+msgstr "时长、声音和事件"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not now: Record is set to {0}, which leaves panels out."
+msgstr "当前不会：录制对象为“{0}”，不包含面板。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "One window"
+msgstr "单个窗口"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "The game"
+msgstr "游戏窗口"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hides while another program is in fullscreen on its display."
+msgstr "所在显示器上有其他程序全屏时会隐藏。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+msgid "Panel"
+msgstr "面板"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Add-on settings"
+msgstr "插件设置"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Not shown: its spot has no room for it."
+msgstr "未显示：所在位置放不下。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "In games"
+msgstr "游戏中"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/setup_screen.cpp
+msgid "Always"
+msgstr "始终"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "When"
+msgstr "何时"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Display"
+msgstr "显示器"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Small"
+msgstr "小"
+
+#: src/ombra-ui/hud_screen.cpp
+msgctxt "panel size"
+msgid "Medium"
+msgstr "中"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Large"
+msgstr "大"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Background"
+msgstr "背景"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Opacity"
+msgstr "不透明度"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Show in clips"
+msgstr "在片段中显示"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Hide"
+msgstr "隐藏"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Take off the screen"
+msgstr "从屏幕上移除"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Leave without saving?"
+msgstr "不保存就离开？"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes will be lost."
+msgstr "你的更改将丢失。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes to the layout will be lost."
+msgstr "对布局的更改将丢失。"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Leave"
+msgstr "离开"
+
+#: src/ombra-ui/hud_screen.cpp
+#: src/ombra-ui/overlay_window.cpp
+msgid "Keep editing"
+msgstr "继续编辑"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "Your changes couldn't be saved. Try again."
+msgstr "无法保存你的更改，请重试。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The layout couldn't be saved. Try again."
+msgstr "无法保存布局，请重试。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The add-on's settings couldn't be saved. Try again."
+msgstr "无法保存插件设置，请重试。"
+
+#: src/ombra-ui/hud_screen.cpp
+msgid "The notification settings couldn't be saved. Try again."
+msgstr "无法保存通知设置，请重试。"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Last {0} min"
@@ -1295,7 +2139,7 @@ msgstr "编码器预设 {0} 跟不上"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "{0}: Onset dropped {1}% of frames, so clips may stutter"
-msgstr ""
+msgstr "{0}：Onset 丢弃了 {1}% 的帧，片段可能卡顿"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgctxt "frame notice: the {1}"
@@ -1305,7 +2149,7 @@ msgstr "游戏"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "{0}: the {1} sent {2} of {3} fps; Onset dropped none"
-msgstr ""
+msgstr "{0}：{1}只输出了 {3} fps 中的 {2} fps；Onset 未丢帧"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
@@ -1334,10 +2178,24 @@ msgstr "下次启动游戏时生效。"
 msgid "It runs in exclusive fullscreen."
 msgstr "该游戏正在独占全屏模式下运行。"
 
+#: src/ombra-ui/notifications_panel.cpp
+#: src/ombra-ui/screens.cpp
+#: src/ombra-ui/toast_window.cpp
+msgid "Not recording"
+msgstr "未在录制"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "The GPU stopped responding. Onset keeps trying to start again."
+msgstr "GPU 停止响应。Onset 会继续尝试恢复录制。"
+
+#: src/ombra-ui/notifications_panel.cpp
+msgid "Capture keeps failing. Onset keeps trying to start again."
+msgstr "捕获持续失败。Onset 会继续尝试恢复录制。"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoding fell behind and Onset dropped {0}% of frames. Auto switches to a faster preset when that happens."
-msgstr ""
+msgstr "编码速度跟不上，Onset 丢弃了 {0}% 的帧。出现这种情况时，自动模式会切换到更快的预设。"
 
 #: src/ombra-ui/notifications_panel.cpp
 msgid "Encoding takes most of each frame's time, so a busy scene can stutter. Auto switches to a faster preset when that happens."
@@ -1353,20 +2211,8 @@ msgid "Use Auto"
 msgstr "使用自动"
 
 #: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/toast_window.cpp
-msgid "See the log"
-msgstr "查看日志"
-
-#: src/ombra-ui/notifications_panel.cpp
 msgid "Clear"
 msgstr "清除"
-
-#: src/ombra-ui/notifications_panel.cpp
-#: src/ombra-ui/overlay_window.cpp
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Notifications"
-msgstr "通知"
 
 #: src/ombra-ui/notifications_panel.cpp
 #: src/ombra-ui/screens.cpp
@@ -1385,6 +2231,18 @@ msgstr "更早"
 msgid "Nothing earlier"
 msgstr "没有更早的记录"
 
+#: src/ombra-ui/overlay_window.cpp
+msgid "Your changes to your HUD will be lost."
+msgstr "你对 HUD 的更改将会丢失。"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels off"
+msgstr "关闭插件面板"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Turn add-on panels on"
+msgstr "开启插件面板"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/overlay_window.cpp
 msgid "Stop {0}'s recording?"
@@ -1402,6 +2260,32 @@ msgstr "停止"
 #: src/ombra-ui/overlay_window.cpp
 msgid "Keep recording"
 msgstr "继续录制"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Your HUD can't be arranged right now"
+msgstr "暂时无法调整 HUD 布局"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "The saved layout couldn't be read. Onset's log says why."
+msgstr "无法读取已保存的布局。原因见 Onset 的日志。"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Onset didn't answer. Try again in a moment."
+msgstr "Onset 没有响应，请稍后再试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "{0} has nothing to arrange right now"
+msgstr "{0} 目前没有可调整的内容"
+
+#: src/ombra-ui/overlay_window.cpp
+msgid "Try again while it shows something over a game."
+msgstr "请在它于游戏上显示内容时再试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/overlay_window.cpp
+msgid "It isn't showing anything in {0}. Try again once it does."
+msgstr "它目前没有在 {0} 中显示任何内容。请在它显示后再试。"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Auto-Tune Failed"
@@ -1462,11 +2346,11 @@ msgstr "暂不"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Onset crashed"
-msgstr ""
+msgstr "Onset 崩溃了"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "It crashed before setup was finished. Send the crash report to the developer? It has the error, your Windows version and GPUs, and a memory snapshot that may hold personal details."
-msgstr "Ombra 在完成初始设置前崩溃了。是否将崩溃报告发送给开发者？报告包含错误信息、你的 Windows 版本和显卡，以及可能包含个人信息的内存快照。"
+msgstr "Onset 在完成初始设置前崩溃了。是否将崩溃报告发送给开发者？报告包含错误信息、你的 Windows 版本和显卡，以及可能包含个人信息的内存快照。"
 
 #: src/ombra-ui/overlay_window.cpp
 msgid "Send"
@@ -1502,10 +2386,6 @@ msgid "Appearance"
 msgstr "外观"
 
 #: src/ombra-ui/screens.cpp
-msgid "Look"
-msgstr "视觉风格"
-
-#: src/ombra-ui/screens.cpp
 msgid "Layout"
 msgstr "布局"
 
@@ -1528,25 +2408,12 @@ msgstr "浏览"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
-msgid "Always"
-msgstr "始终"
-
-#: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
 msgid "Only in games"
 msgstr "仅游戏中"
 
 #: src/ombra-ui/screens.cpp
 msgid "Displays"
 msgstr "显示器"
-
-#: src/ombra-ui/screens.cpp
-msgid "The game"
-msgstr "游戏窗口"
-
-#: src/ombra-ui/screens.cpp
-msgid "One window"
-msgstr "单个窗口"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -1595,14 +2462,6 @@ msgid "Round"
 msgstr "圆角"
 
 #: src/ombra-ui/screens.cpp
-msgid "Floating"
-msgstr "悬浮"
-
-#: src/ombra-ui/screens.cpp
-msgid "Attached"
-msgstr "贴边"
-
-#: src/ombra-ui/screens.cpp
 msgid "Center"
 msgstr "居中"
 
@@ -1643,28 +2502,12 @@ msgid "Accent"
 msgstr "强调色"
 
 #: src/ombra-ui/screens.cpp
-msgid "Top right"
-msgstr "右上"
+msgid "Top center"
+msgstr "顶部居中"
 
 #: src/ombra-ui/screens.cpp
-msgid "Bottom right"
-msgstr "右下"
-
-#: src/ombra-ui/screens.cpp
-msgid "Top left"
-msgstr "左上"
-
-#: src/ombra-ui/screens.cpp
-msgid "Bottom left"
-msgstr "左下"
-
-#: src/ombra-ui/screens.cpp
-msgid "Card"
-msgstr "卡片"
-
-#: src/ombra-ui/screens.cpp
-msgid "Compact"
-msgstr "紧凑"
+msgid "Bottom center"
+msgstr "底部居中"
 
 #: src/ombra-ui/screens.cpp
 msgid "Comfortable"
@@ -1809,6 +2652,10 @@ msgid "Checking the space left"
 msgstr "正在检查剩余空间"
 
 #: src/ombra-ui/screens.cpp
+msgid "No picture right now"
+msgstr "当前没有画面"
+
+#: src/ombra-ui/screens.cpp
 msgid "Record"
 msgstr "录制"
 
@@ -1850,6 +2697,10 @@ msgstr "引擎没有响应。"
 #: src/ombra-ui/screens.cpp
 msgid "Not responding"
 msgstr "无响应"
+
+#: src/ombra-ui/screens.cpp
+msgid "Trying again"
+msgstr "正在重试"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -1904,6 +2755,28 @@ msgid "Press {0} to save the last {1} second"
 msgid_plural "Press {0} to save the last {1} seconds"
 msgstr[0] "按 {0} 保存最近 {1} 秒"
 
+#: src/ombra-ui/screens.cpp
+msgid "Saving a clip has no shortcut. Set one in Settings."
+msgstr "保存片段没有快捷键，请在“设置”中设置。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: the GPU stopped responding. Retrying."
+msgstr "{0}：GPU 停止响应。正在重试。"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/screens.cpp
+msgid "{0}: capture keeps failing. Retrying."
+msgstr "{0}：捕获持续失败。正在重试。"
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: the GPU stopped responding. Onset keeps trying."
+msgstr "未在录制：GPU 停止响应。Onset 会继续尝试。"
+
+#: src/ombra-ui/screens.cpp
+msgid "Not recording: capture keeps failing. Onset keeps trying."
+msgstr "未在录制：捕获持续失败。Onset 会继续尝试。"
+
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "{0} is ready"
@@ -1933,11 +2806,11 @@ msgstr "问题原因"
 
 #: src/ombra-ui/screens.cpp
 msgid "Exclusive fullscreen is an older mode where the game takes over the display. Windows then gives Onset your desktop instead of the game, so recording is paused until the game leaves that mode."
-msgstr ""
+msgstr "独占全屏是一种较旧的模式，游戏会完全接管显示器。此时 Windows 交给 Onset 的是桌面而非游戏画面，因此在游戏退出该模式前，录制会暂停。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Exclusive fullscreen is an older mode where the game takes over the display. Windows then gives Onset your desktop instead of the game, so clips show the desktop until the game leaves that mode."
-msgstr ""
+msgstr "独占全屏是一种较旧的模式，游戏会完全接管显示器。此时 Windows 交给 Onset 的是桌面而非游戏画面，因此片段中显示的是桌面，直到游戏退出该模式。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Close"
@@ -1950,7 +2823,7 @@ msgstr "解决方法"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "“Disable fullscreen optimizations” is ticked for {0} in Windows. Onset can untick it."
-msgstr ""
+msgstr "Windows 中已为 {0} 勾选“禁用全屏优化”。Onset 可以取消勾选。"
 
 #: src/ombra-ui/screens.cpp
 msgid "The game stays fullscreen. Only the way Windows shows it changes."
@@ -1971,7 +2844,7 @@ msgstr "仅为此游戏修改一项 Windows 设置。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset couldn't untick “Disable fullscreen optimizations”. After you quit the game:"
-msgstr ""
+msgstr "Onset 无法取消勾选“禁用全屏优化”。请在退出游戏后："
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -2027,7 +2900,7 @@ msgstr "稍后"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset restarts to update, which empties the replay buffer."
-msgstr ""
+msgstr "Onset 更新时会重启，回放缓冲将被清空。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Opens the download page in your browser."
@@ -2135,7 +3008,7 @@ msgstr "字体"
 
 #: src/ombra-ui/screens.cpp
 msgid "Inter and Geist ship with Onset; System is Windows' own."
-msgstr ""
+msgstr "Inter 和 Geist 随 Onset 自带；“系统”使用 Windows 自带字体。"
 
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
@@ -2200,16 +3073,8 @@ msgid "Pick one to change its colours, or New to copy the theme you're using."
 msgstr "选择一个主题修改其颜色，或点击“新建”复制当前主题。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Panel"
-msgstr "面板"
-
-#: src/ombra-ui/screens.cpp
 msgid "Click an edge or the middle to place the panel"
 msgstr "点击边缘或中间位置放置面板"
-
-#: src/ombra-ui/screens.cpp
-msgid "Style"
-msgstr "样式"
 
 #: src/ombra-ui/screens.cpp
 msgid "Attached fuses into the edge."
@@ -2267,12 +3132,12 @@ msgid "Rounds the screen's corners while the overlay is open, so it reads as one
 msgstr "打开浮层时让屏幕四角变圆，使整体看起来是一块完整的表面。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Saves and trims, and \"Nothing new to save\"."
-msgstr "保存与裁剪，以及“没有新的内容可保存”。"
+msgid "Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."
+msgstr "保存、裁剪、崩溃后恢复，以及“没有新的内容可保存”。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Started, saved, recovered after a crash."
-msgstr "开始、保存、崩溃后恢复。"
+msgid "Started, saved, cut short, recovered after a crash."
+msgstr "开始、保存、提前结束、崩溃后恢复。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Screenshots"
@@ -2319,20 +3184,28 @@ msgid "Sound"
 msgstr "声音"
 
 #: src/ombra-ui/screens.cpp
+msgid "Edge"
+msgstr "边缘"
+
+#: src/ombra-ui/screens.cpp
+msgid "Attached grows out of the screen's edge. Floating sits just inside it."
+msgstr "“贴边”从屏幕边缘伸出，“悬浮”则位于边缘内侧。"
+
+#: src/ombra-ui/screens.cpp
 msgid "A card, or a pill as wide as its text."
 msgstr "卡片，或与文字等宽的胶囊形。"
 
 #: src/ombra-ui/screens.cpp
-msgid "Details line"
-msgstr "详情行"
+msgid "Animate notifications"
+msgstr "通知动画"
+
+#: src/ombra-ui/screens.cpp
+msgid "Popups slide in and out, and a panel in their spot makes way smoothly."
+msgstr "通知滑入滑出，占着该位置的面板会平滑让开。"
 
 #: src/ombra-ui/screens.cpp
 msgid "A second line: the clip's length and game, or why it failed."
 msgstr "第二行：片段时长和游戏，或失败原因。"
-
-#: src/ombra-ui/screens.cpp
-msgid "Time bar"
-msgstr "时间条"
 
 #: src/ombra-ui/screens.cpp
 msgid "A line along the card's foot runs down until it goes. Not on a pill."
@@ -2352,7 +3225,7 @@ msgstr "在录制和直播中显示"
 
 #: src/ombra-ui/screens.cpp
 msgid "OBS, Discord and Onset's recordings see popups. A saved clip never shows its own."
-msgstr ""
+msgstr "OBS、Discord 和 Onset 的录制中会看到弹窗。保存的片段不会包含自己的弹窗。"
 
 #: src/ombra-ui/screens.cpp
 msgid "No popups. Saves and the buffer work the same; you just aren't told on screen."
@@ -2552,7 +3425,7 @@ msgstr "浏览文件夹…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset's engine didn't answer, so installed games aren't listed. Only the ones you added are."
-msgstr ""
+msgstr "Onset 引擎没有响应，无法列出已安装游戏，仅显示你手动添加的项目。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Riot, Steam, Epic, GOG and Ubisoft Connect games are found on their own. Switch one off and it never counts as a game."
@@ -2646,15 +3519,15 @@ msgstr "正在等待引擎报告显卡信息。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Your GPU has no video encoder, so Onset records on the CPU. That takes several cores and can lower your game's FPS. A driver update won't change it; a lower resolution or frame rate under Capture eases the load."
-msgstr ""
+msgstr "你的显卡没有视频编码器，因此 Onset 使用 CPU 录制。这会占用多个核心并可能降低游戏帧率。更新驱动无法解决；可在“捕获”中降低分辨率或帧率来减轻负担。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Your NVIDIA driver is too old for Onset's GPU encoder, so it records on the CPU. That takes several cores and can lower your game's FPS. Update the driver from NVIDIA's website or the NVIDIA app, then restart Onset."
-msgstr ""
+msgstr "你的 NVIDIA 驱动版本过旧，无法使用 Onset 的 GPU 编码器，因此改用 CPU 录制。这会占用多个核心并可能降低游戏帧率。请从 NVIDIA 官网或 NVIDIA App 更新驱动，然后重启 Onset。"
 
 #: src/ombra-ui/screens.cpp
 msgid "No GPU encoder would start, so Onset records on the CPU. That takes several cores and can lower your game's FPS; updating the GPU driver usually fixes it."
-msgstr ""
+msgstr "GPU 编码器无法启动，因此 Onset 改用 CPU 录制。这会占用多个核心并可能降低游戏帧率；通常更新显卡驱动即可解决。"
 
 #: src/ombra-ui/screens.cpp
 msgid "The CPU encoder works on any PC but takes several cores while recording, which can lower your game's FPS. Pick a GPU if one works."
@@ -2690,7 +3563,7 @@ msgstr "CPU 编码器只能录制 H.264：CPU 上的 AV1 太慢，无法实时�
 
 #: src/ombra-ui/screens.cpp
 msgid "Your NVIDIA driver is too old for AV1, so this GPU records H.264. Update the driver from NVIDIA's website or the NVIDIA app, then restart Onset."
-msgstr ""
+msgstr "你的 NVIDIA 驱动版本过旧，不支持 AV1，因此此显卡录制 H.264。请从 NVIDIA 官网或 NVIDIA App 更新驱动，然后重启 Onset。"
 
 #: src/ombra-ui/screens.cpp
 msgid "This GPU can't encode AV1, so it records H.264."
@@ -2822,7 +3695,7 @@ msgstr "随 Windows 启动"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset starts in the background when you sign in, so the replay buffer is ready before your first game."
-msgstr ""
+msgstr "登录 Windows 时 Onset 会在后台启动，这样在第一款游戏开始前，回放缓冲就已就绪。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Overlay"
@@ -2837,10 +3710,6 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Updates"
-msgstr "更新"
-
-#: src/ombra-ui/screens.cpp
 msgid "Install now"
 msgstr "立即安装"
 
@@ -2851,10 +3720,6 @@ msgstr "更新说明"
 #: src/ombra-ui/screens.cpp
 msgid "Checking…"
 msgstr "正在检查…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check now"
-msgstr "立即检查"
 
 #: src/ombra-ui/screens.cpp
 msgid "Check for updates"
@@ -2870,7 +3735,7 @@ msgstr "自动安装"
 
 #: src/ombra-ui/screens.cpp
 msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
-msgstr ""
+msgstr "在你离开电脑且没有运行游戏时安装。安装会重启 Onset，回放缓冲将被清空。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Setup"
@@ -2961,7 +3826,7 @@ msgstr "资源跟踪"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset's memory, CPU, GPU and frame pacing every 30 s, kept on this PC (up to 50 MB)."
-msgstr ""
+msgstr "每 30 秒记录一次 Onset 的内存、CPU、GPU 和帧节奏，仅保存在本机（最多 50 MB）。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Logs and tracking files"
@@ -3010,7 +3875,7 @@ msgstr "崩溃和录制失败信息。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Also how Onset runs on this PC."
-msgstr ""
+msgstr "以及 Onset 在这台电脑上的运行情况。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Daily performance numbers and settings, and per game: its exe name, how long you played and how it was recorded. With a random ID for this install."
@@ -3173,8 +4038,8 @@ msgid "unknown"
 msgstr "未知"
 
 #: src/ombra-ui/screens.cpp
-msgid "Press the new shortcut. Esc cancels."
-msgstr "请按下新的快捷键，按 Esc 取消。"
+msgid "Press the new shortcut. Backspace turns it off, Esc cancels."
+msgstr "请按下新的快捷键，按 Backspace 停用，按 Esc 取消。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Click a shortcut, then press the new keys. Each needs Ctrl, Alt or Win, so it can't fire while you type."
@@ -3190,6 +4055,10 @@ msgid "Saves the replay buffer as a clip"
 msgstr "将回放缓冲保存为片段"
 
 #: src/ombra-ui/screens.cpp
+msgid "Without a shortcut, open it from the tray icon"
+msgstr "没有快捷键时，可从托盘图标打开"
+
+#: src/ombra-ui/screens.cpp
 msgid "Not working: another app holds this shortcut. Pick another, or use Automatic below."
 msgstr "未生效：其他应用占用了此快捷键。请换一个，或使用下方的“自动”。"
 
@@ -3203,7 +4072,7 @@ msgstr "共享"
 
 #: src/ombra-ui/screens.cpp
 msgid "Another app registered this shortcut first. Onset still hears it by polling the keys."
-msgstr ""
+msgstr "其他应用先注册了此快捷键。Onset 仍会通过轮询按键来响应。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -3316,11 +4185,11 @@ msgstr "正在加载显示器…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Changing which displays are checked restarts Onset and clears the replay buffer."
-msgstr ""
+msgstr "更改勾选的显示器会重启 Onset 并清空回放缓冲。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Changing which are checked restarts Onset and clears the replay buffer."
-msgstr ""
+msgstr "更改勾选项目会重启 Onset 并清空回放缓冲。"
 
 #: src/ombra-ui/screens.cpp
 msgid "While a game is open"
@@ -3329,10 +4198,6 @@ msgstr "游戏打开时"
 #: src/ombra-ui/screens.cpp
 msgid "While no game is open"
 msgstr "未打开游戏时"
-
-#: src/ombra-ui/screens.cpp
-msgid "Show"
-msgstr "显示"
 
 #: src/ombra-ui/screens.cpp
 msgid "Hidden from this list."
@@ -3399,11 +4264,11 @@ msgstr[0] "已是最新版本 · {0} 天前检查"
 
 #: src/ombra-ui/screens.cpp
 msgid "Asking Onset…"
-msgstr ""
+msgstr "正在询问 Onset…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset isn't answering, so the update status is unknown."
-msgstr ""
+msgstr "Onset 没有响应，无法确定更新状态。"
 
 #: src/ombra-ui/screens.cpp
 msgid "Updates are off in this test instance."
@@ -3420,7 +4285,7 @@ msgstr "正在下载更新…"
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
 msgid "Installing {0}. Onset restarts by itself."
-msgstr ""
+msgstr "正在安装 {0}，Onset 会自动重启。"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -3656,8 +4521,13 @@ msgid "Most free space."
 msgstr "可用空间最大。"
 
 #: src/ombra-ui/setup_screen.cpp
+#: src/ombra-ui/ui/controls.cpp
+msgid "Not set"
+msgstr "未设置"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Onset can't bind that."
-msgstr ""
+msgstr "Onset 无法绑定该按键。"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "already used by the other shortcut."
@@ -3818,6 +4688,47 @@ msgid "Use recommended"
 msgstr "使用推荐配置"
 
 #: src/ombra-ui/setup_screen.cpp
+msgid "Windows Security blocks Onset here"
+msgstr "Windows 安全中心在此处阻止了 Onset"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This drive is full"
+msgstr "此驱动器已满"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Onset can't create this folder"
+msgstr "Onset 无法创建此文件夹"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "This folder is read-only"
+msgstr "此文件夹为只读"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Saving here is blocked"
+msgstr "此处禁止保存"
+
+#. {0}, {1}... are filled in; keep them, in any order
+#: src/ombra-ui/setup_screen.cpp
+msgid "Clips will go to {0} instead."
+msgstr "片段将改存到 {0}。"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Onset, or pick another folder."
+msgstr "允许 Onset，或选择其他文件夹。"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "No other folder takes clips either. Pick another one."
+msgstr "其他文件夹也无法保存片段。请另选一个。"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Pick another folder."
+msgstr "请选择其他文件夹。"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Allow Onset"
+msgstr "允许 Onset"
+
+#: src/ombra-ui/setup_screen.cpp
 msgid "Your clips"
 msgstr "片段保存"
 
@@ -3852,8 +4763,8 @@ msgid "When a clip saves"
 msgstr "片段保存时"
 
 #: src/ombra-ui/setup_screen.cpp
-msgid "Click a corner to move it."
-msgstr "点击四角之一可移动位置。"
+msgid "Click a place to move it."
+msgstr "点击任一位置即可移动。"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Make it yours"
@@ -3881,7 +4792,7 @@ msgstr "出现问题时"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "What Onset may send so it can be fixed. You can change this in Settings > Advanced."
-msgstr ""
+msgstr "Onset 为修复问题可能发送的内容。可在 设置 > 高级 中更改。"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Never sent"
@@ -3921,7 +4832,7 @@ msgstr "已包含在上一个片段中"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Clip saved to Videos\\Onset"
-msgstr ""
+msgstr "片段已保存至 Videos\\Onset"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Output folder unavailable"
@@ -3965,7 +4876,7 @@ msgstr "截图未保存"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Screenshot saved to Videos\\Onset"
-msgstr ""
+msgstr "截图已保存至 Videos\\Onset"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Buffering to RAM"
@@ -3988,6 +4899,14 @@ msgid "Recording started"
 msgstr "录制已开始"
 
 #: src/ombra-ui/toast_window.cpp
+msgid "Not recording yet"
+msgstr "尚未开始录制"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Starts when the picture is back"
+msgstr "画面恢复后开始"
+
+#: src/ombra-ui/toast_window.cpp
 msgid "Nothing to record"
 msgstr "没有可录制的内容"
 
@@ -3998,6 +4917,18 @@ msgstr "磁盘即将写满"
 #: src/ombra-ui/toast_window.cpp
 msgid "Recording cut short"
 msgstr "录制提前结束"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: AMD driver changed"
+msgstr "提前结束：AMD 驱动已更改"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: GPU stopped responding"
+msgstr "提前结束：GPU 停止响应"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Ended early: displays changed"
+msgstr "提前结束：显示器已更改"
 
 #: src/ombra-ui/toast_window.cpp
 msgid "Recording not saved"
@@ -4050,6 +4981,14 @@ msgstr "缓冲已重启"
 #: src/ombra-ui/toast_window.cpp
 msgid "The GPU stopped responding"
 msgstr "GPU 停止响应"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Capture keeps failing"
+msgstr "捕获持续失败"
+
+#: src/ombra-ui/toast_window.cpp
+msgid "Some displays aren't recording"
+msgstr "部分显示器未在录制"
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Official"
@@ -4152,19 +5091,11 @@ msgstr "重置"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Onset can't bind that key. Use a letter, digit, F-key or navigation key."
-msgstr ""
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Not set"
-msgstr "未设置"
+msgstr "Onset 无法绑定该按键。请使用字母、数字、F 键或导航键。"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Close to the red Onset uses for errors"
-msgstr ""
-
-#: src/ombra-ui/ui/controls.cpp
-msgid "Background"
-msgstr "背景"
+msgstr "接近 Onset 用于表示错误的红色"
 
 #: src/ombra-ui/ui/controls.cpp
 msgid "Cards"
@@ -4245,14 +5176,6 @@ msgstr "缓冲文件 {0} · 可用 {1}"
 msgid "Default folder · {0}"
 msgstr "默认文件夹 · {0}"
 
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Discard"
-msgstr "放弃更改"
-
-#: src/ombra-ui/ui/navigation.cpp
-msgid "Save"
-msgstr "保存"
-
 #: src/ombra-ui/ui/widget.cpp
 msgid "Jan"
 msgstr "1月"
@@ -4323,49 +5246,6 @@ msgstr "{0} {1} {2}"
 
 
 
-
-
-
-
-
-
-
-#. {0}, {1}... are filled in; keep them, in any order
-
-
-#. {0}, {1}... are filled in; keep them, in any order
-
-#. {0}, {1}... are filled in; keep them, in any order
-
-#. {0}, {1}... are filled in; keep them, in any order
-
-
-
-
-
-
-#. {0}, {1}... are filled in; keep them, in any order
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#. {0}, {1}... are filled in; keep them, in any order
 
 
 

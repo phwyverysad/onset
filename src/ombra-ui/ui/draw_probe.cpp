@@ -68,6 +68,13 @@ void DrawProbe::Occlude(ID2D1RenderTarget* rt, const D2D1_RECT_F& r) {
     }
 }
 
+void DrawProbe::MoveSince(size_t first, float x, float y) {
+    for (size_t i = first; i < texts.size(); ++i) {
+        D2D1_RECT_F& r = texts[i].rect;
+        r = D2D1::RectF(r.left + x, r.top + y, r.right + x, r.bottom + y);
+    }
+}
+
 void DrawProbe::ClipSince(size_t first, ID2D1RenderTarget* rt, const D2D1_RECT_F& r) {
     const D2D1_RECT_F v = ToView(rt, r);
     for (size_t i = first; i < texts.size(); ++i) {
@@ -75,9 +82,11 @@ void DrawProbe::ClipSince(size_t first, ID2D1RenderTarget* rt, const D2D1_RECT_F
         if (t.rect.left >= v.right || t.rect.right <= v.left || t.rect.top >= v.bottom || t.rect.bottom <= v.top) {
             t.occluded = true;
         } else {
-            // Cut by the clip (a row half scrolled out): only the part inside shows, or can be clicked.
+            // Cut by the clip (a row half scrolled out, a long text in its field): only the part inside shows, or can be clicked.
             t.rect.top = (std::max)(t.rect.top, v.top);
             t.rect.bottom = (std::min)(t.rect.bottom, v.bottom);
+            t.rect.left = (std::max)(t.rect.left, v.left);
+            t.rect.right = (std::min)(t.rect.right, v.right);
         }
     }
 }

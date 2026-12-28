@@ -2,6 +2,7 @@
 #include "ombra/brand.h"
 #include "ombra/dxgi_capture.h"  // AutoCaptureFactory
 #include "ombra/audio.h"
+#include "ombra/clip.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
 #include "ombra/update.h"
@@ -162,6 +163,23 @@ LiveApplyResult ApplyLiveConfig(Config& live_cfg, const JsonValue& patch_json,
 
     // Everything that can refuse comes before anything changes, on every pipeline.
     if (preview.apply_tier == ApplyTier::Realloc) {
+        std::vector<SaveContext*> contexts;
+        for (const LivePipeline& p : pipelines) contexts.push_back(&p.save_ctx);
+        if (file_backed) {
+            // Each pipeline maps its own file on the one disk, so each asks for room for them all.
+            // Before the holds end: a refused change must not cost a clip.
+            const size_t all_rings = (new_ring_capacity + new_overshoot_bytes) * pipelines.size();
+            for (const LivePipeline& p : pipelines) {
+                std::string why;
+                if (!CheckRingFile(ResolveRingFilePath(working, p.suffix), all_rings, &why)) {
+                    result.ok = false;
+                    result.buffer_dropped = false;
+                    result.error = "can't keep the buffer on disk there: " + why;
+                    return result;
+                }
+            }
+        }
+        EndHoldsPastEnd(contexts);
         for (const LivePipeline& p : pipelines) {
             bool expected = false;
             const bool claimed = p.save_ctx.save_in_flight.compare_exchange_strong(expected, true);
@@ -193,19 +211,6 @@ LiveApplyResult ApplyLiveConfig(Config& live_cfg, const JsonValue& patch_json,
                 result.buffer_dropped = false;
                 result.error = "cannot reallocate buffer while a save is in progress";
                 return result;
-            }
-        }
-        if (file_backed) {
-            // Each pipeline maps its own file on the one disk, so each asks for room for them all.
-            const size_t all_rings = (new_ring_capacity + new_overshoot_bytes) * pipelines.size();
-            for (const LivePipeline& p : pipelines) {
-                std::string why;
-                if (!CheckRingFile(ResolveRingFilePath(working, p.suffix), all_rings, &why)) {
-                    result.ok = false;
-                    result.buffer_dropped = false;
-                    result.error = "can't keep the buffer on disk there: " + why;
-                    return result;
-                }
             }
         }
     }

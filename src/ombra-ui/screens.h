@@ -9,6 +9,7 @@
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/navigation.h"
 #include "ombra-ui/ui/widget.h"
+#include "ombra/conditions.h"
 #include "ombra/config.h"
 #include "ombra/games.h"
 #include "ombra/json.h"
@@ -34,7 +35,8 @@ enum class ActiveScreen {
     Home,
     Settings,
     Clips,
-    Setup
+    Setup,
+    Hud  // arranging the add-ons' panels (hud_screen.h)
 };
 
 // While set, the UI opens no native window (folder pickers, Explorer) and tells the sink what it
@@ -79,6 +81,11 @@ UpdateView ParseUpdateView(const ombra::JsonValue& resp);
 // installs (Scoop). Nothing while the engine checks, downloads or installs, or once a check failed.
 enum class UpdateOffer { None, Install, Download, Scoop };
 UpdateOffer HomeUpdateOffer(const UpdateView& u);
+class ScreenHost;
+// The "What's new" sheet for the update on offer: installs it, opens its download page or names
+// Scoop's command. Nothing without an offer. `after_install`: the engine answered update_install.
+// `seeded`: a snapshot's, never sent on.
+void ShowWhatsNew(ScreenHost* host, const UpdateView& update, bool seeded, std::function<void()> after_install);
 // get_status.exclusive_fullscreen: a game Ombra can't record in the fullscreen mode it runs in.
 struct ExclusiveView {
     std::wstring game;      // empty: none, or nothing is being recorded anyway
@@ -109,10 +116,6 @@ enum SettingsRail : int {
 };
 // A page's rail label ("Capture"), and a page by a prefix of it in any case ("rep"); -1 if none.
 const wchar_t* SettingsRailLabel(int rail);
-// Whether Settings lists the Add-ons page. Off until add-ons ship; `--drive` and tests turn it on.
-// Read when a SettingsScreen is built.
-void SetAddonsPageShown(bool on);
-bool AddonsPageShown();
 int SettingsRailByName(const std::wstring& prefix);
 
 // The value's type, as the engine's schema reports it.
@@ -215,6 +218,14 @@ struct AudioDeviceEntry {
     bool        input = false;  // a capture endpoint (Mic's picker), else a render endpoint
 };
 
+// What a screen's MoveFocus does at its first and last stop. The overlay's header follows the
+// screen in the Tab order, so there it leaves the screen, and enters it again from the header.
+enum class TabEnds {
+    Wrap,   // round to the other end
+    Leave,  // take the keys from the screen and return false
+    Enter,  // start at an end: the first stop, or the last going back
+};
+
 class ScreenHost {
 public:
     virtual ~ScreenHost() = default;
@@ -222,19 +233,33 @@ public:
     // Owner for native modal dialogs (folder picker). The overlay is WS_EX_TOPMOST, so an
     // unowned dialog opens behind it; an owned one stays above its owner.
     virtual HWND OwnerWindow() const { return nullptr; }
+    // Opens another app's window for the user (Windows Security) above the overlay: `open` launches
+    // it (false if it couldn't) with the overlay out of the topmost band. Once the user has gone
+    // there and comes back (activates, clicks or types in the overlay), it is topmost again and
+    // `on_return` runs. A host without a window only calls `open`.
+    virtual void OpenExternalWindow(const std::function<bool()>& open, std::function<void()> on_return) {
+        (void)on_return;
+        open();
+    }
     // Settings is recording a new shortcut: the engine's own hotkeys must neither fire nor swallow
     // the keys meanwhile (hotkeys_suspend). The host renews the engine's lease while this is true.
     virtual void SetHotkeysSuspended(bool suspended) { (void)suspended; }
     virtual void SwitchScreen(ActiveScreen screen) = 0;
+    // From the HUD editor to Settings' notifications; Back there returns to the editor as it was left.
+    virtual void OpenNotificationSettings() {}
+    // Arranges the panels of one add-on, from its page; leaving the editor comes back there.
+    virtual void ArrangeAddon(const std::string& addon, const std::wstring& name) { (void)addon; (void)name; }
+    virtual void LeaveHud() { SwitchScreen(ActiveScreen::Home); }
     // Asks get_status now: after the user starts or stops a recording (shown at once, before the
     // engine's event), and on each engine event.
     virtual void RefreshStatusNow() {}
     // ui.overlay_in_captures just committed: exclude/include the overlay window itself.
     virtual void ApplyOverlayInCaptures(bool in_captures) { (void)in_captures; }
+    // `note`: a bold paragraph under `msg` (ModalDialog::note).
     virtual void ShowModal(const std::wstring& title, const std::wstring& msg,
                            bool is_danger, std::function<void()> on_confirm,
                            std::function<void()> on_cancel = nullptr,
-                           ModalButtons buttons = {}) = 0;
+                           ModalButtons buttons = {}, const std::wstring& note = {}) = 0;
     // A modal built by the caller (Home's "What's new" NotesSheet), shown and answered like
     // ShowModal's: its on_confirm / on_cancel run once it closes.
     virtual void ShowSheet(std::unique_ptr<ModalDialog> sheet) { (void)sheet; }
@@ -378,9 +403,10 @@ public:
     void SetColumn(bool column) { column_ = column; }
     float ColumnHeight(float dpi_scale) const;
     // The box the tiles and the lines under them fill, given at most `max_w` x `max_h` (a column
-    // takes its own height). The overlay sizes its panel to it, then hands the box to Layout,
+    // takes its own height; row tiles too short for their words outgrow `max_h`, up to `fit_h` in all,
+    // the height the screen has). The overlay sizes its panel to it, then hands the box to Layout,
     // which fills it exactly.
-    D2D1_SIZE_F Measure(float max_w, float max_h, float dpi_scale) const;
+    D2D1_SIZE_F Measure(float max_w, float max_h, float dpi_scale, float fit_h) const;
     void Layout(const D2D1_RECT_F& bounds, float dpi_scale);
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale);
 
@@ -389,6 +415,12 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt);
     bool OnMouseUp(D2D1_POINT_2F pt);
     bool OnKeyDown(UINT vk);
+    // Tab and Shift+Tab over the tiles, the switch and the segment in them, and the offer's buttons.
+    // False when there is no stop left that way. Never wraps: the header always follows Home.
+    bool MoveFocus(bool back, TabEnds ends);
+    void FocusStop(Control* to);  // null takes the keys from all of Home
+    void FocusClipsTile() { FocusStop(&clips_card_); }
+    Control* FocusedForTest();
     // A start or stop still in flight is dropped with the window: Record takes clicks again.
     void OnOverlayHidden() { record_request_pending_ = false; record_changed_ms_ = 0; }
     bool QueryHoverTooltip(std::wstring* text, D2D1_POINT_2F* anchor) const {
@@ -416,6 +448,11 @@ public:
     RecordTileControl& RecordTileForTest() { RefreshRecordTile(); return record_card_; }
 
 private:
+    struct Stop {
+        Control* control;
+        bool     live;  // shown and enabled: one that isn't keeps its place in the order
+    };
+    std::vector<Stop> KeyStops();
     ScreenHost* host_ = nullptr;
     D2D1_RECT_F bounds_{};
     bool  column_ = false;
@@ -423,6 +460,7 @@ private:
     float HintPlateWidth(float s) const;   // the wider of the hint and stats lines, plate included
     float ColumnTileHeight(bool with_foot, float s) const;
     float RowTileMinWidth(float s) const;  // Replay's title, why it waits, and its foot label beside the switch, untrimmed
+    float RowTileMinHeight(float s) const;  // a disc, the words with a live line, and the foot, clear of each other
 
     // Instant Replay (its foot is the on/off switch), Record (the user's own recording) and Clips.
     // Screenshot was dropped from Home; its hotkey still works.
@@ -431,6 +469,7 @@ private:
     ActionTileControl clips_card_;
     std::wstring      hint_keys_;         // hotkeys.save_replay
     std::wstring      hint_suffix_ = L"to save your replay";
+    std::vector<std::wstring> HintKeys() const;
     D2D1_RECT_F       hint_bounds_{};     // "Press [keys] to save ...", under the tiles
     D2D1_RECT_F       stats_bounds_{};    // live stats line, under the hint
 
@@ -458,9 +497,17 @@ private:
     // couldn't untick the box, so the steps to do it by hand.
     void          OpenExclusiveSheet(bool manual = false);
     ExclusiveView exclusive_;
+    // Recording is down and Onset keeps retrying (get_status.conditions, kind "recording_down"): the
+    // hint's plate says so in place of the save hint and the buffer's numbers. With other displays
+    // still recording (some_down_ says which don't) the hint stays, and a plate under it says so.
+    bool                outage_ = false, outage_gpu_ = false;  // outage_: every display
+    ombra::DisplaysDown some_down_;
+    std::wstring OutageText() const;
+    float        OutageWidth(const Theme& t, float s) const;  // its dot and text, 0 with none
     // The update plate was removed: only the exclusive-fullscreen notice has an offer now.
     bool HasOffer() const { return !exclusive_.game.empty(); }
-    float        UpdateHeight(float s) const;  // the gap and plate, 0 without an offer
+    float        PlateHeight(float s) const;       // one plate under the hint's, with the gap above it
+    float        ExtraPlatesHeight(float s) const;  // those that show: some displays down, an offer
     float        UpdateWidth(float s) const;   // the plate's own width, before matching the hint's
     // The plate's row from `x`, centred on `cy`; returns its width. Measures only without `dc`.
     // Past `max_w` the headline is cut short.
@@ -496,28 +543,70 @@ private:
     uint64_t    record_changed_ms_ = 0;   // the last click's start or stop, answered
 };
 
+// The driver fixtures' add-on pictures, drawn in code so that they need no files: "sample:full" fills
+// its square, "sample:dark" and "sample:white" are a ring and a dot in that colour on nothing.
+FileIcon SampleAddonPicture(const std::wstring& path, UINT px);
+
 // One add-on as addon_list reports it (protocol.h), for the Add-ons page.
 struct AddonView {
     struct Setting {
-        std::string  id, type;  // "checkbox" | "number" | "dropdown" | "text" | "info"
+        std::string  id, type;  // "checkbox" | "number" | "dropdown" | "event" | "text" | "template" | "info"
         std::wstring title, description;
         ombra::JsonValue def;
         double min = 0, max = 0, step = 0;
         std::vector<std::pair<std::string, std::wstring>> options;  // value, title
+        struct Variable { std::string id; std::wstring title, sample; };
+        std::vector<Variable> variables;  // a template's
         size_t max_length = 0;
         bool required = false;
+        IconType marker = IconType::None;  // an event's, as the timeline draws it
+        bool important = false;
     };
-    std::string  id, state;  // ready | not_allowed | crashed | off | needs_setting | broken
+    // One game's own part of `settings`: a card of its own on the page.
+    struct Game {
+        std::string  exe, switch_id;        // the checkbox setting that is its switch
+        std::wstring title, description;
+        std::vector<std::string> settings;  // ids
+        std::wstring icon;                  // an image or exe on this PC; may be empty
+    };
+    std::string  id, state;  // ready | too_new | outdated | not_allowed | crashed | off | needs_setting | broken
     bool         dev = false;
-    std::wstring folder, error;  // a developer's link; error: a broken one's reason
+    std::wstring folder, error;  // a developer's link; error: why it is broken or outdated
     std::wstring name, author, version, description, missing_setting;
-    std::wstring link, newer;  // installed from a link: its repo, and a newer release waiting there
+    std::wstring icon;   // its picture's path; may be empty
+    std::wstring link;  // installed from a link: its repo
+    std::wstring newer;  // a newer version waiting: its repo's latest release, or the catalog's
+    std::wstring blocked;      // instead: one too new for this Ombra
+    std::wstring needs_ombra;  // what that one needs ("" unsaid); too_new: what the installed one needs
+    bool         catalog = false;  // installed from the catalog
+    bool         updates = true;   // catalog: whether it updates by itself while updates.addons is on
     bool         full_access = false;
+    bool         bundled = false;  // comes with Ombra: its switch and settings only, never uninstalled
+    bool         cs2_restart = false;  // the running CS2 posts to it only once restarted
+    bool         on_save = false;  // runs for every saved clip
+    bool         desktop = false, always = false;  // runs all the time once one of its panels is set to Always; one is
     std::vector<std::wstring> clip_actions, games;
+    std::vector<std::string>  scopes;  // protocol.h names
     std::vector<Setting> settings;
-    bool Switchable() const { return state != "not_allowed" && state != "broken"; }
+    std::vector<Game>    game_settings;
+    bool FitsOmbra() const { return state != "outdated" && state != "too_new"; }  // this Ombra's version can run it
+    bool Switchable() const { return state != "not_allowed" && state != "broken" && FitsOmbra(); }
     bool Enabled() const { return state != "off" && state != "crashed"; }
+    bool ShowsPanels() const {  // over the games it runs in
+        return !games.empty() && std::find(scopes.begin(), scopes.end(), "panels") != scopes.end();
+    }
+    bool HasPage() const {  // something of its own to set there
+        return ShowsPanels() || std::any_of(settings.begin(), settings.end(), [](const Setting& s) { return s.type != "info"; });
+    }
 };
+
+// After Check now: the row about add-ons that need a newer Ombra, to run or for their latest version.
+struct OmbraRowText {
+    enum class Button { None, Update, Look };  // Update: ShowWhatsNew; Look: update_check
+    std::wstring title, help;  // title empty: no row
+    Button button = Button::None;
+};
+OmbraRowText AddonsNeedOmbra(const std::vector<AddonView>& addons, const UpdateView& update, int64_t now_unix);
 
 class SettingsScreen {
 public:
@@ -529,6 +618,7 @@ public:
     // A sub-tab of the active page, in kSettingsPages' order (Capture: Video, Audio); a no-op on a
     // page without sub-tabs. Test/deep-link use, same contract as SetActiveRail.
     void SetActiveSubTab(int index);
+    void OpenNotifications();  // Appearance > Notifications
 
     // --snapshots only (no engine to answer list_monitors): fills the Monitors grid with `count`
     // fake monitors, each with a synthetic gradient preview (unless !thumbs). `layout` places the
@@ -581,13 +671,15 @@ public:
     // preset dropdown names. Rebuilds the page only when that changed.
     void ApplyEncoderStatus(const ombra::JsonValue& status);
     // The Updates card in one state (update_status's fields), for --drive and tests.
-    void SeedUpdateForSnapshot(const std::string& state, const std::string& kind);
+    void SeedUpdateForSnapshot(const std::string& state, const std::string& kind, const std::string& latest = {});
     // A list_games reply, as FetchGamesAsync applies it. Public for tests.
     void ApplyGamesReply(const ombra::JsonValue* resp);
     // An addon_list reply, as FetchAddonsAsync applies it. Public for tests.
     void ApplyAddonsReply(const ombra::JsonValue* resp);
     // --snapshots and --drive: add-ons in every state (a crash, a missing setting, a broken link).
     void SeedAddonsForSnapshot();
+    // An engine's `addons` reply, its pictures loaded at once (a snapshot never pumps the async load).
+    bool SeedAddonsReplyForSnapshot(const ombra::JsonValue& reply);
     // An addon_install_offer reply, as installing from a folder applies it ("" or a refusal
     // closes the card). Public for tests.
     void ApplyAddonOfferReply(const ombra::JsonValue* resp);
@@ -603,8 +695,12 @@ public:
     const std::vector<AddonView>& AddonsForTest() const { return addons_; }
     // The add-on whose own settings page is open ("" for the list); opening rebuilds.
     void OpenAddonPage(const std::string& id);
+    bool FocusById(const std::string& id);     // the control the keys can reach; false: none
+    void ReturnToAddon(const std::string& id);  // back from arranging its panels, the keys on what opened that
     const std::string& OpenAddonPageForTest() const { return addon_page_; }
+    ombra::JsonValue StagedAddonValuesForTest() const { return StagedAddonValues(); }
     const std::map<std::string, bool>& StagedAddonSwitchesForTest() const { return addon_switches_; }
+    const std::map<std::string, bool>& StagedAddonUpdatesForTest() const { return addon_updates_; }
     // set_config's "addons" patch for `staged`: only the add-ons whose object differs from the
     // saved one, null for one put back to its defaults.
     ombra::JsonValue AddonsPatchForTest(const ombra::JsonValue& staged) const { return AddonsPatch(staged); }
@@ -642,9 +738,10 @@ public:
     bool OnKeyDown(UINT vk);
     // WM_CHAR, for the text field being edited (if any).
     bool OnChar(wchar_t ch);
+    bool OnPaste(const std::wstring& line);  // into that field; false: none is being edited
     // A text field has an edit in progress: Esc cancels that edit instead of closing the overlay.
     bool IsEditingText() const {
-        return TemplateFieldFocused();
+        return FocusedTemplateField() || FocusedAddonTextField();
     }
     // A shortcut row is recording: the overlay sends it every key down/up (WM_SYSKEY* too) instead
     // of its usual handling, Esc and Alt+F4 included.
@@ -657,6 +754,7 @@ public:
     void CancelShortcutRecording();
     // --snapshots only: what get_status would report for hotkeys; `failed_key` is left unregistered.
     void SeedHotkeyStatusForSnapshot(const char* backend, const char* failed_key = nullptr);
+    void ApplyHotkeyStatusForTest(const ombra::JsonValue& status) { ApplyHotkeyStatus(status); rows_dirty_ = true; }
     // --snapshots only: the row for `key` shows recording with `held_mods` down and `error` under it.
     void SeedShortcutRecordingForSnapshot(const char* key, UINT held_mods, const std::wstring& error);
     struct ShortcutRowView {
@@ -760,10 +858,21 @@ public:
     const NavRail& RailForTest() const { return rail_; }
     const TabBar*  SubTabBarForTest() const { return tabs_.tabs.empty() ? nullptr : &tabs_; }
     const SaveBar& SettingsBarForTest() const { return save_bar_; }
+    // Moves the keys to `to` and takes them from everything else in Settings; null only takes them.
+    void FocusStop(Control* to);
+    bool MoveFocus(bool back, TabEnds ends = TabEnds::Wrap);  // Tab, Shift+Tab; false: no stop left that way
+    std::vector<Control*> KeyStopsForTest() { return KeyStops(); }
+    void EditAudioListForTest() { audio_edit_list_ = true; rows_dirty_ = true; }
+    const std::wstring& LinkTextForTest() const { return link_text_; }
+    const std::wstring& LinkErrorForTest() const { return link_error_; }
+    void RebuildForTest() { RebuildGroupRows(current_dpi_scale_); }
+    D2D1_RECT_F PageViewForTest() const { return scroll_area_.bounds; }
+    float PageScrollForTest() const { return scroll_area_.scroll_y; }
     int ActiveSubTabForTest() const { return subtab_[static_cast<size_t>(rail_.selected)]; }
     // The page's view: below the sub-tabs, above the Save bar.
     const D2D1_RECT_F& ViewBoundsForTest() const { return scroll_area_.bounds; }
     float                    ScrollYForTest() const { return scroll_area_.scroll_y; }
+    const ScrollAreaWidget&  ScrollAreaForTest() const { return scroll_area_; }
     // The control last built for a setting key, wherever the page put it (a row, a section card,
     // a feature card); null if the current page has none.
     std::shared_ptr<Widget> ControlForTest(const std::string& key) const {
@@ -853,12 +962,18 @@ private:
     // Parses preview_config + get_status replies into preview_*.
     void ApplyPreviewReplies(const ombra::JsonValue* resp, const ombra::JsonValue* status_resp);
     void RebuildGroupRows(float dpi_scale);
+    // What the keys can be on, in Tab order: the rail, the tabs, the page, the Save bar.
+    std::vector<Control*> KeyStops();
+    struct KeyPlace;
+    std::vector<Control*> PageStops() const;
+    void RevealFocus();
+    std::optional<KeyPlace> PlaceOfFocus() const;
     // Appearance & Notifications: four section cards -- Look,
     // Panel, Screen frame, Notifications -- each with its dependents inside it.
     void BuildAppearanceLookPage();
     void BuildAppearanceLayoutPage();
     void BuildAppearanceNotificationsPage();
-    std::shared_ptr<ToastCornerControl> MakeToastCorner(const FieldSpec& spec);
+    std::shared_ptr<ToastPositionControl> MakeToastPosition(const FieldSpec& spec);
     std::shared_ptr<ColorPickerControl> BuildAccentPicker();
     void OpenAccentEditor(const D2D1_RECT_F& anchor, uint32_t custom);
     // ui.theme's tiles (BuildThemePicker in screens.cpp says which); a user theme's six colours
@@ -895,6 +1010,8 @@ private:
     // framerate or preset change re-derives the bitrate); `label` names each value.
     using ChoiceLabel = std::function<std::wstring(const std::string& value)>;
     std::shared_ptr<SelectControl> MakeSelect(const FieldSpec& spec, const ChoiceLabel& label);
+    // Opens `sel`'s menu through the host, for a field in the page's scrolled area.
+    void OpenMenuFrom(const std::shared_ptr<SelectControl>& sel);
     std::shared_ptr<SelectControl> MakeLanguageSelect();
     std::shared_ptr<SegmentedControl> MakeSegmented(const FieldSpec& spec, const ChoiceLabel& label);
     std::shared_ptr<SwitchControl> MakeSwitch(const FieldSpec& spec);
@@ -950,17 +1067,40 @@ private:
     // it declares settings), then Developer: its switch and each linked folder with Unlink. An
     // add-on's own page: a back link, its row, and the settings its manifest declares, staged
     // under the raw "addons" key. Switches are staged apart (addon_switches_) and sent as
-    // addon_set_enabled on Save.
+    // addon_set_enabled on Save; so is each catalog add-on's "Update by itself" (addon_updates_,
+    // addon_set_updates).
     void BuildAddonsPage();
     void BuildAddonSettingsPage(const AddonView& a);
+    // One declared setting's row, `mine` the add-on's staged values. `enabled` false: shown, not changed.
+    std::shared_ptr<Widget> MakeAddonSettingRow(const std::string& addon, const AddonView::Setting& s,
+                                                const ombra::JsonValue& mine, bool enabled);
+    std::shared_ptr<Widget> MakeAddonGameRow(const AddonView& a, const AddonView::Game& g, const ombra::JsonValue& mine);
+    // An add-on's picture, once loaded; what isn't goes on missing_addon_icons_, which the page
+    // build fetches at its end. ForgetOldPicture drops the loaded one when its file has changed.
+    std::shared_ptr<const FileIcon> AddonPicture(const std::wstring& path);
+    void ForgetOldPicture(const std::wstring& path, double time);
     void FetchAddonsAsync();
     // "addons" as staged, else as saved: {id: {setting: value}}.
     ombra::JsonValue StagedAddonValues() const;
     void StageAddonValues(const ombra::JsonValue& all);
     void StageAddonValue(const std::string& addon, const std::string& setting, ombra::JsonValue value);
+    void DropUnfit(const std::string& addon, ombra::JsonValue& values) const;
+    // Back to the defaults: drops the add-on's stored values (id, value) that `which` picks.
+    void ResetAddonValues(const std::string& addon,
+                          const std::function<bool(const std::pair<std::string, ombra::JsonValue>&)>& which);
     ombra::JsonValue AddonsPatch(const ombra::JsonValue& staged) const;
     void StageAddonSwitch(const AddonView& a, bool on);
     void SendAddonSwitches(std::map<std::string, bool> sent);
+    void StageAddonUpdates(const AddonView& a, bool on);
+    void SendAddonUpdates(std::map<std::string, bool> sent);
+    // Sends `type` {"addon", field: bool} for each of `sent`; an answered one leaves `staged`
+    // unless it changed since, a refused one stays for the next Save. Relists once all are in.
+    void SendAddonFlags(const char* type, const char* field, std::map<std::string, bool> SettingsScreen::*staged,
+                        std::map<std::string, bool> sent);
+    // The Updates card's Check now: addon_check_updates, then the list again.
+    void CheckAddonUpdates();
+    // The Installed tab is open after a Check now: its row on Ombra's own update follows update_.
+    bool ShowsOmbraRow() const;
     void UnlinkAddon(const std::string& id);
     // Install from a folder: the folder picker, then addon_install_offer; the offer opens the
     // access card, whose Install sends addon_install and Cancel addon_install_drop.
@@ -968,6 +1108,7 @@ private:
     void InstallAddonOffer();
     void DropAddonOffer();
     void OrphanLinkLookup();
+    void ForgetLinkUpdateError(const std::string& id);
     std::shared_ptr<Widget> MakeAddonAccessCard();
     // Uninstall asks first, in place; then addon_uninstall.
     void UninstallAddon(const std::string& id);
@@ -979,8 +1120,11 @@ private:
     struct CatalogAddon {
         std::string  id, version, group;  // group: games | clips | playing; anything else shows under More
         std::wstring name, author, description;
+        std::wstring icon;                // its picture's file, once the engine has it
         std::string  source;              // "" the official catalog, else the list it came from
         bool         full_access = false; // what the list says; the downloaded manifest decides
+        std::optional<std::wstring> needs_ombra;  // too new for this Ombra: the version it needs, "" unsaid
+        bool         outdated = false;    // too old for this Ombra: only its author's update helps
     };
     // A list of add-ons someone shares, added from a link: its add-ons browse as a run of their own.
     struct CatalogSource {
@@ -989,7 +1133,9 @@ private:
     };
     void BuildAddonsBrowsePage();
     void FetchCatalogAsync(bool refresh);
-    void InstallFromCatalog(const CatalogAddon& c);
+    // The catalog's pictures the engine doesn't have yet, onto the rows already listed.
+    void FetchCatalogIconsAsync();
+    void InstallFromCatalog(const CatalogAddon& c, bool on_installed = false);
     void CancelCatalogFetch();
     // Add from a link: an add-on's GitHub page opens its access card; a list becomes a run.
     void AddFromLink();
@@ -1002,6 +1148,8 @@ private:
     std::string  link_update_;        // the installed add-on whose Update is looking at its repo, or failed
     bool         link_update_busy_ = false;
     std::wstring link_update_error_;  // why, under that row
+    // That add-on's version and link in the first list since: once they change, the error is old.
+    std::optional<std::pair<std::wstring, std::wstring>> link_update_failed_on_;
     std::vector<CatalogAddon> catalog_;
     bool         catalog_fetched_ = false;
     bool         catalog_pending_ = false;
@@ -1013,10 +1161,14 @@ private:
     std::map<std::string, std::wstring> catalog_refusals_;  // id -> why its download was refused
     struct AddonOffer {
         std::string token, id;
-        std::string catalog_id;  // from Browse: the card opens under that add-on's row there
+        std::string catalog_id;  // from the catalog: the card opens under that add-on's row on Browse,
+        bool        on_installed = false;  // or on Installed when its Update was pressed there
         std::wstring name, author, version, folder, replaces;
+        std::wstring icon;  // its picture's path; may be empty
         std::wstring link, release;  // from a link: the repo and the release it was taken from
         bool full_access = false, new_full_access = false;
+        bool on_save = false, new_on_save = false;  // runs for every saved clip; the installed version doesn't
+        bool desktop = false;  // as AddonView's
         std::vector<std::string> scopes, new_scopes;
         std::vector<std::wstring> clip_actions, games;
     };
@@ -1038,8 +1190,20 @@ private:
     bool     addons_failed_  = false;
     uint64_t addons_generation_ = 0;
     std::string addon_page_;                   // "" the list, else an add-on's own page
+    // What is folded out on it, kept here because every edit rebuilds the page: OpenAddonPage folds it all.
+    std::set<std::string> addon_open_games_;   // AddonView::Game exes
+    bool        addon_access_open_ = false;    // "What it can do"
     std::map<std::string, bool> addon_switches_;  // staged: id -> on
+    std::map<std::string, bool> addon_updates_;   // staged: id -> updates by itself
     std::wstring addon_action_error_;          // an Unlink the engine refused
+    // Check now: busy until addon_check_updates answers (seconds to minutes: it downloads), then
+    // done: what it installed (the note), or why it couldn't (failed). With nothing installed the
+    // page says what waits on the rows. A reply from before the overlay last opened is dropped.
+    bool         addon_check_busy_ = false;
+    bool         addon_check_done_ = false;
+    std::wstring addon_check_note_;
+    bool         addon_check_failed_ = false;
+    uint32_t     addon_check_seq_ = 0;
     // Declared text settings: keys reach whichever is focused. Every key restages and rebuilds the
     // page, so the focused field (by id) and its caret carry over to its successor.
     std::vector<std::weak_ptr<TextFieldControl>> addon_text_fields_;
@@ -1069,14 +1233,20 @@ private:
     bool     games_pending_ = false;
     bool     games_failed_  = false;  // the engine didn't answer: only the user's own entries show
     uint64_t games_generation_ = 0;   // only the newest list_games reply applies
-    // Row icons by source file (the scan's `icon`, else an exe entry's own path). Failures are kept
+    // Games' icons by source file (the scan's `icon`, else an exe entry's own path) and size in pixels
+    // (the Games list's rows, an add-on's game cards). Failures are kept
     // too (empty `bgra`), or every rebuild would ask for them again; Rescan drops those. At most one
     // fetch in flight; rows that miss it set `game_icons_skipped_`, and its reply rebuilds the page
     // so they are asked for then.
-    std::map<std::wstring, std::shared_ptr<const FileIcon>> game_icons_;
+    std::map<std::pair<std::wstring, UINT>, std::shared_ptr<const FileIcon>> game_icons_;
+    std::vector<std::wstring> missing_addon_icons_;  // what the Add-ons page being built still has to load
+    std::map<std::wstring, double> addon_icon_times_;  // each picture's `icon_time` in the last reply naming it
+    std::set<std::wstring> outdated_icons_;  // changed since the fetch in flight began: its copy is dropped
     bool game_icons_pending_ = false;
     bool game_icons_skipped_ = false;
-    std::shared_ptr<const FileIcon> GameIcon(const std::wstring& source, std::vector<std::wstring>& missing) const;
+    UINT IconPixels(float dip) const;
+    std::shared_ptr<const FileIcon> GameIcon(const std::wstring& source, UINT px, std::vector<std::wstring>& missing) const;
+    void FetchGameIcons(std::vector<std::wstring> missing, UINT px);
     // The list's scroll offset, kept here because every toggle rebuilds the page and its widget.
     float games_list_scroll_ = 0.0f;
     std::weak_ptr<RowList> games_list_;
@@ -1113,15 +1283,23 @@ private:
     };
     HotkeyStatusView hotkey_status_;
     void ApplyHotkeyStatus(const ombra::JsonValue& status);
-    // The file-name field (Output). It stages every keystroke, and every staged edit rebuilds the
-    // page, so focus and caret ride across the rebuild here; `original` is what Esc puts back.
-    std::weak_ptr<TemplateFieldControl> template_field_;
-    struct TemplateEdit { std::wstring original; size_t caret = 0; };
+    // The page's fields with variables (the file name, an add-on's template). They stage every keystroke, and
+    // every staged edit rebuilds the page, so focus and caret ride across the rebuild here; `original` is
+    // what Esc puts back, through `stage`.
+    std::vector<std::weak_ptr<TemplateFieldControl>> template_fields_;
+    struct TemplateEdit {
+        std::string id;  // the field's
+        std::wstring original;
+        std::function<void(const std::string&)> stage;
+        size_t caret = 0;
+        float scroll = 0;
+    };
     std::optional<TemplateEdit> template_edit_;
-    bool TemplateFieldFocused() const {
-        auto f = template_field_.lock();
-        return f && f->focused;
-    }
+    std::shared_ptr<TemplateFieldControl> FocusedTemplateField() const;
+    // Once it has its id and text: takes up the edit under way, and stages what is typed. `initial`: where Reset
+    // goes back to.
+    void WireTemplateField(const std::shared_ptr<TemplateFieldControl>& field, const std::string& initial,
+                           std::function<void(const std::string&)> stage);
     void EndTemplateEdit(bool revert);
     // Stages new_val for spec.key instead of committing it -- see pending_changes_'s comment.
     // Re-derives the overlay's appearance (accent, panel placement, screen frame) from saved +
@@ -1144,7 +1322,7 @@ private:
     // staged, not-yet-saved edit -- the one condition the Save bar's visibility and Layout()'s
     // space reservation for it both key off.
     bool HasPendingChanges() const {
-        return !pending_changes_.empty() || audio_sources_dirty_ || !addon_switches_.empty();
+        return !pending_changes_.empty() || audio_sources_dirty_ || !addon_switches_.empty() || !addon_updates_.empty();
     }
     // pending_worst_apply_ from scratch over pending_changes_: an edit can also leave staging.
     void RecomputePendingWorstApply();
@@ -1273,6 +1451,24 @@ private:
     D2D1_RECT_F last_rebuild_bounds_{ -1.0f, -1.0f, -1.0f, -1.0f };
     float       last_rebuild_dpi_scale_ = -1.0f;
     bool        rows_dirty_ = true;
+    // The page the last rebuild drew: focus carries over only to the same one. None after a reopen.
+    struct BuiltPage {
+        int rail = 0, sub = 0;
+        std::string addon;
+        bool themes = false;  // the theme gallery
+        bool operator==(const BuiltPage&) const = default;
+    };
+    std::optional<BuiltPage> built_page_;
+    // Where the keys were when their control went away, was disabled or let go: Tab goes on from here.
+    struct KeyPlace {
+        std::string id;
+        size_t index = 0;               // in `stops`
+        std::vector<std::string> stops;  // the page's then: with its row gone too, the nearest one left counts
+        bool ring = false;  // the keys were showing: a control that comes back takes the focus again
+        int cursor = -1;    // a picker's, on a part it hasn't chosen
+    };
+    std::optional<KeyPlace> key_place_;
+    bool follow_focus_ = false;  // a key moved the focus or changed its control: the next Layout scrolls to it
     std::map<std::string, std::weak_ptr<Widget>> controls_by_key_;  // ControlForTest; the page builders fill it
     size_t      rebuild_count_for_test_ = 0;
     // Replay length's Custom was picked: the stepper stays while it lands on a listed length.

@@ -1,4 +1,4 @@
-// Nv12Converter: one NV12 texture (Quick Sync's input) must get the bytes two plane textures get
+// Nv12Converter: one NV12 texture (Quick Sync's input, and NVENC's with NvencInput::Nv12) must get the bytes two plane textures get
 // (x264's input), and both the BT.709 limited values computed here.
 
 #include <doctest/doctest.h>

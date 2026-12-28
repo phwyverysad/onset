@@ -43,6 +43,9 @@ enum class IconType {
     // Clips screen
     Play,
     Pause,
+    SkipBack,
+    SkipForward,
+    Music,
     Trash,
     Copy,
     Film,
@@ -77,8 +80,13 @@ enum class IconType {
     Frame,     // image view: fit the whole image (maximize corners)
     Pencil,    // Clips: rename
     Puzzle,    // Clips: the tile menu's Add-ons row
+    Globe,     // Add-ons: the internet permission
+    AppWindow, // Add-ons: the permission to show windows
+    EyeOff,    // the header's HUD button while add-ons' panels are off
+    Layout,    // the header's button to arrange them
+    Switch,    // a panel's: to another of what it shows
 };
-constexpr int kIconTypeCount = static_cast<int>(IconType::Puzzle) + 1;
+constexpr int kIconTypeCount = static_cast<int>(IconType::Switch) + 1;
 
 // Mirrors ombra::ApplyTier (config.h) without pulling the engine header into the UI layer --
 // screens.cpp maps the schema's "apply" string onto this.
@@ -164,6 +172,8 @@ public:
     virtual bool OnMouseDown(D2D1_POINT_2F pt);
     virtual bool OnMouseUp(D2D1_POINT_2F pt);
     virtual bool OnKeyDown(UINT vk);
+    // Adds the widgets this one passes keys to, in the order it does.
+    virtual void AppendChildren(std::vector<Widget*>& out) const { (void)out; }
 };
 
 class ScrollAreaWidget : public Widget {
@@ -181,6 +191,9 @@ public:
     float scrollbar_room_dip = 14.0f;  // right strip the children leave free; the thumb is centred in it
     std::vector<std::shared_ptr<Widget>> children;
 
+    // What Draw clips to: `bounds`, plus the focus ring's room at the sides and past the content's
+    // first and last line. Content scrolled out still ends at `bounds`.
+    D2D1_RECT_F ClipRect(const Theme& theme, float dpi_scale) const;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) override;
     bool HitTest(D2D1_POINT_2F pt) const override;
     bool OnMouseMove(D2D1_POINT_2F pt) override;

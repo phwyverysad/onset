@@ -406,6 +406,50 @@ TEST_CASE("supervisor: a monitor no display shows yet is waited for, at startup 
     sup.Stop();
 }
 
+TEST_CASE("supervisor: a display going dark pauses an outage and keeps its cause") {
+    // A GPU that hangs often takes its display with it. The wait for the display used to end the
+    // outage, so one that went on afterwards started over without its cause.
+    using namespace std::chrono_literals;
+    Ring video;
+    video.Init(1024 * 1024, 64 * 1024);
+    DarkDisplayCapture::Counts counts;
+    std::atomic<int> changes{0};
+    PipelineSupervisor sup(60, 10000, 2, &video, EncoderOptions{}, false, CaptureTarget{});
+    sup.SetCaptureFactory([&] { return std::make_unique<DarkDisplayCapture>(counts); });
+    sup.SetDisplayProbe([&] { return counts.lit.load(); });
+    sup.SetEncoderFactory([](EncoderBackend) -> std::unique_ptr<IVideoEncoder> { return nullptr; });
+    sup.SetOutageCallback([&] { ++changes; });
+
+    sup.Start([](const IVideoEncoder::AccessUnit&, const Tick&) {}, /*initial_armed=*/true);
+    REQUIRE(WaitFor([&] { return sup.WaitingForTarget(); }, 4s));
+    CHECK_FALSE(sup.CurrentOutage());  // a dark display alone is no outage
+    CHECK(changes.load() == 0);
+
+    counts.lit = true;  // from here every build fails
+    REQUIRE(WaitFor([&] { return sup.CurrentOutage().has_value(); }, 5s));
+    CHECK(changes.load() == 1);
+    const RecordingOutage began{std::chrono::steady_clock::now() - 100s, true};
+    sup.TestSetOutage(began);
+
+    counts.lit = false;
+    REQUIRE(WaitFor([&] { return sup.WaitingForTarget(); }, 12s));
+    std::this_thread::sleep_for(2s);
+    const auto dark = sup.CurrentOutage();
+    CHECK(changes.load() == 2);
+
+    counts.lit = true;
+    REQUIRE(WaitFor([&] { return !sup.WaitingForTarget(); }, 5s));
+    const auto after = sup.CurrentOutage();
+    CHECK(WaitFor([&] { return changes.load() == 3; }, 2s));  // whoever tells the user looks again
+    REQUIRE(dark);
+    REQUIRE(after);
+    CHECK(after->gpu);
+    CHECK(after->since - began.since >= 2s);  // the dark time isn't counted
+    CHECK(after->since - began.since < 10s);
+    sup.Stop();
+    CHECK_FALSE(sup.CurrentOutage());
+}
+
 TEST_CASE("supervisor: a disarmed start with no display lit waits for the display once armed") {
     // "The game" boots disarmed: the first build fails, Start tears down an empty generation, and
     // the first arm has to wait for the display the same way.

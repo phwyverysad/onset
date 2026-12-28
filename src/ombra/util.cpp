@@ -3,6 +3,7 @@
 #include "ombra/log.h"
 
 #include <cwchar>  // wcstol (OsBuildNumber)
+#include <iterator>
 #include <vector>
 
 namespace ombra {
@@ -49,6 +50,25 @@ void ApplyPowerSaving() {
         return;
     }
     Log::Info("power saving (EcoQoS) on");
+}
+
+std::wstring ProcessImagePath(HANDLE process) {
+    wchar_t path[MAX_PATH];
+    DWORD   n = MAX_PATH;
+    if (QueryFullProcessImageNameW(process, 0, path, &n)) return std::wstring(path, n);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) return {};
+    std::wstring longer(32768, L'\0');  // the longest path Windows takes
+    n = static_cast<DWORD>(longer.size());
+    longer.resize(QueryFullProcessImageNameW(process, 0, longer.data(), &n) ? n : 0);
+    return longer;
+}
+
+std::wstring ProcessImagePath(DWORD pid) {
+    const HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!process) return {};
+    std::wstring path = ProcessImagePath(process);
+    CloseHandle(process);
+    return path;
 }
 
 int DisplayRefreshHz(const std::string& device) {
@@ -134,9 +154,25 @@ bool EnsureParentDir(const std::wstring& path, DWORD* error, std::wstring* faile
 
 bool FolderTakesFile(const std::wstring& path, uint64_t bytes) { return CheckFolder(path, bytes).refusal.empty(); }
 
+namespace {
+// 1 when the volume holding `dir` says it is read-only, 0 when it says not, -1 unreadable.
+// GetVolumePathNameW parses the path, so a folder that doesn't exist yet still names its volume.
+int8_t VolumeReadOnly(const std::wstring& dir) {
+    if (dir.empty()) return -1;
+    wchar_t root[MAX_PATH + 1];
+    if (!GetVolumePathNameW(dir.c_str(), root, static_cast<DWORD>(std::size(root)))) return -1;
+    DWORD flags = 0;
+    if (!GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)) return -1;
+    return (flags & FILE_READ_ONLY_VOLUME) ? 1 : 0;
+}
+}  // namespace
+
 FolderCheck CheckFolder(const std::wstring& path, uint64_t bytes) {
     FolderCheck check;
     auto        refuse = [&](const char* why) {
+        // Only for the error it explains: a missing share could stall the volume query for seconds.
+        if (check.error == ERROR_WRITE_PROTECT)
+            check.volume_read_only = VolumeReadOnly(check.failed_dir.empty() ? path : check.failed_dir);
         check.refusal = why;
         return check;
     };
@@ -152,7 +188,9 @@ FolderCheck CheckFolder(const std::wstring& path, uint64_t bytes) {
     HANDLE probe = CreateFileW((path + L".probe").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     if (probe == INVALID_HANDLE_VALUE) {
-        check.error = GetLastError();
+        check.error      = GetLastError();
+        if (const size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos)
+            check.failed_dir = path.substr(0, slash + (slash > 0 && path[slash - 1] == L':' ? 1 : 0));
         return refuse("not_writable");
     }
     CloseHandle(probe);

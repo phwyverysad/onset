@@ -8,12 +8,13 @@
 //   ombra-ui.exe --selftest  headless: exercises the same connect/spawn/get_schema/get_config/
 //                             first-run-marker logic against a real running ombra.exe,
 //                             asserts against ground truth, prints PASS/FAIL, no window shown.
+#include "ombra-ui/open_timing.h"
 #include "ombra-ui/overlay_window.h"
 #include "ombra/brand.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/screens.h"
+#include "ombra-ui/panel_window.h"
 #include "ombra-ui/toast_window.h"
-#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/widget.h"
 #include "ombra-ui/driver.h"
 #include "ombra-ui/ui_entry.h"
@@ -1113,10 +1114,8 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
 
     // --drive is always an isolated instance: set before Log::Init, the first reader of OMBRA_HOME.
     const bool drive = argv && argc > 1 && std::wstring(argv[1]) == L"--drive";
-    // Headless renders show end states: a snap right after a hover never catches a fade mid-way.
     if (drive || (argv && argc > 1 && (std::wstring(argv[1]) == L"--gallery" || std::wstring(argv[1]) == L"--snapshots")))
     {
-        ombra_ui::motion::SetForcedOff(true);
         ombra_ui::SetSystemThemeLightProbe([] { return false; });
     }
 #ifdef OMBRA_GALLERY_INC
@@ -1141,12 +1140,13 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
         ombra_ui::SetLevelReaderFactory(ombra_ui::MakeWasapiLevelReader);
     }
 
-    // Before the first line: toasts are their own processes (T), the rest is the overlay (U).
+    // Before the first line: toasts are their own processes (T), so are the panels (P), the rest is the overlay (U).
     // In an engine thread the process-wide init (tag, log file, crash handler) is the engine's
     // already: flipping the tag here would relabel the engine's own log lines.
     const bool toast = argv && argc > 1 && std::wstring(argv[1]) == L"--toast";
+    const bool panels = argv && argc > 1 && std::wstring(argv[1]) == L"--panels";
     if (!in_engine_thread) {
-        Log::SetProcessTag(toast ? 'T' : 'U');
+        Log::SetProcessTag(toast ? 'T' : panels ? 'P' : 'U');
         Log::Init();
         // Toasts start one process per save; their lines carry the pid already, a header each is noise.
         if (!toast) Log::Info("ombra-ui %s (%s) starting", ombra::AppVersion(), ombra::BuildCommit());
@@ -1177,7 +1177,6 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--snapshots") {
         int fails = 0;
         ombra_ui::SetSoftwareRendering(true);
-        ombra_ui::SetAddonsPageShown(true);  // review renders cover the hidden page, as --drive does
         RenderSnapshots([&](bool ok, const char* what) {
             std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
             if (!ok) ++fails;
@@ -1212,9 +1211,16 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
         if (free_argv) LocalFree(argv);
         return rc;
     }
+    if (panels) {
+        // --panels <feed>: the read end of a pipe the engine made inheritable for this process.
+        const HANDLE feed = argc > 2 ? reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(argv[2], nullptr, 10))) : nullptr;
+        const int    rc   = feed ? ombra_ui::RunPanels(feed) : 2;
+        if (free_argv) LocalFree(argv);
+        return rc;
+    }
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--toasttest") {
         const std::wstring out_png = (argc > 2) ? argv[2] : L"out\\ombra_toast_test.png";
-        // --toasttest [PNG] [EVENT] [card|compact] [SECONDS] [alpha|opaque] [SCALE] [APP] [CLIPS] [TITLE] [GAME] [BAR] [REASON] [DETAIL]
+        // --toasttest [PNG] [EVENT] [card|compact] [SECONDS] [alpha|opaque] [SCALE] [APP] [CLIPS] [TITLE] [GAME] [BAR] [REASON] [DETAIL] [PICTURE] [POSITION] [floating|attached]
         // BAR: the time bar's part left, 0..1 (default 0.6, a still from mid-hold).
         const std::wstring event = (argc > 3) ? argv[3] : L"save_ok";
         const bool compact = argc > 4 && std::wstring(argv[4]) == L"compact";
@@ -1229,11 +1235,14 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
         const std::wstring reason = argc > 13 ? argv[13] : L"";
         const std::wstring detail = argc > 14 ? argv[14] : L"";
         const int rc = ombra_ui::RunToastTest(out_png, event, compact, seconds, alpha, scale, app, clips, title, game, bar, reason,
-                                              detail);
+                                              detail, argc > 15 ? argv[15] : L"",
+                                              ombra_ui::ParseToastSpot(argc > 16 ? NarrowUtf8(argv[16]) : std::string{}),
+                                              argc > 17 && std::wstring(argv[17]) == L"attached");
         if (free_argv) LocalFree(argv);
         return rc;
     }
     if (argv) if (free_argv) LocalFree(argv);
+    ombra_ui::OpenTiming::Mark("main");
 
     PipeClient  client;
     std::string fatal_reason;
@@ -1248,7 +1257,10 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
         return 1;
     }
 
+    ombra_ui::OpenTiming::Mark("connected");
+
     ombra_ui::OverlayHost overlay;
+    ombra_ui::OpenTiming::Mark("screens");
     const bool first_run = !ombra::Instance().isolated && !ombra_ui::FirstRunComplete();
     if (overlay.Show(&client, first_run ? ombra_ui::ActiveScreen::Setup : ombra_ui::ActiveScreen::Home)) {
         if (first_run) ombra_ui::NoteFirstRunShown();

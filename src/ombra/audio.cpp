@@ -5,6 +5,7 @@
 #include "ombra/crash_upload.h"
 #include "ombra/die.h"
 #include "ombra/log.h"
+#include "ombra/util.h"
 
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -38,18 +39,6 @@ std::string Utf8FromWideLocal(const std::wstring& s) {
     std::string out(count, 0);
     WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), count, nullptr, nullptr);
     return out;
-}
-
-int64_t QpcFrequency() {
-    LARGE_INTEGER li;
-    QueryPerformanceFrequency(&li);
-    return li.QuadPart;
-}
-
-int64_t QpcNow() {
-    LARGE_INTEGER li;
-    QueryPerformanceCounter(&li);
-    return li.QuadPart;
 }
 
 // WASAPI's pu64QPCPosition is documented in fixed 100-nanosecond units — *not* raw QPC ticks,
@@ -982,18 +971,12 @@ std::vector<AudioSessionInfo> ListActiveAudioSessions() {
 
         AudioSessionInfo info;
         info.pid = pid;
-        if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-            wchar_t image[MAX_PATH]{};
-            DWORD   len = MAX_PATH;
-            if (QueryFullProcessImageNameW(proc, 0, image, &len)) {
-                std::wstring image_w(image, len);
-                const size_t slash = image_w.find_last_of(L'\\');
-                info.exe_name = Utf8FromWideLocal(slash == std::wstring::npos ? image_w : image_w.substr(slash + 1));
-                info.path     = Utf8FromWideLocal(image_w);
-                const std::wstring friendly = ReadVersionResourceName(image_w);
-                info.display_name = friendly.empty() ? info.exe_name : Utf8FromWideLocal(friendly);
-            }
-            CloseHandle(proc);
+        if (const std::wstring image = ProcessImagePath(pid); !image.empty()) {
+            const size_t slash = image.find_last_of(L'\\');
+            info.exe_name = Utf8FromWideLocal(slash == std::wstring::npos ? image : image.substr(slash + 1));
+            info.path     = Utf8FromWideLocal(image);
+            const std::wstring friendly = ReadVersionResourceName(image);
+            info.display_name = friendly.empty() ? info.exe_name : Utf8FromWideLocal(friendly);
         }
         // Same self-exclusion ListRunningProcessesUtf8 (main.cpp) applies to the "Add app" picker --
         // ombra-ui.exe's own toast/UI sounds otherwise show up as a "Live now" draggable card, and

@@ -121,6 +121,14 @@ inline constexpr const char* kIconSvgGamepad2 =
 inline constexpr const char* kIconSvgEye =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" /></svg>)svg";
 
+// IconType::EyeOff -- the header's HUD button while add-ons' panels are off (lucide-static "eye-off").
+inline constexpr const char* kIconSvgEyeOff =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></svg>)svg";
+
+// IconType::Layout -- the header's button to arrange the panels (lucide-static "layout-dashboard").
+inline constexpr const char* kIconSvgLayout =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>)svg";
+
 // IconType::Mic -- Audio panel's Simple-mode Mic square tile (lucide-static "mic").
 inline constexpr const char* kIconSvgMic =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>)svg";
@@ -132,6 +140,23 @@ inline constexpr const char* kIconSvgPlay =
 // IconType::Pause -- Clips player: pause (lucide-static "pause").
 inline constexpr const char* kIconSvgPause =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /> </svg>)svg";
+
+// IconType::SkipBack -- a panel's button: previous (lucide-static "skip-back").
+inline constexpr const char* kIconSvgSkipBack =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /><path d="M3 20V4" /></svg>)svg";
+
+// IconType::SkipForward -- a panel's button: next (lucide-static "skip-forward").
+inline constexpr const char* kIconSvgSkipForward =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></svg>)svg";
+
+// IconType::Music -- a panel's, for a song without a cover (lucide-static "music").
+inline constexpr const char* kIconSvgMusic =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19" /><circle cx="18" cy="16" r="3" /><circle cx="6" cy="19" r="3" /></svg>)svg";
+
+// IconType::Switch -- a panel's, to another of what it shows (lucide-static "chevrons-up-down"; arrows
+// left and right look like shuffle).
+inline constexpr const char* kIconSvgSwitch =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5" /><path d="m7 9 5-5 5 5" /></svg>)svg";
 
 // IconType::Trash -- Clips: delete to the Recycle Bin (lucide-static "trash-2").
 inline constexpr const char* kIconSvgTrash =
@@ -263,6 +288,14 @@ inline constexpr const char* kIconSvgGameEnd =
 inline constexpr const char* kIconSvgPencil =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /> </svg>)svg";
 
+// IconType::Globe -- Add-ons: the internet permission (lucide-static "globe").
+inline constexpr const char* kIconSvgGlobe =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" /></svg>)svg";
+
+// IconType::AppWindow -- Add-ons: the permission to show windows (lucide-static "app-window").
+inline constexpr const char* kIconSvgAppWindow =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M10 4v4" /><path d="M2 8h20" /><path d="M6 4v4" /></svg>)svg";
+
 // IconType::Puzzle -- Clips: the tile menu's Add-ons row (lucide-static "puzzle").
 inline constexpr const char* kIconSvgPuzzle =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /> </svg>)svg";
@@ -273,6 +306,8 @@ inline const char* IconSvgSource(IconType icon) {
     switch (icon) {
         case IconType::Save:     return kIconSvgSave;
         case IconType::Eye:      return kIconSvgEye;
+        case IconType::EyeOff:   return kIconSvgEyeOff;
+        case IconType::Layout:   return kIconSvgLayout;
         case IconType::Replay:   return kIconSvgReplay;
         case IconType::Camera:   return kIconSvgCamera;
         case IconType::Folder:   return kIconSvgFolder;
@@ -294,6 +329,10 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Mic:      return kIconSvgMic;
         case IconType::Play:     return kIconSvgPlay;
         case IconType::Pause:    return kIconSvgPause;
+        case IconType::SkipBack: return kIconSvgSkipBack;
+        case IconType::SkipForward: return kIconSvgSkipForward;
+        case IconType::Music:    return kIconSvgMusic;
+        case IconType::Switch:   return kIconSvgSwitch;
         case IconType::Trash:    return kIconSvgTrash;
         case IconType::Copy:     return kIconSvgCopy;
         case IconType::Film:     return kIconSvgFilm;
@@ -326,6 +365,8 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Bookmark: return kIconSvgBookmark;
         case IconType::Pencil:   return kIconSvgPencil;
         case IconType::Puzzle:   return kIconSvgPuzzle;
+        case IconType::Globe:    return kIconSvgGlobe;
+        case IconType::AppWindow: return kIconSvgAppWindow;
         case IconType::None:
         case IconType::Toggle:
         default:

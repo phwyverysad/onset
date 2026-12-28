@@ -82,12 +82,18 @@ struct SaveContext {
     // The user's hotkey save. A tool's clip never takes it (open_clips below), so neither costs the
     // other footage or a busy refusal.
     std::atomic<bool>    save_in_flight{false};
+    // SaveReplay actions whose last worker may still read this context. It outlasts save_in_flight,
+    // which lets the next save in as soon as the file is written; exit waits for both.
+    std::atomic<int>     saves_finishing{0};
     std::atomic<int>     save_count{0};
     // The engine's one marker timeline, shared by every pipeline; null: no markers.
     MarkerTimeline*      markers = nullptr;
     // The engine's pipe events (events.h), shared likewise; null: none raised.
     EventHub*            events = nullptr;
-    // Where a recording keeps its crash record (open_recording.h); empty: none kept.
+    // Given the files of each saved clip (PublishClipSaved), for the add-ons that run on them. Called
+    // on the save's own thread, so it only queues; null: nobody is told.
+    std::function<void(const std::vector<std::wstring>&)> on_clip_saved;
+    // Where an open clip or a recording keeps its crash record (open_recording.h); empty: none kept.
     std::wstring         open_records_dir;
 
     // Tools' clips open on this pipeline (clip.h), under clip_mutex. A buffer reallocation refuses

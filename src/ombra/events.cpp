@@ -42,19 +42,22 @@ void Subscription::Sent(size_t n) {
     unsent_ -= (std::min)(n, unsent_);
 }
 
-void Subscription::Queue(const std::string& name, const std::string& line, bool own) {
+void Subscription::Queue(const std::string& name, const std::string& line, Own own) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (overflowed_ || (!own && !wanted_.count(name))) return;
-    if (own) {
-        // An add-on's own event says what is true now (its settings): a newer one replaces one
-        // still waiting, so saving again and again can't fill the queue of an add-on that is busy.
-        const std::string prefix = R"({"type":"event","event":")" + name + "\"";
-        for (std::string& queued : queue_)
-            if (queued.starts_with(prefix)) {
+    if (overflowed_ || (own == Own::kNo && !wanted_.count(name))) return;
+    if (own != Own::kNo) {
+        // Neither kind can fill the queue of an add-on that is busy, and so end its connection.
+        const std::string prefix  = R"({"type":"event","event":")" + name + "\"";
+        size_t            waiting = 0;
+        for (std::string& queued : queue_) {
+            if (!queued.starts_with(prefix)) continue;
+            if (own == Own::kLatest) {
                 queued = line;
                 SetEvent(wake_);
                 return;
             }
+            if (++waiting == kMaxWaitingEach) return;
+        }
     }
     if (queue_.size() >= kMaxQueuedEvents) {
         overflowed_ = true;
@@ -91,6 +94,14 @@ void EventHub::Publish(const char* name, const JsonValue& fields, const JsonValu
 }
 
 void EventHub::PublishToAddon(const std::string& addon, const char* name, const JsonValue& fields) {
+    PublishOwn(addon, name, fields, Subscription::Own::kLatest);
+}
+
+void EventHub::PublishEachToAddon(const std::string& addon, const char* name, const JsonValue& fields) {
+    PublishOwn(addon, name, fields, Subscription::Own::kEach);
+}
+
+void EventHub::PublishOwn(const std::string& addon, const char* name, const JsonValue& fields, Subscription::Own own) {
     if (addon.empty()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     if (closed_) return;
@@ -104,7 +115,7 @@ void EventHub::PublishToAddon(const std::string& addon, const char* name, const 
             for (const auto& [key, value] : fields.obj) event.Set(key, value);
             line = WriteJsonCompact(event);
         }
-        s->Queue(name, line, true);
+        s->Queue(name, line, own);
     }
 }
 

@@ -1,5 +1,6 @@
 #include "ombra-ui/clips_screen.h"
 
+#include "ombra-ui/marker_icon.h"
 #include "ombra-ui/ui/draw_probe.h"
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/paint.h"
@@ -256,24 +257,6 @@ float HeaderDip(const Sizes& z) {
 float TileMetaDip(const Sizes& z) { return z.space_sm() + LineHeight(TypeRole::Label) + LineHeight(TypeRole::Caption) + z.space_sm(); }
 float TimelineDip(const Sizes& z) { return z.control(); }
 
-IconType MarkerIcon(ombra::MarkerType t) {
-    using T = ombra::MarkerType;
-    switch (t) {
-        case T::kKill:       return IconType::Kill;
-        case T::kDeath:      return IconType::Death;
-        case T::kAssist:     return IconType::Assist;
-        case T::kWin:        return IconType::Win;
-        case T::kLoss:       return IconType::Loss;
-        case T::kObjective:  return IconType::Objective;
-        case T::kHighlight:  return IconType::Highlight;
-        case T::kRoundStart: return IconType::RoundStart;
-        case T::kRoundEnd:   return IconType::Stop;
-        case T::kClipSaved:  return IconType::Film;
-        case T::kGameStart:  return IconType::GameStart;
-        case T::kGameEnd:    return IconType::GameEnd;
-        default:             return IconType::MarkerGeneric;
-    }
-}
 // Which marker of a crowded spot is drawn: important first, then an app's, then Onset's own.
 int MarkerRank(const ombra::FileMarker& m) { return m.important ? 2 : ombra::IsOmbraMarkerType(m.type) ? 0 : 1; }
 float ControlsDip(const Sizes& z) { return z.control() + z.space_sm(); }
@@ -745,6 +728,8 @@ void ClipsScreen::RequestRuns() {
                 run.text = ombra::WideFromUtf8(v->str);
             if (const ombra::JsonValue* v = r.Find("fraction"); v && v->type == ombra::JsonValue::Type::Number)
                 run.fraction = std::clamp(v->num, 0.0, 1.0);
+            if (const ombra::JsonValue* v = r.Find("waiting"); v && v->type == ombra::JsonValue::Type::Number)
+                run.more_wait = v->num > 0;
             runs.push_back(std::move(run));
         }
         std::optional<uint64_t> ended;
@@ -761,8 +746,8 @@ void ClipsScreen::ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64
     const bool relist = ended && runs_ended_ && *ended != *runs_ended_;
     if (ended) runs_ended_ = ended;
     runs_ = std::move(runs);
-    std::erase_if(cancelling_, [&](const std::string& id) {
-        return std::none_of(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) { return r.addon == id; });
+    std::erase_if(cancelling_, [&](const RunKey& k) {
+        return std::none_of(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) { return KeyOf(r) == k; });
     });
     while (run_cancel_btns_.size() < runs_.size()) {
         auto b = std::make_unique<IconButtonControl>();
@@ -776,12 +761,8 @@ void ClipsScreen::ApplyRuns(std::vector<ClipAddonRun> runs, std::optional<uint64
         IconButtonControl& b = *run_cancel_btns_[i];
         b.visible = false;  // until Draw places it on a tile
         // Off while its cancel is on the way: an add-on can take a moment to go.
-        b.enabled = std::find(cancelling_.begin(), cancelling_.end(), runs_[i].addon) == cancelling_.end();
-        b.on_click = [this, addon = runs_[i].addon, &b] {
-            b.enabled = false;
-            cancelling_.push_back(addon);
-            CancelRun(addon);
-        };
+        b.enabled = !Cancelling(runs_[i]);
+        b.on_click = [this, run = runs_[i]] { AskCancelRun(run); };
     }
     if (relist && !root_.empty()) LoadList();
     if (relist) RequestAddonActions();  // three crashes turn an add-on off
@@ -793,15 +774,43 @@ const ClipAddonRun* ClipsScreen::RunOn(const ClipEntry& clip) const {
     return nullptr;
 }
 
-void ClipsScreen::CancelRun(const std::string& addon) {
+bool ClipsScreen::Cancelling(const ClipAddonRun& run) const {
+    return std::find(cancelling_.begin(), cancelling_.end(), KeyOf(run)) != cancelling_.end();
+}
+
+void ClipsScreen::AskCancelRun(const ClipAddonRun& asked) {
+    const ClipAddonRun run = asked;
+    if (!host_ || Cancelling(run)) return;
+    const std::wstring text = Tr(L"You can open the clip when it's done. Stopping it now throws away what it was making, not your clip.");
+    std::wstring note;
+    if (run.more_wait) note = Tr(L"It also skips the other saved clips waiting for it.");
+    host_->ShowModal(TrF(L"{0} is working on this clip", {run.name}), text, false, [this, run] {
+        // It may have finished while the question was open. If it went on to a clip that waited for
+        // it, that one stops: the question said those are skipped.
+        const auto it = std::find_if(runs_.begin(), runs_.end(), [&](const ClipAddonRun& r) {
+            return r.addon == run.addon && (run.more_wait || r.path == run.path);
+        });
+        if (it == runs_.end()) return;
+        const ClipAddonRun now = *it;
+        run_cancel_btns_[static_cast<size_t>(it - runs_.begin())]->enabled = false;
+        cancelling_.push_back(KeyOf(now));
+        // A clip saved while the question was open waits unmentioned: it keeps its run, also when
+        // the add-on has gone on to it since the last answer.
+        CancelRun(now, !run.more_wait);
+        host_->RequestRepaint();
+    }, nullptr, ModalButtons{N_(L"Stop it"), N_(L"Let it finish")}, note);
+}
+
+void ClipsScreen::CancelRun(const ClipAddonRun& run, bool only_this) {
     if (!host_) return;
     ombra::JsonValue req = ombra::JsonValue::MakeObject();
     req.Set("type", ombra::JsonValue::MakeStr("addon_cancel"));
-    req.Set("addon", ombra::JsonValue::MakeStr(addon));
-    host_->RequestAsync(std::move(req), 3000, [this, addon](std::optional<ombra::JsonValue> resp) {
+    req.Set("addon", ombra::JsonValue::MakeStr(run.addon));
+    if (only_this) req.Set("path", ombra::JsonValue::MakeStr(ombra::NarrowUtf8(run.path)));
+    host_->RequestAsync(std::move(req), 3000, [this, key = KeyOf(run)](std::optional<ombra::JsonValue> resp) {
         // Refused or unanswered: its ✕ comes back with the next answer that still lists the run.
         const ombra::JsonValue* ok = resp ? resp->Find("ok") : nullptr;
-        if (!ok || ok->type != ombra::JsonValue::Type::Bool || !ok->b) std::erase(cancelling_, addon);
+        if (!ok || ok->type != ombra::JsonValue::Type::Bool || !ok->b) std::erase(cancelling_, key);
         RequestRuns();
     });
 }
@@ -820,6 +829,7 @@ void ClipsScreen::RequestAddonActions() {
             return f && f->type == ombra::JsonValue::Type::String ? &f->str : nullptr;
         };
         std::vector<ClipAddonActions> list;
+        std::vector<std::wstring>     load;  // pictures that are new or have changed
         for (const ombra::JsonValue& a : arr->arr) {
             const std::string*      id      = str(a, "addon");
             const std::string*      name    = str(a, "name");
@@ -834,9 +844,31 @@ void ClipsScreen::RequestAddonActions() {
                 const std::string* title = str(c, "title");
                 if (aid && title) entry.actions.emplace_back(*aid, ombra::WideFromUtf8(*title));
             }
-            if (!entry.actions.empty()) list.push_back(std::move(entry));
+            if (entry.actions.empty()) continue;
+            if (const std::string* icon = str(a, "icon"); icon && !icon->empty()) {
+                entry.icon = ombra::WideFromUtf8(*icon);
+                const ombra::JsonValue* t = a.Find("icon_time");
+                const double time = t && t->type == ombra::JsonValue::Type::Number ? t->num : 0;
+                AddonPicture& have = addon_pictures_[entry.icon];
+                if (!have.image || have.time != time) load.push_back(entry.icon);
+                have.time = time;
+            }
+            list.push_back(std::move(entry));
         }
         addon_actions_ = std::move(list);
+        if (load.empty()) return;
+        std::map<std::wstring, double> times;
+        for (const std::wstring& path : load) times[path] = addon_pictures_[path].time;
+        // 48 px: the menu's icon size up to 300%, scaled down as it is drawn.
+        host_->RequestFileIconsAsync(std::move(load), 48, [this, times](std::vector<FileIcon> icons) {
+            for (FileIcon& icon : icons) {
+                const auto it = addon_pictures_.find(icon.path);
+                const auto asked = times.find(icon.path);
+                // Changed again since: the reply that said so asked for the new one.
+                if (it == addon_pictures_.end() || asked == times.end() || it->second.time != asked->second) continue;
+                it->second.image = std::make_shared<const FileIcon>(std::move(icon));
+            }
+        });
     });
 }
 
@@ -939,6 +971,16 @@ std::vector<std::wstring> ListedRoots(const std::wstring& root) {
     for (const std::wstring& dir : ombra::UsedLastResortDirs()) add(dir);
     return roots;
 }
+
+// A clip or recording the engine still writes: no player could open it yet. Its writer shares only
+// reading, so an open that doesn't share writing is refused.
+bool StillWritten(const std::wstring& path) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(h);
+    return false;
+}
 }  // namespace
 
 void ClipsScreen::LoadList() {
@@ -971,6 +1013,7 @@ void ClipsScreen::LoadList() {
                     })) continue;
                 WIN32_FILE_ATTRIBUTE_DATA a{};
                 if (!GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &a)) continue;
+                if (StillWritten(it->path().wstring())) continue;
                 ClipEntry e;
                 e.path = it->path().wstring();
                 e.image = image;
@@ -1168,9 +1211,9 @@ bool ClipsScreen::QueryHoverTooltip(std::wstring* text, D2D1_POINT_2F* anchor) {
 void ClipsScreen::OpenClip(int index) {
     if (index < 0 || index >= static_cast<int>(clips_.size())) return;
     // An export started from an earlier overlay is still working on it: opening it would hold the
-    // file the export may be about to replace.
+    // file the export may be about to replace. Or an add-on that started since runs_ was asked for.
     if (ombra::ClipBusy(clips_[index].path) && !(export_.active && export_.src == clips_[index].path)) {
-        if (host_) host_->ShowModal(Tr(L"This clip is being trimmed"), Tr(L"It opens again when the trim is saved."), false,
+        if (host_) host_->ShowModal(Tr(L"This clip is in use"), Tr(L"A trim or an add-on is working on it. It opens again when that's done."), false,
                                     nullptr, nullptr, ModalButtons{N_(L"OK"), L""});
         return;
     }
@@ -2620,10 +2663,18 @@ bool ClipsScreen::OnContextMenu(std::optional<D2D1_POINT_2F> pt) {
     if (!addon_actions_.empty()) {
         add(AddOns, N_(L"Add-ons"), IconType::Puzzle, true, false);
         std::vector<MenuItem>& children = items.back().children;
+        const auto picture = [this](const ClipAddonActions& a) -> std::shared_ptr<const FileIcon> {
+            const auto it = addon_pictures_.find(a.icon);
+            return it != addon_pictures_.end() && it->second.image && !it->second.image->bgra.empty() ? it->second.image : nullptr;
+        };
+        // Once one add-on has a picture, the others get the puzzle, so the names line up.
+        const bool pictures = std::any_of(addon_actions_.begin(), addon_actions_.end(), picture);
         for (const ClipAddonActions& a : addon_actions_) {
             MenuItem heading;
             heading.kind = MenuItem::Kind::Heading;
             heading.label = a.name;
+            heading.enabled = a.state == "ready" || a.state == "needs_setting";
+            if (pictures) heading.picture.emplace(picture(a), IconType::Puzzle, AddonTint(a.addon));
             children.push_back(std::move(heading));
             child_acts.emplace_back();
             const ClipAddonRun* run = nullptr;
@@ -2632,6 +2683,8 @@ bool ClipsScreen::OnContextMenu(std::optional<D2D1_POINT_2F> pt) {
             const bool starting = std::find(starting_.begin(), starting_.end(), a.addon) != starting_.end();
             std::wstring why;
             if (a.state == "off") why = Tr(L"Turned off");
+            else if (a.state == "crashed") why = Tr(L"Turned off after crashing");
+            else if (a.state == "outdated") why = Tr(L"Needs an update");
             else if (a.state == "not_allowed") why = Tr(L"Not allowed");
             else if (a.state == "needs_setting") why = Tr(L"Needs a setting");
             else if (a.state != "ready") why = Tr(L"Unavailable");
@@ -3074,7 +3127,6 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         }
 
         // Tiles as the Capture page's: raised, a hairline edge, the hover layer; the picture inset.
-        tile_fade_.Track(hover_tile_, kFadeMs);
         const float tpad = z.space_sm() * s;
         for (const auto& b : run_cancel_btns_) b->visible = false;  // DrawRun shows those it places
         dc->PushAxisAlignedClip(grid_rect_, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -3086,7 +3138,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             ClipEntry& clip = clips_[vis[i]];
             const float rad = z.radius_card() * s;
             p.Fill(r, rad, c.raised);
-            if (!RunOn(clip)) p.Fill(r, rad, c.HoverLayer(tile_fade_.Amount(static_cast<int>(i))));  // a held tile doesn't open
+            if (static_cast<int>(i) == hover_tile_) p.Fill(r, rad, c.HoverLayer());
             p.Stroke(r, rad, c.line_strong);
             if (IsGridSelected(clip.path)) {
                 const float inset = 1.5f * s_;
@@ -3484,7 +3536,7 @@ void ClipsScreen::DrawMarkers(ID2D1DeviceContext* dc, const Theme& theme, const 
         const float pad = z.space_xxs() * s;
         g.icon = D2D1::RectF(g.x - size * 0.5f - pad, cy - half_h - pad, right + pad, cy + half_h + pad);
         if (static_cast<int>(gi) == marker_hover_) p.Fill(g.icon, z.radius_control() * s, c.HoverLayer());
-        DrawIcon(dc, theme, MarkerIcon(m.type), g.x, cy, size, p.B(col).Get());
+        DrawIcon(dc, theme, MarkerIcon(m), g.x, cy, size, p.B(col).Get());
         if (!n.empty())
             p.Text(n, TypeRole::Caption, D2D1::RectF(x0, cy - lh * 0.5f, x0 + p.TextW(n, TypeRole::Caption) + 1.0f, cy + lh * 0.5f), c.text3);
     }
@@ -3500,7 +3552,8 @@ std::wstring ClipsScreen::MarkerTooltip(const MarkerGroup& g) const {
         if (!out.empty()) out += L"\n";
         // A type's title is Onset's ("Clip saved", "Kill"); a label is the app's own and stays as written.
         out += m.label.empty() ? Tr(ombra::WideFromUtf8(ombra::MarkerTypeTitle(m.type))) : ombra::WideFromUtf8(m.label);
-        if (!m.app.empty()) out += L"  ·  " + ombra::WideFromUtf8(m.app);
+        // Who placed it, except Ombra and the add-ons that come with it, as in MarkerChapterTitle.
+        if (!m.app.empty() && !m.bundled && !ombra::IsOmbraMarkerType(m.type)) out += L"  ·  " + ombra::WideFromUtf8(m.app);
         out += L"  " + FormatPrecise(m.at_s);
     }
     if (g.members.size() > kMaxLines) out += L"\n" + ombra::TrNF(g.members.size() - kMaxLines, L"+{0} more", L"+{0} more",
@@ -3804,10 +3857,6 @@ CursorKind ClipsScreen::CursorAt(D2D1_POINT_2F pt) const {
         if (b->visible && b->CursorAt(pt) != CursorKind::Arrow) return b->CursorAt(pt);
     }
     const Hit h = HitAt(pt);
-    if (h.kind == Hit::Tile) {
-        const std::vector<int> vis = Visible();
-        if (h.index < static_cast<int>(vis.size()) && RunOn(clips_[vis[h.index]])) return CursorKind::Arrow;
-    }
     switch (h.kind) {
         case Hit::Tile: case Hit::Timeline: case Hit::Marker: case Hit::Video:
             return CursorKind::Hand;
@@ -3951,32 +4000,36 @@ bool ClipsScreen::OnMouseDown(D2D1_POINT_2F pt) {
         const Hit h = HitAt(pt);
         if (h.kind == Hit::Tile) {
             const std::vector<int> vis = Visible();
-            if (h.index < static_cast<int>(vis.size()) && !RunOn(clips_[vis[h.index]])) {
-                const std::wstring& path = clips_[vis[h.index]].path;
-                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
-                    // Ctrl+click toggles this tile in the selection (never opens).
-                    const auto it = std::find(grid_selected_paths_.begin(), grid_selected_paths_.end(), path);
-                    if (it != grid_selected_paths_.end())
-                        grid_selected_paths_.erase(it);
-                    else
-                        grid_selected_paths_.push_back(path);
-                    if (host_) host_->RequestRepaint();
-                    return true;
-                }
-                if (!grid_selected_paths_.empty()) {
-                    // A selection is showing: a plain press collapses it to this tile; pressing
-                    // the sole selected tile again opens it, as a plain press always has.
-                    if (grid_selected_paths_.size() == 1 && grid_selected_paths_[0] == path) {
-                        grid_selected_paths_.clear();
-                        OpenClip(vis[h.index]);
-                    } else {
-                        grid_selected_paths_ = {path};
-                        if (host_) host_->RequestRepaint();
-                    }
-                    return true;
-                }
-                OpenClip(vis[h.index]);  // a clip an add-on is working on opens once it's done
+            if (h.index >= static_cast<int>(vis.size())) return true;
+            // A clip an add-on is working on opens once it's done: say so, and offer to stop it.
+            if (const ClipAddonRun* run = RunOn(clips_[vis[h.index]])) {
+                AskCancelRun(*run);
+                return true;
             }
+            const std::wstring& path = clips_[vis[h.index]].path;
+            if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
+                // Ctrl+click toggles this tile in the selection (never opens).
+                const auto it = std::find(grid_selected_paths_.begin(), grid_selected_paths_.end(), path);
+                if (it != grid_selected_paths_.end())
+                    grid_selected_paths_.erase(it);
+                else
+                    grid_selected_paths_.push_back(path);
+                if (host_) host_->RequestRepaint();
+                return true;
+            }
+            if (!grid_selected_paths_.empty()) {
+                // A selection is showing: a plain press collapses it to this tile; pressing
+                // the sole selected tile again opens it, as a plain press always has.
+                if (grid_selected_paths_.size() == 1 && grid_selected_paths_[0] == path) {
+                    grid_selected_paths_.clear();
+                    OpenClip(vis[h.index]);
+                } else {
+                    grid_selected_paths_ = {path};
+                    if (host_) host_->RequestRepaint();
+                }
+                return true;
+            }
+            OpenClip(vis[h.index]);
             return true;
         }
         if (PointIn(grid_rect_, pt)) {

@@ -143,8 +143,8 @@ public:
     // stops (silence fills any gap before it comes back), one added later isn't in the clip. A
     // change of stream format (audio.bitrate_kbps across 128) ends the clip's audio there. Pins are
     // taken and released inside each call, so a clip never holds a track ring between calls. What
-    // was taken stays on the heap until FinishClip (about 1.5 MB a track-minute at 192 kbps), so a
-    // clip's length must be capped. Resize drops what wasn't drained yet: don't Resize under a clip.
+    // was taken stays on the heap (about 1.5 MB a track-minute at 192 kbps) until FinishClip, or until
+    // the caller moves it out, as one that streams to a file and ends with SettleClip does. Resize drops what wasn't drained yet: don't Resize under a clip.
     struct ClipAudio {
         struct Part {
             std::string   key;            // Track::key, matched on every drain
@@ -169,12 +169,13 @@ public:
     // Encodes up to `t_end_qpc`, takes the rest and returns the tracks, cut to end there. A track
     // that never took a real frame is left out.
     std::vector<MuxAudioTrack> FinishClip(ClipAudio& clip, int64_t t_end_qpc);
-    // FinishClip for a writer that streams the audio out (a recording): after each drain it moves
+    // FinishClip for a writer that streams the audio out (an open clip, a recording): after each drain it moves
     // each part's `track.frames` out and counts them in `taken`, so nothing piles up on the heap.
-    // Encodes up to `t_end_qpc` and leaves in each part the frames still to write, cut to end there
-    // (drains never run past the video already written, so nothing taken lies past it). Every part
-    // stays, in BeginClip's order: the writer fixed its tracks when it opened.
-    void SettleClip(ClipAudio& clip, int64_t t_end_qpc);
+    // Encodes up to `t_end_qpc` and leaves in each part the frames still to write, cut to end there.
+    // Every part stays, in BeginClip's order: the writer fixed its tracks when it opened. Returns how
+    // many frames each keeps in all, for a clip that ran on past its end (Mp4FragmentedWriter::Cut):
+    // fewer than were taken then, 0 for a track with no real frame before the end.
+    std::vector<size_t> SettleClip(ClipAudio& clip, int64_t t_end_qpc);
 
     // Live buffer.seconds change: every track's ring is re-created (encoded audio is dropped, the
     // same as the video ring).
@@ -184,8 +185,12 @@ public:
     // released, dropping the audio it held; staging keeps taking packets, so a resumed track picks
     // up at the current time with no gap to fill. main suspends the hub once every pipeline has
     // released its ring (nothing buffered is still saveable) and resumes it when one arms. Cheap:
-    // flips a flag; the work happens on the next EncodeThrough.
-    void SetSuspended(bool suspended) { suspended_.store(suspended, std::memory_order_release); }
+    // flips a flag and wakes the encode thread; the work happens on the next EncodeThrough. Once
+    // every ring is released that thread sleeps until the hub resumes or its tracks change.
+    void SetSuspended(bool suspended) {
+        suspended_.store(suspended, std::memory_order_release);
+        Wake();
+    }
     bool Suspended() const { return suspended_.load(std::memory_order_acquire); }
 
     size_t TrackCount() const;
@@ -198,9 +203,9 @@ public:
     size_t TrackRingCapacity() const;  // the current Sizing's per-track budget
 
     // Audio lost without an error reaching the user, cumulative, in 48 kHz frames summed over
-    // tracks (a source in a group and in Full Mix counts twice).
+    // tracks (a source in a group and in Full Mix counts twice; one stamped ahead counts once).
     struct Losses {
-        uint64_t overrun_frames = 0;  // aged out of staging before its track mixed it
+        uint64_t overrun_frames = 0;  // aged out of staging before its track mixed it, or stamped past its reach
         uint64_t late_frames    = 0;  // arrived behind a track's encode cursor, never encoded
         uint64_t failed_frames  = 0;  // skipped because an AAC encoder failed to open or encode
         uint64_t encoder_errors = 0;  // those failures
@@ -213,8 +218,11 @@ private:
 
     int64_t FrameAt(int64_t qpc) const;       // timeline frame for a QPC, rounded
     int64_t QpcAt(int64_t frame) const;       // QPC for a timeline frame
-    void    EncodeThrough(int64_t target_qpc, bool hold_idle_cursors);
+    // Returns whether the hub is suspended with nothing left to release: no pass is needed until Wake().
+    bool    EncodeThrough(int64_t target_qpc, bool hold_idle_cursors);
+    void    Wake() { SetEvent(wake_); }
     void    EncodeTrackLocked(Track& t, int64_t target_frame, bool hold_idle_cursor);
+    void    DropAheadLocked(bool resumed);  // `resumed`: what came while suspended isn't a loss
     void    RebuildTracksLocked();
     void    ProbeEncoderLocked();
     void    DrainClipLocked(ClipAudio& clip, int64_t end_slot);
@@ -239,6 +247,7 @@ private:
     uint64_t                            format_gen_     = 0;  // bumped when the tracks start over in a new format
 
     std::atomic<bool>     suspended_{false};
+    bool                  resuming_ = false;  // under encode_mutex_: a suspended pass ran, cursors may be old
     std::atomic<uint64_t> overrun_frames_{0};
     std::atomic<uint64_t> late_frames_{0};
     std::atomic<uint64_t> failed_frames_{0};
@@ -246,7 +255,7 @@ private:
 
     std::thread       thread_;
     std::atomic<bool> running_{false};
-    HANDLE            wake_ = nullptr;
+    const HANDLE      wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 };
 
 }  // namespace ombra

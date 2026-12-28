@@ -179,6 +179,11 @@ struct SegmentParams {
 
 class Ring;
 
+// What a barrier means to a save. kHard: the footage before it is out of reach (a disarm, another
+// window, a changed setting or size). kInterruption: recording broke off by itself (an encoder or
+// GPU fault, a move to another GPU), so Ring::PinSegments also gives what came before.
+enum class BarrierKind { kHard, kInterruption };
+
 // Whether a pin stops at the save.overlap_policy=truncate cut (Ring::Truncate). Only the user's
 // hotkey saves do; a tool's clip or a recording reaches past it. Hard barriers bind every pin.
 enum class TruncateFloor { kIgnore, kRespect };
@@ -220,8 +225,8 @@ public:
     std::vector<AuDescriptor>::const_iterator begin() const { return aus_.begin(); }
     std::vector<AuDescriptor>::const_iterator end() const { return aus_.end(); }
 
-    // The parameters of the segment the window lies in, taken at Pin() time: Pin() never crosses a
-    // barrier, so the newest barrier's params (or the base segment's) are the complete answer. Null
+    // The parameters of the segment the window lies in, taken at Pin() time: one pin never crosses a
+    // barrier, so its segment's params are the complete answer. Null
     // if none were ever supplied (synthetic tests, the audio rings).
     const std::shared_ptr<const SegmentParams>& Params() const { return params_; }
 
@@ -249,7 +254,7 @@ private:
     uint64_t                             id_   = 0;
     std::vector<AuDescriptor>            aus_;
     std::shared_ptr<const SegmentParams> params_;
-    // The newest barrier when the pin was taken; a newer one ends a tail. INT64_MIN: none.
+    // The barrier the pin's segment starts at; a later one ends a tail. INT64_MIN: none.
     int64_t                              segment_floor_ = (std::numeric_limits<int64_t>::min)();
     int64_t                              tail_qpc_ = 0;  // newest AU handed out (Aus().back() at first)
 };
@@ -348,6 +353,13 @@ public:
     RingPin PinCovering(int64_t min_qpc, int64_t max_qpc = (std::numeric_limits<int64_t>::max)(),
                         TruncateFloor truncate = TruncateFloor::kIgnore);
 
+    // The same window with the footage from before kInterruption barriers too: one pin per segment,
+    // oldest first, each with its own Params(), back to the newest kHard barrier. Taken at once, so
+    // nothing is evicted between them. Tick indices restart at each segment. Segments with nothing
+    // in the window are left out; `covering` as PinCovering, for the segment `min_qpc` falls in.
+    std::vector<RingPin> PinSegments(int64_t min_qpc, int64_t max_qpc, bool covering,
+                                     TruncateFloor truncate = TruncateFloor::kIgnore);
+
     // Any reader holds a pin.
     bool IsPinned() const;
     // An Init waits for its readers: a tail that saw kClosing waits for this to clear before it
@@ -359,9 +371,11 @@ public:
     // Marks `qpc` as a point no future Pin() may reach past: a resolution change or a
     // fault-rebuild, so a save window can never straddle two different SPS/PPS segments. Pin()'s
     // T_start is clamped to at least the newest barrier on record — an older barrier can't matter
-    // once a newer one exists, since the newer one is already at least as restrictive. Kept in qpc
-    // order whatever order they arrive in.
-    void Barrier(int64_t qpc, std::shared_ptr<const SegmentParams> params = nullptr);
+    // once a newer one exists, since the newer one is already at least as restrictive. Only
+    // PinSegments looks past one, and only at a kInterruption. Kept in qpc order whatever order
+    // they arrive in.
+    void Barrier(int64_t qpc, std::shared_ptr<const SegmentParams> params = nullptr,
+                 BarrierKind kind = BarrierKind::kHard);
 
     // The save.overlap_policy=truncate cut: a pin with TruncateFloor::kRespect starts at or after
     // `qpc`, so the user's next hotkey save doesn't repeat footage. Erases nothing and starts no
@@ -400,7 +414,8 @@ private:
 
     void EvictLocked();
     void EvictAgedLocked(int64_t newest_qpc);
-    RingPin PinImpl(int64_t min_qpc, int64_t max_qpc, bool covering, TruncateFloor truncate);
+    RingPin PinSegmentLocked(size_t segment, int64_t min_qpc, int64_t max_qpc, bool covering,
+                             TruncateFloor truncate);
     void InitLocked(std::unique_ptr<IRingArena> arena, size_t capacity_bytes);
     void ReleaseLocked();
     bool ReclaimCommitLocked(size_t size);
@@ -427,6 +442,7 @@ private:
     struct BarrierRec {
         int64_t                              qpc;
         std::shared_ptr<const SegmentParams> params;  // params of the segment starting here; may be null
+        BarrierKind                          kind = BarrierKind::kHard;
     };
     // Ascending by construction (see Barrier()'s ordering assumption above). Pruned in
     // EvictLocked() as its corresponding descriptors are evicted — see Barrier()'s comment on why

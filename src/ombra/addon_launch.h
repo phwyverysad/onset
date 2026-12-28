@@ -7,10 +7,16 @@
 // speaks the public API over it, starting with the hello. Since nothing else can reach that
 // instance, the connection itself says which add-on is talking.
 //
-// A confined add-on (the default) runs in its own AppContainer, named after its id, with no
-// capabilities: it can't open Onset's pipe by name, read the user's files, reach loopback, or open
-// other processes. The container gets read+execute on the add-on's own folder, which it needs to
-// load its DLLs. A full-access add-on runs as a normal process with the user's rights.
+// A confined add-on (the default) runs in its own AppContainer, named after its id, with at
+// most two capabilities, each given with its scope: the internet's ("internet") and Windows' media
+// sessions' ("media"). It can't open Onset's pipe by name, read the user's files, reach loopback, or
+// open other processes. It runs on a hidden desktop, where
+// it can't see the screen (shared with the other add-ons started there, closed to other sandboxed
+// programs), unless scope "window" lets it show windows on the user's; its environment holds only
+// what Windows needs. Some of the user's registry stays readable, saved environment variables among
+// it. The container gets read+execute on the add-on's own folder, which it needs to load its DLLs; a
+// bundled add-on whose folder can't be granted runs from a copy (AddonRunSlot).
+// A full-access add-on runs as a normal process with the user's rights.
 //
 // Either way it runs in a job object that kills it when Onset closes the job (engine exit, or
 // AddonProcess going away) and that ends it instead of showing a crash dialog; at below-normal
@@ -59,15 +65,27 @@ private:
     HANDLE pipe_    = nullptr;
 };
 
+// Makes the hidden desktop now, for a process that still has one thread: making it switches the
+// process's window station for a moment, and a thread whose first window call fell in it would stay
+// on the wrong one. Without this call the first launch that needs it makes it. It is tried once: after
+// a failure every confined launch without scope "window" fails. False when it couldn't.
+bool PrepareAddonDesktop();
+
 // The AppContainer profile name for add-on `id` in this instance.
 std::wstring AddonContainerName(const std::string& id);
+
+// Whether a confined add-on must run from a copy: its folder is on a drive without permissions, or
+// its sandbox can't be let into it (this tries, as LaunchAddon does). False when the sandbox itself
+// can't be made: a copy wouldn't help, and LaunchAddon says why.
+bool AddonNeedsFolderCopy(const InstalledAddon& addon);
 
 // Starts the add-on's entry. On failure `error` says why in one sentence and nothing is left
 // running. Creates the AppContainer profile on first use. With `entry_sha256` (lowercase hex), it
 // starts only an entry with that hash, held unwritable from the hash to the start; empty skips
-// the check (tests).
+// the check (tests). `changed`, if given, is set when the entry has another hash: trying again
+// won't help, as it may after any other failure.
 std::optional<AddonProcess> LaunchAddon(const InstalledAddon& addon, const std::string& entry_sha256,
-                                        std::string& error);
+                                        std::string& error, bool* changed = nullptr);
 
 // A connected pipe pair only its two ends reach (the add-on's own connection is one): `server`
 // overlapped, not inheritable; `client` synchronous and inheritable. Both the caller's.

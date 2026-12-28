@@ -1,10 +1,14 @@
 #include "ombra-ui/screens.h"
+
+#include "ombra-ui/addon_settings.h"
 #include "ombra/brand.h"
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/notes_sheet.h"
+#include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/paint.h"
 #include "ombra-ui/toast_window.h"
 #include "ombra/save_toast.h"
+#include "ombra/displays_down.h"
 #include "ombra/log.h"
 #include "ombra/config.h"
 #include "ombra/crash.h"
@@ -175,6 +179,12 @@ const OptionLabel kOptionLabels[] = {
     { "ui.toast_position",  "bottom_right", N_(L"Bottom right") },
     { "ui.toast_position",  "top_left",     N_(L"Top left") },
     { "ui.toast_position",  "bottom_left",  N_(L"Bottom left") },
+    { "ui.toast_position",  "top_center",    N_(L"Top center") },
+    { "ui.toast_position",  "bottom_center", N_(L"Bottom center") },
+    { "ui.toast_attach",    "floating",     N_(L"Floating") },
+    { "ui.toast_attach",    "attached",     N_(L"Attached") },
+    { "ui.toast_with_panel", "beside",      N_(L"Beside it") },
+    { "ui.toast_with_panel", "replace",     N_(L"Take its place") },
     { "ui.toast_style",     "card",         N_(L"Card") },
     { "ui.toast_style",     "compact",      N_(L"Compact") },
     { "ui.density",         "compact",      N_(L"Compact") },
@@ -290,10 +300,13 @@ const FieldFormEntry kFieldForms[] = {
     { "ui.toast_sound_on_bookmark",      FieldForm::Custom },
     { "ui.toast_sound_on_buffer_toggle", FieldForm::Custom },
     { "ui.toast_sound_on_problem",       FieldForm::Custom },
-    { "ui.toast_position",         FieldForm::Custom },     // a corner is spatial: a 2x2 picture
+    { "ui.toast_position",         FieldForm::Custom },     // a place is spatial: a picture
+    { "ui.toast_attach",           FieldForm::Custom },
+    { "ui.toast_with_panel",       FieldForm::Custom },     // in the HUD editor only
     { "ui.toast_style",            FieldForm::Custom },
     { "ui.toast_details",          FieldForm::Custom },
     { "ui.toast_time_bar",         FieldForm::Custom },
+    { "ui.toast_animate",          FieldForm::Custom },
     { "ui.toast_duration",         FieldForm::Custom },
     { "ui.toast_in_captures",      FieldForm::Custom },
     // Advanced
@@ -317,8 +330,11 @@ const FieldFormEntry kFieldForms[] = {
     { "buffer.max_bytes",          FieldForm::Hidden },    // the age cap made it useless or harmful
     { "log.max_bytes",             FieldForm::Hidden },
     { "save.overlap_policy",       FieldForm::Hidden },
+    { "ui.panels",                 FieldForm::Hidden },    // the eye in the overlay's header
+    { "ui.hud_layout",             FieldForm::Hidden },
     { "record.start_back",         FieldForm::Hidden },    // the Record card's Now / N s ago picker, on Home
     { "developer.addons",          FieldForm::Custom },    // Add-ons > Developer
+    { "updates.addons",            FieldForm::Custom },    // Add-ons page's Updates card (BuildAddonsPage)
 };
 
 }  // namespace
@@ -619,6 +635,11 @@ void HomeScreen::RefreshRecordTile() {
     t.recording = my_recording_;
     t.detail_warn = false;
     if (my_recording_) {
+        if (t.from.focused) {  // the segment hides: its keys go to the tile around it
+            t.focused = true;
+            t.focus_visible = t.from.focus_visible;
+            t.from.focused = t.from.focus_visible = false;
+        }
         const uint64_t now = GetTickCount64();
         t.title = FormatElapsed(my_elapsed_.Seconds(static_cast<double>(now)));
         if (my_seconds_left_ < 0) {
@@ -629,18 +650,24 @@ void HomeScreen::RefreshRecordTile() {
             t.detail = SpaceLeftText(left);
             t.detail_warn = left < kLowSpaceSeconds;
         }
+        if (outage_ || some_down_.Any()) {
+            t.detail = outage_ ? std::wstring(ombra::Tr(L"No picture right now")) : ombra::DisplaysNoPictureText(some_down_);
+            t.detail_warn = true;
+        }
         return;
     }
     t.title = ombra::Tr(L"Record");
-    // "N s ago" reaches only into what Instant Replay holds: none while it is off or waiting, at
-    // most buffer.seconds.
+    // "N s ago" reaches only into what Instant Replay holds: none while it is off, waiting or down on
+    // every display, at most buffer.seconds.
     const int back = buffer_seconds_ > 0 ? (std::min)(kRecordBackSeconds, buffer_seconds_) : kRecordBackSeconds;
     t.from.options = {ombra::Tr(L"Now"), ombra::TrF(L"{0} s ago", {std::to_wstring(back)})};
     t.from_compact = {ombra::Tr(L"Now"), L"\x2212" + ombra::TrF(L"{0} s", {std::to_wstring(back)})};
-    const bool holding = !engine_unavailable_ && is_armed_ && waiting_text_.empty();
+    const bool holding = !engine_unavailable_ && is_armed_ && waiting_text_.empty() && !outage_;
     t.from.enabled = holding;
-    t.from.tooltip = holding ? L"" : !is_armed_ ? ombra::Tr(L"Instant Replay is off, so recording starts now")
-                                                 : ombra::Tr(L"Nothing held yet, so recording starts now");
+    t.from.tooltip = holding      ? L""
+                     : !is_armed_ ? ombra::Tr(L"Instant Replay is off, so recording starts now")
+                     : outage_    ? ombra::Tr(L"No picture right now")
+                                  : ombra::Tr(L"Nothing held yet, so recording starts now");
     t.from.selected = holding ? record_from_ : 0;
     t.detail = t.from.selected == 1 ? ombra::TrF(L"Starts {0} s back", {std::to_wstring(back)}) : std::wstring(ombra::Tr(L"Click to start"));
 }
@@ -704,9 +731,14 @@ void HomeScreen::RefreshReplayDetail() {
     if (engine_unavailable_) replay_card_.detail = ombra::Tr(L"Not responding");
     else if (!is_armed_) replay_card_.detail = ombra::Tr(L"Off");
     else if (!waiting_text_.empty()) replay_card_.detail = waiting_text_;
+    else if (outage_) replay_card_.detail = ombra::Tr(L"Not recording");
     else replay_card_.detail = active_text_;  // empty until a config says how long: never a stale line
     const bool keeping = !engine_unavailable_ && is_armed_ && waiting_text_.empty() && !active_text_.empty();
     replay_card_.live_line = keeping ? RecordingSubject() : std::wstring{};
+    using Alert = ActionTileControl::Alert;
+    replay_card_.alert = !keeping ? Alert::None : outage_ ? Alert::All : some_down_.Any() ? Alert::Some : Alert::None;
+    if (replay_card_.alert == Alert::All) replay_card_.live_line = ombra::Tr(L"Trying again");
+    if (replay_card_.alert == Alert::Some) replay_card_.live_line = ombra::DisplaysStoppedText(some_down_);
     RefreshRecordTile();  // its "N s ago" follows the same state
 }
 
@@ -744,6 +776,8 @@ void HomeScreen::MarkEngineUnavailable() {
     live_stats_str_.clear();
     stats_enc_.clear();
     exclusive_ = {};
+    outage_ = false;
+    some_down_ = {};
     RefreshOfferButtons();
     my_recording_ = false;  // nothing to stop; the next status says otherwise
     my_elapsed_ = {};
@@ -767,6 +801,19 @@ void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::J
         const auto* game = status_resp->Find("current_game");  // null while no game runs
         running_game_ = game && game->type == ombra::JsonValue::Type::String ? Utf8ToWide(game->str) : std::wstring();
         exclusive_ = ParseExclusiveView(*status_resp);
+        outage_ = false;
+        some_down_ = {};
+        if (const auto* list = status_resp->Find("conditions"); list && list->type == ombra::JsonValue::Type::Array) {
+            for (const auto& e : list->arr) {
+                const auto* kind = e.Find("kind");
+                if (!kind || kind->str != "recording_down") continue;
+                const ombra::DisplaysDown displays = ombra::DisplaysDownFromJson(e.Find("displays"));
+                if (displays.Partial()) some_down_ = displays;
+                else outage_ = true;
+                const auto* cause = e.Find("cause");
+                outage_gpu_ = cause && cause->str == "gpu";
+            }
+        }
         RefreshOfferButtons();
         waiting_text_.clear();
         if (is_armed_ && have_armed && !armed->b)
@@ -812,6 +859,7 @@ void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::J
             }
             if (const auto* v = cfg->Find("hotkeys.save_replay"); v && v->type == ombra::JsonValue::Type::String) {
                 hint_keys_ = Utf8ToWide(v->str);
+                if (hint_keys_.empty()) hint_suffix_ = ombra::Tr(L"Saving a clip has no shortcut. Set one in Settings.");
             }
             if (const auto* v = cfg->Find("hotkeys.toggle_record"); v && v->type == ombra::JsonValue::Type::String) {
                 record_card_.stop_keys = Utf8ToWide(v->str);
@@ -874,13 +922,27 @@ float HomeScreen::ColumnHeight(float s) const {
 float HomeScreen::BelowTiles(float s) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     return z.space_lg() * s + z.control_xs() * s + z.space_xs() * s + LineHeight(TypeRole::Caption) * s +
-           2 * z.space_sm() * s + UpdateHeight(s);
+           2 * z.space_sm() * s + ExtraPlatesHeight(s);
 }
 
-float HomeScreen::UpdateHeight(float s) const {
-    if (!HasOffer()) return 0.0f;
+float HomeScreen::PlateHeight(float s) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     return z.space_sm() * s + z.control_sm() * s + 2 * z.space_sm() * s;
+}
+
+float HomeScreen::ExtraPlatesHeight(float s) const {
+    return PlateHeight(s) * static_cast<float>((some_down_.Any() ? 1 : 0) + (HasOffer() ? 1 : 0));
+}
+
+std::wstring HomeScreen::OutageText() const {
+    if (some_down_.Any()) {
+        const std::wstring which = ombra::DisplaysNotRecordingText(some_down_);
+        return outage_gpu_ ? ombra::TrF(L"{0}: the GPU stopped responding. Retrying.", {which})
+                           : ombra::TrF(L"{0}: capture keeps failing. Retrying.", {which});
+    }
+    if (!outage_) return {};
+    return outage_gpu_ ? ombra::Tr(L"Not recording: the GPU stopped responding. " OMBRA_PRODUCT_NAME " keeps trying.")
+                       : ombra::Tr(L"Not recording: capture keeps failing. " OMBRA_PRODUCT_NAME " keeps trying.");
 }
 
 std::wstring HomeScreen::UpdateHeadline() const {
@@ -1083,43 +1145,46 @@ void HomeScreen::OpenExclusiveSheet(bool manual) {
 }
 
 void HomeScreen::OpenWhatsNew() {
-    if (!host_) return;
-    const UpdateOffer offer = HomeUpdateOffer(update_);
+    ShowWhatsNew(host_, update_, update_seeded_, [this] {
+        update_asked_ms_ = 0;
+        RequestUpdateStatus();
+    });
+}
+
+void ShowWhatsNew(ScreenHost* host, const UpdateView& update, bool seeded, std::function<void()> after_install) {
+    if (!host) return;
+    const UpdateOffer offer = HomeUpdateOffer(update);
     if (offer == UpdateOffer::None) return;
     auto sheet = std::make_unique<NotesSheet>();
     sheet->title = ombra::Tr(L"What's new");
-    const std::wstring current = Utf8ToWide(update_.current);
-    const size_t n = update_.notes.size();
+    const std::wstring current = Utf8ToWide(update.current);
+    const size_t n = update.notes.size();
     if (!current.empty())
         sheet->subtitle = n == 1 ? ombra::TrF(L"You have {0}. One release since.", {current})
                           : n > 1 ? ombra::TrF(L"You have {0}. {1} releases since.", {current, std::to_wstring(n)})
                                   : ombra::TrF(L"You have {0}.", {current});
-    for (const UpdateView::Note& note : update_.notes)
+    for (const UpdateView::Note& note : update.notes)
         sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(note.version), ParseReleaseNotes(note.body)});
     if (sheet->sections.empty())
-        sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(update_.latest), {}});
-    if (update_.notes_more) sheet->after = ombra::Tr(L"Notes for earlier releases are on the release page.");
-    const bool seeded = update_seeded_;
+        sheet->sections.push_back({L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(update.latest), {}});
+    if (update.notes_more) sheet->after = ombra::Tr(L"Notes for earlier releases are on the release page.");
     if (offer == UpdateOffer::Install) {
         sheet->confirm_text = L"Update now";
         sheet->cancel_text = N_(L"Later");
         sheet->foot = ombra::Tr(L"" OMBRA_PRODUCT_NAME " restarts to update, which empties the replay buffer.");
-        sheet->on_confirm = [this, seeded]() {
-            if (!host_ || seeded) return;  // a --drive seed never reaches the engine
+        sheet->on_confirm = [host, seeded, after_install = std::move(after_install)]() {
+            if (seeded) return;  // a --drive seed never reaches the engine
             ombra::JsonValue req = ombra::JsonValue::MakeObject();
             req.Set("type", ombra::JsonValue::MakeStr("update_install"));
-            // The next status says "installing" (the plate steps aside) or why it couldn't.
-            host_->RequestAsync(std::move(req), 1000, [this](std::optional<ombra::JsonValue>) {
-                update_asked_ms_ = 0;
-                RequestUpdateStatus();
-            });
+            // The next status says "installing" (the offer steps aside) or why it couldn't.
+            host->RequestAsync(std::move(req), 1000, [after_install](std::optional<ombra::JsonValue>) { after_install(); });
         };
     } else if (offer == UpdateOffer::Download) {
         sheet->confirm_text = L"Download";
         sheet->cancel_text = N_(L"Later");
         sheet->foot = ombra::Tr(L"Opens the download page in your browser.");
-        sheet->on_confirm = [this, url = Utf8ToWide(update_.page_url)]() {
-            if (host_) host_->CloseOverlay();  // the browser takes the foreground
+        sheet->on_confirm = [host, url = Utf8ToWide(update.page_url)]() {
+            host->CloseOverlay();  // the browser takes the foreground
             if (!NativeWindowBlocked(L"the browser at " + url))
                 ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         };
@@ -1129,7 +1194,18 @@ void HomeScreen::OpenWhatsNew() {
         sheet->confirm_secondary = true;
         sheet->foot = ombra::TrF(L"Update it with: {0}", {kScoopUpdateCommand});
     }
-    host_->ShowSheet(std::move(sheet));
+    host->ShowSheet(std::move(sheet));
+}
+
+float HomeScreen::OutageWidth(const Theme& t, float s) const {
+    if (!outage_ && !some_down_.Any()) return 0.0f;
+    return (2 * t.size.space_xs() * 0.75f + t.size.space_sm()) * s +
+           paint::Paint{nullptr, t, s}.TextW(OutageText(), TypeRole::Label) + 1;
+}
+
+std::vector<std::wstring> HomeScreen::HintKeys() const {
+    if (hint_suffix_.find(L"{0}") == std::wstring::npos) return {};  // no shortcut, so no keys in the line
+    return paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
 }
 
 float HomeScreen::HintPlateWidth(float s) const {
@@ -1137,14 +1213,14 @@ float HomeScreen::HintPlateWidth(float s) const {
     const Theme& t = host_->GetTheme();
     const paint::Paint p{nullptr, t, s};
     const float sp = t.size.space_sm() * s;
-    const std::vector<std::wstring> keys = paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
+    const std::vector<std::wstring> keys = HintKeys();
     const auto [press, suffix] = HintParts(hint_suffix_);
     const float hint_w = (press.empty() ? 0.0f : p.TextW(press, TypeRole::Body) + sp) +
                          p.Keys(keys, 0, 0, t.size.control_xs() * s, false) +
-                         (suffix.empty() ? 0.0f : sp + p.TextW(suffix, TypeRole::Body));
+                         (suffix.empty() ? 0.0f : (keys.empty() ? 0.0f : sp) + p.TextW(suffix, TypeRole::Body));
     const float stats_w = live_stats_str_.empty() ? 0.0f : p.TextW(live_stats_str_, TypeRole::Caption);
     // As Draw, without its clamp to the hint bounds (those come from this width).
-    return (std::max)((std::max)(hint_w, stats_w) + 2 * t.size.space_md() * s, UpdateWidth(s));
+    return (std::max)((std::max)({hint_w, stats_w, OutageWidth(t, s)}) + 2 * t.size.space_md() * s, UpdateWidth(s));
 }
 
 float HomeScreen::ColumnTileHeight(bool with_foot, float s) const {
@@ -1168,17 +1244,28 @@ float HomeScreen::RowTileMinWidth(float s) const {
     return (std::max)({foot, p.TextW(replay_card_.title, TypeRole::Title), why}) + 2 * z.card_padding() * s;
 }
 
-D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s) const {
+float HomeScreen::RowTileMinHeight(float s) const {
+    const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
+    // The live line counts even while there is none: the tiles keep their size when a game starts or stops.
+    const float words = z.space_md() + LineHeight(TypeRole::Title) + z.space_xxs() + LineHeight(TypeRole::Body) +
+                        z.space_xxs() + LineHeight(TypeRole::Caption);
+    const float foot = z.control_sm() + 2 * z.space_sm();
+    return (2 * z.card_padding() + z.control_sm() + words + foot) * s;
+}
+
+D2D1_SIZE_F HomeScreen::Measure(float max_w, float max_h, float s, float fit_h) const {
     const Sizes z = host_ ? host_->GetTheme().size : Sizes{};
     const float gap = z.space_lg() * s, below = BelowTiles(s);
     if (column_)
         return D2D1::SizeF((std::min)(max_w, (std::max)(kColumnTileWidthDip * s, HintPlateWidth(s))), ColumnHeight(s));
-    // The offer's plate is added under the body rather than taken from the tiles: at 150% the
-    // body is too short to give up its height, and the tiles' words would overlap.
-    const float plates = UpdateHeight(s);
-    const float tile_h = (std::max)(0.0f, (std::min)((max_w - gap * 2) / 3, max_h - (below - plates)) * kTileShrink);
-    // A short screen leaves the tiles narrower than their words: they widen, up to the room there is.
-    const float tile_w = (std::max)(tile_h * kTileAspect, (std::min)(RowTileMinWidth(s), (max_w - gap * 2) / 3));
+    // The extra plates are added under the body rather than taken from the tiles: at 150% the
+    // body is too short to give up their height, and the tiles' words would overlap.
+    const float plates = ExtraPlatesHeight(s);
+    // A short body leaves the tiles smaller than their words: they grow, up to the room there is.
+    const float room_w = (std::max)(0.0f, (max_w - gap * 2) / 3);
+    const float body_h = (std::max)(0.0f, (std::min)(room_w, max_h - (below - plates)) * kTileShrink);
+    const float tile_h = (std::max)(body_h, (std::min)(RowTileMinHeight(s), fit_h - below));
+    const float tile_w = (std::min)((std::max)(tile_h * kTileAspect, RowTileMinWidth(s)), room_w);
     return D2D1::SizeF(tile_w * 3 + gap * 2, tile_h + below);
 }
 
@@ -1206,8 +1293,9 @@ void HomeScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
         record_card_.bounds = D2D1::RectF(x, top + full + gap, x + tiles_w, top + full * 2 + gap);
         clips_card_.bounds  = D2D1::RectF(x, top + (full + gap) * 2, x + tiles_w, top + (full + gap) * 2 + shrt);
     } else {
-        const float tile_h = (std::max)(0.0f, (std::min)((avail_w - gap * 2) / (3 * kTileAspect), avail_h - below));
-        const float tile_w = (std::max)(tile_h * kTileAspect, (std::min)(RowTileMinWidth(s), (avail_w - gap * 2) / 3));
+        const float room_w = (std::max)(0.0f, (avail_w - gap * 2) / 3);
+        const float tile_h = (std::max)(0.0f, (std::min)((std::max)(room_w / kTileAspect, RowTileMinHeight(s)), avail_h - below));
+        const float tile_w = (std::min)((std::max)(tile_h * kTileAspect, RowTileMinWidth(s)), room_w);
         tiles_w = tile_w * 3 + gap * 2;
         tiles_h = tile_h;
         const float x = area.left + (avail_w - tiles_w) * 0.5f, top = area.top + (avail_h - tiles_h - below) * 0.5f;
@@ -1234,21 +1322,21 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
     clips_card_.Draw(dc, theme, s);
 
     // "Press [Alt] [F10] to save the last 60 seconds", centred under the tiles.
-    const std::vector<std::wstring> keys = paint::SplitKeys(hint_keys_.empty() ? std::wstring(L"—") : hint_keys_);
+    const std::vector<std::wstring> keys = HintKeys();
     const auto [press, suffix] = HintParts(hint_suffix_);
     const float sp = theme.size.space_sm() * s, kh = hint_bounds_.bottom - hint_bounds_.top;
     const float pw = press.empty() ? 0.0f : p.TextW(press, TypeRole::Body), sw = suffix.empty() ? 0.0f : p.TextW(suffix, TypeRole::Body);
     const float kw = p.Keys(keys, 0, 0, kh, false);
-    const float hint_w = (press.empty() ? 0.0f : pw + sp) + kw + (suffix.empty() ? 0.0f : sp + sw);
+    const float hint_w = (press.empty() ? 0.0f : pw + sp) + kw + (suffix.empty() ? 0.0f : (keys.empty() ? 0.0f : sp) + sw);
     D2D1_RECT_F hint_plate{};
-    float plates_bottom = 0;  // the lowest plate so far: the update's goes under it
+    float plates_bottom = 0;  // the lowest plate so far: the next goes under it
     {
         // On the bare scrim a light theme's dark text vanishes over a bright game: the lines sit on
         // a raised plate as wide as the longer of them. An offer's plate below shares the
         // width: two plates a few pixels apart in width read as misaligned.
         const float sw_stats = live_stats_str_.empty() ? 0.0f : p.TextW(live_stats_str_, TypeRole::Caption);
         const float pad = theme.size.space_md() * s;
-        const float half = (std::min)((std::max)({(std::max)(hint_w, sw_stats) + 2 * pad, UpdateWidth(s)}),
+        const float half = (std::min)((std::max)((std::max)({hint_w, sw_stats, OutageWidth(theme, s)}) + 2 * pad, UpdateWidth(s)),
                                       hint_bounds_.right - hint_bounds_.left + 2 * pad) * 0.5f;
         const float cx = (hint_bounds_.left + hint_bounds_.right) * 0.5f, v = theme.size.space_sm() * s;
         const float bottom = (live_stats_str_.empty() ? hint_bounds_.bottom : stats_bounds_.bottom) + v;
@@ -1258,17 +1346,39 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         hint_plate = plate;
         plates_bottom = plate.bottom;
     }
-    if (HasOffer()) {
-        // A game that can't be recorded or a newer release, on its own plate under the others, as wide as the hint's; the row
-        // centred in it (its headline cut short when the tiles are narrower than the row).
-        const float v = theme.size.space_sm() * s, pad = theme.size.space_md() * s;
-        const auto plate = D2D1::RectF(hint_plate.left, plates_bottom + v, hint_plate.right,
-                                       plates_bottom + v + theme.size.control_sm() * s + 2 * v);
+    // Another plate under the lowest, as wide as the hint's.
+    const auto next_plate = [&] {
+        const auto plate = D2D1::RectF(hint_plate.left, plates_bottom + theme.size.space_sm() * s, hint_plate.right,
+                                       plates_bottom + PlateHeight(s));
         p.Fill(plate, theme.size.radius_card() * s, c.raised);
         p.CardEdge(plate, theme.size.radius_card() * s);
+        plates_bottom = plate.bottom;
+        return plate;
+    };
+    // What's down, centred in `plate`.
+    const auto draw_outage = [&](const D2D1_RECT_F& plate, const D2D1_COLOR_F& dot_color) {
+        const float pad = theme.size.space_md() * s, dot = theme.size.space_xs() * 0.75f * s;
+        const float room = plate.right - plate.left - 2 * pad, w = (std::min)(OutageWidth(theme, s), room);
+        const float x = (plate.left + plate.right - w) * 0.5f, cy = paint::Cy(plate);
+        const float lh = LineHeight(TypeRole::Label) * s;
+        p.Circle(x + dot, cy, dot, dot_color);
+        p.Text(OutageText(), TypeRole::Label, D2D1::RectF(x + 2 * dot + sp, cy - lh * 0.5f, x + w, cy + lh * 0.5f),
+               c.text, {TextAlign::Leading, false, true});
+    };
+    if (some_down_.Any()) draw_outage(next_plate(), c.warning);
+    if (HasOffer()) {
+        // A game that can't be recorded or a newer release; the row centred in its plate (its
+        // headline cut short when the tiles are narrower than the row).
+        const float pad = theme.size.space_md() * s;
+        const auto plate = next_plate();
         const float room = plate.right - plate.left - 2 * pad;
         const float w = UpdateRow(nullptr, theme, s, 0, 0, room);
         UpdateRow(dc, theme, s, (plate.left + plate.right - w) * 0.5f, paint::Cy(plate), room);
+    }
+    if (outage_) {
+        // Recording is down: that, in the same plate, instead of a hint and a full buffer that say all is well.
+        draw_outage(hint_plate, c.danger);
+        return;
     }
     float hx = (hint_bounds_.left + hint_bounds_.right - hint_w) * 0.5f;
     if (!press.empty()) {
@@ -1276,7 +1386,7 @@ void HomeScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scal
         hx += pw + sp;
     }
     p.Keys(keys, hx, paint::Cy(hint_bounds_), kh);
-    hx += kw + sp;
+    if (!keys.empty()) hx += kw + sp;
     if (!suffix.empty())
         p.Text(suffix, TypeRole::Body, D2D1::RectF(hx, hint_bounds_.top, hx + sw + 1, hint_bounds_.bottom), c.text);
 
@@ -1303,7 +1413,7 @@ CursorKind HomeScreen::CursorAt(D2D1_POINT_2F pt) const {
 }
 
 bool HomeScreen::OnMouseDown(D2D1_POINT_2F pt) {
-    // Every tile hears it, so a press elsewhere clears the others' focus.
+    FocusStop(nullptr);  // also from the switch and the segment inside the tiles
     bool took = replay_card_.OnMouseDown(pt);
     took |= record_card_.OnMouseDown(pt);  // disabled: never takes it
     took |= clips_card_.OnMouseDown(pt);
@@ -1326,22 +1436,59 @@ bool HomeScreen::OnKeyDown(UINT vk) {
         if (host_) host_->CloseOverlay();
         return true;
     }
-    // Esc only: Home has no Tab order, so a tile is focused only by a click, and Space or Enter
-    // after one would save again or reopen Clips unasked.
+    // Only where Tab put the ring: a click focuses a tile too, and Space or Enter after one would
+    // save again or reopen Clips unasked.
+    for (const Stop& s : KeyStops())
+        if (s.live && s.control->focus_visible) return s.control->OnKeyDown(vk);
     return false;
+}
+
+std::vector<HomeScreen::Stop> HomeScreen::KeyStops() {
+    const auto live = [](const Control& c) { return c.visible && c.enabled; };
+    const bool offer = HasOffer();
+    // The switch and the segment get `visible` only as they are drawn, so not from it.
+    return {{&replay_card_, live(replay_card_)},
+            {&replay_card_.toggle, live(replay_card_) && !replay_card_.foot_label.empty() && replay_card_.toggle.enabled},
+            {&record_card_, live(record_card_)},
+            {&record_card_.from, live(record_card_) && !my_recording_ && record_card_.from.enabled},
+            {&clips_card_, live(clips_card_)},
+            {&update_notes_btn_, offer && live(update_notes_btn_)},
+            {&update_action_btn_, offer && live(update_action_btn_)}};
+}
+
+void HomeScreen::FocusStop(Control* to) {
+    for (const Stop& s : KeyStops()) s.control->focused = s.control->focus_visible = s.control == to;
+}
+
+bool HomeScreen::MoveFocus(bool back, TabEnds ends) {
+    const std::vector<Stop> stops = KeyStops();
+    const int n = static_cast<int>(stops.size()), step = back ? -1 : 1;
+    int at = -1;
+    if (ends == TabEnds::Enter) {
+        at = back ? n : -1;
+    } else {
+        for (int i = 0; i < n && at < 0; ++i)
+            if (stops[static_cast<size_t>(i)].control->focused) at = i;
+    }
+    for (int to = at + step; to >= 0 && to < n; to += step) {
+        if (!stops[static_cast<size_t>(to)].live) continue;
+        FocusStop(stops[static_cast<size_t>(to)].control);
+        return true;
+    }
+    FocusStop(nullptr);
+    return false;
+}
+
+Control* HomeScreen::FocusedForTest() {
+    for (const Stop& s : KeyStops())
+        if (s.control->focus_visible) return s.control;
+    return nullptr;
 }
 
 // =================================================================================================
 // SettingsScreen -- fully schema-driven off ombra::AllSettings() via the pipe's get_schema
 // payload (ParseSchema above). No setting row is a literal in this file.
 // =================================================================================================
-
-namespace {
-bool g_addons_page_shown = false;
-}  // namespace
-
-void SetAddonsPageShown(bool on) { g_addons_page_shown = on; }
-bool AddonsPageShown() { return g_addons_page_shown; }
 
 const wchar_t* SettingsRailLabel(int rail) {
     return rail >= 0 && rail < kRailCount ? kSettingsPages[rail].label : L"";
@@ -1368,10 +1515,7 @@ std::vector<std::wstring> SettingsTabNames(int rail) {
 }  // namespace
 
 SettingsScreen::SettingsScreen(ScreenHost* host) : host_(host) {
-    // Add-ons is the rail's last page, so leaving it out shifts no other page's index.
-    static_assert(kRailAddons == kRailCount - 1);
-    const int pages = AddonsPageShown() ? kRailCount : kRailAddons;
-    for (int i = 0; i < pages; ++i) rail_.items.push_back({kSettingsPages[i].icon, ombra::Tr(kSettingsPages[i].label)});
+    for (int i = 0; i < kRailCount; ++i) rail_.items.push_back({kSettingsPages[i].icon, ombra::Tr(kSettingsPages[i].label)});
     rail_.on_change = [this](int i) {
         ShowPage(i, subtab_[static_cast<size_t>(i)]);
         if (host_) host_->RequestRepaint();
@@ -1383,7 +1527,10 @@ SettingsScreen::SettingsScreen(ScreenHost* host) : host_(host) {
     };
     save_bar_.discard.on_click = [this]() { DiscardAll(); };
     save_bar_.save.on_click = [this]() { SaveAll(); };
-
+    rail_.id = "rail";
+    tabs_.id = "tabs";
+    save_bar_.discard.id = "discard";
+    save_bar_.save.id = "save";
 }
 
 void SettingsScreen::ShowPage(int rail, int subtab) {
@@ -1762,7 +1909,13 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
     addons_.clear();
     addon_page_.clear();
     addon_switches_.clear();
+    addon_updates_.clear();
     addon_action_error_.clear();
+    addon_check_busy_ = false;  // a Check now sent from the last open is ignored
+    addon_check_done_ = false;
+    addon_check_note_.clear();
+    addon_check_failed_ = false;
+    ++addon_check_seq_;
     DropAddonOffer();  // the last open's card: its copy waits in the engine's staging folder
     addon_folder_error_.clear();
     addon_uninstall_ask_.clear();
@@ -1783,7 +1936,9 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
     // -- same boundary as the caches above. BuildAudioSourceRows will reload audio_sources_ui_ from
     // config_obj below since the flag is clear.
     audio_sources_dirty_ = false;
-    // Same close/reopen boundary for every other staged-but-unsaved field edit.
+    // Same close/reopen boundary for every other staged-but-unsaved field edit, and the focus.
+    FocusStop(nullptr);
+    built_page_.reset();
     pending_changes_.clear();
     replay_length_custom_ = false;
     pending_worst_apply_ = ApplyKind::Free;
@@ -1803,9 +1958,16 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
 }
 
 void SettingsScreen::SetActiveRail(int index) {
-    // The rail's own items, not kRailCount: a hidden page (AddonsPageShown) isn't reachable.
-    if (index < 0 || index >= static_cast<int>(rail_.items.size()) || index == rail_.selected) return;
+    if (index < 0 || index >= kRailCount || index == rail_.selected) return;
     ShowPage(index, subtab_[static_cast<size_t>(index)]);
+}
+
+void SettingsScreen::OpenNotifications() { ShowPage(kRailAppearance, 2); }
+
+void SettingsScreen::ReturnToAddon(const std::string& id) {
+    if (rail_.selected == kRailAddons && addon_page_ == id) return;  // as it was left, scrolled and folded
+    ShowPage(kRailAddons, 0);
+    OpenAddonPage(id);
 }
 
 void SettingsScreen::SetActiveSubTab(int index) {
@@ -1942,6 +2104,15 @@ void SettingsScreen::UpdateConfigValue(const std::string& key, const ombra::Json
 }
 
 void SettingsScreen::AdoptSavedValue(const std::string& key, const ombra::JsonValue& val) {
+    // One key for every add-on: what is staged for the others, or for other settings, stays staged.
+    if (const auto it = pending_changes_.find(key); key == "addons" && it != pending_changes_.end()) {
+        const ombra::JsonValue* was = current_config_.Find(key);
+        const ombra::JsonValue  staged = MoveEdits(it->second, was ? *was : ombra::JsonValue::MakeObject(), val);
+        current_config_.Set(key, val);
+        StageAddonValues(staged);
+        return;
+    }
+    if (key == "ui.hud_layout" && addons_fetched_) FetchAddonsAsync();  // says which now run all the time
     current_config_.Set(key, val);
     pending_changes_.erase(key);
     RecomputePendingWorstApply();
@@ -1979,6 +2150,160 @@ double SettingsScreen::CommittedDesktopGainForTest() const {
     return (v && v->type == ombra::JsonValue::Type::Number) ? v->num : 0.0;
 }
 
+namespace {
+// A control the arrows or Space change, so one press is often followed by another. Not a button or
+// a link: Enter after a click would run it again, by then maybe with another meaning. Not a text
+// field: those carry their focus and caret themselves (template_edit_, addon_text_edit_).
+bool KeepsFocusOverRebuild(const Widget* w) {
+    return dynamic_cast<const SwitchControl*>(w) || dynamic_cast<const SegmentedControl*>(w) ||
+           dynamic_cast<const SelectControl*>(w) || dynamic_cast<const StepperControl*>(w) ||
+           dynamic_cast<const SliderControl*>(w) || dynamic_cast<const LevelTilesControl*>(w) ||
+           dynamic_cast<const ToastPositionControl*>(w) || dynamic_cast<const ScreenControl*>(w) ||
+           dynamic_cast<const TickControl*>(w) || dynamic_cast<const ColorPickerControl*>(w) ||
+           dynamic_cast<const ThemePickerControl*>(w) || dynamic_cast<const PanelPositionControl*>(w) ||
+           dynamic_cast<const FoldRow*>(w) || dynamic_cast<const RowButton*>(w);
+}
+
+// The first widget under `roots` that `pred` accepts, in the order keys reach them.
+template <class Pred> Widget* FindWidget(const std::vector<std::shared_ptr<Widget>>& roots, Pred pred) {
+    std::vector<Widget*> open, kids;
+    for (auto it = roots.rbegin(); it != roots.rend(); ++it) if (*it) open.push_back(it->get());
+    while (!open.empty()) {
+        Widget* w = open.back();
+        open.pop_back();
+        if (pred(*w)) return w;
+        kids.clear();
+        w->AppendChildren(kids);
+        open.insert(open.end(), kids.rbegin(), kids.rend());
+    }
+    return nullptr;
+}
+bool HasFocus(const Widget& w) { return w.focused; }
+
+void AppendStops(Widget* w, std::vector<Control*>& out) {
+    if (!w || !w->visible || !w->enabled) return;  // nor anything inside it
+    if (auto* c = dynamic_cast<Control*>(w)) out.push_back(c);
+    std::vector<Widget*> kids;
+    w->AppendChildren(kids);
+    for (Widget* k : kids) AppendStops(k, out);
+}
+}  // namespace
+
+std::vector<Control*> SettingsScreen::KeyStops() {
+    std::vector<Control*> stops;
+    AppendStops(&rail_, stops);
+    if (!tabs_.tabs.empty()) AppendStops(&tabs_, stops);
+    for (Control* c : PageStops()) stops.push_back(c);
+    if (save_bar_.visible)
+        for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save}) AppendStops(b, stops);
+    return stops;
+}
+
+std::vector<Control*> SettingsScreen::PageStops() const {
+    std::vector<Control*> stops;
+    for (const auto& c : scroll_area_.children) AppendStops(c.get(), stops);
+    return stops;
+}
+
+// The page's focused control; nullopt when the keys are elsewhere.
+std::optional<SettingsScreen::KeyPlace> SettingsScreen::PlaceOfFocus() const {
+    const std::vector<Control*> stops = PageStops();
+    for (size_t i = 0; i < stops.size(); ++i) {
+        const Control* c = stops[i];
+        if (!c->focused) continue;
+        KeyPlace at{c->id, i, {}, c->focus_visible};
+        for (const Control* s : stops) at.stops.push_back(s->id);
+        if (auto* themes = dynamic_cast<const ThemePickerControl*>(c)) at.cursor = themes->cursor;
+        else if (auto* colors = dynamic_cast<const ColorPickerControl*>(c)) at.cursor = colors->cursor;
+        return at;
+    }
+    return std::nullopt;
+}
+
+void SettingsScreen::FocusStop(Control* to) {
+    // A text field's edit ends as a click elsewhere ends it: what was typed stays staged.
+    if (auto f = FocusedTemplateField(); f && f.get() != to) EndTemplateEdit(false);
+    if (auto f = FocusedAddonTextField(); f && f.get() != to) addon_text_edit_.reset();
+    while (Widget* w = FindWidget(scroll_area_.children, HasFocus)) {
+        w->focused = false;
+        if (auto* c = dynamic_cast<Control*>(w)) c->focus_visible = false;
+    }
+    for (Control* c : std::initializer_list<Control*>{&rail_, &tabs_, &save_bar_.discard, &save_bar_.save})
+        c->focused = c->focus_visible = false;
+    key_place_.reset();
+    if (!to) return;
+    to->focused = to->focus_visible = true;
+    if (auto* field = dynamic_cast<TextFieldControl*>(to)) field->SetCaret(field->text.size());
+    else if (auto* pattern = dynamic_cast<TemplateFieldControl*>(to)) pattern->SetCaret(pattern->text.size());
+    follow_focus_ = true;
+}
+
+bool SettingsScreen::FocusById(const std::string& id) {
+    for (Control* c : KeyStops())
+        if (c->id == id) {
+            FocusStop(c);
+            return true;
+        }
+    return false;
+}
+
+bool SettingsScreen::MoveFocus(bool back, TabEnds ends) {
+    const std::vector<Control*> stops = KeyStops();
+    if (stops.empty()) return false;
+    if (ends == TabEnds::Enter) FocusStop(nullptr);
+    const int n = static_cast<int>(stops.size());
+    int at = -1;
+    for (int i = 0; i < n && at < 0; ++i)
+        if (stops[static_cast<size_t>(i)]->focused) at = i;
+    int to = back ? (ends == TabEnds::Leave ? -1 : n - 1) : 0;
+    if (at < 0 && key_place_) {
+        for (int i = 0; i < n && at < 0; ++i)
+            if (stops[static_cast<size_t>(i)]->id == key_place_->id) at = i;
+        if (at < 0) {  // gone: on to the nearest of its neighbours that is left, else past the page
+            const int page = tabs_.tabs.empty() ? 1 : 2, page_end = page + static_cast<int>(PageStops().size());
+            const auto find = [&](const std::string& id) {
+                for (int i = page; i < page_end; ++i)
+                    if (stops[static_cast<size_t>(i)]->id == id) return i;
+                return -1;
+            };
+            const std::vector<std::string>& were = key_place_->stops;
+            int left = -1;
+            if (back) {
+                for (size_t i = key_place_->index; i-- > 0 && left < 0;) left = find(were[i]);
+                to = left >= 0 ? left : page - 1;
+            } else {
+                for (size_t i = key_place_->index + 1; i < were.size() && left < 0; ++i) left = find(were[i]);
+                to = left >= 0 ? left : page_end;
+            }
+        }
+    }
+    if (at >= 0) to = at + (back ? -1 : 1);
+    if (ends == TabEnds::Leave && (to < 0 || to >= n)) {
+        FocusStop(nullptr);
+        return false;
+    }
+    FocusStop(stops[static_cast<size_t>((to + n) % n)]);
+    if (host_) host_->RequestRepaint();
+    return true;
+}
+
+// Scrolls the list the focused part is in, then the page.
+void SettingsScreen::RevealFocus() {
+    const auto place = PlaceOfFocus();
+    if (!place) return;
+    Control* c = PageStops()[place->index];
+    const float margin = (host_ ? host_->GetTheme().size.space_md() : 12.0f) * current_dpi_scale_;  // the ring's room
+    if (auto list = games_list_.lock())
+        if (FindWidget({list}, [&](const Widget& w) { return &w == c; })) list->Reveal(c->FocusRect(), margin);
+    const D2D1_RECT_F r = c->FocusRect();
+    const float view_h = scroll_area_.bounds.bottom - scroll_area_.bounds.top;
+    const float top = r.top - scroll_area_.bounds.top - margin, bottom = r.bottom - scroll_area_.bounds.top + margin;
+    float& y = scroll_area_.scroll_y;
+    if (bottom - y > view_h) y = bottom - view_h;
+    if (top < y) y = top;  // its top first when it is taller than the view
+    y = std::clamp(y, 0.0f, (std::max)(0.0f, scroll_area_.content_height - view_h));
+}
+
 void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     // A row-panel builder below (BuildDisplaysCard/BuildAudioSourceRows/BuildExclusionRows) can fire
     // an async host request whose callback calls back in here on receipt. With a host that resolves
@@ -1992,13 +2317,14 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     }
     rebuilding_group_rows_ = true;
     ++rebuild_body_depth_for_test_;
-    if (auto f = template_field_.lock(); f && f->focused) {
-        if (!template_edit_) template_edit_ = TemplateEdit{f->text};
+    if (auto f = FocusedTemplateField()) {
+        if (!template_edit_ || template_edit_->id != f->id) template_edit_ = TemplateEdit{f->id, f->text};
         template_edit_->caret = f->Caret();
+        template_edit_->scroll = f->Scroll();
     } else {
         template_edit_.reset();
     }
-    template_field_.reset();  // BuildOutputPage sets it again
+    template_fields_.clear();  // WireTemplateField fills it again
     if (auto f = FocusedAddonTextField()) addon_text_edit_ = AddonTextEdit{f->id, f->Caret()};
     else if (addon_text_edit_ && addon_text_edit_->opening) addon_text_edit_->opening = false;
     else addon_text_edit_.reset();
@@ -2012,6 +2338,23 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     rows_dirty_ = false;
     last_rebuild_bounds_ = scroll_area_.bounds;
     last_rebuild_dpi_scale_ = dpi_scale;
+
+    // The focused control goes with the page; its successor, the one with its id, takes the focus.
+    // After a click only where a key would repeat it safely; with the ring showing, anywhere.
+    const BuiltPage page_now{rail_.selected, ActiveSubTab(), addon_page_,
+                             rail_.selected == kRailAppearance && theme_gallery_open_};
+    bool hand_over = false;
+    bool page_opened = false;  // from a control on the last page, by key
+    if (auto at = PlaceOfFocus()) {
+        hand_over = at->ring || KeepsFocusOverRebuild(PageStops()[at->index]);
+        page_opened = at->ring && built_page_ && built_page_ != page_now;
+        key_place_ = std::move(at);
+    } else if (key_place_) {
+        hand_over = key_place_->ring;
+        page_opened = key_place_->ring && built_page_ && built_page_ != page_now;  // a busy button's reply
+    }
+    if (built_page_ != page_now) key_place_.reset();
+    built_page_ = page_now;
 
     groups_.clear();
     games_list_.reset();
@@ -2033,7 +2376,9 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
         case kRailAddons:
             // An add-on's own page drops the tab row: its back link is the way out.
             tabs_.tabs = addon_page_.empty() ? SettingsTabNames(kRailAddons) : std::vector<std::wstring>{};
+            missing_addon_icons_.clear();
             sub == 1 && addon_page_.empty() ? BuildAddonsBrowsePage() : BuildAddonsPage();
+            FetchGameIcons(std::move(missing_addon_icons_), IconPixels(Sizes{}.control_lg()));
             break;
         default: break;
     }
@@ -2075,6 +2420,26 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     page->Arrange(D2D1::RectF(scroll_area_.bounds.left, scroll_area_.bounds.top,
                               scroll_area_.bounds.left + area_w, scroll_area_.bounds.top + page_h), ctx);
     for (const auto& it : page->items) scroll_area_.children.push_back(it.widget);
+    if (tabs_.tabs.empty()) tabs_.focused = tabs_.focus_visible = false;
+    const std::vector<Control*> stops = PageStops();
+    const auto focused = std::find_if(stops.begin(), stops.end(), [](const Control* c) { return c->focused; });
+    if (focused != stops.end()) {  // the page opened a field focused
+        if (key_place_ && (*focused)->id == key_place_->id) (*focused)->focus_visible = key_place_->ring;
+        key_place_.reset();
+    } else if (page_opened) {
+        if (!stops.empty()) FocusStop(stops.front());
+    } else if (key_place_ && hand_over && !rail_.focused && !tabs_.focused && !save_bar_.discard.focused &&
+               !save_bar_.save.focused) {
+        const auto next = std::find_if(stops.begin(), stops.end(), [&](const Control* c) { return c->id == key_place_->id; });
+        if (next != stops.end()) {
+            Control* c = *next;
+            c->focused = true;
+            c->focus_visible = key_place_->ring;
+            if (auto* themes = dynamic_cast<ThemePickerControl*>(c)) themes->cursor = key_place_->cursor;
+            else if (auto* colors = dynamic_cast<ColorPickerControl*>(c)) colors->cursor = key_place_->cursor;
+            key_place_.reset();
+        }
+    }
 
     scroll_area_.content_height = page_h;
     // A rebuild can shrink the page under the current scroll (Per-app -> Simple, a target that
@@ -2092,7 +2457,7 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     reveal_.reset();
     scroll_area_.scroll_y = std::clamp(scroll_area_.scroll_y, 0.0f, (std::max)(0.0f, page_h - view_h));
     --rebuild_body_depth_for_test_;
-    if (template_field_.expired()) template_edit_.reset();
+    if (!FocusedTemplateField()) template_edit_.reset();
     if (!FocusedAddonTextField()) addon_text_edit_.reset();
     // A shortcut was recording and the page it was on is gone (rail or sub-tab switch): release the
     // engine's hotkeys now rather than when the lease lapses.
@@ -2202,6 +2567,12 @@ std::shared_ptr<SelectControl> SettingsScreen::MakeSelect(const FieldSpec& spec,
     sel->on_change = [this, spec, values = choices.values](int i) {
         if (i >= 0 && i < static_cast<int>(values.size())) ChoosePreset(spec, values[i]);
     };
+    OpenMenuFrom(sel);
+    controls_by_key_[spec.key] = sel;
+    return sel;
+}
+
+void SettingsScreen::OpenMenuFrom(const std::shared_ptr<SelectControl>& sel) {
     // The menu goes through the host, above the page; the field's chevron points up until it closes.
     std::weak_ptr<SelectControl> weak = sel;
     sel->on_open = [this, weak](SelectControl& s) {
@@ -2217,8 +2588,6 @@ std::shared_ptr<SelectControl> SettingsScreen::MakeSelect(const FieldSpec& spec,
             if (host_) host_->RequestRepaint();
         });
     };
-    controls_by_key_[spec.key] = sel;
-    return sel;
 }
 
 // ui.language: Auto (naming what it picks here), then only the languages this build has a
@@ -2302,6 +2671,7 @@ const FieldSpec* SettingsScreen::FindSpec(const std::string& key) const {
 // host's popup, so a commit that rebuilds this page doesn't close it.
 std::shared_ptr<ColorPickerControl> SettingsScreen::BuildAccentPicker() {
     auto cp = std::make_shared<ColorPickerControl>();
+    cp->id = "ui.accent";
     SetAccentSwatches(*cp, host_ ? host_->GetTheme() : Theme{});
     std::string key = "theme";
     if (const auto* v = EffectiveConfigValue("ui.accent"); v && v->type == ombra::JsonValue::Type::String) key = v->str;
@@ -2392,7 +2762,7 @@ std::shared_ptr<ThemePickerControl> SettingsScreen::BuildThemePicker(ThemeTiles 
     if (!FindSpec("ui.theme")) return nullptr;
     using Kind = ThemePickerControl::Kind;
     auto tp = std::make_shared<ThemePickerControl>();
-    tp->id = "ui.theme";
+    tp->id = which == ThemeTiles::Mine ? "ui.theme:mine" : "ui.theme";  // both on the theme page
     tp->compact = which == ThemeTiles::Compact;
     const std::string current = StagedThemeKey();
     const std::vector<ombra::UserTheme> mine = StagedUserThemes();
@@ -2581,6 +2951,7 @@ void SettingsScreen::BuildAppearanceLookPage() {
         const int sel = chips->selected;
         const std::wstring name = sel >= 0 && sel < static_cast<int>(chips->tiles.size()) ? chips->tiles[sel].name : L"";
         auto more = std::make_shared<ButtonControl>();
+        more->id = "themes-open";
         more->label = ombra::Tr(L"All themes");
         more->in_row = true;
         more->on_click = [this] { OpenThemeGallery(true); };
@@ -2621,6 +2992,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
     auto presets = std::make_shared<CardContainer>();
     presets->title = ombra::Tr(L"Themes");
     auto back = std::make_shared<ButtonControl>();
+    back->id = "themes-back";
     back->label = ombra::Tr(L"Back");
     back->icon = IconType::Back;
     back->on_click = [this] { OpenThemeGallery(false); };
@@ -2639,6 +3011,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
         const std::string id = StagedThemeKey();
         if (own) {
             auto rename = std::make_shared<ButtonControl>();
+            rename->id = "theme-rename";
             rename->label = ombra::Tr(L"Rename");
             std::weak_ptr<ButtonControl> weak = rename;
             rename->on_click = [this, id, weak] {
@@ -2650,6 +3023,7 @@ void SettingsScreen::BuildThemeGalleryPage() {
                 OpenThemeNamePrompt(id, at);
             };
             auto del = std::make_shared<ButtonControl>();
+            del->id = "theme-delete";
             del->label = ombra::Tr(L"Delete");
             del->kind = ButtonControl::Kind::Danger;
             del->on_click = [this, id] { DeleteUserTheme(id); };
@@ -2784,50 +3158,28 @@ void SettingsScreen::BuildAppearanceLayoutPage() {
     groups_.push_back(std::move(sec));
 }
 
-// ui.toast_position as a saved clip's toast in its corner, drawn as the staged options draw it:
+// ui.toast_position as a saved clip's toast in its place, drawn as the staged options draw it:
 // its look follows the host theme, which SyncUiTheme keeps on the staged ui.* values, and the clip
 // is as long as the staged replay.
-std::shared_ptr<ToastCornerControl> SettingsScreen::MakeToastCorner(const FieldSpec& spec) {
-    auto corner = std::make_shared<ToastCornerControl>();
-    corner->id = spec.key;
-    ToastCard& card = corner->card;
-    ToastCardFor(L"save_ok", {}, &card);
-    ombra::SaveToastInfo saved;
-    saved.clips = 1;
-    if (const auto* v = EffectiveConfigValue("buffer.seconds"); v && v->type == ombra::JsonValue::Type::Number)
-        saved.seconds = static_cast<float>(v->num);
-    const ombra::ToastText text = ombra::SavedToastText(saved);
-    card.title = text.title;
-    card.detail = text.detail;
-    card.stat = text.stat;
-    auto str_of = [&](const std::string& key, const char* fallback) {
-        const auto* v = EffectiveConfigValue(key);
-        return v && v->type == ombra::JsonValue::Type::String ? v->str : std::string(fallback);
-    };
-    auto bool_of = [&](const char* key, bool fallback) {
-        const auto* v = EffectiveConfigValue(key);
-        return v && v->type == ombra::JsonValue::Type::Bool ? v->b : fallback;
-    };
-    card.compact = str_of("ui.toast_style", "card") == "compact";
-    card.details = bool_of("ui.toast_details", true);
-    card.time_bar = bool_of("ui.toast_time_bar", true);
-    card.bar_fill = 0.6f;  // a still from mid-hold, as --toasttest draws it
+std::shared_ptr<ToastPositionControl> SettingsScreen::MakeToastPosition(const FieldSpec& spec) {
+    auto picture = std::make_shared<ToastPositionControl>();
+    picture->id = spec.key;
+    picture->card = SampleToastCard([this](const char* key) { return EffectiveConfigValue(key); });
 
-    // Each option's corner index from its name (bit 0 right, bit 1 bottom).
-    std::vector<std::string> options(4);
-    const std::string at = str_of(spec.key, "top_right");
+    std::vector<std::string> options(kToastSpots);
     for (const auto& opt : spec.enum_options) {
-        const int i = (opt.find("right") != std::string::npos ? 1 : 0) | (opt.find("bottom") != std::string::npos ? 2 : 0);
+        const int i = static_cast<int>(ParseToastSpot(opt));
         options[i] = opt;
-        corner->names[i] = OptionLabelFor(spec.key, opt);
-        if (opt == at) corner->selected = i;
+        picture->names[i] = OptionLabelFor(spec.key, opt);
     }
+    const auto* spot = EffectiveConfigValue(spec.key);
+    picture->selected = static_cast<int>(ParseToastSpot(spot && spot->type == ombra::JsonValue::Type::String ? spot->str : "top_right"));
     const FieldSpec s = spec;
-    corner->on_change = [this, s, options](int i) {
-        if (i >= 0 && i < 4 && !options[i].empty()) ApplySettingChange(s, ombra::JsonValue::MakeStr(options[i]));
+    picture->on_change = [this, s, options](int i) {
+        if (i >= 0 && i < kToastSpots && !options[i].empty()) ApplySettingChange(s, ombra::JsonValue::MakeStr(options[i]));
     };
-    controls_by_key_[spec.key] = corner;
-    return corner;
+    controls_by_key_[spec.key] = picture;
+    return picture;
 }
 
 // One row per toast row (ombra/toast_events.h), a Popup and a Sound switch each. Sound shows once
@@ -2836,9 +3188,9 @@ std::shared_ptr<ToastCornerControl> SettingsScreen::MakeToastCorner(const FieldS
 std::shared_ptr<Widget> SettingsScreen::MakeToastEventTable() {
     struct Event { IconType glyph; const wchar_t* title; const wchar_t* help; const char* popup; const char* sound; };
     static const Event kEvents[] = {
-        {IconType::Film, N_(L"Clip saved"), N_(L"Saves and trims, and \"Nothing new to save\"."), "ui.toast_on_save",
+        {IconType::Film, N_(L"Clip saved"), N_(L"Saved, trimmed or recovered after a crash, and \"Nothing new to save\"."), "ui.toast_on_save",
          "ui.toast_sound_on_save"},
-        {IconType::Record, N_(L"Recording"), N_(L"Started, saved, recovered after a crash."), "ui.toast_on_record",
+        {IconType::Record, N_(L"Recording"), N_(L"Started, saved, cut short, recovered after a crash."), "ui.toast_on_record",
          "ui.toast_sound_on_record"},
         {IconType::Camera, N_(L"Screenshots"), N_(L"Each one saved."), "ui.toast_on_screenshot",
          "ui.toast_sound_on_screenshot"},
@@ -2878,10 +3230,16 @@ void SettingsScreen::BuildAppearanceNotificationsPage() {
     card->title = ombra::Tr(L"Notifications");
     if (const FieldSpec* s = FindSpec("ui.toast_enabled")) card->actions.push_back(MakeSwitch(*s));
     if (toasts_on) {
-        if (const FieldSpec* s = FindSpec("ui.toast_position")) card->rows.push_back(MakeToastCorner(*s));
+        if (const FieldSpec* s = FindSpec("ui.toast_position")) card->rows.push_back(MakeToastPosition(*s));
+        if (const FieldSpec* s = FindSpec("ui.toast_attach"))
+            AddRow(*card, AppearanceRow(L"Edge", L"Attached grows out of the screen's edge. Floating sits just inside it.",
+                                        MakeSegmented(*s, [k = s->key](const std::string& v) { return OptionLabelFor(k, v); })));
         if (const FieldSpec* s = FindSpec("ui.toast_style"))
             AddRow(*card, AppearanceRow(L"Style", L"A card, or a pill as wide as its text.",
                                         MakeSegmented(*s, [k = s->key](const std::string& v) { return OptionLabelFor(k, v); })));
+        if (const FieldSpec* s = FindSpec("ui.toast_animate"))
+            AddRow(*card, AppearanceRow(L"Animate notifications", L"Popups slide in and out, and a panel in their spot makes way smoothly.",
+                                        MakeSwitch(*s)));
         if (const FieldSpec* s = FindSpec("ui.toast_details"))
             AddRow(*card, AppearanceRow(L"Details line", L"A second line: the clip's length and game, or why it failed.",
                                         MakeSwitch(*s)));
@@ -3165,6 +3523,7 @@ void SettingsScreen::BuildReplayQualityPage() {
                 where = ombra::Tr(L"Chosen on Advanced > Encoder");
             }
             auto change = std::make_shared<ButtonControl>();
+            change->id = "gpu-change";
             change->label = ombra::Tr(L"Change");
             change->in_row = true;
             change->on_click = [this]() { QueueNavigate(kRailAdvanced, 0); };
@@ -3299,32 +3658,15 @@ void SettingsScreen::BuildOutputPage() {
         field->tokens = {{L"{game}", ombra::Tr(L"Game"), L"Valorant"}, {L"{date}", ombra::Tr(L"Date"), date},
                          {L"{time}", ombra::Tr(L"Time"), time}, {L"{monitor_suffix}", ombra::Tr(L"Monitor"), L""}};
         field->text = str_of(spec->key.c_str());
+        field->suffix = L".mp4";
         field->fallback = Utf8ToWide(kDefault);  // the engine names an empty pattern this way
         // Characters Windows rejects in a file name never get typed (the engine replaces them too).
         field->accept_char = [](wchar_t c) { return !wcschr(L"<>:\"/\\|?*", c); };
         field->width_dip = 420.0f;
-        if (template_edit_) {
-            field->focused = true;
-            field->SetCaret(template_edit_->caret);
-        } else {
-            field->SetCaret(field->text.size());
-        }
-        const FieldSpec s = *spec;
-        const std::wstring built = field->text;
-        field->on_change = [this, s, built](const std::wstring& text) {
-            if (!template_edit_) template_edit_ = TemplateEdit{built};
-            ApplySettingChange(s, ombra::JsonValue::MakeStr(WideToUtf8(text)));
-        };
-        template_field_ = field;
+        WireTemplateField(field, kDefault, [this, s = *spec](const std::string& text) {
+            ApplySettingChange(s, ombra::JsonValue::MakeStr(text));
+        });
         controls_by_key_[spec->key] = field;
-
-        // Back to the shipped pattern, off the default only (as a shortcut's reset).
-        if (WideToUtf8(field->text) != kDefault) {
-            field->on_reset = [this, s]() {
-                template_edit_.reset();
-                ApplySettingChange(s, ombra::JsonValue::MakeStr(kDefault));
-            };
-        }
 
         // {monitor_suffix} is " - <name>" for every monitor but the first (config.cpp).
         auto row = row_of(L"File name", L"Monitor adds the monitor's name when you record several, except on the first one.", {field});
@@ -3335,18 +3677,42 @@ void SettingsScreen::BuildOutputPage() {
     groups_.push_back(std::move(sec));
 }
 
-// Leaves the file-name field: Enter and a click elsewhere keep what's staged, Esc puts back what
+std::shared_ptr<TemplateFieldControl> SettingsScreen::FocusedTemplateField() const {
+    for (const auto& w : template_fields_)
+        if (auto f = w.lock(); f && f->focused) return f;
+    return nullptr;
+}
+
+void SettingsScreen::WireTemplateField(const std::shared_ptr<TemplateFieldControl>& field, const std::string& initial,
+                                       std::function<void(const std::string&)> stage) {
+    if (field->enabled && template_edit_ && template_edit_->id == field->id) {
+        field->focused = true;
+        field->SetCaret(template_edit_->caret);
+        field->SetScroll(template_edit_->scroll);
+    } else {
+        field->SetCaret(field->text.size());
+    }
+    // Esc undoes a Reset too, so both go through here.
+    const auto change = [this, id = field->id, built = field->text, stage](const std::string& text) {
+        if (!template_edit_ || template_edit_->id != id) template_edit_ = TemplateEdit{id, built};
+        template_edit_->stage = stage;
+        stage(text);
+    };
+    field->on_change = [change](const std::wstring& text) { change(WideToUtf8(text)); };
+    // Off the default only (as a shortcut's reset).
+    if (WideToUtf8(field->text) != initial) field->on_reset = [change, initial] { change(initial); };
+    template_fields_.push_back(field);
+}
+
+// Leaves a field with variables: Enter and a click elsewhere keep what's staged, Esc puts back what
 // the field held when the edit began.
 void SettingsScreen::EndTemplateEdit(bool revert) {
-    auto f = template_field_.lock();
+    auto f = FocusedTemplateField();
     if (!f) return;
     f->focused = f->focus_visible = false;
     f->selected_chip = -1;
     const std::optional<TemplateEdit> edit = std::exchange(template_edit_, std::nullopt);
-    if (revert && edit && edit->original != f->text) {
-        if (const FieldSpec* spec = FindSpecIn(specs_, f->id))
-            ApplySettingChange(*spec, ombra::JsonValue::MakeStr(WideToUtf8(edit->original)));
-    }
+    if (revert && edit && edit->stage && edit->original != f->text) edit->stage(WideToUtf8(edit->original));
 }
 
 // --- Games ---------------------------------------------------------------------------------------
@@ -3577,20 +3943,54 @@ void SettingsScreen::SeedGamesForSnapshot() {
     // Icons from files every Windows install has (an .exe, a .jpg), loaded here and now: a snapshot
     // never pumps the async fetch's reply. Rows without one keep the controller.
     std::vector<std::wstring> missing;
-    for (const auto& g : games_detected_) GameIcon(g.icon, missing);
-    const UINT px = static_cast<UINT>(Sizes{}.app_icon() * (std::max)(1.0f, current_dpi_scale_) + 0.5f);
-    for (const auto& p : missing) game_icons_[p] = std::make_shared<const FileIcon>(LoadFileIcon(p, px));
+    const UINT px = IconPixels(Sizes{}.app_icon());
+    for (const auto& g : games_detected_) GameIcon(g.icon, px, missing);
+    for (const auto& p : missing) game_icons_[{p, px}] = std::make_shared<const FileIcon>(LoadFileIcon(p, px));
     RebuildGroupRows(current_dpi_scale_);
+}
+
+UINT SettingsScreen::IconPixels(float dip) const {
+    return static_cast<UINT>(dip * (std::max)(1.0f, current_dpi_scale_) + 0.5f);
 }
 
 // The loaded icon for `source`, or null -- then `source` goes on `missing` unless it was asked for
 // already (a failure is cached like a success).
-std::shared_ptr<const FileIcon> SettingsScreen::GameIcon(const std::wstring& source,
+std::shared_ptr<const FileIcon> SettingsScreen::GameIcon(const std::wstring& source, UINT px,
                                                          std::vector<std::wstring>& missing) const {
     if (source.empty()) return nullptr;
-    if (auto it = game_icons_.find(source); it != game_icons_.end()) return it->second;
+    if (auto it = game_icons_.find({source, px}); it != game_icons_.end()) return it->second;
     if (std::find(missing.begin(), missing.end(), source) == missing.end()) missing.push_back(source);
     return nullptr;
+}
+
+// Loads what GameIcon missed off the UI thread, then rebuilds the page to show it.
+void SettingsScreen::FetchGameIcons(std::vector<std::wstring> missing, UINT px) {
+    if (missing.empty()) return;
+    if (game_icons_pending_) {
+        game_icons_skipped_ = true;
+        return;
+    }
+    if (!host_) return;
+    game_icons_pending_ = true;
+    host_->RequestFileIconsAsync(std::move(missing), px, [this, px](std::vector<FileIcon> icons) {
+        game_icons_pending_ = false;
+        bool any = false;
+        for (auto& icon : icons) {
+            if (outdated_icons_.count(icon.path)) {  // the rebuild asks for it again
+                game_icons_skipped_ = true;
+                continue;
+            }
+            any = any || !icon.bgra.empty();
+            std::wstring path = icon.path;
+            game_icons_[{std::move(path), px}] = std::make_shared<const FileIcon>(std::move(icon));
+        }
+        outdated_icons_.clear();
+        if (any || game_icons_skipped_) {
+            game_icons_skipped_ = false;
+            RebuildGroupRows(current_dpi_scale_);
+            if (host_) host_->RequestRepaint();
+        }
+    });
 }
 
 // Built from list_windows, not list_processes: the process list is one entry per exe *name*, so with
@@ -3697,6 +4097,7 @@ void SettingsScreen::BuildGamesPage() {
         });
         auto list = std::make_shared<RowList>();
         std::vector<std::wstring> missing_icons;
+        const UINT icon_px = IconPixels(Sizes{}.app_icon());
         // Apps Game mode armed for on its own that the list doesn't answer for yet, first. One
         // answered here leaves at once; the engine drops it from `seen` once the answer is saved.
         for (const auto& a : games_seen_) {
@@ -3706,7 +4107,7 @@ void SettingsScreen::BuildGamesPage() {
             r.source = ombra::Tr(L"Looked like a game");
             r.detail = a.path;
             r.decide = true;
-            r.icon = GameIcon(GameIconSource({}, a.path), missing_icons);
+            r.icon = GameIcon(GameIconSource({}, a.path), icon_px, missing_icons);
             ombra::GameEntry e;
             e.name = a.name;
             e.path = a.path;
@@ -3722,7 +4123,7 @@ void SettingsScreen::BuildGamesPage() {
             r.warning = GamePathWarning(g);
             r.is_game = g.is_game;
             r.removable = !g.detected;
-            r.icon = GameIcon(GameIconSource(g.icon, g.path), missing_icons);
+            r.icon = GameIcon(GameIconSource(g.icon, g.path), icon_px, missing_icons);
             r.on_toggle = [this, g](bool is_game) { StageGameDecision(g, is_game); };
             if (r.removable) r.on_remove = [this, path = g.path]() { StageGameRemoval(path); };
             game_rows_.push_back(std::move(r));
@@ -3730,25 +4131,7 @@ void SettingsScreen::BuildGamesPage() {
         list->empty_text = ombra::Tr(games_pending_ && !games_fetched_
             ? L"Looking for installed games\u2026"
             : L"No games yet. Riot, Steam, Epic, GOG and Ubisoft Connect games show up here on their own; add any other from ⋯.");
-        if (!missing_icons.empty() && game_icons_pending_) game_icons_skipped_ = true;
-        if (!missing_icons.empty() && !game_icons_pending_ && host_) {
-            game_icons_pending_ = true;
-            const UINT px = static_cast<UINT>(Sizes{}.app_icon() * current_dpi_scale_ + 0.5f);
-            host_->RequestFileIconsAsync(std::move(missing_icons), px, [this](std::vector<FileIcon> icons) {
-                game_icons_pending_ = false;
-                bool any = false;
-                for (auto& icon : icons) {
-                    any = any || !icon.bgra.empty();
-                    std::wstring key = icon.path;
-                    game_icons_[std::move(key)] = std::make_shared<const FileIcon>(std::move(icon));
-                }
-                if (any || game_icons_skipped_) {
-                    game_icons_skipped_ = false;
-                    RebuildGroupRows(current_dpi_scale_);
-                    if (host_) host_->RequestRepaint();
-                }
-            });
-        }
+        FetchGameIcons(std::move(missing_icons), icon_px);
         // The rows themselves (GameRow is what tests read).
         const bool any_removable = std::any_of(game_rows_.begin(), game_rows_.end(), [](const GameRow& r) { return r.removable; });
         if (games_edit_list_ && !any_removable) games_edit_list_ = false;
@@ -3768,6 +4151,7 @@ void SettingsScreen::BuildGamesPage() {
             if (g.decide) {
                 for (const bool yes : {true, false}) {
                     auto b = std::make_shared<ButtonControl>();
+                    b->id = (yes ? "game-yes:" : "game-no:") + WideToUtf8(g.detail);
                     b->label = ombra::Tr(yes ? L"It's a game" : L"Not a game");
                     b->in_row = true;
                     b->on_click = [f = g.on_decide, yes] { if (f) f(yes); };
@@ -3779,10 +4163,12 @@ void SettingsScreen::BuildGamesPage() {
                     auto remove = std::make_shared<IconButtonControl>();
                     remove->glyph = IconButtonControl::Glyph::Remove;
                     remove->tooltip = ombra::Tr(L"Remove");
+                    remove->id = "game-remove:" + WideToUtf8(g.detail);
                     remove->on_click = [f = g.on_remove] { if (f) f(); };
                     row->controls.push_back(remove);
                 }
                 auto sw = std::make_shared<SwitchControl>();
+                sw->id = "game:" + WideToUtf8(g.detail);  // its path
                 sw->on = g.is_game;
                 sw->on_change = [f = g.on_toggle](bool on) { if (f) f(on); };
                 row->controls.push_back(sw);
@@ -3797,6 +4183,7 @@ void SettingsScreen::BuildGamesPage() {
         // ⋯: Add game, Rescan, Edit list; Done while editing.
         if (games_edit_list_) {
             auto done = std::make_shared<ButtonControl>();
+            done->id = "games-menu";  // the ⋯ it stands in for
             done->label = ombra::Tr(L"Done");
             done->on_click = [this] {
                 games_edit_list_ = false;
@@ -3806,6 +4193,7 @@ void SettingsScreen::BuildGamesPage() {
             card->actions = {done};
         } else {
             auto more = std::make_shared<IconButtonControl>();
+            more->id = "games-menu";
             more->glyph = IconButtonControl::Glyph::More;
             IconButtonControl* raw = more.get();
             more->on_click = [this, raw, any_removable] {
@@ -4202,6 +4590,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         std::vector<std::shared_ptr<Widget>> buttons;
         const auto button = [&](const wchar_t* label, std::function<void()> click, bool enabled = true) {
             auto b = std::make_shared<ButtonControl>();
+            b->id = "update:" + WideToUtf8(label);
             b->label = ombra::Tr(label);
             b->in_row = true;
             b->enabled = enabled;
@@ -4250,6 +4639,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         auto card = std::make_shared<CardContainer>();
         card->title = ombra::Tr(L"Setup");
         auto again = std::make_shared<ButtonControl>();
+        again->id = "setup-again";
         again->label = ombra::Tr(L"Run setup again");
         again->in_row = true;
         again->on_click = [this]() { if (host_) host_->SwitchScreen(ActiveScreen::Setup); };
@@ -4360,6 +4750,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
                                     {switch_for(*spec, true)}));
     }
     auto open_logs = std::make_shared<ButtonControl>();
+    open_logs->id = "logs-folder";
     open_logs->label = ombra::Tr(L"Open folder");
     open_logs->in_row = true;
     open_logs->on_click = [this]() {
@@ -4575,6 +4966,7 @@ SentList::Item SentItem(const ombra::sent_records::Record& r) {
             break;
         default: it.title = ombra::Tr(L"Report"); break;
     }
+    it.id = "sent:" + WideToUtf8(r.file_name);
     it.summary = summary;
     it.when = FormatWhen(r.written);
     switch (r.status) {
@@ -4623,6 +5015,7 @@ std::shared_ptr<SentList> SettingsScreen::BuildSentList() {
         list->items.push_back(SentItem(sent_[i]));
         if (!sent_open_.empty() && sent_[i].file_name == sent_open_) list->open = static_cast<int>(i);
     }
+    list->folder->id = "sent-folder";
     list->folder->label = ombra::Tr(L"Open folder");
     list->folder->icon = IconType::Folder;
     list->folder->in_row = true;
@@ -4645,10 +5038,12 @@ std::shared_ptr<SentList> SettingsScreen::BuildSentList() {
                                          {SizeText(r.bytes)});
         }
     }
+    list->copy->id = "sent-copy";
     list->copy->label = ombra::Tr(L"Copy");
     list->copy->icon = IconType::Copy;
     list->copy->in_row = true;
     list->copy->on_click = [this]() { CopySentRecord(); };
+    list->notepad->id = "sent-notepad";
     list->notepad->label = ombra::Tr(L"Open in Notepad");
     list->notepad->in_row = true;
     list->notepad->on_click = [this]() { OpenSentRecord(); };
@@ -4817,7 +5212,7 @@ void SettingsScreen::RefreshShortcutLine(const std::string& key) {
     const bool refusing = capture->Recording() && !capture->Refusal().empty();
     row->help = !capture->Recording() ? it->second.detail
               : refusing              ? capture->Refusal()
-                                      : std::wstring(ombra::Tr(L"Press the new shortcut. Esc cancels."));
+                                      : std::wstring(ombra::Tr(L"Press the new shortcut. Backspace turns it off, Esc cancels."));
     row->help_tone = refusing ? SettingRow::Tone::Warning : SettingRow::Tone::Neutral;
 }
 
@@ -4882,6 +5277,8 @@ void SettingsScreen::BuildShortcutsPage() {
                               : std::wstring(ombra::Tr(L"Saves the replay buffer as a clip"));
         }
         const std::string spec_now = effective_str(d.key);
+        if (key == "hotkeys.overlay" && spec_now.empty())
+            refs.detail = ombra::Tr(L"Without a shortcut, open it from the tray icon");
         refs.default_spec = Utf8ToWide(kDefaults.*d.field);
 
         auto row = std::make_shared<SettingRow>();
@@ -4937,6 +5334,7 @@ void SettingsScreen::BuildShortcutsPage() {
         // Back to the default: commits it, or records with the reason when another action has it.
         // A shortcut with none by default goes back to none.
         auto reset = std::make_shared<IconButtonControl>();
+        reset->id = "reset:" + key;
         reset->glyph = IconButtonControl::Glyph::Reset;
         reset->tooltip = refs.default_spec.empty() ? std::wstring(ombra::Tr(L"Remove this shortcut"))
                                                    : ombra::TrF(L"Reset to {0}", {refs.default_spec});
@@ -5009,7 +5407,7 @@ void SettingsScreen::BuildShortcutsPage() {
         if (!failed.empty()) {
             method->note_tone = SettingRow::Tone::Error;
             method->note = ombra::TrF(L"Not working: {0}.", {failed});
-        } else {
+        } else if (!by_backend.empty()) {  // none bound: the rows already say "Not set"
             method->note_tone = SettingRow::Tone::Good;
             std::wstring how;
             for (const auto& [backend, n] : by_backend) {
@@ -5272,6 +5670,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildDisplaysCard(std::shared_ptr
         if (row.hidden) continue;  // shown instead as a "Show" row below
 
         auto screen = std::make_shared<ScreenControl>();
+        screen->id = "display:" + row.device;
         screen->title = row.label;
         screen->detail = row.resolution;
         screen->selected = row.checked;
@@ -5337,6 +5736,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildDisplaysCard(std::shared_ptr
     for (size_t i = 0; i < monitor_rows_.size(); ++i) {
         if (!monitor_rows_[i].hidden) continue;
         auto show = std::make_shared<ButtonControl>();
+        show->id = "display-show:" + monitor_rows_[i].device;
         show->label = ombra::Tr(L"Show");
         show->in_row = true;
         show->on_click = [this, i]() {
@@ -5421,6 +5821,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     const bool saved_absent = !saved.empty() && match_index < 0;
     if (saved_absent) {
         auto tile = std::make_shared<TileControl>();
+        tile->id = "window:saved";
         tile->title = app_name(saved);
         tile->detail = ombra::Tr(L"Not running");
         tile->picture = true;
@@ -5439,6 +5840,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     const size_t shown = windows_show_all_ ? order.size() : (std::min)(order.size(), room);
     if (order.size() > room) {
         auto toggle = std::make_shared<ButtonControl>();
+        toggle->id = "windows-all";
         toggle->label = windows_show_all_ ? std::wstring(ombra::Tr(L"Show fewer"))
                                           : ombra::TrF(L"Show all {0}", {std::to_wstring(order.size())});
         toggle->in_row = true;
@@ -5487,35 +5889,18 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     }
 
     // App icons for tiles whose thumbnail grab failed (or has not landed): the picture shows the
-    // program's icon instead of an empty box. One async fetch for the lot, in the Games page's cache.
-    if (host_ && !window_icons_pending_) {
+    // program's icon instead of an empty box. One async fetch for the lot, in the shared icon cache.
+    const UINT window_icon_px = IconPixels(Sizes{}.control_sm() * 2);
+    {
         std::vector<std::wstring> missing;
         for (size_t k = 0; k < shown; ++k) {
             const WindowEntry& w = window_list_[order[k]];
             if (w.image_path.empty()) continue;
             const auto it = window_thumb_cache_.find(w.hwnd);
             if (it != window_thumb_cache_.end() && it->second.w > 0) continue;
-            if (!game_icons_.count(w.image_path) &&
-                std::find(missing.begin(), missing.end(), w.image_path) == missing.end())
-                missing.push_back(w.image_path);
+            GameIcon(w.image_path, window_icon_px, missing);
         }
-        if (!missing.empty()) {
-            window_icons_pending_ = true;
-            const UINT px = static_cast<UINT>(Sizes{}.control_sm() * 2 * current_dpi_scale_ + 0.5f);
-            host_->RequestFileIconsAsync(std::move(missing), px, [this](std::vector<FileIcon> icons) {
-                window_icons_pending_ = false;
-                bool any = false;
-                for (auto& icon : icons) {
-                    any = any || !icon.bgra.empty();
-                    std::wstring key = icon.path;
-                    game_icons_[std::move(key)] = std::make_shared<const FileIcon>(std::move(icon));
-                }
-                if (any) {
-                    RebuildGroupRows(current_dpi_scale_);
-                    if (host_) host_->RequestRepaint();
-                }
-            });
-        }
+        FetchGameIcons(std::move(missing), window_icon_px);
     }
 
     // The user's own decisions, staged ones included; detected games come from list_windows' flags.
@@ -5523,6 +5908,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
     for (size_t k = 0; k < shown; ++k) {
         const WindowEntry& w = window_list_[order[k]];
         auto tile = std::make_shared<TileControl>();
+        tile->id = "window:" + std::to_string(w.hwnd);
         tile->title = w.process.empty() ? w.title : app_name(w.process);
         tile->detail = w.title;
         tile->picture = true;
@@ -5553,7 +5939,7 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
             // No preview (yet, or the grab refused this window): the program's icon stands in.
             tile->picture_glyph = IconType::Camera;
             if (!w.image_path.empty()) {
-                if (auto iit = game_icons_.find(w.image_path); iit != game_icons_.end())
+                if (auto iit = game_icons_.find({w.image_path, window_icon_px}); iit != game_icons_.end())
                     tile->picture_icon = iit->second;
             }
         }
@@ -5594,7 +5980,6 @@ void SettingsScreen::SeedWindowsForSnapshot(int count, const char* saved) {
         w.image_path = L"C:\\Apps\\" + Utf8ToWide(a[0]);
         w.is_game = i == 0;
         w.not_game = i == 1 || i == 5;
-        window_list_.push_back(w);
 
         // Portrait for one tile, so the aspect-following picture box shows up in the snapshot.
         MonitorThumbCache t;
@@ -5602,6 +5987,7 @@ void SettingsScreen::SeedWindowsForSnapshot(int count, const char* saved) {
         t.h = (i == 3) ? 320 : 200;
         w.width = static_cast<int>(t.w);
         w.height = static_cast<int>(t.h);
+        window_list_.push_back(w);
         t.bgra.resize(static_cast<size_t>(t.w) * t.h * 4);
         for (UINT y = 0; y < t.h; ++y) {
             for (UINT x = 0; x < t.w; ++x) {
@@ -5781,7 +6167,7 @@ void SettingsScreen::ApplyUpdateStatus(const ombra::JsonValue* resp) {
                          next.error != update_.error || next.last_check_unix != update_.last_check_unix ||
                          next.kind != update_.kind || next.current != update_.current;
     update_ = std::move(next);
-    if (changed && system_page_built_) {
+    if (changed && (system_page_built_ || ShowsOmbraRow())) {
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     }
@@ -5798,15 +6184,15 @@ void SettingsScreen::SendUpdateCommand(const char* type) {
     host_->RequestAsync(std::move(req), 1000, [this](std::optional<ombra::JsonValue>) { RequestUpdateStatus(); });
 }
 
-void SettingsScreen::SeedUpdateForSnapshot(const std::string& state, const std::string& kind) {
+void SettingsScreen::SeedUpdateForSnapshot(const std::string& state, const std::string& kind, const std::string& latest) {
     update_seeded_ = true;
     update_ = {};
     update_.state = state;
     update_.current = "0.1.0";
     update_.kind = kind.empty() ? "installer" : kind;
-    update_.latest = state == "up_to_date" ? "0.1.0" : "0.2.0";
-    update_.page_url = "https://github.com/Zyrecx/ombra/releases/tag/v0.2.0";
-    update_.last_check_unix = static_cast<int64_t>(std::time(nullptr)) - 2 * 3600;
+    update_.latest = !latest.empty() ? latest : state == "up_to_date" ? "0.1.0" : "0.2.0";
+    update_.page_url = "https://github.com/Zyrecx/ombra/releases/tag/v" + update_.latest;
+    update_.last_check_unix = static_cast<int64_t>(std::time(nullptr)) - (latest.empty() ? 2 * 3600 : 0);
     if (state == "failed") update_.error = "no connection (12007)";
     rows_dirty_ = true;
 }
@@ -5900,8 +6286,8 @@ std::wstring UpdateStatusLine(const UpdateView& u, bool auto_install, int64_t no
 
 void SettingsScreen::OnStatusTick() {
     if ((nav_refused_ || nav_shake_ms_ > 0) && host_) host_->RequestRepaint();  // pulse/shake keep moving
-    if (system_page_built_ && (update_.state == "checking" || update_.state == "downloading" ||
-                               update_.state == "installing"))
+    if ((system_page_built_ || ShowsOmbraRow()) &&
+        (update_.state == "checking" || update_.state == "downloading" || update_.state == "installing"))
         RequestUpdateStatus();
     if (!audio_page_built_ || audio_status_pending_ || !host_) return;
     audio_status_pending_ = true;
@@ -6068,8 +6454,9 @@ void SettingsScreen::BuildAudioPage() {
     };
     // A ⋯ button whose menu runs `actions[i]` for option i.
     struct MenuItem { std::wstring label; std::function<void(const D2D1_RECT_F&)> run; };
-    auto more_button = [this, anchor_of](std::vector<MenuItem> items) {
+    auto more_button = [this, anchor_of](std::string id, std::vector<MenuItem> items) {
         auto b = std::make_shared<IconButtonControl>();
+        b->id = std::move(id);
         b->glyph = IconButtonControl::Glyph::More;
         IconButtonControl* raw = b.get();
         b->on_click = [this, raw, items, anchor_of] {
@@ -6135,6 +6522,7 @@ void SettingsScreen::BuildAudioPage() {
         if (audio_edit_list_ && !any_removable) audio_edit_list_ = false;
         if (audio_edit_list_) {
             auto done = std::make_shared<ButtonControl>();
+            done->id = "audio.menu";  // the ⋯ it stands in for
             done->label = ombra::Tr(L"Done");
             done->on_click = [this] {
                 audio_edit_list_ = false;
@@ -6163,7 +6551,7 @@ void SettingsScreen::BuildAudioPage() {
                     if (host_) host_->RequestRepaint();
                 }});
             }
-            if (!items.empty()) card->actions = {more_button(std::move(items))};
+            if (!items.empty()) card->actions = {more_button("audio.menu", std::move(items))};
         }
         sec.AddRow(card);
     }
@@ -6220,7 +6608,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (idx >= 0) pick_app(at, EnsureAudioGroup(idx));
             }});
         }
-        if (!items.empty() && !audio_edit_list_) card->actions = {more_button(std::move(items))};
+        if (!items.empty() && !audio_edit_list_) card->actions = {more_button("audio.track:" + first_id, std::move(items))};
 
         for (size_t i : t.members) {
             const ombra::JsonValue& src = audio_sources_ui_[i];
@@ -6269,6 +6657,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (mode != "all_except" || !audio_per_app_mode_) {
                     static const char* const kModeValues[] = {"all", "game_only"};
                     auto sel = std::make_shared<SelectControl>();
+                    sel->id = "audio.mode:" + id;
                     sel->options = {ombra::Tr(L"All desktop audio"), ombra::Tr(L"Only the detected game")};
                     sel->selected = mode == "game_only" ? 1 : 0;
                     sel->width_dip = 170.0f;
@@ -6292,6 +6681,7 @@ void SettingsScreen::BuildAudioPage() {
                 if (!devices.empty()) {
                     const std::string cur = str_field(src, "device");
                     auto sel = std::make_shared<SelectControl>();
+                    sel->id = "audio.device:" + id;
                     sel->width_dip = 210.0f;
                     // The default leads, so a trimmed label still says it, and an id that no longer
                     // exists shows what the engine falls back to (OpenStream).
@@ -6317,6 +6707,7 @@ void SettingsScreen::BuildAudioPage() {
             {
                 // Recording-only gain, mixed in at encode time (audio_tracks.h); never the system volume.
                 auto gain = std::make_shared<StepperControl>();
+                gain->id = "audio.gain:" + id;
                 const auto* g = src.Find("gain_db");
                 gain->value = std::round(g && g->type == ombra::JsonValue::Type::Number ? g->num : 0.0);
                 gain->min = kGainDbMin;
@@ -6335,6 +6726,7 @@ void SettingsScreen::BuildAudioPage() {
                 auto remove = std::make_shared<IconButtonControl>();
                 remove->glyph = IconButtonControl::Glyph::Remove;
                 remove->tooltip = ombra::Tr(L"Remove");
+                remove->id = "audio.remove:" + id;
                 remove->on_click = [this, id, primary_id, str_field] {
                     const int idx = FindAudioSourceIndexById(id);
                     if (idx < 0) return;
@@ -6359,6 +6751,7 @@ void SettingsScreen::BuildAudioPage() {
             {
                 // On/off applies live on Save: the audio target watcher stops or starts the capture.
                 auto sw = std::make_shared<SwitchControl>();
+                sw->id = "audio.enabled:" + id;
                 sw->on = enabled;
                 sw->on_change = [this, id](bool on) {
                     const int idx = FindAudioSourceIndexById(id);
@@ -6418,11 +6811,13 @@ void SettingsScreen::BuildAudioPage() {
             row->lifted = dragging_audio_ && drag_audio_id_ == id;
             row->on_grip = [this, id] { StartAudioDrag(id); };
             auto own = std::make_shared<ButtonControl>();
+            own->id = "audio.own:" + exe;
             own->label = ombra::Tr(L"Own track");
             own->in_row = true;
             own->enabled = !desktop_excluding;
             own->on_click = [this, exe] { PopOutAudioApp(exe); };
             auto mix = std::make_shared<ButtonControl>();
+            mix->id = "audio.mix:" + exe;
             mix->label = ombra::Tr(L"Mix into\x2026");
             mix->in_row = true;
             ButtonControl* mix_raw = mix.get();
@@ -6653,12 +7048,16 @@ void SettingsScreen::SaveAll() {
             for (auto& a : addons_) {
                 if (const auto it = addon_switches_.find(a.id); it != addon_switches_.end())
                     a.state = it->second ? (a.state == "off" || a.state == "crashed" ? "ready" : a.state) : "off";
+                if (const auto it = addon_updates_.find(a.id); it != addon_updates_.end()) a.updates = it->second;
             }
             addon_switches_.clear();
+            addon_updates_.clear();
             return;
         }
 
         save_error_.clear();
+        // An add-on's "Update by itself" depends on no setting: it goes now.
+        SendAddonUpdates(addon_updates_);
         // Add-on switches go after the settings they may depend on (a required one filled in), and
         // only once those are taken; each stays staged until the engine confirms it.
         const std::map<std::string, bool> switches = addon_switches_;
@@ -6801,6 +7200,7 @@ void SettingsScreen::DiscardAll() {
     pending_worst_apply_ = ApplyKind::Free;
     replay_length_custom_ = false;
     addon_switches_.clear();
+    addon_updates_.clear();
     addon_text_edit_.reset();
     SyncUiTheme();  // staged appearance edits were being previewed live; put them back
     if (audio_sources_dirty_) DiscardAudioSources();
@@ -6883,6 +7283,8 @@ void SettingsScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
         const float bh = save_bar_.Measure(LayoutConstraints::Available(edge - col.left), ctx).height;
         save_bar_.Arrange(D2D1::RectF(col.left, col.bottom - bh, edge, col.bottom), ctx);
         col.bottom -= bh + space;
+    } else {  // the next edit's bar mustn't come up with the keys on it
+        for (ButtonControl* b : {&save_bar_.discard, &save_bar_.save}) b->focused = b->focus_visible = false;
     }
     scroll_area_.bounds = col;
 
@@ -6903,6 +7305,7 @@ void SettingsScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
     } else {
         current_dpi_scale_ = dpi_scale;
     }
+    if (std::exchange(follow_focus_, false)) RevealFocus();
 }
 
 void SettingsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
@@ -7039,7 +7442,7 @@ CursorKind SettingsScreen::CursorAt(D2D1_POINT_2F pt) const {
 }
 
 bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
+    if (auto tf = FocusedTemplateField()) {
         D2D1_POINT_2F scrolled = pt;
         scrolled.y += scroll_area_.scroll_y;
         if (!tf->HitTest(scrolled)) EndTemplateEdit(false);
@@ -7051,6 +7454,19 @@ bool SettingsScreen::OnMouseDown(D2D1_POINT_2F pt) {
         scrolled.y += scroll_area_.scroll_y;
         if (!row->HitTest(scrolled)) row->CancelRecording();
     }
+    key_place_.reset();
+    // And for the page's other controls: after Save, Space would flip the last switch again.
+    if (!PointIn(scroll_area_.bounds, pt)) {
+        const auto keys_there = [](const Widget& c) {  // a text field ends its own edit
+            return c.focused && dynamic_cast<const Control*>(&c) && !dynamic_cast<const TextFieldControl*>(&c) &&
+                   !dynamic_cast<const TemplateFieldControl*>(&c);
+        };
+        while (Widget* w = FindWidget(scroll_area_.children, keys_there))
+            w->focused = static_cast<Control*>(w)->focus_visible = false;
+    }
+    // Nor may Enter save again from another page: the rail and the tabs return before the bar is asked.
+    for (Control* c : std::initializer_list<Control*>{&rail_, &tabs_, &save_bar_.discard, &save_bar_.save})
+        if (!c->HitTest(pt)) c->focused = c->focus_visible = false;
     if (rail_.OnMouseDown(pt)) return true;
     if (!tabs_.tabs.empty() && tabs_.OnMouseDown(pt)) return true;
     if (save_bar_.OnMouseDown(pt)) return true;
@@ -7100,9 +7516,18 @@ bool SettingsScreen::OnMouseUp(D2D1_POINT_2F pt) {
     return false;
 }
 
+bool SettingsScreen::OnPaste(const std::wstring& line) {
+    // Held, as in OnChar.
+    if (auto tf = FocusedTemplateField()) tf->Paste(line);
+    else if (auto af = FocusedAddonTextField()) af->Paste(line);
+    else return false;
+    if (host_) host_->RequestRepaint();
+    return true;
+}
+
 bool SettingsScreen::OnChar(wchar_t ch) {
     // Held while the field restages and the page rebuilds under it.
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
+    if (auto tf = FocusedTemplateField()) {
         if (!tf->OnChar(ch)) return false;
         if (host_) host_->RequestRepaint();
         return true;
@@ -7116,15 +7541,24 @@ bool SettingsScreen::OnChar(wchar_t ch) {
 }
 
 bool SettingsScreen::OnKeyDown(UINT vk) {
-    if (auto tf = template_field_.lock(); tf && tf->focused) {
-        if (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_TAB) EndTemplateEdit(vk == VK_ESCAPE);
-        else if (!tf->OnKeyDown(vk)) return false;
+    if (vk == VK_TAB && GetKeyState(VK_CONTROL) >= 0) return MoveFocus(GetKeyState(VK_SHIFT) < 0);
+    if (auto tf = FocusedTemplateField()) {
+        if (vk == VK_RETURN || vk == VK_ESCAPE) {
+            key_place_ = PlaceOfFocus();  // Tab goes on from the field
+            if (key_place_) key_place_->ring = false;
+            EndTemplateEdit(vk == VK_ESCAPE);
+        } else if (!tf->OnKeyDown(vk)) return false;
         if (host_) host_->RequestRepaint();
         return true;
     }
     if (auto tf = FocusedAddonTextField()) {
-        // Enter, Esc and Tab leave the field; what was typed stays staged.
-        if (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_TAB) {
+        // Enter submits a field that has something to submit; else it leaves the field, as Esc does,
+        // and what was typed stays staged.
+        if (vk == VK_RETURN && tf->on_commit && !tf->text.empty()) {
+            tf->OnKeyDown(vk);
+        } else if (vk == VK_RETURN || vk == VK_ESCAPE) {
+            key_place_ = PlaceOfFocus();
+            if (key_place_) key_place_->ring = false;
             tf->focused = tf->focus_visible = false;
             addon_text_edit_.reset();
         } else if (!tf->OnKeyDown(vk)) {
@@ -7137,8 +7571,13 @@ bool SettingsScreen::OnKeyDown(UINT vk) {
         if (host_) host_->SwitchScreen(ActiveScreen::Home);
         return true;
     }
-    if (scroll_area_.OnKeyDown(vk)) return true;
-    return false;
+    if (vk == VK_SPACE || vk == VK_RETURN) RevealFocus();  // before a menu opens at the control
+    if (!rail_.OnKeyDown(vk) && !(!tabs_.tabs.empty() && tabs_.OnKeyDown(vk)) && !scroll_area_.OnKeyDown(vk) &&
+        !save_bar_.OnKeyDown(vk))
+        return false;
+    follow_focus_ = true;
+    ApplyQueuedNavigate();
+    return true;
 }
 
 void SettingsScreen::OnMouseWheel(float delta) {

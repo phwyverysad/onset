@@ -78,14 +78,23 @@ std::shared_ptr<ClipSession> ClipSession::Open(SaveContext* ctx, const ClipReque
     const double before = std::clamp(request.before_seconds, 0.0, ctx->buffer_seconds);
     const double after  = std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds);
     s->marker_app_ = request.marker_app;
-    s->until_   = request.event_qpc + SecondsToQpc(after, s->qpc_freq_);
-    s->cap_qpc_ = request.event_qpc + SecondsToQpc(kClipMaxAfterSeconds, s->qpc_freq_);
+    s->app_        = request.app;
+    s->title_      = request.title;
+    s->id_         = request.id;
+    s->from_saved_run_ = request.from_saved_run;
+    s->event_qpc_ = request.event_qpc;
+    s->until_     = request.event_qpc + SecondsToQpc(after, s->qpc_freq_);
+    s->hold_ = s->was_held_ = request.hold;
     // Nothing before Instant Replay's floor (ApplyReplayReach): from the first keyframe after it.
     const int64_t from = request.event_qpc - SecondsToQpc(before, s->qpc_freq_);
     const int64_t replay_floor = ctx->replay_floor_qpc.load(std::memory_order_acquire);
     s->pin_ = replay_floor > from ? ctx->ring->Pin(replay_floor, s->until_, TruncateFloor::kIgnore)
                                   : ctx->ring->PinCovering(from, s->until_, TruncateFloor::kIgnore);
     if (s->pin_.empty()) return refuse(SaveOutcome::kNothingNew);
+    // Recording is down and what's held ends before the clip begins: PinCovering's last keyframe,
+    // however old. Live, that keyframe is the clip's opening, its next frame on the way.
+    if (s->pin_.back().qpc < from && ctx->supervisor && ctx->supervisor->CurrentOutage())
+        return refuse(SaveOutcome::kNothingNew);
     // Held from the pin on, before the disk checks: a marker added meanwhile mustn't prune ours.
     s->first_qpc_ = s->pin_.front().qpc;
     if (ctx->markers) s->marker_hold_ = ctx->markers->HoldFrom(s->first_qpc_);
@@ -138,19 +147,24 @@ void ClipSession::Close() {
     listed_ = false;
 }
 
-bool ClipSession::Extend(int64_t until_qpc) {
-    ClipSession* self = this;
-    return ExtendAll(&self, 1, until_qpc);
+int64_t ClipSession::CapQpc(bool hold) const {
+    return event_qpc_ + SecondsToQpc(hold ? kClipMaxHoldSeconds : kClipMaxAfterSeconds, qpc_freq_);
 }
 
-bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc) {
+bool ClipSession::Extend(int64_t until_qpc, bool from_saved_run, bool hold) {
+    ClipSession* self = this;
+    return ExtendAll(&self, 1, until_qpc, from_saved_run, hold);
+}
+
+bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t until_qpc,
+                            bool from_saved_run, bool hold) {
     // The disk first, outside the locks: the clips keep writing while it's asked. Room for what each
     // clip hasn't written yet up to the new end, its index and audio included.
     for (size_t i = 0; i < count; ++i) {
         ClipSession& s = *sessions[i];
-        if (until_qpc > s.cap_qpc_) return false;
         {
             std::lock_guard<std::mutex> lock(s.mutex_);
+            if (until_qpc > s.CapQpc(hold || s.was_held_)) return false;
             if (s.ended_ || s.stop_) return false;  // no disk probe for a clip that's done
         }
         const int64_t unwritten =
@@ -168,8 +182,31 @@ bool ClipSession::ExtendAll(ClipSession* const* sessions, size_t count, int64_t 
     for (size_t i = 0; i < count; ++i) locks.emplace_back(sessions[i]->mutex_);
     for (size_t i = 0; i < count; ++i)
         if (sessions[i]->ended_ || sessions[i]->stop_) return false;
-    for (size_t i = 0; i < count; ++i) sessions[i]->until_ = (std::max)(sessions[i]->until_, until_qpc);
+    for (size_t i = 0; i < count; ++i) {
+        sessions[i]->until_ = (std::max)(sessions[i]->until_, until_qpc);
+        sessions[i]->from_saved_run_ &= from_saved_run;
+        if (hold) sessions[i]->hold_ = sessions[i]->was_held_ = true;
+    }
     return true;
+}
+
+void ClipSession::Release() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    hold_ = false;
+}
+
+bool ClipSession::PastEnd(bool release) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool past = ended_ || (!past_.empty() && past_.back().qpc >= until_);
+    if (past && release) hold_ = false;
+    return past;
+}
+
+bool ClipSession::DiskNearlyFull() const {
+    const std::wstring folder = dest_.path.substr(0, dest_.path.find_last_of(L"\\/") + 1);
+    ULARGE_INTEGER     free_now{};
+    return GetDiskFreeSpaceExW(folder.empty() ? L"." : folder.c_str(), &free_now, nullptr, nullptr) &&
+           free_now.QuadPart < ClipRoomNeeded(static_cast<uint64_t>(bytes_per_second_ * 5));
 }
 
 void ClipSession::Stop() {
@@ -179,19 +216,33 @@ void ClipSession::Stop() {
 
 ClipSession::Pull ClipSession::EndLocked(ClipEnd why) {
     ended_ = true;
-    end_   = why;
+    // Everything asked for is written and a hold ran on: cut back to the end, whatever ended it.
+    const auto past = std::find_if(past_.begin(), past_.end(), [&](const Past& p) { return p.qpc >= until_; });
+    if (past != past_.end()) {
+        end_tick_ = past->tick;
+        broken_   = false;
+        why       = ClipEnd::kReached;
+    }
+    end_ = why;
     // A clip that reached its end runs to it; one cut short ends one frame past its last.
-    end_qpc_ = why == ClipEnd::kReached ? until_ : written_->qpc + qpc_freq_ / fps_;
+    end_qpc_ = why == ClipEnd::kReached ? until_ : (written_ ? written_->qpc : first_qpc_) + qpc_freq_ / fps_;
     return why == ClipEnd::kBroken ? Pull::kFail : Pull::kEnd;
 }
 
 ClipSession::Pull ClipSession::Step(int64_t now, MuxVideoSample& sample, std::vector<uint8_t>& bytes) {
-    if (next_ == queue_.size()) {
+    if (next_ < queue_.size()) {
+        // Followed for a hold that has ended since: nothing past the end is the clip's any more.
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (replaced_) return Pull::kFail;
+        if (!hold_ && queue_[next_].qpc >= until_) return EndLocked(ClipEnd::kReached);
+    } else {
         // Held across Follow and the decision, so an Extend lands either before (and counts) or
         // after (and is refused).
         std::lock_guard<std::mutex> lock(mutex_);
+        if (replaced_) return Pull::kFail;
         if (stop_) return EndLocked(ClipEnd::kStopped);
-        const TailState state = pin_.Follow(until_, queue_);
+        if (!hold_ && written_ && written_->qpc >= until_) return EndLocked(ClipEnd::kReached);
+        const TailState state = pin_.Follow(hold_ ? (std::max)(until_, CapQpc(true)) : until_, queue_);
         next_ = 0;
         if (queue_.empty()) {
             switch (state) {
@@ -214,23 +265,100 @@ ClipSession::Pull ClipSession::Step(int64_t now, MuxVideoSample& sample, std::ve
     if (!pin_.ReadInto(d, bytes)) {
         std::lock_guard<std::mutex> lock(mutex_);
         broken_ = true;
-        ended_  = true;
-        end_    = ClipEnd::kBroken;
-        return Pull::kFail;
+        return EndLocked(ClipEnd::kBroken);
     }
     sample   = {d.is_keyframe, d.index};
     clock_->Add(d.qpc, d.index);
     written_ = d;
     written_qpc_.store(d.qpc, std::memory_order_relaxed);
-    if (audio_ && now - last_drain_ >= SecondsToQpc(kClipDrainSeconds, qpc_freq_)) {
-        ctx_->audio->DrainClip(*audio_, d.qpc);
+    bool past_end = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        past_end = d.qpc >= until_;
+        if (past_end) past_.push_back({d.qpc, d.index});
+    }
+    if (now - last_drain_ >= SecondsToQpc(kClipDrainSeconds, qpc_freq_)) {
+        if (audio_) ctx_->audio->DrainClip(*audio_, d.qpc);
+        // A hold mustn't fill the disk with footage nobody asked for.
+        if (past_end && DiskNearlyFull()) {
+            Log::Warn("clip: \"%ls\" is no longer held, the disk is nearly full", dest_.path.c_str());
+            Release();
+        }
         last_drain_ = now;
     }
     return Pull::kSample;
 }
 
+bool ClipSession::OpenFile() {
+    std::vector<MuxAudioTrack> formats;
+    if (audio_) {
+        for (const auto& p : audio_->parts) {
+            MuxAudioTrack format = p.track;
+            format.frames.clear();
+            formats.push_back(std::move(format));
+        }
+    }
+    record_.Begin(ctx_->open_records_dir, dest_.path, app_, marker_app_, id_, NarrowUtf8(ctx_->monitor_label),
+                  NarrowUtf8(title_), /*clip=*/true);
+    if (!writer_.Open(dest_.path, segment_->codec_header, segment_->width, segment_->height, fps_, segment_->codec,
+                      {segment_->picture_width, segment_->picture_height}, formats)) {
+        record_.End();
+        return false;
+    }
+    record_.Opened();
+    return true;
+}
+
+void ClipSession::TakeAudio() {
+    if (!audio_) return;
+    for (size_t i = 0; i < audio_->parts.size(); ++i) {
+        auto& p = audio_->parts[i];
+        for (const MuxAudioFrame& frame : p.track.frames) writer_.AddAudio(i, frame);  // fails as AddVideo then does
+        p.taken += p.track.frames.size();
+        p.track.frames.clear();
+    }
+}
+
+void ClipSession::KeepRecordMarkers() {
+    if (!ctx_->markers || !record_.Active()) return;
+    const uint64_t durable = writer_.DurableTicks();
+    if (durable == durable_ticks_) return;  // no fragment synced since the last look
+    durable_ticks_ = durable;
+    const int64_t end_qpc = first_qpc_ + static_cast<int64_t>(durable) * qpc_freq_ / fps_;
+    record_.SetMarkers(MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc, marker_app_), *clock_));
+}
+
+bool ClipSession::FinishFile(Pull pull) {
+    if (!open_) return false;
+    if (pull == Pull::kFail) {  // replaced, or footage missing from its middle: no file
+        writer_.Discard();
+        record_.End();
+        return false;
+    }
+    Mp4FragmentedWriter::Cut cut;
+    cut.end_tick = end_tick_;
+    if (audio_) {
+        cut.audio_frames = ctx_->audio->SettleClip(*audio_, end_qpc_);
+        TakeAudio();
+        audio_.reset();
+    }
+    pin_.Unpin();  // the last AU is written: finishing the file must not hold back eviction
+    MuxMarkers markers;
+    if (ctx_->markers) markers = MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc_, marker_app_), *clock_);
+    marker_hold_.Reset();
+    if (writer_.Finish(1, markers, cut)) {
+        record_.End();
+        return true;
+    }
+    if (writer_.HasFile())
+        record_.SetMarkers(markers);  // the next engine start makes it plain from its fragments
+    else
+        record_.End();  // not a frame reached the disk
+    return false;
+}
+
 ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const std::function<void()>& wait) {
-    ComInit com;  // the AAC encoder FinishClip may open
+    ComInit com;  // the AAC encoder SettleClip may open
     const auto started = std::chrono::steady_clock::now();
     Result result;
     result.path      = dest_.path;
@@ -238,38 +366,45 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
     result.last_resort = dest_.last_resort;
     last_drain_      = now();
 
-    const MuxPullSample next = [&](MuxVideoSample& sample, std::vector<uint8_t>& bytes) {
-        for (;;) {
-            switch (Step(now(), sample, bytes)) {
-                case Pull::kSample: return MuxPull::kSample;
-                case Pull::kEnd:    return MuxPull::kEnd;
-                case Pull::kFail:   return MuxPull::kFail;
-                case Pull::kWait:   wait(); break;
-            }
+    MuxVideoSample       sample;
+    std::vector<uint8_t> bytes;
+    Pull                 pull = Pull::kWait;
+    for (;;) {
+        pull = Step(now(), sample, bytes);
+        if (pull == Pull::kWait) {
+            wait();
+            continue;
         }
-    };
-    const MuxTakeTail take_tail = [&](MuxTail& tail) {
-        if (audio_) audio_tracks_ = ctx_->audio->FinishClip(*audio_, end_qpc_);
-        audio_.reset();
-        pin_.Unpin();  // the last AU is written: the mux's finalize must not hold back eviction
-        tail.audio = &audio_tracks_;
-        if (ctx_->markers) tail.markers = MarkersForFile(ctx_->markers->ForFile(first_qpc_, end_qpc_, marker_app_), *clock_);
-        marker_hold_.Reset();
-        return true;
-    };
-    const bool ok = MuxWriteMp4Stream(dest_.path, segment_->codec_header, segment_->width, segment_->height, fps_,
-                                      next, take_tail, segment_->codec, 1,
-                                      {segment_->picture_width, segment_->picture_height});
+        if (pull != Pull::kSample) break;
+        if (!open_ && !(open_ = OpenFile())) break;
+        if (!writer_.AddVideo(sample, bytes)) {
+            // A hold's footage past the end may be all that didn't fit: EndLocked finds the end.
+            std::lock_guard<std::mutex> lock(mutex_);
+            pull = EndLocked(ClipEnd::kStopped);
+            break;
+        }
+        TakeAudio();
+        KeepRecordMarkers();
+    }
+    const bool ok = FinishFile(pull);
     pin_.Unpin();
     audio_.reset();
     marker_hold_.Reset();
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ended_     = true;  // a mux that failed mid-stream never reached EndLocked
+        ended_     = true;  // a file that couldn't be made never reached EndLocked
         result.end = broken_ ? ClipEnd::kBroken : end_;
+        result.from_saved_run = from_saved_run_;
+        result.named    = dest_.reservation.use_count() > 0;  // a null pointer, held for its deleter
+        result.replaced = replaced_;
+    }
+    if (result.replaced) {
+        if (writer_.HasFile()) DeleteFileW(dest_.path.c_str());  // finished, or its write failed, just then
+        record_.End();
+        return result;
     }
 
-    const uint64_t ticks = written_ ? written_->index - first_index_ + 1 : 0;
+    const uint64_t ticks = !written_ ? 0 : (std::min)(written_->index + 1, end_tick_) - first_index_;
     if (ok && ticks < static_cast<uint64_t>(std::ceil(kMinClipSeconds * fps_))) {
         DeleteFileW(dest_.path.c_str());
         result.outcome = SaveOutcome::kNothingNew;
@@ -279,8 +414,9 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
     }
     if (!ok) {
         Log::Error("clip: \"%ls\" not written (%s)", dest_.path.c_str(),
-                   broken_ ? "the disk fell behind the encoder by more than the ring's headroom"
-                           : "couldn't write the file");
+                   broken_             ? "the disk fell behind the encoder by more than the ring's headroom"
+                   : record_.Active() ? "couldn't finish the file; the next engine start makes what's on the disk plain"
+                                      : "couldn't write the file");
         crash_upload::ReportError(crash_upload::ErrorKind::Save, broken_ ? "clip_footage_evicted" : "clip_write_failed",
                                   "", broken_ ? "footage gone before the clip was written" : "couldn't write the clip");
     }
@@ -317,65 +453,184 @@ std::wstring GroupFolderName(const std::vector<SaveContext*>& contexts, int64_t 
     return SanitizeFileName(folder);
 }
 
-bool ClipGroup::Extend(int64_t until_qpc) {
+// One request on every monitor, from its start to its one result.
+struct ClipGroup::Operation {
+    std::vector<SaveContext*>       contexts;
+    std::promise<ReplaySaveResults> promise;
+    ReplaySaveResults               result{SaveOutcome::kNothingNew, {}, {}};
+    std::atomic<size_t>             remaining{0};
+    SaveFeedback                    feedback;
+    std::atomic<bool>               from_saved_run{true};  // every clip was only such runs'
+    std::atomic<bool>               named{true};           // every file by the template
+    int64_t                         at_qpc = 0;  // the first event's
+    std::string                     app;
+    uint64_t                        id = 0;
+    std::wstring                    folder;      // the monitors' shared one; empty for one monitor
+    std::wstring                    first_title;  // the one the names were made with
+    std::mutex                      title_mutex;  // held across ExtendAll: a title joins with its request
+    std::wstring                    title;
+
+    void Finish() {
+        result.outcome = FoldOutcome(result.monitors);
+        NoteOutage(result, contexts);
+        result.displays_down = SomeDisplaysDown(contexts);  // at its end: it took footage until now
+        const bool saved = std::any_of(result.monitors.begin(), result.monitors.end(),
+                                       [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
+        if (saved) {
+            if (named) Retitle();
+            PlaceClipSavedMarker(contexts, at_qpc, app);
+            PublishClipSaved(contexts, result, app, id, from_saved_run);
+        }
+        if (feedback) feedback(result);
+        promise.set_value(std::move(result));
+    }
+
+    // Before anyone hears a path: the files take the latest title.
+    void Retitle() {
+        std::wstring latest;
+        {
+            std::lock_guard<std::mutex> lock(title_mutex);
+            latest = title;
+        }
+        std::vector<std::wstring> paths;
+        for (const ReplaySaveResult& m : result.monitors)
+            if (m.outcome == SaveOutcome::kSaved) paths.push_back(m.path);
+        RetitleClips(paths, !folder.empty(), first_title, latest);
+        size_t next = 0;
+        for (ReplaySaveResult& m : result.monitors)
+            if (m.outcome == SaveOutcome::kSaved) {
+                m.path  = paths[next++];
+                m.paths = {m.path};
+            }
+    }
+};
+
+std::vector<std::shared_ptr<ClipSession>> ClipGroup::OpenEarlier(const ClipRequest& request) {
+    const int64_t freq = QpcFrequency();
+    std::vector<std::shared_ptr<ClipSession>> earlier(sessions_.size());
+    bool any = false;
+    for (size_t i = 0; i < sessions_.size(); ++i) {
+        ClipSession& old = *sessions_[i];
+        SaveContext* ctx = op_->contexts[monitors_[i]];
+        const double before = std::clamp(request.before_seconds, 0.0, ctx->buffer_seconds);
+        const int64_t from  = (std::max)(request.event_qpc - SecondsToQpc(before, freq),
+                                         ctx->replay_floor_qpc.load(std::memory_order_acquire));
+        if (from >= old.FirstQpc()) continue;
+        if (old.dest_.reservation.use_count() == 0) continue;  // a fixed file name: a second file can't have it
+        ClipRequest whole = request;
+        bool        was_held = false;
+        {
+            std::lock_guard<std::mutex> lock(old.mutex_);
+            whole.from_saved_run &= old.from_saved_run_;
+            whole.hold |= old.hold_;
+            was_held = whole.hold || old.was_held_;
+            // Its own end may still be the later one.
+            whole.after_seconds = (std::max)(whole.after_seconds,
+                                             static_cast<double>(old.until_ - request.event_qpc) / static_cast<double>(freq));
+        }
+        if (whole.after_seconds > kClipMaxAfterSeconds) return {};
+        whole.marker_app = old.marker_app_;
+        whole.app        = old.app_;
+        whole.id         = old.id_;
+        whole.title      = op_->first_title;  // as the others are named: Retitle renames from it
+        {
+            // A look at what the ring still holds, before a file is picked for it.
+            const RingPin reach = ctx->ring->PinCovering(from, old.FirstQpc(), TruncateFloor::kIgnore);
+            if (reach.empty() || reach.front().qpc >= old.FirstQpc()) continue;
+        }
+        earlier[i] = ClipSession::Open(ctx, whole, op_->folder.empty() ? nullptr : &op_->folder, nullptr);
+        if (!earlier[i] || earlier[i]->FirstQpc() >= old.FirstQpc()) return {};
+        earlier[i]->event_qpc_ = old.event_qpc_;  // the limit stays the first event's
+        earlier[i]->was_held_  = was_held;
+        earlier[i]->takes_name_ = old.takes_name_.empty() ? old.dest_.path : old.takes_name_;
+        any = true;
+    }
+    return any ? earlier : std::vector<std::shared_ptr<ClipSession>>{};
+}
+
+bool ClipGroup::Extend(const ClipRequest& request) {
+    if (sessions_.empty()) return false;
+    const int64_t until = request.event_qpc +
+        SecondsToQpc(std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds), QpcFrequency());
     std::vector<ClipSession*> all;
     for (const auto& s : sessions_) all.push_back(s.get());
-    return !all.empty() && ClipSession::ExtendAll(all.data(), all.size(), until_qpc);
+    {
+        std::lock_guard<std::mutex> lock(op_->title_mutex);
+        if (!ClipSession::ExtendAll(all.data(), all.size(), until, request.from_saved_run, request.hold)) return false;
+        if (!ClipTitleForName(request.title).empty()) op_->title = request.title;
+    }
+    if (!request.before_given) return true;
+    const auto earlier = OpenEarlier(request);
+    for (size_t i = 0; i < earlier.size(); ++i) {
+        if (!earlier[i]) continue;
+        {
+            std::lock_guard<std::mutex> lock(sessions_[i]->mutex_);
+            if (sessions_[i]->ended_ || sessions_[i]->stop_) continue;  // it's being finished: that file stays
+            sessions_[i]->replaced_ = true;
+        }
+        sessions_[i] = earlier[i];
+        std::thread(&ClipGroup::RunClip, op_, sessions_[i], monitors_[i]).detach();
+    }
+    return true;
+}
+
+void ClipGroup::Release() {
+    for (const auto& s : sessions_) s->Release();
+}
+
+void ClipGroup::RunClip(std::shared_ptr<Operation> op, std::shared_ptr<ClipSession> session, size_t monitor) {
+    Log::SetThreadName("clip");
+    ClipSession::Result r = session->Run(QpcNow, [] { Sleep(kClipPollMs); });
+    if (!r.replaced) {
+        // The name of the first event's time, which the clip it replaced held when this one was named.
+        const std::wstring& name = session->takes_name_;
+        if (r.outcome == SaveOutcome::kSaved && !name.empty() &&
+            name.substr(0, name.find_last_of(L"\\/")) == r.path.substr(0, r.path.find_last_of(L"\\/")) &&
+            MoveFileW(r.path.c_str(), name.c_str()))
+            r.path = name;
+        op->result.monitors[monitor] = {r.outcome, r.path, r.fell_back, r.seconds, r.last_resort, {}};
+        if (r.outcome == SaveOutcome::kSaved) op->result.monitors[monitor].paths.push_back(r.path);
+        if (!r.from_saved_run) op->from_saved_run = false;
+        if (!r.named) op->named = false;
+        if (op->remaining.fetch_sub(1) == 1) op->Finish();
+    }
+    session->Close();  // last: the engine's exit waits for it before tearing the context down
 }
 
 std::shared_ptr<ClipGroup> StartClip(const std::vector<SaveContext*>& contexts, const ClipRequest& request,
                                      SaveFeedback feedback) {
-    struct Operation {
-        std::promise<ReplaySaveResults> promise;
-        ReplaySaveResults               result{SaveOutcome::kNothingNew, {}, {}};
-        std::atomic<size_t>             remaining{0};
-        SaveFeedback                    feedback;
-    };
-    auto op = std::make_shared<Operation>();
-    op->feedback = std::move(feedback);
+    auto op = std::make_shared<ClipGroup::Operation>();
+    op->contexts    = contexts;
+    op->feedback    = std::move(feedback);
+    op->at_qpc      = request.event_qpc;
+    op->app         = request.app;
+    op->id          = request.id;
+    op->first_title = op->title = request.title;
+    op->folder      = GroupFolderName(contexts, request.event_qpc, request.title);
     if (!contexts.empty() && contexts.front()->controller)
         op->result.game = contexts.front()->controller->CurrentGameFolder();
     std::shared_ptr<ClipGroup> group(new ClipGroup());
+    group->op_   = op;
     group->done_ = op->promise.get_future().share();
-    const auto finish = [op, contexts, at = request.event_qpc, app = request.app, id = request.id] {
-        op->result.outcome = FoldOutcome(op->result.monitors);
-        const bool saved = std::any_of(op->result.monitors.begin(), op->result.monitors.end(),
-                                       [](const ReplaySaveResult& m) { return m.outcome == SaveOutcome::kSaved; });
-        if (saved) {
-            PlaceClipSavedMarker(contexts, at, app);
-            PublishClipSaved(contexts, op->result, app, id);
-        }
-        if (op->feedback) op->feedback(op->result);
-        op->promise.set_value(std::move(op->result));
-    };
 
-    const std::wstring folder = GroupFolderName(contexts, request.event_qpc, request.title);
     op->result.monitors.resize(contexts.size());
-    std::vector<size_t> opened;
     for (size_t i = 0; i < contexts.size(); ++i) {
         SaveOutcome why = SaveOutcome::kFailed;
-        auto session = ClipSession::Open(contexts[i], request, folder.empty() ? nullptr : &folder, &why);
+        auto session = ClipSession::Open(contexts[i], request, op->folder.empty() ? nullptr : &op->folder, &why);
         if (!session) {
             op->result.monitors[i].outcome = why;
             continue;
         }
         group->sessions_.push_back(std::move(session));
-        opened.push_back(i);
+        group->monitors_.push_back(i);
     }
-    if (opened.empty()) {
-        finish();
+    if (group->sessions_.empty()) {
+        op->Finish();
         return group;
     }
-    op->remaining = opened.size();  // fixed before any clip thread can finish
-    for (size_t k = 0; k < opened.size(); ++k) {
-        std::thread([op, finish, session = group->sessions_[k], i = opened[k]] {
-            Log::SetThreadName("clip");
-            const ClipSession::Result r = session->Run(QpcNow, [] { Sleep(kClipPollMs); });
-            op->result.monitors[i] = {r.outcome, r.path, r.fell_back, r.seconds, r.last_resort};
-            if (op->remaining.fetch_sub(1) == 1) finish();
-            session->Close();  // last: the engine's exit waits for it before tearing the context down
-        }).detach();
-    }
+    op->remaining = group->sessions_.size();  // fixed before any clip thread can finish
+    for (size_t k = 0; k < group->sessions_.size(); ++k)
+        std::thread(&ClipGroup::RunClip, op, group->sessions_[k], group->monitors_[k]).detach();
     return group;
 }
 
@@ -393,10 +648,14 @@ std::optional<AppClips::Started> AppClips::Request(const std::string& app,
         SecondsToQpc(std::clamp(request.after_seconds, 0.0, kClipMaxAfterSeconds), QpcFrequency());
     const auto it = std::find_if(open_.begin(), open_.end(), [&](const auto& e) { return e.first == app; });
     if (it != open_.end()) {
-        if (it->second.group->Extend(until)) {
-            if (it->second.extended) it->second.extended(until, request.app);
+        if (it->second.group->Extend(request)) {
+            auto& holders = it->second.holders;
+            if (request.hold && std::find(holders.begin(), holders.end(), request.holder) == holders.end())
+                holders.push_back(request.holder);
+            if (it->second.extended) it->second.extended(until, request);
             return Started{it->second.id, true, it->second.group->Done()};
         }
+        it->second.group->Release();
         open_.erase(it);  // past the cap or already ended: this request gets a clip of its own
     }
     const uint64_t id = next_id_++;
@@ -404,18 +663,58 @@ std::optional<AppClips::Started> AppClips::Request(const std::string& app,
     numbered.id = id;
     // Its markers are this app's (every command-line script is one app): not another app's.
     numbered.marker_app = app;
-    ClipFeedback made = feedback ? feedback(until, request.app) : ClipFeedback{};
+    ClipFeedback made = feedback ? feedback(until, request) : ClipFeedback{};
     auto group = StartClip(contexts, numbered, std::move(made.done));
     Started started{id, false, group->Done()};
     if (started.done.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-        open_.emplace_back(app, Open{id, std::move(group), std::move(made.extended)});
+        open_.emplace_back(app, Open{id, std::move(group), std::move(made.extended),
+                                     request.hold ? std::vector<uint64_t>{request.holder} : std::vector<uint64_t>{}});
     return started;
+}
+
+bool AppClips::Release(uint64_t holder) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    bool held = false;
+    for (auto& entry : open_) {
+        Open& open = entry.second;
+        if (std::erase(open.holders, holder) == 0) continue;
+        held = true;
+        if (open.holders.empty()) open.group->Release();
+    }
+    return held;
+}
+
+bool AppClips::Holds(uint64_t holder) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::any_of(open_.begin(), open_.end(), [&](const auto& entry) {
+        const Open& open = entry.second;
+        return std::find(open.holders.begin(), open.holders.end(), holder) != open.holders.end() &&
+               open.group->Done().wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    });
 }
 
 void AppClips::Close() {
     std::lock_guard<std::mutex> lock(mutex_);
     closed_ = true;
     open_.clear();  // each clip's own thread keeps it running; nothing here outlives the engine's contexts
+}
+
+void EndHoldsPastEnd(const std::vector<SaveContext*>& contexts) {
+    for (SaveContext* ctx : contexts) {
+        if (ctx->save_in_flight.load()) return;
+        std::lock_guard<std::mutex> lock(ctx->clip_mutex);
+        if (!ctx->open_recordings.empty()) return;
+        for (ClipSession* s : ctx->open_clips)
+            if (!s->PastEnd()) return;
+    }
+    for (SaveContext* ctx : contexts) {
+        std::lock_guard<std::mutex> lock(ctx->clip_mutex);
+        for (ClipSession* s : ctx->open_clips)
+            if (!s->PastEnd(/*release=*/true)) return;  // a request joined it since
+    }
+    const ULONGLONG give_up = GetTickCount64() + kHoldEndWaitMs;
+    for (SaveContext* ctx : contexts)
+        while (ClipsOpen(ctx) && GetTickCount64() < give_up) Sleep(10);
 }
 
 void StopClipsAndWait(SaveContext* ctx) {

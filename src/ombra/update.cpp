@@ -156,6 +156,8 @@ std::optional<ReleaseInfo> ParseReleaseObject(const JsonValue& root, std::string
             if (digest.rfind("sha256:", 0) == 0 && IsHex64(digest.substr(7))) asset.sha256 = digest.substr(7);
             if (const JsonValue* sz = a.Find("size"); sz && sz->type == JsonValue::Type::Number && sz->num > 0)
                 asset.size = static_cast<uint64_t>(sz->num);
+            if (const JsonValue* id = a.Find("id"); id && id->type == JsonValue::Type::Number && id->num > 0)
+                asset.id = static_cast<uint64_t>(id->num);
             if (!asset.name.empty() && asset.url.rfind("https://", 0) == 0) r.assets.push_back(std::move(asset));
         }
     }
@@ -459,7 +461,7 @@ int RunUpdateCheckChild(int argc, wchar_t** argv) {
     if (asset->sha256.empty()) return report_error("release lists no SHA-256 for the installer");
     const std::wstring dir = UpdatesDir();
     if (dir.empty()) return report_error("no data folder");
-    const std::wstring final_path = dir + L"\\Ombra-Setup-" + WideFromUtf8(release->version) + L".exe";
+    const std::wstring final_path = dir + L"\\Onset-Setup-" + WideFromUtf8(release->version) + L".exe";
     if (Sha256File(final_path) == asset->sha256) {  // already fetched by an earlier check
         std::printf("installer=%s\ninstaller_sha256=%s\n", NarrowUtf8(final_path).c_str(), asset->sha256.c_str());
         return 0;

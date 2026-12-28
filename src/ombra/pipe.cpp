@@ -5,6 +5,7 @@
 
 #include "ombra/log.h"
 #include "ombra/protocol.h"
+#include "ombra/util.h"
 #include "ombra/version.h"
 
 #include <sddl.h>
@@ -142,14 +143,7 @@ constexpr DWORD kMaxImagePath = 32768;
 std::wstring ClientImagePath(HANDLE pipe, DWORD& pid) {
     pid = 0;
     if (!GetNamedPipeClientProcessId(pipe, &pid)) return {};
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process) return {};
-    std::wstring path(kMaxImagePath, L'\0');
-    DWORD size = kMaxImagePath;
-    const bool ok = QueryFullProcessImageNameW(process, 0, path.data(), &size) != FALSE;
-    CloseHandle(process);
-    path.resize(ok ? size : 0);
-    return path;
+    return ProcessImagePath(pid);
 }
 
 JsonValue ErrorReply(const std::string& type, const char* code, const std::string& message) {
@@ -163,11 +157,12 @@ JsonValue ErrorReply(const std::string& type, const char* code, const std::strin
 
 // Why an add-on may not send API request `type` with the scopes the user approved, or null when it
 // may. A list of what add-ons may do, so a command added to the API stays closed to them until it
-// is given a scope here. Acting commands stay Onset's command line's (engine_pipe.cpp) until
-// consent and scopes for them exist.
+// is given a scope here.
 const char* AddonRefusal(const std::string& type, AddonScopes scopes) {
     if (type == "status" || type == "subscribe")
         return HasScope(scopes, AddonScope::kObserve) ? nullptr : "this add-on wasn't allowed to observe Onset";
+    if (type == "clip" || type == "clip_release" || type == "marker")
+        return HasScope(scopes, AddonScope::kClips) ? nullptr : "this add-on wasn't allowed to save clips or mark moments";
     if (type == "clip_read")
         return HasScope(scopes, AddonScope::kClipRead) ? nullptr : "this add-on wasn't allowed to read the clip";
     if (type == "clip_write" || type == "clip_write_finish")
@@ -178,6 +173,12 @@ const char* AddonRefusal(const std::string& type, AddonScopes scopes) {
                    : "this add-on wasn't allowed to read the clip and write one";
     if (type == "progress")
         return HasScope(scopes, AddonScope::kProgress) ? nullptr : "this add-on wasn't allowed to show progress";
+    if (type == "cs2_data")
+        return HasScope(scopes, AddonScope::kCs2Data) ? nullptr : "this add-on wasn't allowed to read Counter-Strike 2's match data";
+    if (type == "numbers")
+        return HasScope(scopes, AddonScope::kPerformance) ? nullptr : "this add-on wasn't allowed to read performance numbers";
+    if (type == "panel" || type == "picture")
+        return HasScope(scopes, AddonScope::kPanels) ? nullptr : "this add-on wasn't allowed to show panels over the game";
     if (type == "log") return nullptr;  // every add-on: its lines are bounded and named after it
     if (type == "fail") return nullptr;  // every add-on: one bounded sentence, shown under its name
     return "add-ons can't do that yet";
@@ -244,7 +245,7 @@ bool IsCommandLineClient(DWORD pid, const std::wstring& exe) {
            IsSiblingImage(exe, L"" OMBRA_ENGINE_EXE);
 }
 
-PipeServer::PipeServer(Handler internal, ApiHandler api, InternalGate gate, EventHub* events)
+PipeServer::PipeServer(Handler internal, Handler api, InternalGate gate, EventHub* events)
     : handler_(std::move(internal)),
       api_handler_(std::move(api)),
       internal_gate_(gate ? std::move(gate) : InternalGate([](DWORD pid, const std::wstring& exe) {
@@ -523,6 +524,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
     // nothing reaches a Handler before it.
     std::optional<PipeSurface> surface;
     PipeCaller  caller = addon ? *addon : PipeCaller{};
+    caller.connection = last_connection_.fetch_add(1) + 1;
     std::string pending;  // bytes read off the pipe past the last message's '\n' — see ReadLine
     // Apart, because events are written while a read is pending.
     PipeIo read_io, write_io;
@@ -590,7 +592,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
 
         if (*surface == PipeSurface::kInternal) {
             // The overlay hears events as apps do, paths included: it is Onset's own.
-            if (!reply(type == "subscribe" && events_ ? Subscribe(request, true, subscription) : handler_(request)))
+            if (!reply(type == "subscribe" && events_ ? Subscribe(request, true, subscription) : handler_(request, caller)))
                 break;
             continue;
         }
@@ -617,6 +619,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
         if (!reply(api_handler_(request, caller))) break;
     }
     subscription.reset();  // before the pipe closes: the hub stops queueing for it
+    if (connection_ended_) connection_ended_(caller.connection);
     // Add-ons take no app place: Onset starts them, so the add-on host bounds how many there are.
     if (surface == PipeSurface::kApi && !addon)
         (caller.command_line ? command_line_clients_ : api_clients_).fetch_sub(1);

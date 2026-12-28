@@ -7,6 +7,7 @@
 #include "support/process.h"
 #include "support/test_env.h"
 
+#include "ombra/crash.h"
 #include "ombra/diagnostics.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
@@ -15,6 +16,7 @@
 
 #include <windows.h>
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -229,6 +231,30 @@ TEST_CASE("bundle: the last N days of logs and telemetry, every crash report, al
     CHECK(dmp.out == std::string("MDMP\0\x01", 6));  // dumps are copied as is
     const ProcessResult sys = RunProcess(Quote(Tar()) + L" -xOf " + Quote(path) + L" system.txt");
     CHECK(sys.out.find("Windows build") != std::string::npos);
+}
+
+TEST_CASE("bundle: a dump over the size cap is left out, and a note says so") {
+    const std::wstring crashes = Instance().data_dir + L"\\crashes";
+    CreateDirectoryW(crashes.c_str(), nullptr);
+    const std::wstring big = crashes + L"\\ombra-20240102-000000.dmp";
+    const std::wstring at  = crashes + L"\\ombra-20240103-000000.dmp";
+    WriteFile(big, "MDMP");
+    WriteFile(at, "MDMP");
+    std::filesystem::resize_file(big, crash::kMaxDumpBytes + 1);
+    std::filesystem::resize_file(at, crash::kMaxDumpBytes);
+    const std::wstring path = TestOutputPath(L"diag\\big-dump.zip");
+    CreateDirectoryW(TestOutputPath(L"diag").c_str(), nullptr);
+    const BundleResult r = WriteDiagnosticsBundle(path);
+    DeleteFileW(big.c_str());
+    DeleteFileW(at.c_str());
+    REQUIRE_MESSAGE(r.ok, r.error);
+    const std::string list = RunProcess(Quote(Tar()) + L" -tf " + Quote(path)).out;
+    CHECK(list.find("crashes/ombra-20240102-000000.dmp\n") == std::string::npos);
+    CHECK(list.find("crashes/ombra-20240102-000000.dmp\r") == std::string::npos);
+    CHECK(list.find("crashes/ombra-20240103-000000.dmp") != std::string::npos);
+    const ProcessResult note =
+        RunProcess(Quote(Tar()) + L" -xOf " + Quote(path) + L" crashes/ombra-20240102-000000.dmp.left-out.txt");
+    CHECK(note.out.find("33554433 bytes") != std::string::npos);
 }
 
 TEST_CASE("bundle: an isolated instance's default path is a new .zip in its own folder, not Downloads") {

@@ -2,7 +2,7 @@
 # Build with: powershell -ExecutionPolicy Bypass -File build.ps1
 
 cmake_minimum_required(VERSION 3.24)
-project(ombra VERSION 0.3.2 LANGUAGES CXX)
+project(ombra VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Ombra is Windows-only: WGC + NVENC + WASAPI.")
@@ -120,8 +120,11 @@ add_library(ombra_core STATIC
     src/ombra/dxgi_capture.cpp
     src/ombra/window_target.cpp
     src/ombra/games.cpp
+    src/ombra/display_id.cpp
+    src/ombra/hud_layout.cpp
     src/ombra/game_library.cpp
     src/ombra/encoder.cpp
+    src/ombra/gpu_scheduling.cpp
     src/ombra/nvenc.cpp
     src/ombra/nvenc13.cpp
     src/ombra/nvenc11.cpp
@@ -133,6 +136,7 @@ add_library(ombra_core STATIC
     src/ombra/amf_probe.cpp
     src/ombra/qsv_probe.cpp
     src/ombra/child_process.cpp
+    src/ombra/encoder_health.cpp
     src/ombra/exit_watchdog.cpp
     src/ombra/probe_cache.cpp
     src/ombra/gputopo.cpp
@@ -171,8 +175,18 @@ add_library(ombra_core STATIC
     src/ombra/update.cpp
     src/ombra/cli.cpp
     src/ombra/addon_manifest.cpp
+    src/ombra/addon_path.cpp
+    src/ombra/addon_pictures.cpp
     src/ombra/addon_catalog.cpp
     src/ombra/addon_host.cpp
+    src/ombra/cs2_data.cpp
+    src/ombra/panel_feed.cpp
+    src/ombra/panel_layout.cpp
+    src/ombra/panel_process.cpp
+    src/ombra/panel_registry.cpp
+    src/ombra/panel_visibility.cpp
+    src/ombra/panel_watch.cpp
+    src/ombra/perf_feed.cpp
     src/ombra/addon_dev.cpp
     src/ombra/derived_clip.cpp
     src/ombra/frame_pass.cpp
@@ -191,7 +205,7 @@ target_link_libraries(ombra_core PUBLIC
     puff
     vpl
     d3d11 dxgi windowsapp user32 ole32 mfplat mfuuid mfreadwrite shell32 pdh winmm version windowscodecs
-    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv d3dcompiler)
+    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv d3dcompiler ws2_32 ntdll)
 
 # The executables' icon, rendered at build time from the brand mark (src/ombra/brand_mark.h) so it
 # can't drift from the tray and overlay. Both .rc files embed it through OBJECT_DEPENDS, which also
@@ -224,7 +238,8 @@ set_target_properties(ombra PROPERTIES OUTPUT_NAME onset)
 target_link_options(ombra PRIVATE "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/app.manifest")
 # Only the `update-check` child calls WinHTTP (update.h); delay-loaded so the resident engine never maps it.
 # userenv: only starting an add-on calls it (addon_launch.cpp), so an engine without add-ons never maps it.
-target_link_options(ombra PRIVATE /DELAYLOAD:winhttp.dll /DELAYLOAD:userenv.dll)
+# ws2_32: only an add-on that reads Counter-Strike 2's match data makes the engine call it (cs2_data.cpp).
+target_link_options(ombra PRIVATE /DELAYLOAD:winhttp.dll /DELAYLOAD:userenv.dll /DELAYLOAD:ws2_32.dll)
 
 # The command line's console twin (cli.h): `ombra` in a shell resolves to ombra.com before ombra.exe.
 # Only the pipe client, none of the engine. The name must match brand.h's OMBRA_CLI_EXE.
@@ -252,6 +267,7 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/pipe_client.cpp
     src/ombra-ui/engine_events.cpp
     src/ombra-ui/screens.cpp
+    src/ombra-ui/addon_settings.cpp
     src/ombra-ui/addons_page.cpp
     src/ombra-ui/audio_levels.cpp
     src/ombra-ui/clips_screen.cpp
@@ -259,6 +275,11 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/clip_player.cpp
     src/ombra-ui/frame_clock.cpp
     src/ombra-ui/overlay_window.cpp
+    src/ombra-ui/hud_edit.cpp
+    src/ombra-ui/hud_screen.cpp
+    src/ombra-ui/panel_stack.cpp
+    src/ombra-ui/panel_window.cpp
+    src/ombra-ui/popup_window.cpp
     src/ombra-ui/toast_window.cpp
     src/ombra-ui/notifications_panel.cpp
     src/ombra-ui/ui/theme.cpp
@@ -271,9 +292,12 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/ui/motion.cpp
     src/ombra-ui/ui/draw_probe.cpp
     src/ombra-ui/ui/attached_panel.cpp
+    src/ombra-ui/ui/panel_view.cpp
+    src/ombra-ui/panel_buttons.cpp
     src/ombra-ui/ui/flex.cpp
     src/ombra-ui/ui/disk_location.cpp
     src/ombra-ui/ui/file_icon.cpp
+    src/ombra-ui/ui/picture_box.cpp
     src/ombra-ui/ui/widget.cpp
     src/ombra-ui/main.cpp
     src/ombra-ui/driver.cpp)
@@ -282,7 +306,8 @@ add_library(ombra_ui_core STATIC
 target_compile_definitions(ombra_ui_core PRIVATE OMBRA_UI_NO_ENTRY)
 target_link_libraries(ombra_ui_core PUBLIC
     ombra_common
-    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi mfplat mfuuid mfreadwrite winmm dwmapi)
+    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi shcore mfplat mfuuid mfreadwrite winmm dwmapi)
+# shcore: GetDpiForMonitor, a panel's scale before it has a window (panel_window.cpp).
 # mfreadwrite: clips_screen.cpp's first-frame decode fallback (MFCreateSourceReaderFromURL).
 # dwmapi: frame_clock.cpp's DwmFlush fallback -- the Windows 10 stand-in for the Windows 11-only
 # compositor-clock wait, resolved at runtime there precisely so no Win11-only dcomp ordinal is
@@ -317,6 +342,7 @@ add_executable(ombra-tests
     tests/support/watchdog.cpp
     tests/support/quiet_output.cpp
     tests/support/process.cpp
+    tests/support/cs2_fixture.cpp
     tests/support/amf_caps.cpp
     tests/support/nvenc_caps.cpp
     tests/support/av1_fixture.cpp
@@ -327,6 +353,20 @@ add_executable(ombra-tests
     tests/support/synthetic_capture.cpp
     tests/instance_tests.cpp
     tests/addon_tests.cpp
+    tests/cs2_data_tests.cpp
+    tests/hud_edit_tests.cpp
+    tests/display_id_tests.cpp
+    tests/hud_layout_tests.cpp
+    tests/panel_layout_tests.cpp
+    tests/panel_process_tests.cpp
+    tests/panel_registry_tests.cpp
+    tests/addon_pictures_tests.cpp
+    tests/panel_stack_tests.cpp
+    tests/panel_visibility_tests.cpp
+    tests/panel_watch_tests.cpp
+    tests/panel_window_tests.cpp
+    tests/panel_buttons_tests.cpp
+    tests/perf_feed_tests.cpp
     tests/events_tests.cpp
     tests/log_tests.cpp
     tests/exit_watchdog_tests.cpp
@@ -368,6 +408,7 @@ add_executable(ombra-tests
     tests/amf_encoder_tests.cpp
     tests/qsv_encoder_tests.cpp
     tests/qsv_probe_tests.cpp
+    tests/encoder_health_tests.cpp
     tests/pacer_tests.cpp
     tests/encode_static_bench.cpp
     tests/reconfig_tests.cpp
@@ -389,12 +430,13 @@ add_executable(ombra-tests
 set_source_files_properties(src/ombra-ui/fonts.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/inter/Inter-Regular.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/inter/Inter-SemiBold.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/geist/Geist-Regular.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/geist/Geist-SemiBold.ttf")
+set_source_files_properties(tests/ui_tests.cpp PROPERTIES COMPILE_OPTIONS /bigobj)  # more sections than an .obj holds by default
 target_include_directories(ombra-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_definitions(ombra-tests PRIVATE
     OMBRA_TEST_FIXTURE_DIR=L"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 target_link_libraries(ombra-tests PRIVATE ombra_core ombra_ui_core dbghelp)  # dbghelp: crash_tests reads the dumps
 # The add-on the tests install (addon_tests.cpp); built beside ombra-tests.exe, never shipped.
-# Built on sdk/ombra.h alone, as C++17: the oldest standard the SDK promises.
+# Built on the SDK (sdk/) alone, as C++17: the oldest standard the SDK promises.
 add_executable(ombra-addon-stub WIN32 tests/support/addon_stub.cpp)
 target_include_directories(ombra-addon-stub PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
 target_link_libraries(ombra-addon-stub PRIVATE ombra_common)  # d3d11, dxgi: the SDK's pragmas

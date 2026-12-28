@@ -6,6 +6,7 @@
 #include "ombra/util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <mutex>
 
@@ -21,10 +22,13 @@ constexpr const wchar_t* kTickProperty = L"OnsetTick";
 // How long QueryOutput may block for the frame just submitted. The encode itself takes a few ms; a
 // wait this long means the session is stuck, and the supervisor's rebuild is the right answer.
 constexpr amf_int64 kQueryTimeoutMs = 500;
-// How long EncodeSlot keeps asking after that before it faults.
-constexpr int64_t kLateFrameBudgetMs = 2000;
-// How long Close waits on top of that for a frame still in flight before it leaks the encoder.
-// Bounded: Close runs on engine exit too.
+// How long EncodeSlot keeps asking for a frame, from its submit, before it faults. An overloaded GPU
+// has returned frames 2 to 4 s late: waiting costs a stall, a fault cuts the ring.
+constexpr int64_t kLateFrameBudgetMs = 4000;
+// The same for Open's scratch frame, which has no footage to lose.
+constexpr int64_t kScratchFrameBudgetMs = 2000;
+// How long Close waits for a frame still in flight before it leaks the encoder; one that already used
+// up kLateFrameBudgetMs is asked for once more. Bounded: Close runs on engine exit too.
 constexpr int64_t kCloseWaitMs = 2000;
 
 std::string Narrow(const wchar_t* w) {
@@ -42,6 +46,17 @@ std::string AmfVersionString(uint64_t v) {
                   static_cast<unsigned>(AMF_GET_MINOR_VERSION(v)),
                   static_cast<unsigned>(AMF_GET_SUBMINOR_VERSION(v)));
     return buf;
+}
+
+namespace {
+std::atomic<uint64_t> g_loaded_runtime_version{0};
+std::atomic<bool>     g_runtime_load_failed{false};
+}  // namespace
+
+std::string LoadedAmfRuntimeVersion() {
+    const uint64_t v = g_loaded_runtime_version.load();
+    if (v) return AmfVersionString(v);
+    return g_runtime_load_failed.load() ? "none" : std::string{};
 }
 
 const AmfRuntime* LoadAmfRuntime(std::string* error) {
@@ -75,6 +90,7 @@ const AmfRuntime* LoadAmfRuntime(std::string* error) {
             return;
         }
         runtime.version = version;
+        g_loaded_runtime_version = version;
         if (runtime.factory->GetTrace(&runtime.trace) == AMF_OK && runtime.trace) {
             runtime.trace->EnableWriter(AMF_TRACE_WRITER_DEBUG_OUTPUT, false);
             runtime.trace->EnableWriter(AMF_TRACE_WRITER_CONSOLE, false);
@@ -83,6 +99,7 @@ const AmfRuntime* LoadAmfRuntime(std::string* error) {
                   AmfVersionString(AMF_FULL_VERSION).c_str());
     });
     if (!runtime.factory) {
+        g_runtime_load_failed = true;
         if (error) *error = load_error;
         return nullptr;
     }
@@ -266,7 +283,7 @@ std::vector<AmfProp> AvcProps(uint32_t w, uint32_t h, uint32_t fps, uint32_t key
         {AMF_VIDEO_ENCODER_DE_BLOCKING_FILTER, amf::AMFVariant(true)},
         {AMF_VIDEO_ENCODER_ENFORCE_HRD, amf::AMFVariant(true)},
         {AMF_VIDEO_ENCODER_HIGH_MOTION_QUALITY_BOOST_ENABLE, amf::AMFVariant(false), kOptional},
-        // BGRA in, BT.709 limited out, and say so in the VUI (same as NvencEncoder).
+        // BGRA in, BT.709 limited out, and say so in the VUI.
         {AMF_VIDEO_ENCODER_OUTPUT_COLOR_PROFILE, amf::AMFVariant(amf_int64(AMF_VIDEO_CONVERTER_COLOR_PROFILE_709))},
         {AMF_VIDEO_ENCODER_OUTPUT_TRANSFER_CHARACTERISTIC, amf::AMFVariant(amf_int64(AMF_COLOR_TRANSFER_CHARACTERISTIC_BT709))},
         {AMF_VIDEO_ENCODER_OUTPUT_COLOR_PRIMARIES, amf::AMFVariant(amf_int64(AMF_COLOR_PRIMARIES_BT709))},
@@ -580,10 +597,10 @@ bool AmfEncoder::PrimeSequenceParams(ID3D11Device* device, uint32_t w, uint32_t 
     if (submitted) {
         ++in_flight_;  // so Close waits it out, as for a real frame that never returns
         const int64_t asked = QpcNow();
-        res = encoder_->QueryOutput(&data);  // blocks up to kQueryTimeoutMs
-        for (int64_t waited_ms = 0; !data && res == AMF_REPEAT && waited_ms < kLateFrameBudgetMs;) {
+        res = QueryOutput(&data);  // blocks up to kQueryTimeoutMs
+        for (int64_t waited_ms = 0; !data && res == AMF_REPEAT && waited_ms < kScratchFrameBudgetMs;) {
             if (waited_ms < kQueryTimeoutMs / 2) Sleep(1);  // a driver that returns at once: don't spin
-            res       = encoder_->QueryOutput(&data);
+            res       = QueryOutput(&data);
             waited_ms = (QpcNow() - asked) * 1000 / QpcFrequency();
         }
         if (data) --in_flight_;
@@ -679,16 +696,19 @@ IVideoEncoder::AccessUnit AmfEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
 
     amf::AMFDataPtr data;
     const int64_t   asked = QpcNow();
-    res = encoder_->QueryOutput(&data);  // blocks up to kQueryTimeoutMs
+    res = QueryOutput(&data);  // blocks up to kQueryTimeoutMs
     // Other work on the same GPU can hold a frame past one timeout. Waiting for it costs a stall
-    // the pacer resyncs over; a fault costs a rebuild and a barrier, so a save afterwards loses
-    // everything before it.
+    // the pacer resyncs over; a fault costs a rebuild, and seconds of still picture in a save.
     int64_t waited_ms = 0;
     while (!data && res == AMF_REPEAT) {
         waited_ms = (QpcNow() - asked) * 1000 / QpcFrequency();
-        if (waited_ms >= kLateFrameBudgetMs) break;
+        if (waited_ms >= kLateFrameBudgetMs) {
+            waited_out_ = true;
+            break;
+        }
+        if (device_->GetDeviceRemovedReason() != S_OK) break;  // it won't come back
         if (waited_ms < kQueryTimeoutMs / 2) Sleep(1);  // a driver that returns at once: don't spin
-        res = encoder_->QueryOutput(&data);
+        res = QueryOutput(&data);
     }
     if (data && waited_ms > 0) {
         waited_ms = (QpcNow() - asked) * 1000 / QpcFrequency();
@@ -697,7 +717,9 @@ IVideoEncoder::AccessUnit AmfEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
             longest_wait_ms_.store(waited_ms, std::memory_order_relaxed);
     }
     if (!data) {
-        ReportFault("QueryOutput returned no frame within the timeout", res);
+        ReportFault(device_->GetDeviceRemovedReason() != S_OK ? "GPU removed with a frame in flight"
+                                                              : "QueryOutput returned no frame within the timeout",
+                    res);
         return AccessUnit{.ok = false};
     }
     if (in_flight_ > 0) --in_flight_;
@@ -741,14 +763,29 @@ IVideoEncoder::AccessUnit AmfEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
 
 void AmfEncoder::UnlockLast() { last_output_.Release(); }
 
+void AmfEncoder::TestHoldOutput(int64_t ms) { test_hold_until_ = QpcNow() + ms * QpcFrequency() / 1000; }
+
+AMF_RESULT AmfEncoder::QueryOutput(amf::AMFData** data) {
+    if (test_hold_until_) {
+        const int64_t left_ms = (test_hold_until_ - QpcNow()) * 1000 / QpcFrequency();
+        if (left_ms > 0) {
+            Sleep(static_cast<DWORD>(left_ms < kQueryTimeoutMs ? left_ms : kQueryTimeoutMs));
+            return AMF_REPEAT;
+        }
+    }
+    return encoder_->QueryOutput(data);
+}
+
 // Asks for the frames still in flight until they come back, the device is removed, or
-// kCloseWaitMs passes. Returns the device's removed reason (S_OK while it is alive).
+// kCloseWaitMs passes (one ask when EncodeSlot already waited its budget out). Returns the device's
+// removed reason (S_OK while it is alive).
 HRESULT AmfEncoder::AwaitOutstanding() {
-    const int64_t started = QpcNow();
+    const int64_t budget_ms = waited_out_ ? 0 : kCloseWaitMs;
+    const int64_t started   = QpcNow();
     while (in_flight_ > 0) {
         const int64_t    asked = QpcNow();
         amf::AMFDataPtr  data;
-        const AMF_RESULT res = encoder_->QueryOutput(&data);  // blocks up to kQueryTimeoutMs
+        const AMF_RESULT res = QueryOutput(&data);  // blocks up to kQueryTimeoutMs
         if (data) {
             --in_flight_;
             continue;
@@ -757,7 +794,7 @@ HRESULT AmfEncoder::AwaitOutstanding() {
         if (removed != S_OK) return removed;
         if (res != AMF_REPEAT && res != AMF_OK) break;  // the component has failed: nothing will come
         const int64_t now = QpcNow();
-        if ((now - started) * 1000 / QpcFrequency() >= kCloseWaitMs) break;
+        if ((now - started) * 1000 / QpcFrequency() >= budget_ms) break;
         if ((now - asked) * 1000 / QpcFrequency() < kQueryTimeoutMs / 2) Sleep(5);  // returned at once: don't spin
     }
     return device_->GetDeviceRemovedReason();
@@ -779,15 +816,20 @@ void AmfEncoder::Close() {
             const uint32_t total = NoteEncoderLeaked();
             Log::Warn("amf encoder       %s (hr=0x%08lX, %u frame(s) in flight): leaking the encoder instead of terminating it  leaked=%u",
                       why, static_cast<unsigned long>(removed), lost, total);
+            char hr[16];
+            std::snprintf(hr, sizeof hr, "0x%08lX", static_cast<unsigned long>(removed));
             crash_upload::ReportError(crash_upload::ErrorKind::Encoder, std::string("leaked:") + why, "AMF",
                                       "encoder leaked instead of terminated", std::nullopt,
-                                      {{"leaked_sessions", std::to_string(total)}});
+                                      {{"leaked_sessions", std::to_string(total)},
+                                       {"removed_reason", hr},
+                                       {"frames_in_flight", std::to_string(lost)}});
             last_output_.Detach();
             encoder_.Detach();
             context_.Detach();
         }
     }
-    in_flight_ = 0;
+    in_flight_  = 0;
+    waited_out_ = false;
     last_output_.Release();
     // Component, then context, while the D3D11 device they were built on is still alive (the
     // supervisor closes the encoder before the capture source).

@@ -38,11 +38,12 @@ struct ReencodeOptions {
     void*          output = nullptr;
 };
 
-// Called after every encoded frame. Returning false cancels: the partial output is deleted and
-// the result says "cancelled".
+// Called after every frame, with the ticks of the range written so far: `done` reaches `total` at the
+// last one. Returning false cancels: the partial output is deleted and the result says "cancelled".
 using ReencodeProgress = std::function<bool(uint32_t done, uint32_t total)>;
 
-// As TrimClip, but the output starts exactly at the frame at or before `start_s`. The encoder
+// As TrimClip, but the output starts at `start_s`, to the nearest tick, on the frame on screen then
+// (a frame held since before it, as over a GPU hang, keeps only the rest of its time). The encoder
 // probes must have run in this process (ProbeEncoders) for AMD or Intel to be eligible. Never dies.
 TrimResult ReencodeClip(const std::wstring& src, const std::wstring& dst, double start_s, double end_s,
                         const std::vector<bool>* keep_audio, const ReencodeOptions& options,

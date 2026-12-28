@@ -55,6 +55,7 @@ struct ReleaseAsset {
     std::string url;     // browser_download_url
     std::string sha256;  // lowercase hex from GitHub's "digest", empty if it lists none
     uint64_t    size = 0;
+    uint64_t    id   = 0;  // GitHub's, one per upload: a file replaced under its name gets another
 };
 struct ReleaseInfo {
     std::string               tag;       // "v0.2.0"

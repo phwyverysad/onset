@@ -14,6 +14,7 @@ TemplateFieldControl NameField(const std::wstring& text) {
     TemplateFieldControl f;
     f.tokens = {{L"{game}", L"Game", L"Valorant"}, {L"{date}", L"Date", L"2026-10-29"},
                 {L"{time}", L"Time", L"00-21-33"}, {L"{monitor_suffix}", L"Monitor", L""}};
+    f.suffix = L".mp4";
     f.text = text;
     f.focused = true;
     return f;
@@ -65,6 +66,95 @@ TEST_CASE("template field: typing the closing brace makes a chip; inserting puts
     CHECK(f.text == L"{game}x");
 }
 
+TEST_CASE("template field: a full one takes no more, and a variable only whole") {
+    auto f = NameField(L"{date} \u00b7");  // 9 bytes: the dot is two
+    f.max_bytes = 15;
+    f.SetCaret(f.text.size());
+    f.InsertToken(0);  // six more: just fits
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.InsertToken(0);
+    f.OnChar(L'x');
+    f.Paste(L"xyz");
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.max_bytes = 18;
+    f.OnChar(0xD83D);  // an emoji is four
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"{date} \u00b7{game}");
+    f.max_bytes = 19;
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"{date} \u00b7{game}\U0001F600");
+}
+
+TEST_CASE("template field: a spaced one keeps variables apart") {
+    auto f = NameField(L"");
+    f.spaced = true;
+    f.InsertToken(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{game} {date}");
+    for (wchar_t c : std::wstring(L" (")) f.OnChar(c);
+    f.InsertToken(0);
+    CHECK(f.text == L"{game} {date} ({game}");
+    f.OnChar(L')');
+    f.OnChar(L'x');
+    f.InsertToken(0);
+    CHECK(f.text == L"{game} {date} ({game})x {game}");
+
+    f.text = L"{game}";
+    f.SetCaret(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{date} {game}");
+    CHECK(f.Caret() == 6);
+    f.text = L"fps";
+    f.SetCaret(0);
+    f.InsertToken(1);
+    CHECK(f.text == L"{date} fps");
+}
+
+TEST_CASE("template field: a pasted variable that doesn't fit is left out whole") {
+    auto f = NameField(L"");
+    f.max_bytes = 5;
+    f.Paste(L"a {game}");
+    CHECK(f.text == L"a ");
+}
+
+TEST_CASE("text field: an emoji needs room for both its halves") {
+    TextFieldControl f;
+    f.focused = true;
+    f.max_length = 2;
+    f.OnChar(L'a');
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"a");
+    f.max_length = 3;
+    f.OnChar(0xD83D);
+    f.OnChar(0xDE00);
+    CHECK(f.text == L"a\U0001F600");
+}
+
+TEST_CASE("template field: an emoji is one character, told once it is whole") {
+    auto f = NameField(L"");
+    int told = 0;
+    f.on_change = [&](const std::wstring&) { ++told; };
+    f.OnChar(0xDE00);  // the second half alone
+    CHECK(f.text.empty());
+    f.OnChar(0xD83D);
+    CHECK(told == 0);
+    CHECK(f.text.empty());
+    f.OnChar(0xDE00);
+    CHECK(told == 1);
+    f.OnKeyDown(VK_LEFT);
+    CHECK(f.Caret() == 0);
+    f.OnKeyDown(VK_RIGHT);
+    CHECK(f.Caret() == 2);
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text.empty());
+    f.text = L"\U0001F600a";
+    f.SetCaret(0);
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"a");
+}
+
 TEST_CASE("template field: refused characters, the empty fallback and a typed .mp4 in the preview") {
     auto f = NameField(L"a");
     f.accept_char = [](wchar_t c) { return c != L':'; };
@@ -104,21 +194,37 @@ TEST_CASE("colour and position pickers: hit tests follow density and DPI") {
             cp.OnMouseMove(D2D1::Point2F(custom_x + z.control_xs() * s, cy));  // the hex text
             CHECK(cp.hovered_index == -1);
 
-            // The toast's corner: each other corner's outline hovers, the chosen one and the middle don't.
-            ToastCornerControl tc;
-            tc.selected = 3;
-            const D2D1_SIZE_F tm = tc.Measure(LayoutConstraints::Available(700 * s), ctx);
-            tc.Arrange(D2D1::RectF(10, 10, 10 + tm.width, 10 + tm.height), ctx);
-            const float pad = t.size.card_padding() * s, mid_y = 10 + tm.height / 2;
-            const float near_x = 10 + pad + 20 * s, far_x = 10 + tm.width - pad - 20 * s;
-            const float top_y = 10 + t.size.space_md() * s * 2 + 4 * s, low_y = 10 + tm.height - t.size.space_md() * s * 2 - 4 * s;
-            const D2D1_POINT_2F corners[4] = {{near_x, top_y}, {far_x, top_y}, {near_x, low_y}, {far_x, low_y}};
-            for (int i = 0; i < 4; ++i) {
-                tc.OnMouseMove(corners[i]);
-                CHECK(tc.hovered_index == (i == 3 ? -1 : i));
+            // The toast's place: each other place's outline hovers, the chosen one and the middle don't.
+            for (const bool attached : {false, true}) {
+                ToastPositionControl tc;
+                tc.card.attached = attached;
+                tc.selected = static_cast<int>(ToastSpot::BottomRight);
+                const D2D1_SIZE_F tm = tc.Measure(LayoutConstraints::Available(700 * s), ctx);
+                tc.Arrange(D2D1::RectF(10, 10, 10 + tm.width, 10 + tm.height), ctx);
+                const float pad = t.size.card_padding() * s, mid_x = 10 + tm.width / 2, mid_y = 10 + tm.height / 2;
+                const float near_x = 10 + pad + 20 * s, far_x = 10 + tm.width - pad - 20 * s;
+                const float top_y = 10 + t.size.space_md() * s * 2 + 4 * s, low_y = 10 + tm.height - t.size.space_md() * s * 2 - 4 * s;
+                const D2D1_POINT_2F spots[kToastSpots] = {{near_x, top_y}, {far_x, top_y}, {near_x, low_y},
+                                                          {far_x, low_y},  {mid_x, top_y}, {mid_x, low_y}};  // ToastSpot's order
+                for (int i = 0; i < kToastSpots; ++i) {
+                    tc.OnMouseMove(spots[i]);
+                    CHECK(tc.hovered_index == (i == tc.selected ? -1 : i));
+                }
+                tc.OnMouseMove(D2D1::Point2F(mid_x, mid_y));
+                CHECK(tc.hovered_index == -1);
+
+                // The arrows walk the 3 x 2 grid and stop at its ends.
+                tc.focused = true;
+                const std::pair<UINT, ToastSpot> walk[] = {{VK_LEFT, ToastSpot::BottomCenter}, {VK_UP, ToastSpot::TopCenter},
+                                                           {VK_LEFT, ToastSpot::TopLeft},      {VK_DOWN, ToastSpot::BottomLeft},
+                                                           {VK_RIGHT, ToastSpot::BottomCenter}, {VK_RIGHT, ToastSpot::BottomRight}};
+                for (const auto& [key, spot] : walk) {
+                    CHECK(tc.OnKeyDown(key));
+                    CHECK(tc.selected == static_cast<int>(spot));
+                    CHECK(tc.card.spot == spot);
+                }
+                CHECK_FALSE(tc.OnKeyDown(VK_RIGHT));
             }
-            tc.OnMouseMove(D2D1::Point2F(10 + tm.width / 2, mid_y));
-            CHECK(tc.hovered_index == -1);
         }
     }
 }

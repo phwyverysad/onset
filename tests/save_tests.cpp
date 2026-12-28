@@ -127,11 +127,40 @@ public:
         }
     }
 
-    SaveOutcome SaveAt(double t_end_s, const std::wstring* group_folder = nullptr) {
+    // Starts a segment at `cut_s` whose footage runs from `from_s` at `fps` on its own tick count,
+    // as a rebuilt encoder's does. On another GPU its header differs from every earlier one; the
+    // level is the byte a decoder doesn't mind.
+    enum class Encoder { kAnotherGpu, kSameGpu, kFirstGpu };
+    void FeedSegment(BarrierKind kind, double cut_s, double from_s, uint64_t count, uint32_t fps,
+                     Encoder encoder = Encoder::kAnotherGpu) {
+        const H264Fixture& fx = StandardFixture();
+        if (encoder == Encoder::kAnotherGpu) {
+            const size_t start = header_[2] == 1 ? 3 : 4;  // the start code; then NAL, profile, constraints, level
+            header_[start + 3] = ++level_;
+        }
+        if (encoder == Encoder::kFirstGpu) header_ = fx.sps_pps;
+        auto params          = std::make_shared<SegmentParams>();
+        params->codec_header = header_;
+        params->width        = fx.width;
+        params->height       = fx.height;
+        params->fps          = fps;
+        ring.Barrier(timeline.At(cut_s), params, kind);
+        for (uint64_t t = 0; t < count; ++t) {
+            const auto& au = fx.aus[t % fx.aus.size()];
+            ring.Append(au.annexb.data(), au.annexb.size(),
+                        timeline.At(from_s) + static_cast<int64_t>(t) * QpcFrequency() / fps, t, au.idr);
+        }
+    }
+
+    ReplaySaveResult SaveFiles(double t_end_s, const std::wstring* group_folder = nullptr) {
         if (!sources_.empty()) Hub();
         ctx.save_in_flight.store(true);
         StdoutSilencer quiet;
         return DoSave(&ctx, timeline.At(t_end_s), group_folder);
+    }
+
+    SaveOutcome SaveAt(double t_end_s, const std::wstring* group_folder = nullptr) {
+        return SaveFiles(t_end_s, group_folder).outcome;
     }
 
     bool Save(double t_end_s, const std::wstring* group_folder = nullptr) {
@@ -149,6 +178,8 @@ public:
     bool        full_mix = false;  // audio.full_mix_track; set before feeding
 
 private:
+    std::vector<uint8_t>           header_ = StandardFixture().sps_pps;  // the newest segment's
+    uint8_t                        level_  = 50;
     std::vector<AudioTrackSource>  sources_;
     std::unique_ptr<AudioTrackHub> hub_;
 };
@@ -198,13 +229,22 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
         second.ctx.out_path = blocker + L"\\clip.mp4";
     }
     int starts = 0, finishes = 0;
+    std::vector<std::wstring> told;  // for the add-ons that run on saved clips
+    first.ctx.on_clip_saved = [&](const std::vector<std::wstring>& files) { told = files; };
     SaveOutcome feedback = SaveOutcome::kFailed;
     const auto result = SaveReplay({&first.ctx, &second.ctx}, [&]() -> SaveFeedback {
         ++starts;
         // Claims must precede feedback and every worker.
         CHECK(first.ctx.save_in_flight.load());
         CHECK(second.ctx.save_in_flight.load());
-        return [&](const ReplaySaveResults& r) { ++finishes; feedback = r.outcome; };
+        return [&](const ReplaySaveResults& r) {
+            ++finishes;
+            feedback = r.outcome;
+            for (auto* rig : {&first, &second}) {
+                CHECK_FALSE(rig->ctx.save_in_flight.load());  // written: the next save may start
+                CHECK(rig->ctx.saves_finishing.load() == 1);  // but exit still waits for this one
+            }
+        };
     }).get();
     CHECK(starts == 1);
     CHECK(finishes == 1);
@@ -216,6 +256,7 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
     const auto& a = result.monitors[0].path;
     const auto& b = result.monitors[1].path;
     CheckDecodesCleanly(a);
+    CHECK(told == (fail_second ? std::vector<std::wstring>{a} : std::vector<std::wstring>{a, b}));
     if (fail_second) {
         CHECK(result.monitors[1].outcome == SaveOutcome::kFailed);
         CHECK(b.empty());
@@ -227,6 +268,8 @@ TEST_CASE("save: replay fans out with one timestamp, grouped files and one compl
     }
     CHECK_FALSE(first.ctx.save_in_flight.load());
     CHECK_FALSE(second.ctx.save_in_flight.load());
+    CHECK(first.ctx.saves_finishing.load() == 0);
+    CHECK(second.ctx.saves_finishing.load() == 0);
 }
 
 TEST_CASE("save: the toast's detail names the clip's real length and its game") {
@@ -246,9 +289,36 @@ TEST_CASE("save: the toast's detail names the clip's real length and its game") 
     CHECK(t.stat == L"30 s");  // a pill's chip
     CHECK(SavedToastText({1, 0.0f}).title == L"Clip saved");
 
+    // A display that wasn't recording takes the line; the length stays the pill's chip.
+    info.displays_down = {1, 2, 2, false};
+    CHECK(SavedToastText(info).detail == L"Display 2 wasn't recording");
+    CHECK(SavedToastText(info).stat == L"30 s");
+    info.displays_down = {1, 2, 1, true};
+    CHECK(SavedToastText(info).detail == L"Your main display wasn't recording");
+    info.displays_down = {2, 3, 0, false};
+    CHECK(SavedToastText(info).detail == L"2 of 3 displays weren't recording");
+    info.displays_down = {};
+
+    info.held = true;  // a held clip may have ended minutes before its result
+    CHECK(SavedToastText(info).detail == L"30 s · VALORANT");
+    info.held = false;
+
     SetToastGame(info, L"");
     CHECK(ToastGame(info).empty());  // off a game: the length alone
     CHECK(SavedToastText(info).detail == L"Last 30 s");
+}
+
+TEST_CASE("save: a held clip's toast leads with the clip's title") {
+    CHECK(HeldClipText(L"3K").title == L"Clipping 3K");
+    CHECK(HeldClipText(L"3K").detail == L"Saves by itself");
+    CHECK(HeldClipText(L"").title == L"Clip saves by itself");
+    SaveToastInfo info;
+    SetToastTitle(info, L"3K\r\n on\tMirage");
+    CHECK(ToastTitle(info) == L"3K onMirage");
+    SetToastTitle(info, std::wstring(kToastAppUnits - 1, L'a') + L"\xD83D\xDE00");
+    CHECK(ToastTitle(info) == std::wstring(kToastAppUnits - 1, L'a'));  // never half an emoji
+    SetToastTitle(info, L"");
+    CHECK(ToastTitle(info).empty());
 }
 
 TEST_CASE("save: an app's toast always names the app, the detail only while the line is on") {
@@ -273,12 +343,24 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     CHECK(RefusalOf(check) == FolderRefusal::kBlocked);
     check.error = ERROR_PATH_NOT_FOUND;
     CHECK(RefusalOf(check) == FolderRefusal::kMissing);
+    // Write-protected on a volume that says it is writable: something blocks the folder.
     check.error = ERROR_WRITE_PROTECT;
+    CHECK(RefusalOf(check) == FolderRefusal::kReadOnly);  // volume unknown
+    check.volume_read_only = 0;
+    CHECK(RefusalOf(check) == FolderRefusal::kBlocked);
+    check.volume_read_only = 1;
     CHECK(RefusalOf(check) == FolderRefusal::kReadOnly);
+    check.volume_read_only = -1;
+    check.error = ERROR_FILE_NOT_FOUND;  // what Controlled Folder Access gives
+    CHECK(RefusalOf(check) == FolderRefusal::kBlocked);
     SetToastLastResort(elsewhere, {L"D:\\Ombra", FolderRefusal::kFull});
     REQUIRE(LastResortText(L"record_saved", ToastLastResort(elsewhere), &text));
     CHECK(text.title == L"Recording saved to D:\\Ombra");
     CHECK(text.detail == L"Output folder full");
+    ToastText ended{L"Recording saved", L"Why it ended", {}};
+    REQUIRE(LastResortText(L"record_ended_driver", ToastLastResort(elsewhere), &ended));
+    CHECK(ended.title.starts_with(L"Recording saved to "));
+    CHECK(ended.detail == L"Why it ended");
     CHECK_FALSE(LastResortText(L"record_write_failed", ToastLastResort(elsewhere), &text));
 
     CHECK(RecordingSavedText(0).detail.empty());
@@ -289,6 +371,68 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     CHECK(RecordingRecoveredText(725, 1).title == L"Recording recovered");
     CHECK(RecordingRecoveredText(725, 1).detail == L"12 min 5 s");
     CHECK(RecordingRecoveredText(725, 3).title == L"3 recordings recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).title == L"Clip recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).detail == L"3K · 1 min 24 s");
+    CHECK(ClipRecoveredText(L"3K", 84, 1).stat == L"1 min 24 s");
+    CHECK(ClipRecoveredText(L"", 30, 1).detail == L"30 s");
+    CHECK(ClipRecoveredText(L"3K", 84, 2).title == L"2 clips recovered");
+    CHECK(ClipRecoveredText(L"3K", 84, 2).detail.empty());
+}
+
+TEST_CASE("save: with nothing to save because recording is down, the answer says for how long") {
+    CHECK(SaveRecordingDownText(200).title == L"Nothing to save");
+    CHECK(SaveRecordingDownText(200).detail == L"Recording has been down for 3 min");
+    CHECK(SaveRecordingDownText(59.9).detail == L"Recording has been down for 59 s");
+    CHECK(SaveRecordingDownText(0).detail.empty());
+
+    SaveRig rig(L"save-down");  // an empty ring
+    PipelineSupervisor supervisor(60, 10000, 2, &rig.ring);
+    rig.ctx.supervisor = &supervisor;
+    supervisor.SetArmed(true);
+    double told = -1;
+    const auto save = [&] {
+        return SaveReplay({&rig.ctx}, [&]() -> SaveFeedback {
+            return [&](const ReplaySaveResults& r) { told = r.down_seconds; };
+        }).get();
+    };
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told == 0);
+    supervisor.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now() - std::chrono::seconds(200), true});
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told >= 200);
+    CHECK(told < 230);
+    rig.ctx.supervisor = nullptr;
+}
+
+TEST_CASE("save: with one display of two down, the clip says which, and nothing new isn't blamed on it") {
+    SaveRig works(L"some-down-a"), broken(L"some-down-b");
+    PipelineSupervisor works_sup(60, 10000, 2, &works.ring), broken_sup(60, 10000, 2, &broken.ring);
+    works.ctx.supervisor      = &works_sup;
+    broken.ctx.supervisor     = &broken_sup;
+    broken.ctx.monitor_device = "\\\\.\\DISPLAY98";
+    works_sup.SetArmed(true);
+    broken_sup.SetArmed(true);
+    broken_sup.TestSetOutage(RecordingOutage{std::chrono::steady_clock::now() - std::chrono::seconds(200), true});
+    ReplaySaveResults told;
+    const auto save = [&] {
+        return SaveReplay({&works.ctx, &broken.ctx}, [&]() -> SaveFeedback {
+            return [&](const ReplaySaveResults& r) { told = r; };
+        }).get();
+    };
+    CHECK(save().outcome == SaveOutcome::kNothingNew);
+    CHECK(told.down_seconds == 0);
+
+    // The last 3 s by the real clock, which SaveReplay goes by.
+    const H264Fixture& fx    = StandardFixture();
+    const int64_t      start = QpcNow() - 3 * QpcFrequency();
+    for (uint64_t t = 0; t < 3 * fx.fps; ++t) {
+        const auto& au = fx.aus[t % fx.aus.size()];
+        works.ring.Append(au.annexb.data(), au.annexb.size(), start + t * QpcFrequency() / fx.fps, t, au.idr);
+    }
+    CHECK(save().outcome == SaveOutcome::kSaved);
+    CHECK(told.displays_down == DisplaysDown{1, 2, 98, false});
+    CHECK(told.down_seconds == 0);
+    works.ctx.supervisor = broken.ctx.supervisor = nullptr;
 }
 
 TEST_CASE("save: the toast carries the asking app's name, bounded") {
@@ -315,6 +459,18 @@ TEST_CASE("save: the toast carries the asking app's name, bounded") {
     // A mapping without its terminator (another process wrote it) still reads in bounds.
     std::fill(std::begin(info.app), std::end(info.app), L'a');
     CHECK(ToastApp(info) == std::wstring(kToastAppUnits, L'a'));
+}
+
+TEST_CASE("save: a toast carries an add-on's picture path whole or not at all") {
+    SaveToastInfo info;
+    CHECK(ToastIcon(info).empty());
+    const std::wstring longest(kToastIconUnits, L'p');
+    SetToastIcon(info, longest);
+    CHECK(ToastIcon(info) == longest);
+    SetToastIcon(info, longest + L"p");  // cut short it would name another file
+    CHECK(ToastIcon(info).empty());
+    std::fill(std::begin(info.icon), std::end(info.icon), L'a');  // no terminator: read in bounds
+    CHECK(ToastIcon(info) == std::wstring(kToastIconUnits, L'a'));
 }
 
 TEST_CASE("save: an app's pending clip counts down to its end, then gives up past it") {
@@ -362,6 +518,47 @@ TEST_CASE("save: a clip's toast names every app that asked, bounded") {
     info.version = 3;  // a writer stuck mid-write: no torn copy
     CHECK_FALSE(ReadToastLive(info));
     CHECK(ToastApp(info) == L"Tool, Other");
+}
+
+TEST_CASE("save: a failed save that wrote some files says how many, and offers a retry only when one can work") {
+    ReplaySaveResult one, failed, busy, nothing;
+    one.outcome       = SaveOutcome::kSaved;
+    one.paths         = {L"a.mp4"};
+    one.parts         = 1;
+    failed.outcome    = SaveOutcome::kFailed;
+    busy.outcome      = SaveOutcome::kBusy;
+    nothing.outcome   = SaveOutcome::kNothingNew;
+    const auto of = [](std::vector<ReplaySaveResult> monitors) {
+        ReplaySaveResults r{SaveOutcome::kFailed, std::move(monitors), {}};
+        r.can_repeat = true;
+        return r;
+    };
+    CHECK(PartlySavedOf(of({one, failed})) == PartlySaved{1, 2, true, true});
+    CHECK(PartlySavedOf(of({one, busy})) == PartlySaved{1, 2, true, true});
+    ReplaySaveResult half = one;  // one of two parts, on the only display with footage
+    half.outcome = SaveOutcome::kFailed;
+    half.parts   = 2;
+    CHECK(PartlySavedOf(of({half, nothing})) == PartlySaved{1, 2, false, true});
+    CHECK(PartlySavedOf(of({half, one})) == PartlySaved{2, 3, true, true});
+    ReplaySaveResult gone = failed;
+    gone.retry_helps = false;
+    CHECK(PartlySavedOf(of({one, gone})) == PartlySaved{1, 2, true, false});
+    ReplaySaveResults clip = of({one, failed});
+    clip.can_repeat = false;  // an app's clip
+    CHECK_FALSE(PartlySavedOf(clip).retry);
+
+    CHECK(std::wstring(SaveResultToast(of({one, failed}))) == L"save_partly");
+    CHECK(std::wstring(SaveResultToast(of({failed, failed}))) == L"save_failed");
+    CHECK(std::wstring(SaveResultToast(of({failed, nothing}))) == L"save_failed");
+    ReplaySaveResults whole = of({one, one});
+    whole.outcome = SaveOutcome::kSaved;
+    CHECK_FALSE(PartlySavedOf(whole).Any());
+    CHECK(std::wstring(SaveResultToast(whole)) == L"save_ok");
+
+    CHECK(PartlySavedText({1, 2, false, true}).title == L"Saved 1 of 2 parts");
+    CHECK(PartlySavedText({1, 2, true, true}).title == L"Saved 1 of 2 clips");
+    CHECK(PartlySavedText({1, 2, true, true}).detail == L"Save again to retry the rest");
+    CHECK(PartlySavedText({1, 2, true, false}).detail == L"See the log");
 }
 
 TEST_CASE("save: replay skips busy monitors and reports incomplete instead of success") {
@@ -1071,9 +1268,31 @@ TEST_CASE("FolderRefusalContext: places the refused folder without naming a path
     refused.refusal    = "no_folder";
     refused.failed_dir = L"Z:\\nowhere";
     const auto context = FolderRefusalContext(refused);
-    REQUIRE(context.size() == 4);
+    REQUIRE(context.size() == 5);
     CHECK(context[0] == std::pair<std::string, std::string>{"failed_dir", "elsewhere"});
+    CHECK(context[4] == std::pair<std::string, std::string>{"volume_read_only", "unknown"});
     for (const auto& [key, value] : context) CHECK(value.find('\\') == std::string::npos);  // never a path
+    refused.refusal          = "not_writable";  // a folder that exists but refuses the file: same context
+    refused.volume_read_only = 0;
+    const auto not_writable = FolderRefusalContext(refused);
+    REQUIRE(not_writable.size() == 5);
+    CHECK(not_writable[4].second == "0");
+    refused.refusal = "full";
+    CHECK(FolderRefusalContext(refused).empty());
+}
+
+TEST_CASE("CheckFolder: asks the volume only for a write-protect refusal") {
+    // A file in place of the folder to create: refused with another error, so the volume isn't asked.
+    const std::wstring blocker = TestOutputPath(L"checkfolder-volume\\blocker");
+    REQUIRE(EnsureParentDir(blocker));
+    HANDLE h = CreateFileW(blocker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    CloseHandle(h);
+    const FolderCheck check = CheckFolder(blocker + L"\\sub\\clip.mp4", 1);
+    CHECK(check.refusal == "no_folder");
+    CHECK(check.error != ERROR_WRITE_PROTECT);
+    CHECK(check.volume_read_only == -1);
+    CHECK(CheckFolder(TestOutputPath(L"checkfolder-volume\\ok\\clip.mp4"), 1).refusal.empty());
 }
 
 TEST_CASE("save: an output folder that can't take the clip writes it to the fallback and says so") {
@@ -1404,6 +1623,305 @@ TEST_CASE("save: only a trailing .mp4 on the file name is replaced") {
 TEST_CASE("save: a typed file name loses only the characters Windows rejects") {
     CHECK(SanitizeFileName(L"a:b/c\\d|e?f*g<h>i\"j") == L"a_b_c_d_e_f_g_h_i_j");
     CHECK(SanitizeFileName(L"Valorant 2026-09-25 (1)") == L"Valorant 2026-09-25 (1)");
+}
+
+TEST_CASE("save: a hang on the same GPU gives one file that holds the last frame, sound in step") {
+    MarkerTimeline markers;
+    SaveRig rig(L"held");
+    rig.ctx.markers = &markers;
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 180);  // 0..3 s
+    // 440 Hz until recording is back at 5.5 s, then 880 Hz.
+    for (double t = 0.0; t < 8.0; t += 0.5) {
+        rig.FeedTone(tone, t, t + 0.5, {.freq_hz = t < 5.5 ? 440.0 : 880.0});
+        rig.Hub().EncodeThrough(rig.timeline.At(t + 0.5 - AudioTrackHub::kLagSeconds));
+    }
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.5, 120, 60, SaveRig::Encoder::kSameGpu);  // 5.5..7.5 s
+    for (const double at_s : {4.0, 6.5}) {
+        Marker m;
+        m.qpc = rig.timeline.At(at_s);
+        REQUIRE(markers.Add(m, "command line", rig.timeline.At(0)) == MarkerTimeline::AddResult::kAdded);
+    }
+
+    const ReplaySaveResult r = rig.SaveFiles(7.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == rig.ctx.out_path);  // no "part"
+    CHECK(r.seconds == doctest::Approx(7.5));
+    CheckDecodesCleanly(r.path);
+    const VideoFrames video = ProbeVideoFrames(r.path);
+    CHECK(video.count == 300);
+    CHECK(video.last_pts_s - video.first_pts_s == doctest::Approx(7.5 - 1.0 / 60).epsilon(0.002));
+    const ProbeInfo info = Probe(r.path);
+    CHECK(info.duration_s == doctest::Approx(7.5).epsilon(0.01));
+    REQUIRE(info.chapters.size() == 3);  // Start, then one in the break and one after it
+    CHECK(info.chapters[1].start_s == doctest::Approx(4.0).epsilon(0.005));
+    CHECK(info.chapters[2].start_s == doctest::Approx(6.5).epsilon(0.005));
+
+    const Pcm pcm = DecodeAudio(r.path, 0);
+    CHECK(pcm.Seconds() == doctest::Approx(7.5).epsilon(0.02));
+    CHECK(ToneAt(pcm, 440.0, 3.5) == doctest::Approx(0.5).epsilon(kToneTolerance));  // over the held frame
+    CHECK(ToneAt(pcm, 440.0, 4.95) == doctest::Approx(0.5).epsilon(kToneTolerance));
+    CHECK(ToneAt(pcm, 880.0, 5.55) == doctest::Approx(0.5).epsilon(kToneTolerance));
+    CHECK(ToneAt(pcm, 440.0, 5.55) < 0.02);
+}
+
+TEST_CASE("save: a held break doesn't count towards the second of footage a file needs") {
+    SaveRig rig(L"held-short");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 24);                                                                       // 0..0.4 s
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 24, 60, SaveRig::Encoder::kSameGpu);  // 5..5.4 s
+    CHECK(rig.SaveAt(5.4) == SaveOutcome::kNothingNew);
+}
+
+TEST_CASE("save: a short stay on another GPU doesn't split the file around it") {
+    SaveRig rig(L"held-around");
+    rig.ctx.buffer_seconds = 20.0;
+    using enum SaveRig::Encoder;
+    rig.FeedVideo(0, 120);                                                          // 0..2 s
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60, kAnotherGpu);     // 3..3.5 s
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 120, 60, kFirstGpu);      // 5..7 s
+    const ReplaySaveResult r = rig.SaveFiles(7.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.seconds == doctest::Approx(7.0));
+    CHECK(ProbeVideoFrames(r.path).count == 240);
+}
+
+TEST_CASE("save: a file runs on over every hang until the format changes") {
+    SaveRig rig(L"held-twice");
+    rig.ctx.buffer_seconds = 20.0;
+    using enum SaveRig::Encoder;
+    rig.FeedVideo(0, 120);                                                          // 0..2 s
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60, kSameGpu);        // 3..3.5 s: short, still in
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 120, 60, kSameGpu);       // 5..7 s
+    rig.FeedSegment(BarrierKind::kInterruption, 8.0, 8.0, 120, 60, kAnotherGpu);    // 8..10 s
+    const ReplaySaveResult r = rig.SaveFiles(10.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 2);
+    CHECK(r.seconds == doctest::Approx(9.0));
+    CHECK(ProbeVideoFrames(r.paths[0]).count == 270);
+    CHECK(ProbeVideoFrames(r.paths[1]).count == 120);
+    for (const std::wstring& path : r.paths) CheckDecodesCleanly(path);
+}
+
+TEST_CASE("save: footage from another GPU after an interruption goes in a second file") {
+    SaveRig rig(L"parts");
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 180);  // 0..3 s
+    // Encoded as it goes, like the engine's: the hub keeps only kStageSeconds of raw sound.
+    for (double t = 0.0; t < 8.0; t += 2.0) {
+        rig.FeedTone(tone, t, t + 2.0, {});
+        rig.Hub().EncodeThrough(rig.timeline.At(t + 2.0 - AudioTrackHub::kLagSeconds));
+    }
+    // The fault was noticed at 5 s, 2 s after the last frame; recording is back at 5.5 s, at 30 fps.
+    rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.5, 60, 30);  // 5.5..7.5 s
+
+    const ReplaySaveResult r = rig.SaveFiles(7.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 2);
+    CHECK(r.paths[0] == TestOutputPath(L"save\\parts part 1.mp4"));
+    CHECK(r.paths[1] == TestOutputPath(L"save\\parts part 2.mp4"));
+    CHECK(r.path == r.paths[0]);
+    CHECK(rig.SavedPath() == r.paths[1]);
+    CHECK(r.seconds == doctest::Approx(5.0));
+    CHECK(rig.ctx.save_count.load() == 1);
+
+    const double lengths[] = {3.0, 2.0};
+    const size_t frames[]  = {180, 60};
+    for (size_t i = 0; i < 2; ++i) {
+        CAPTURE(i);
+        CheckDecodesCleanly(r.paths[i]);
+        const VideoFrames video = ProbeVideoFrames(r.paths[i]);
+        CHECK(video.count == frames[i]);
+        CHECK(video.first_is_key);
+        CHECK(Probe(r.paths[i]).duration_s == doctest::Approx(lengths[i]).epsilon(0.03));
+        // Its own sound, ending with its picture: not the 2 s until the fault was noticed.
+        const Pcm pcm = DecodeAudio(r.paths[i], 0);
+        CHECK(ToneAt(pcm, 440.0, 0.5) == doctest::Approx(0.5).epsilon(kToneTolerance));
+        CHECK(pcm.Seconds() == doctest::Approx(lengths[i]).epsilon(0.05));
+    }
+}
+
+TEST_CASE("save: a part under a second is left out and the other keeps the plain name") {
+    SaveRig rig(L"short-part");
+    rig.ctx.buffer_seconds = 10.0;
+    double t_end = 0, seconds = 0;
+    SUBCASE("before the interruption") {
+        rig.FeedVideo(0, 30);
+        rig.FeedSegment(BarrierKind::kInterruption, 2.0, 2.0, 120, 60);
+        t_end   = 4.0;
+        seconds = 2.0;
+    }
+    SUBCASE("after it") {
+        rig.FeedVideo(0, 180);
+        rig.FeedSegment(BarrierKind::kInterruption, 5.0, 5.0, 30, 60);
+        t_end   = 5.5;
+        seconds = 3.0;
+    }
+    const ReplaySaveResult r = rig.SaveFiles(t_end);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == rig.ctx.out_path);
+    CHECK(r.seconds == doctest::Approx(seconds));
+}
+
+TEST_CASE("save: before the rebuilt encoder's first frame, the sound still ends with the picture") {
+    SaveRig rig(L"part-pending");
+    const size_t tone = rig.AddSource("Game", "game");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 120);  // 0..2 s
+    rig.FeedTone(tone, 0.0, 3.5, {});
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 0, 60);
+    const ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(2.0).epsilon(0.05));
+}
+
+TEST_CASE("save: while recording is down, only footage inside the buffer is saved, its sound ending with it") {
+    SaveRig rig(L"down");
+    const size_t tone = rig.AddSource("Game", "game");
+    const H264Fixture& fx = StandardFixture();
+    rig.ctx.buffer_seconds = 10.0;
+    // One 2 s GOP: were it shorter than a clip may be, its length alone would rule it out below.
+    for (uint64_t t = 0; t < 120; ++t) {
+        const auto& au = fx.aus[t % fx.aus.size()];
+        rig.ring.Append(au.annexb.data(), au.annexb.size(), rig.timeline.Tick(t, fx.fps), t, t == 0);
+    }
+    rig.FeedTone(tone, 0.0, 3.5, {});
+    const ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.seconds == doctest::Approx(2.0));
+    CHECK(DecodeAudio(r.path, 0).Seconds() == doctest::Approx(2.0).epsilon(0.05));
+    CHECK(rig.SaveAt(12.5) == SaveOutcome::kNothingNew);
+}
+
+TEST_CASE("save: truncate leaves a newest part too short to write for the next save") {
+    SaveRig rig(L"part-truncate");
+    rig.ctx.buffer_seconds      = 10.0;
+    rig.ctx.save_overlap_policy = "truncate";
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 30, 60);  // 3..3.5 s
+    ReplaySaveResult r = rig.SaveFiles(3.5);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.seconds == doctest::Approx(2.0));
+
+    const H264Fixture& fx = StandardFixture();
+    for (uint64_t t = 30; t < 120; ++t) {  // on to 5 s
+        const auto& au = fx.aus[t % fx.aus.size()];
+        rig.ring.Append(au.annexb.data(), au.annexb.size(),
+                        rig.timeline.At(3.0) + static_cast<int64_t>(t) * QpcFrequency() / 60, t, au.idr);
+    }
+    r = rig.SaveFiles(5.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == 1);
+    CHECK(r.seconds == doctest::Approx(2.0));  // from 3 s, not from the save at 3.5 s
+}
+
+TEST_CASE("save: only footage the save may reach becomes a part") {
+    SaveRig rig(L"part-reach");
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 240);  // 0..4 s
+    size_t      files   = 1;
+    double      seconds = 2.0;
+    BarrierKind kind    = BarrierKind::kInterruption;
+    SUBCASE("a stop hides what came before") { kind = BarrierKind::kHard; }
+    SUBCASE("the window opens in the gap") { rig.ctx.buffer_seconds = 3.5; }  // from 4.5 s
+    SUBCASE("the last truncate save ended in the first part") {
+        rig.ring.Truncate(rig.timeline.At(2.0));
+        files   = 2;
+        seconds = 4.0;
+    }
+    SUBCASE("Instant Replay came on in the first part") {
+        rig.ctx.replay_floor_qpc.store(rig.timeline.At(2.0));
+        files   = 2;
+        seconds = 4.0;
+    }
+    rig.FeedSegment(kind, 6.0, 6.0, 120, 60);
+    const ReplaySaveResult r = rig.SaveFiles(8.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == files);
+    CHECK(r.seconds == doctest::Approx(seconds));
+}
+
+TEST_CASE("save: two interruptions give three parts, and a stop ends the reach") {
+    SaveRig rig(L"three-parts");
+    rig.ctx.buffer_seconds = 20.0;
+    BarrierKind first = BarrierKind::kInterruption;
+    size_t      files = 3;
+    SUBCASE("a hang, then the return to its GPU") {}
+    SUBCASE("a stop, then a hang") {
+        first = BarrierKind::kHard;
+        files = 2;
+    }
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(first, 3.0, 3.0, 120, 60);
+    rig.FeedSegment(BarrierKind::kInterruption, 6.0, 6.0, 120, 60);
+    const ReplaySaveResult r = rig.SaveFiles(8.0);
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == files);
+    CHECK(r.seconds == doctest::Approx(2.0 * static_cast<double>(files)));
+}
+
+TEST_CASE("save: a part that can't be written keeps the other and cuts nothing") {
+    SaveRig rig(L"part-fails");
+    rig.ctx.buffer_seconds      = 20.0;
+    rig.ctx.save_overlap_policy = "truncate";
+    size_t blocked = 0;
+    bool   retry   = true;
+    SUBCASE("the first") { blocked = 1; }
+    SUBCASE("the second") { blocked = 2; }
+    SUBCASE("the first, about to leave the buffer") {
+        blocked                = 1;
+        retry                  = false;
+        rig.ctx.buffer_seconds = 10.0;  // its end is 7 s from the window's start
+    }
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 120, 60);
+    // A folder by that name: the file can't be created.
+    const auto part = [](size_t n) { return TestOutputPath(L"save\\part-fails part " + std::to_wstring(n) + L".mp4"); };
+    std::filesystem::remove(part(blocked));
+    std::filesystem::create_directories(part(blocked));
+
+    ReplaySaveResult r = rig.SaveFiles(5.0);
+    CHECK(r.outcome == SaveOutcome::kFailed);
+    REQUIRE(r.paths.size() == 1);
+    CHECK(r.path == part(3 - blocked));
+    CheckDecodesCleanly(r.path);
+    CHECK(r.parts == 2);
+    CHECK(r.retry_helps == retry);
+    ReplaySaveResults all{r.outcome, {r}, {}};
+    all.can_repeat = true;
+    CHECK(PartlySavedOf(all) == PartlySaved{1, 2, false, retry});
+    CHECK(std::wstring(SaveResultToast(all)) == L"save_partly");
+
+    std::filesystem::remove(part(blocked));
+    r = rig.SaveFiles(5.0);  // the footage is still all there
+    CHECK(r.outcome == SaveOutcome::kSaved);
+    CHECK(r.paths.size() == 2);
+    CHECK(rig.SaveAt(5.0) == SaveOutcome::kNothingNew);  // and now it's cut
+}
+
+TEST_CASE("save: parts named by the template don't overwrite an earlier save's") {
+    SaveRig rig(L"unused");
+    const std::wstring root = TestOutputPath(L"save\\part-names");
+    std::filesystem::remove_all(root);
+    rig.ctx.out_path       = L"out\\ombra.mp4";
+    rig.ctx.output_root    = NarrowUtf8(root);
+    rig.ctx.buffer_seconds = 10.0;
+    rig.FeedVideo(0, 120);
+    rig.FeedSegment(BarrierKind::kInterruption, 3.0, 3.0, 120, 60);
+    const ReplaySaveResult a = rig.SaveFiles(5.0), b = rig.SaveFiles(5.0);
+    REQUIRE(a.paths.size() == 2);
+    REQUIRE(b.paths.size() == 2);
+    CHECK(a.paths[0].ends_with(L" part 1.mp4"));
+    CHECK(a.paths[1].ends_with(L" part 2.mp4"));
+    CHECK(a.paths[0] != b.paths[0]);
+    CHECK(a.paths[1] != b.paths[1]);
+    for (const auto& path : {a.paths[0], a.paths[1], b.paths[0], b.paths[1]}) CHECK(ProbeVideoFrames(path).count == 120);
 }
 
 }  // namespace ombra::test

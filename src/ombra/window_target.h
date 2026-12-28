@@ -36,6 +36,10 @@ struct WindowCandidate {
     int64_t      area = 0;                // window rect, px
     int32_t      width = 0;               // window rect, px (the normal position when minimized)
     int32_t      height = 0;
+    uint32_t     pid  = 0;
+    bool         click_through = false;   // an overlay that lets clicks and usually the picture through
+    int          left = 0, top = 0, right = 0, bottom = 0;  // that rect; empty while minimized
+    bool         maximized = false;       // an ordinary window made large, title bar and all: with the taskbar hidden it fills its monitor too
 };
 
 bool WindowMatchesTarget(const WindowTarget& target, const WindowCandidate& w);

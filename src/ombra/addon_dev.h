@@ -23,14 +23,14 @@ inline constexpr uint64_t kAddonDevCopyMaxBytes = 512ull * 1024 * 1024;
 inline constexpr size_t   kAddonDevCopyMaxFiles = 4096;
 inline constexpr size_t   kAddonDevLinksMax     = 32;
 
-// Why nothing links or runs with the switch off. The switch has no control until the Add-ons page
-// draws it, so this names the config key.
+// Why nothing links or runs with the switch off. Names the switch as the Add-ons page does.
 inline constexpr const char* kAddonDevOffError =
-    "add-on development is off: set \"developer.addons\": true in %APPDATA%\\Ombra\\config.json, then restart Onset";
+    "add-on development is off: in Settings > Add-ons, under Developer, turn on \"Run add-ons you're making\" and save";
 
 struct AddonDevLink {
     std::string  id;      // the manifest's id when it was linked
     std::wstring folder;  // absolute
+    bool         panels = false;  // its manifest asked for them when last read; not saved
 };
 
 // `<data_dir>\addon-dev`, or empty when data_dir is unresolvable. Outside the add-ons root, which
@@ -45,12 +45,13 @@ bool                      SaveAddonDevLinks(const std::vector<AddonDevLink>& lin
 enum class AddonFolderSource {
     kDeveloper,  // a developer's own folder: a linked file is copied from what it points to, a linked folder skipped
     kInstall,    // a folder the user installs from: any link or hard-linked file refuses the copy
+    kBundled,    // an add-on that comes with Ombra (AddonRunSlot): links as for a developer's
 };
 
 // Replaces what is in `slot` with a copy of `from`'s files and folders, links handled as `source`
 // says. The slot folder itself is kept, so the sandbox's grant on it holds for what is copied in.
 // False with `error` (one sentence) when `from` is too big, holds a link it may not, or a file
-// can't be copied. Both share the size caps above.
+// can't be copied. All share the size caps above.
 bool CopyAddonFolder(const std::wstring& from, const std::wstring& slot, AddonFolderSource source, std::string& error);
 
 }  // namespace ombra

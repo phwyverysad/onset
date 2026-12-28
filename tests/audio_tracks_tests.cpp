@@ -93,6 +93,57 @@ TEST_CASE("audio hub: background encoding on the real clock keeps a paced source
     }
 }
 
+// The encode thread sleeps while the hub is suspended, so no pass moves the cursors on.
+TEST_CASE("audio hub: the encode thread sleeps while suspended and resumes at the current time") {
+    const int64_t freq = QpcFrequency();
+    AudioTrackHub hub(QpcNow(), freq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+    const std::vector<AudioTrackSource> one = {{"A", "a"}};
+    const std::vector<AudioTrackSource> two = {{"A", "a"}, {"B", "b"}};
+    hub.SetSources(one, false);
+    hub.Start();
+
+    std::vector<int16_t> packet(480 * 2, 1000);
+    // 10 ms packets for `ms`, on the real clock.
+    auto feed = [&](int ms) {
+        const int64_t from = QpcNow();
+        for (int i = 0; i < ms / 10; ++i) {
+            const int64_t qpc = from + i * freq / 100;
+            while (QpcNow() < qpc + freq / 100) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            hub.Append(0, packet.data(), packet.size(), qpc);
+        }
+    };
+    auto emptied = [&] {
+        for (int i = 0; i < 200 && hub.LiveBytes() + hub.CommittedBytes() > 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return hub.LiveBytes() + hub.CommittedBytes() == 0;
+    };
+
+    feed(1000);
+    CHECK(hub.LiveBytes() > 0);
+    hub.SetSuspended(true);
+    CHECK(emptied());
+
+    // Longer than the staging holds (kStageSeconds): a cursor left behind would count an overrun.
+    // The source delivers for the last second of it, and the tracks change under the sleeping thread.
+    std::this_thread::sleep_for(std::chrono::milliseconds(4000));
+    hub.SetSources(two, true);
+    feed(1000);
+    CHECK(emptied());
+
+    const int64_t resumed = QpcNow();
+    hub.SetSuspended(false);
+    feed(1500);
+    const auto tracks = hub.Collect(resumed, QpcNow());
+    hub.Stop();
+
+    REQUIRE(tracks.size() == 2);  // "B" delivered nothing
+    CHECK(static_cast<double>(tracks[0].frames.size()) * 1024.0 / kRate > 1.4);
+    CHECK(hub.Collect(resumed - 2 * freq, resumed - freq / 2).empty());  // nothing from the suspended span
+    const auto losses = hub.GetLosses();
+    CHECK(losses.overrun_frames == 0);
+    CHECK(losses.late_frames == 0);
+}
+
 // Synthetic timeline, driven synchronously (never Start()ed): the three silent-loss counters.
 TEST_CASE("audio hub: loss counters stay zero when paced, and count overrun and late packets") {
     constexpr int64_t kFreq   = 10'000'000;
@@ -138,6 +189,75 @@ TEST_CASE("audio hub: loss counters stay zero when paced, and count overrun and 
         hub.Collect(qpc_at(0), qpc_at(press));
         for (int64_t f = press - kRate / 10; f < press + kRate / 10; f += kPacket)
             hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
+    // Seen from a wireless headset's loopback: stamps days ahead of the clock from the first packet.
+    SUBCASE("stamps ahead of what staging holds: every packet counts as lost") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+        const int64_t ahead = 100 * kRate;
+        for (int64_t f = 0; f < 2 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            hub.Append(1, packet.data(), packet.size(), qpc_at(ahead + f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);  // once, though two tracks mix it
+        CHECK(hub.GetLosses().late_frames == 0);
+        for (int64_t f = 2 * kRate; f < 3 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);  // nothing arrived, nothing more lost
+        for (int64_t f = 3 * kRate; f < 4 * kRate; f += kPacket) {  // the stamps are right again
+            for (size_t s : {size_t{0}, size_t{1}}) hub.Append(s, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
+    SUBCASE("stamps that jump ahead later: what is delivered counts, not the time that passes") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+        const auto run = [&](int64_t from, int64_t to, int64_t ahead, bool b) {
+            for (int64_t f = from; f < to; f += kPacket) {
+                hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+                if (b) hub.Append(1, packet.data(), packet.size(), qpc_at(f + ahead));
+                hub.EncodeThrough(qpc_at(f + kPacket));
+            }
+        };
+        run(0, 6 * kRate, 0, true);
+        CHECK(hub.GetLosses().overrun_frames == 0);
+        run(6 * kRate, 7 * kRate, 100 * kRate, true);
+        CHECK(hub.GetLosses().overrun_frames == kRate);
+        run(7 * kRate, 9 * kRate, 0, false);
+        CHECK(hub.GetLosses().overrun_frames == kRate);
+        run(9 * kRate, 10 * kRate, 100 * kRate, true);  // after a pause, still ahead
+        CHECK(hub.GetLosses().overrun_frames == 2 * kRate);
+        CHECK(hub.GetLosses().late_frames == 0);
+    }
+
+    SUBCASE("a save of an earlier window doesn't take a source that came after it for one ahead") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(20.0, 192, 0));
+        hub.SetSources({{"A", "a"}, {"B", "b"}}, false);
+        for (int64_t f = 0; f < 12 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f));
+            if (f >= 10 * kRate) hub.Append(1, packet.data(), packet.size(), qpc_at(f));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        hub.Collect(qpc_at(0), qpc_at(2 * kRate));
+        CHECK(hub.GetLosses().overrun_frames == 0);
+    }
+
+    SUBCASE("stamps a little ahead: mixed later, not lost") {
+        AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+        hub.SetSources({{"A", "a"}}, false);
+        for (int64_t f = 0; f < 6 * kRate; f += kPacket) {
+            hub.Append(0, packet.data(), packet.size(), qpc_at(f + kRate));
+            hub.EncodeThrough(qpc_at(f + kPacket));
+        }
+        CHECK(hub.GetLosses().overrun_frames == 0);
         CHECK(hub.GetLosses().late_frames == 0);
     }
 
@@ -543,6 +663,25 @@ struct ClipHub {
 
 }  // namespace
 
+TEST_CASE("audio hub: a track added while one source is stamped far ahead still records the others") {
+    ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
+    h.hub.SetSources({{"A", "a"}, {"B", "b"}}, false);
+    const auto run = [&](int64_t from, int64_t to) {
+        for (int64_t f = from; f < to; f += ClipHub::kPacket) {
+            h.hub.Append(0, h.packet.data(), h.packet.size(), ClipHub::Qpc(f));
+            h.hub.Append(1, h.packet.data(), h.packet.size(), ClipHub::Qpc(f + 100 * kRate));
+            h.hub.EncodeThrough(ClipHub::Qpc(f + ClipHub::kPacket));
+        }
+    };
+    run(0, 2 * kRate);
+    h.hub.SetSources({{"A", "a"}, {"B", "b"}}, true);
+    run(2 * kRate, 4 * kRate);
+    const auto tracks = h.hub.Collect(ClipHub::Qpc(2 * kRate), ClipHub::Qpc(4 * kRate));
+    const auto full = std::find_if(tracks.begin(), tracks.end(), [](const auto& t) { return t.name == "Full Mix"; });
+    REQUIRE(full != tracks.end());
+    CHECK(full->frames.size() >= static_cast<size_t>(2 * kRate / 1024 - 4));
+}
+
 TEST_CASE("audio hub: a clip drained in pieces holds the same frames as one collected at once") {
     ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
     h.hub.SetSources({{"A", "a"}}, false);
@@ -616,6 +755,30 @@ TEST_CASE("audio hub: a clip keeps its tracks from the start, silent while one i
     CHECK(tracks[1].frames[kRate / 1024].data != silent);
     CHECK(tracks[1].frames[5 * kRate / 1024].data != silent);
     CHECK(clip.parts.empty());
+}
+
+TEST_CASE("audio hub: a clip streamed past its end keeps what FinishClip would have given") {
+    ClipHub h(AudioTrackHub::SizeFor(10.0, 192, 0));
+    h.hub.SetSources({{"A", "a", 0.0, AudioTrackSource::kAudibleLoopback, "a"},
+                      {"Late", "l", 0.0, AudioTrackSource::kAudibleLoopback, "l"},
+                      {"Never", "n", 0.0, AudioTrackSource::kAudibleLoopback, "n"}},
+                     false);
+    auto streamed = h.hub.BeginClip(ClipHub::Qpc(0));
+    auto whole    = h.hub.BeginClip(ClipHub::Qpc(0));
+    h.Run(0, 3 * kRate, {0}, &streamed);
+    h.Run(3 * kRate, 5 * kRate, {0, 1}, &streamed);  // Late starts past the end at 2.5 s
+    REQUIRE(streamed.parts.size() == 3);
+    for (auto& p : streamed.parts) {  // as the clip's writer takes them
+        p.taken += p.track.frames.size();
+        p.track.frames.clear();
+    }
+    CHECK(streamed.parts[1].taken > 0);
+    const int64_t end    = ClipHub::Qpc(5 * kRate / 2);
+    const auto    kept   = h.hub.SettleClip(streamed, end);
+    const auto    tracks = h.hub.FinishClip(whole, end);
+    REQUIRE(tracks.size() == 1);
+    CHECK(kept == std::vector<size_t>{tracks[0].frames.size(), 0, 0});
+    for (const auto& p : streamed.parts) CHECK(p.track.frames.empty());
 }
 
 TEST_CASE("audio hub: a clip's audio ends where the stream format changes, and at the clip's end") {

@@ -7,7 +7,11 @@
 
 #include <windows.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace ombra::test {
 
@@ -17,6 +21,28 @@ int64_t Freq() {
     QueryPerformanceFrequency(&f);
     return f.QuadPart;
 }
+
+// OMBRA_FLIGHT_DIR set to a fresh folder that doesn't exist yet, and cleared again.
+struct FlightDir {
+    std::filesystem::path dir;
+    explicit FlightDir(const wchar_t* name)
+        : dir(std::filesystem::temp_directory_path() / L"ombra-tests" /
+              (std::wstring(name) + L"-" + std::to_wstring(GetCurrentProcessId()))) {
+        std::filesystem::remove_all(dir);
+        SetEnvironmentVariableW(L"OMBRA_FLIGHT_DIR", dir.c_str());
+    }
+    ~FlightDir() {
+        SetEnvironmentVariableW(L"OMBRA_FLIGHT_DIR", nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    std::vector<std::string> Lines(const std::string& name) const {
+        std::ifstream            in(dir / (name + "-" + std::to_string(GetCurrentProcessId()) + ".csv"));
+        std::vector<std::string> lines;
+        for (std::string l; std::getline(in, l);) lines.push_back(l);
+        return lines;
+    }
+};
 }  // namespace
 
 TEST_CASE("flight recorder: an empty recorder says so") {
@@ -75,6 +101,78 @@ TEST_CASE("flight recorder: the summary covers the last seconds, with counts and
     CHECK(t.find(" 41LK") != std::string::npos);
     CHECK(t.find(" 4R") != std::string::npos);
     CHECK(t.find(" 4F") == std::string::npos);  // the first tick is outside the window
+}
+
+TEST_CASE("flight recorder: the summary says how long its ticks really cover") {
+    FlightRecorder r("young");
+    for (int i = 0; i <= 30; ++i) {
+        FlightRecord rec;
+        rec.qpc = 1000000 + static_cast<int64_t>(i) * Freq() / 60;
+        r.Push(rec);
+    }
+    const std::string s = r.Summary(2.0);
+    INFO(s);
+    CHECK(s.find("last 0.5 s: 31 ticks") != std::string::npos);
+}
+
+TEST_CASE("flight recorder: OMBRA_FLIGHT_DIR writes every record to a CSV") {
+    FlightDir out(L"flight-csv");
+    {
+        FlightRecorder r("DISPLAY1");
+        FlightRecorder same("DISPLAY1");  // the same name gets a file of its own
+        for (int i = 0; i < 3; ++i) {
+            FlightRecord rec;
+            rec.qpc          = 5000 + i * Freq() / 100;
+            rec.encode_us    = 4000 + static_cast<uint32_t>(i);
+            rec.au_bytes     = 100;
+            rec.overshoot_us = 7;
+            if (i == 2) {
+                rec.flags   = FlightRecord::kResync | FlightRecord::kKeyframe;
+                rec.skipped = 3;
+            }
+            r.Push(rec);
+        }
+    }
+    const auto lines = out.Lines("DISPLAY1");
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0] == "index,qpc,ms,overshoot_us,encode_us,au_bytes,skipped,marks");
+    CHECK(lines[1] == "0,5000,0.000,7,4000,100,0,");
+    CHECK(lines[3] == "2," + std::to_string(5000 + 2 * Freq() / 100) + ",20.000,7,4002,100,3,RK");
+    size_t files = 0;
+    for ([[maybe_unused]] const auto& e : std::filesystem::directory_iterator(out.dir)) ++files;
+    CHECK(files == 2);
+}
+
+TEST_CASE("flight recorder: a CSV that falls behind loses the oldest records, never the newest") {
+    FlightDir     out(L"flight-csv-wrap");
+    constexpr int kN = 5000;
+    {
+        FlightRecorder r("odd \\ name");
+        for (int i = 0; i < kN; ++i) {
+            FlightRecord rec;
+            rec.qpc       = 1 + i;
+            rec.encode_us = static_cast<uint32_t>(i);
+            r.Push(rec);
+        }
+    }
+    const auto lines = out.Lines("odd___name");
+    REQUIRE(lines.size() > FlightRecorder::kCapacity);
+    long long previous = -1;
+    bool      ordered = true, values = true;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        std::istringstream     in(lines[i]);
+        std::vector<long long> v;
+        for (std::string field; std::getline(in, field, ',') && v.size() < 5;) v.push_back(std::atoll(field.c_str()));
+        REQUIRE(v.size() == 5);
+        ordered  = ordered && v[0] > previous;
+        values   = values && v[1] == v[0] + 1 && v[4] == v[0];
+        previous = v[0];
+    }
+    CHECK(ordered);
+    CHECK(values);
+    CHECK(previous == kN - 1);
+    CHECK(std::atoll(lines[lines.size() - FlightRecorder::kCapacity].c_str()) ==
+          kN - static_cast<long long>(FlightRecorder::kCapacity));
 }
 
 // Measure the cost of Push on the pacer's tick path.

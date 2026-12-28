@@ -101,6 +101,9 @@ bool DrawSvgIcon(ID2D1DeviceContext* dc, const Theme& theme, IconType icon, floa
     wchar_t hex[16];
     ColorToSvgHex(color, hex);
     root->SetAttributeValue(L"stroke", D2D1_SVG_ATTRIBUTE_STRING_TYPE_SVG, hex);
+    // On the whole icon, so strokes that cross don't show through each other. Set every time: the
+    // document is shared by every use of the icon.
+    root->SetAttributeValue(L"opacity", color.a);
 
     ComPtr<ID2D1SvgElement> dot;
     if (SUCCEEDED(doc->FindElementById(L"dot", &dot)) && dot) {
@@ -277,10 +280,17 @@ bool Widget::OnKeyDown(UINT) {
 
 // --- ScrollAreaWidget ----------------------------------------------------------------------------
 
+D2D1_RECT_F ScrollAreaWidget::ClipRect(const Theme& theme, float dpi_scale) const {
+    const float room = theme.size.focus_room() * dpi_scale;
+    const float below = content_height - scroll_y - (bounds.bottom - bounds.top);  // content past the bottom edge
+    return D2D1::RectF(bounds.left - room, bounds.top - std::clamp(room - scroll_y, 0.0f, room), bounds.right + room,
+                       bounds.bottom + std::clamp(room - below, 0.0f, room));
+}
+
 void ScrollAreaWidget::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
     if (!visible) return;
 
-    D2D1_RECT_F clip = bounds;
+    const D2D1_RECT_F clip = ClipRect(theme, dpi_scale);
     dc->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     const size_t probe_first = g_draw_probe ? g_draw_probe->texts.size() : 0;
 
@@ -328,10 +338,15 @@ bool ScrollAreaWidget::OnMouseDown(D2D1_POINT_2F pt) {
     D2D1_POINT_2F adj_pt = pt;
     adj_pt.y += scroll_y;
     const auto kids = children;
+    // The ones the press missed first, so a control in any of them lets go of the focus.
+    bool took = false;
     for (auto& child : kids) {
-        if (child && child->OnMouseDown(adj_pt)) return true;
+        if (child && !child->HitTest(adj_pt)) took |= child->OnMouseDown(adj_pt);
     }
-    return false;
+    for (auto& child : kids) {
+        if (child && child->HitTest(adj_pt) && child->OnMouseDown(adj_pt)) return true;
+    }
+    return took;
 }
 
 bool ScrollAreaWidget::OnMouseUp(D2D1_POINT_2F pt) {

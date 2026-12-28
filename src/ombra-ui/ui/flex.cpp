@@ -240,10 +240,15 @@ bool FlexWidget::OnMouseMove(D2D1_POINT_2F pt) {
 }
 
 bool FlexWidget::OnMouseDown(D2D1_POINT_2F pt) {
+    // The ones the press missed first, so a control in any of them lets go of the focus.
+    bool took = false;
     for (auto& it : items) {
-        if (it.widget && it.widget->OnMouseDown(pt)) return true;
+        if (it.widget && !it.widget->HitTest(pt)) took |= it.widget->OnMouseDown(pt);
     }
-    return false;
+    for (auto& it : items) {
+        if (it.widget && it.widget->HitTest(pt) && it.widget->OnMouseDown(pt)) return true;
+    }
+    return took;
 }
 
 bool FlexWidget::OnMouseUp(D2D1_POINT_2F pt) {

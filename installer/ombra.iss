@@ -1,5 +1,6 @@
 ; Ombra's installer (Inno Setup 6). Built by scripts\package.ps1, which fetches a pinned Inno Setup and
-; passes BuildDir and OutputDir; run directly, it reads ..\build\Release and writes ..\out\installer.
+; passes BuildDir, AddonsDir and OutputDir; run directly, it reads ..\build\Release and
+; ..\build\bundled-addons and writes ..\out\installer.
 ;
 ; Per-user only: %LOCALAPPDATA%\Programs\Onset, no elevation. The updater (src\ombra\update.h) treats a
 ; folder with unins000.exe beside onset.exe as an installer copy, so AppId never changes (a different
@@ -19,12 +20,19 @@
 #ifndef BuildDir
   #define BuildDir AddBackslash(SourcePath) + "..\build\Release"
 #endif
+; The add-ons that ship with Ombra, one folder each (scripts\build-bundled-addons.ps1).
+#ifndef AddonsDir
+  #define AddonsDir AddBackslash(SourcePath) + "..\build\bundled-addons"
+#endif
 #ifndef OutputDir
   #define OutputDir AddBackslash(SourcePath) + "..\out\installer"
 #endif
 #define EngineExe BuildDir + "\onset.exe"
 #if !FileExists(EngineExe)
   #error onset.exe not found: build first (build.ps1)
+#endif
+#if !FileExists(AddonsDir + "\game-events\game-events.exe")
+  #error game-events.exe not found: run scripts\build-bundled-addons.ps1 first
 #endif
 ; One source for the name, version and publisher: the exe's VERSIONINFO (brand.h, CMake's project
 ; VERSION and OMBRA_PUBLISHER).
@@ -99,6 +107,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; The UI merged into onset.exe: drop the separate overlay executable an older install left.
 Type: files; Name: "{app}\onset-ui.exe"
+; Copied afresh below, so a file a new version no longer has doesn't stay.
+Type: filesandordirs; Name: "{app}\addons\game-events"
 
 [Files]
 Source: "{#BuildDir}\onset.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -107,6 +117,7 @@ Source: "{#BuildDir}\onset.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\onset.com"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AddonsDir}\game-events\*"; DestDir: "{app}\addons\game-events"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 ; onset --ui opens the overlay (the merged UI), starting the engine first if it isn't running.
@@ -157,6 +168,12 @@ function FindWindowEx(Parent, After: HWND; ClassName: String; WindowName: Longin
   external 'FindWindowExW@user32.dll stdcall';
 function GetWindowThreadProcessId(Wnd: HWND; var Pid: DWORD): DWORD;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
+
+function MultiByteToWideChar(CodePage: UINT; Flags: DWORD; Str: AnsiString; Len: Integer; Wide: String;
+  WideLen: Integer): Integer;
+  external 'MultiByteToWideChar@kernel32.dll stdcall';
+function DeleteAppContainerProfile(Name: String): Integer;
+  external 'DeleteAppContainerProfile@userenv.dll stdcall';
 
 function EngineWasRunning: Boolean;
 begin
@@ -442,6 +459,65 @@ begin
   end;
 end;
 
+// The config files Ombra put in Counter-Strike 2's folder for its add-ons (cs2_data.cpp): CS2 would
+// go on posting its state to a port nothing listens on. The record is JSON in UTF-8, one field a line.
+procedure DeleteCs2Configs(RecordFile: String);
+var
+  Raw: AnsiString;
+  Text, Path: String;
+  Size, From, Len: Integer;
+begin
+  if not LoadStringFromFile(RecordFile, Raw) or (Length(Raw) = 0) then Exit;
+  SetLength(Text, Length(Raw));
+  Size := MultiByteToWideChar(65001, 0, Raw, Length(Raw), Text, Length(Text));
+  SetLength(Text, Size);
+  From := Pos('"file": "', Text);
+  while From > 0 do
+  begin
+    Delete(Text, 1, From + 8);
+    Len := Pos('"', Text) - 1;  // a path holds no quote
+    if Len < 0 then Exit;
+    Path := Copy(Text, 1, Len);
+    StringChangeEx(Path, '\\', '\', False);
+    if WildcardMatch(Lowercase(ExtractFileName(Path)), 'gamestate_integration_ombra_*.cfg') then DeleteFile(Path);
+    From := Pos('"file": "', Text);
+  end;
+  DeleteFile(RecordFile);
+end;
+
+// True for the sandbox name of an isolated instance's add-on, which ends in "." and 8 hex digits.
+// An add-on whose own id ends that way keeps its sandbox: better left behind than another instance's lost.
+function IsIsolatedSandbox(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(Name) < 9) or (Name[Length(Name) - 8] <> '.') then Exit;
+  for I := Length(Name) - 7 to Length(Name) do
+    if Pos(Name[I], '0123456789abcdef') = 0 then Exit;
+  Result := True;
+end;
+
+// The AppContainer profiles of Ombra's add-ons (AddonContainerName, addon_launch.cpp), with the data
+// the add-ons kept in them. Windows lists every profile of the user under Mappings.
+procedure DeleteAddonSandboxes;
+var
+  Mappings, Name: String;
+  Sids: TArrayOfString;
+  I, Hr: Integer;
+begin
+  Mappings := 'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings';
+  if not RegGetSubkeyNames(HKCU, Mappings, Sids) then Exit;
+  for I := 0 to GetArrayLength(Sids) - 1 do
+  begin
+    if not RegQueryStringValue(HKCU, Mappings + '\' + Sids[I], 'Moniker', Name) then Continue;
+    Name := Lowercase(Name);
+    if (Pos('ombra.addon.', Name) <> 1) or IsIsolatedSandbox(Name) then Continue;
+    Hr := DeleteAppContainerProfile(Name);
+    Log(Format('Removing the add-on sandbox %s: 0x%.8x', [Name, Hr]));
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RunValue, Home, ConfigDir, DataDir: String;
@@ -471,7 +547,10 @@ begin
 
   // Caches that can be large: downloaded updates and a file-backed replay buffer at its default path.
   DelTree(AddBackslash(DataDir) + 'updates', True, True, True);
+  // Copies of the add-ons that come with Ombra (AddonRunSlot).
+  DelTree(AddBackslash(DataDir) + 'addon-run', True, True, True);
   DeleteRingFiles(DataDir);
+  DeleteCs2Configs(AddBackslash(DataDir) + 'addons\cs2-data.json');
 
   // Settings, logs and diagnostics stay unless the user asks (a reinstall keeps them). Clips are
   // never touched.
@@ -481,5 +560,6 @@ begin
   begin
     DelTree(ConfigDir, True, True, True);
     DelTree(DataDir, True, True, True);
+    if Home = '' then DeleteAddonSandboxes;
   end;
 end;

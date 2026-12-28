@@ -47,7 +47,63 @@ double Ms(F&& f) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+// A window whose paint outlasts a refresh: when the tick's handler returns, the next is queued.
+struct SlowPaint {
+    FrameClock* clock = nullptr;
+    int ticks = 0, timers = 0;
+    int timer_ms = 0;
+    static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<SlowPaint*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+        if (self && msg == kTick) {
+            ++self->ticks;
+            self->clock->TickHandled();
+            self->clock->RunOtherMessages();
+            Step();
+            return 0;
+        }
+        if (self && msg == WM_TIMER) {
+            ++self->timers;
+            Sleep(self->timer_ms);
+            return 0;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+};
+
 }  // namespace
+
+// Timers stand in for input: Windows ranks them below it, and real input can't be faked here
+// without moving the desktop's own mouse.
+TEST_CASE("ui: ticks that never stop coming don't starve the window's other messages") {
+    for (const int timer_ms : {0, 3 * FrameClock::kOthersMs}) {  // the second always has another due
+        CAPTURE(timer_ms);
+        MessageWindow w;
+        REQUIRE(w.hwnd);
+        ResetEvent(g_entered);
+        ResetEvent(g_step);
+        SlowPaint paint;
+        paint.timer_ms = timer_ms;
+        {
+            FrameClock clock(kTick, &SteppedWait);
+            paint.clock = &clock;
+            SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&paint));
+            SetWindowLongPtrW(w.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&SlowPaint::Proc));
+            clock.Start(w.hwnd);
+            REQUIRE(Entered());
+            REQUIRE(Step());
+            REQUIRE(SetTimer(w.hwnd, 1, USER_TIMER_MINIMUM, nullptr) != 0);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+            MSG m;
+            while (std::chrono::steady_clock::now() < end && GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+            KillTimer(w.hwnd, 1);
+            SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, 0);
+        }
+        SetEvent(g_step);  // let the worker out
+        CHECK_FALSE(Entered(100));
+        CHECK(paint.timers >= 5);
+        CHECK(paint.ticks >= 5);
+    }
+}
 
 TEST_CASE("ui: stopping or dropping the frame clock doesn't wait for a stuck compositor wait") {
     MessageWindow w;

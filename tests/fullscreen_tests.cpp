@@ -99,6 +99,8 @@ TEST_CASE("exclusive fullscreen: an ordinary window owns no display") {
     REQUIRE(hwnd);
     CHECK_FALSE(OwnsDisplayExclusively(reinterpret_cast<uint64_t>(hwnd)));
     CHECK_FALSE(OwnsDisplayExclusively(0));
+    CHECK_FALSE(GameOwnsDisplay(reinterpret_cast<uint64_t>(hwnd)));
+    CHECK_FALSE(GameOwnsDisplay(0));
     DestroyWindow(hwnd);
 }
 

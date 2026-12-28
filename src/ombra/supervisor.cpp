@@ -74,6 +74,7 @@ PipelineSupervisor::PipelineSupervisor(uint32_t fps, uint32_t bitrate_kbps, uint
 
 PipelineSupervisor::~PipelineSupervisor() {
     if (running_.load(std::memory_order_acquire)) Stop();
+    if (probe_interrupt_) CloseHandle(probe_interrupt_);
 }
 
 void PipelineSupervisor::Start(AuCallback cb, bool initial_armed) {
@@ -105,6 +106,7 @@ void PipelineSupervisor::SetArmed(bool want_armed) {
     bool expected = !want_armed;
     if (!armed_.compare_exchange_strong(expected, want_armed, std::memory_order_acq_rel)) return;
     if (want_armed && on_arm_) on_arm_();
+    if (!want_armed) SetEvent(probe_interrupt_);  // a running test encode ends (PassHangGate)
     Log::Info("pipeline %s requested", want_armed ? "arm" : "disarm");
     // The actual teardown/build happens on the watchdog thread's next poll (see WatchdogLoop) —
     // it's the only thread allowed to touch capture_/encoder_ once Start() has returned, same
@@ -115,8 +117,74 @@ void PipelineSupervisor::Stop() {
     // Stop the watchdog first: TeardownGeneration() below must not race a rebuild the watchdog
     // could otherwise start concurrently.
     running_.store(false, std::memory_order_release);
+    SetEvent(probe_interrupt_);  // a running test encode ends (PassHangGate)
     if (watchdog_.joinable()) watchdog_.join();
+    if (probe_task_.valid()) probe_task_.wait();
+    EndOutage();
     TeardownGeneration();
+}
+
+std::optional<RecordingOutage> PipelineSupervisor::CurrentOutage() const {
+    if (!armed_.load(std::memory_order_acquire)) return std::nullopt;
+    std::lock_guard<std::mutex> lock(outage_mutex_);
+    return outage_;
+}
+
+std::optional<RecordingOutage> PipelineSupervisor::ShownOutage() const {
+    std::optional<RecordingOutage> outage = CurrentOutage();
+    if (outage && std::chrono::steady_clock::now() - outage->since < kOutageShownAfter) outage.reset();
+    return outage;
+}
+
+void PipelineSupervisor::TestSetOutage(std::optional<RecordingOutage> outage) {
+    std::lock_guard<std::mutex> lock(outage_mutex_);
+    outage_ = outage;
+}
+
+void PipelineSupervisor::BeginOutage(bool gpu) {
+    {
+        std::lock_guard<std::mutex> lock(outage_mutex_);
+        if (outage_) {
+            outage_->gpu |= gpu;
+            return;
+        }
+        outage_ = RecordingOutage{std::chrono::steady_clock::now(), gpu};
+    }
+    outage_reported_ = false;
+    if (outage_cb_) outage_cb_();
+}
+
+void PipelineSupervisor::EndOutage() {
+    outage_fault_ = {};
+    std::optional<RecordingOutage> ended;
+    {
+        std::lock_guard<std::mutex> lock(outage_mutex_);
+        ended = std::exchange(outage_, std::nullopt);
+    }
+    outage_paused_at_.reset();
+    if (ended && outage_cb_) outage_cb_();
+}
+
+void PipelineSupervisor::SetWait(TargetWait wait) {
+    bool changed = false;
+    if (wait == TargetWait::NoDisplay) {
+        waiting_for_target_.store(true, std::memory_order_release);
+        if (!outage_paused_at_ && CurrentOutage()) {
+            outage_paused_at_ = std::chrono::steady_clock::now();
+            changed = true;
+        }
+    } else {
+        // The start moves before the wait ends, so nobody sees the outage with the dark time in it.
+        if (outage_paused_at_) {
+            std::lock_guard<std::mutex> lock(outage_mutex_);
+            if (outage_) outage_->since += std::chrono::steady_clock::now() - *outage_paused_at_;
+            outage_paused_at_.reset();
+            changed = true;
+        }
+        waiting_for_target_.store(wait != TargetWait::None, std::memory_order_release);
+    }
+    // Whoever tells the user stopped looking when the wait began.
+    if (changed && outage_cb_) outage_cb_();
 }
 
 // Note: BuildGeneration() can leave *this* function throwing winrt::hresult_error to its caller
@@ -148,6 +216,10 @@ std::optional<LUID> PipelineSupervisor::EffectiveGameGpu() const {
     return std::nullopt;
 }
 
+std::vector<AdapterFacts> PipelineSupervisor::ListAdapters() const {
+    return adapter_lister_ ? adapter_lister_() : EnumerateAdapters(nullptr);
+}
+
 std::optional<EncodeAdapter> PipelineSupervisor::ResolveAdapter(const CaptureTarget& target, const LUID* exclude) {
     const std::optional<LUID> game_gpu = EffectiveGameGpu();
     const LUID* game = game_gpu ? &*game_gpu : nullptr;
@@ -166,6 +238,10 @@ std::optional<EncodeAdapter> PipelineSupervisor::ResolveAdapter(const CaptureTar
     return ResolveEncodeAdapter(encoder_opts_.adapter, monitor, exclude, game);
 }
 
+bool PipelineSupervisor::RuntimeReplaced() const {
+    return runtime_replaced_cb_ && (runtime_replaced_check_ ? runtime_replaced_check_() : AmfRuntimeReplaced());
+}
+
 bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
     const auto now = std::chrono::steady_clock::now();
     // A game starting or (after the hold) leaving changes auto's pick: check now and switch on the
@@ -178,6 +254,9 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
     if (game_changed && !game_gpu) {
         std::lock_guard<std::mutex> lock(game_gpu_mutex_);
         if (!game_gpu_) game_gpu_held_.reset();  // the hold is over; a later longer buffer can't revive it
+    }
+    if (probe_task_.valid() && probe_task_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (SettleProbe(probe_request_, probe_task_.get())) next_adapter_check_ = now;
     }
     if (!game_changed && now < next_adapter_check_) return false;
     // After a failed return, the backoff still decides when to try again.
@@ -200,16 +279,28 @@ bool PipelineSupervisor::ShouldReturnToPickedAdapter() {
                                                                  : std::nullopt;
     const bool can_improve = !on_cpu_fallback_ && (pref == "auto" || (named && current.backend != *named));
     if (!can_improve) {
-        adapter_differed_ = false;
+        return_for_game_ = adapter_differed_ = false;
         return false;
     }
     const std::optional<EncodeAdapter> picked = ResolveAdapter(EffectiveTarget());
-    const bool differs = picked && (!SameLuid(picked->luid, current.luid) || picked->backend != current.backend);
+    // AMF would need an engine restart (BuildGeneration), which costs the buffer: not worth it while
+    // another GPU records well. The CPU is.
+    const bool restart_only = picked && picked->backend == EncoderBackend::Amf &&
+                              current.backend != EncoderBackend::X264 && RuntimeReplaced();
+    const bool differs = picked && !restart_only &&
+                         (!SameLuid(picked->luid, current.luid) || picked->backend != current.backend);
     // Twice in a row: a driver still installing can list its adapter before it can encode.
     const bool settled = differs && (adapter_differed_ || game_changed);
-    return_for_game_ = settled && game_changed;
+    return_for_game_ = settled && (game_changed || return_for_game_);  // kept while a gated GPU is tested
     adapter_differed_ = differs;
-    return settled;
+    // A gated GPU is tested while this one goes on recording: a return that then waits at the gate
+    // would cut the ring for nothing.
+    return settled && PassHangGate(*picked, /*recording=*/true);
+}
+
+void PipelineSupervisor::CutSegment(BarrierKind kind) {
+    if (pending_barrier_qpc_ == 0 || kind == BarrierKind::kHard) pending_barrier_kind_ = kind;
+    pending_barrier_qpc_ = QpcNow();
 }
 
 bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
@@ -232,7 +323,7 @@ bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
     }
     rebuilding_.store(true, std::memory_order_release);
     TeardownGeneration();
-    pending_barrier_qpc_ = QpcNow();  // another codec or GPU can't share a segment
+    CutSegment(BarrierKind::kInterruption);  // another codec or GPU can't share a segment
 
     const auto try_build = [this] {
         try {
@@ -247,7 +338,7 @@ bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
     bool built = try_build();
     if (built) {
         adapter_return_failures_ = 0;
-    } else {
+    } else if (!restarting_) {
         // Each failed try cuts the ring, so they get rarer: 5 minutes, doubling to an hour at the real
         // 15 s recheck. These failures say nothing about the GPU's own fallback count either.
         const int factor = (std::min)(240, 20 << (std::min)(adapter_return_failures_, 4));
@@ -268,20 +359,44 @@ bool PipelineSupervisor::ReturnToPickedAdapter(int& backoff_index) {
 }
 
 bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
-    last_build_wait_ = TargetWait::None;
+    last_build_wait_  = TargetWait::None;
+    last_build_gated_ = false;
     // Re-resolved every build: an adapter that disappeared since the last one (MUX switch, driver
     // reset) falls back to auto here rather than failing forever.
     // Auto and the CPU target follow the monitor being recorded (ResolveAdapter).
     const CaptureTarget target = EffectiveTarget();
     const LUID* skip = refused_gpu_ && encoder_opts_.adapter == "auto" ? &*refused_gpu_ : nullptr;
-    const std::optional<EncodeAdapter> adapter =
-        next_build_adapter_ ? std::exchange(next_build_adapter_, std::nullopt) : ResolveAdapter(target, skip);
+    std::optional<EncodeAdapter> adapter =
+        next_build_adapter_ ? next_build_adapter_ : ResolveAdapter(target, skip);
+    // The pick is a hung GPU not tested yet, and something else records: the CPU, which took over while
+    // that GPU was away, or another GPU, where a game ran. A rebuild for another reason stays there
+    // (ShouldReturnToPickedAdapter tests the hung one), unless that GPU has hung as well.
+    bool stay = false;
+    if (const EncodeAdapter current = CurrentEncodeAdapter();
+        adapter && !restarting_ && IsHungGpu(*adapter) && !hang_gate_.Blocks(current.luid, current.backend) &&
+        (current.backend == EncoderBackend::X264 || !leaked_while_gated_)) {
+        for (const AdapterFacts& a : ListAdapters())
+            if (SameLuid(a.luid, current.luid)) stay = true;
+        if (stay) adapter = current;
+    }
     if (!adapter) {
         // Not even a software adapter: nothing can capture, so the CPU encoder can't help either.
         // Retried like any failed build.
         Log::Warn("pipeline build: no display adapter to capture on");
         return false;
     }
+    // After a leak, nothing opens on that GPU and backend until a test encode passes (PassHangGate).
+    // Before capture opens: a gated build holds nothing.
+    if (!stay && !PassHangGate(*adapter)) {
+        last_build_gated_ = true;
+        return false;
+    }
+    if (adapter->backend == EncoderBackend::Amf && RuntimeReplaced() && runtime_replaced_cb_(hang_gate_.Strikes())) {
+        restarting_       = true;
+        last_build_gated_ = true;
+        return false;
+    }
+    next_build_adapter_.reset();  // used, now that this build goes ahead
     {
         std::lock_guard<std::mutex> lock(params_mutex_);
         if (!SameLuid(encode_adapter_.luid, adapter->luid) || encode_adapter_.backend != adapter->backend)
@@ -363,6 +478,9 @@ bool PipelineSupervisor::BuildGeneration(bool fatal_open) {
     // TeardownGeneration always stops (joins) that Pacer before the unique_ptrs above are allowed
     // to go -- see the header's gen_mutex_ comment.
     StartSegment(*cap, *enc, scl);
+    if (const auto outage = CurrentOutage(); outage && outage_reported_)
+        Log::Info("pipeline  recording is back after %.0fs", outage->Seconds());
+    EndOutage();
     return true;
 }
 
@@ -546,6 +664,14 @@ bool PipelineSupervisor::OpenEncodeStage(ICaptureSource& capture, bool fatal_ope
             return false;
         }
     }
+    // The health probe's settings should this encoder leak (NoteLeaks). x264 never leaks.
+    if (const EncodeAdapter now_on = CurrentEncodeAdapter(); now_on.backend != EncoderBackend::X264) {
+        last_open_ = EncoderHealthRequest{now_on.backend, now_on.luid, encoder->Codec(), out.width, out.height, fps_,
+                                          kbps, keyframe_sec_, opts.preset, opts.rate_control, opts.cq,
+                                          opts.max_bitrate_kbps};
+        adapters_at_open_.clear();
+        for (const AdapterFacts& a : ListAdapters()) adapters_at_open_.push_back(a.luid);
+    }
     // What actually records (after any fallback), for telemetry.py's per-run summary.
     Telemetry::Event("encoder_open", "backend=%s codec=%s size=%ux%u fps=%u",
                      BackendName(CurrentEncodeAdapter().backend), VideoCodecName(encoder->Codec()), out.width,
@@ -595,14 +721,20 @@ void PipelineSupervisor::StartSegment(ICaptureSource& capture, IVideoEncoder& en
         crash::SetContext(crash::Context::Pipeline, line);
     }
 
+    // A game that crashed with the GPU: the rebuild may have found another window, or the display.
+    const uint64_t window = capture.TargetWindowId();
+    if (window != segment_window_) pending_barrier_kind_ = BarrierKind::kHard;
+    segment_window_ = window;
+
     if (pending_barrier_qpc_ != 0) {
         // Latched at teardown (when the last AU of the previous segment had already been appended,
         // since the pacer was joined first) and dropped here, before this generation's pacer
         // produces its first AU.
-        if (ring_) ring_->Barrier(pending_barrier_qpc_, seg);
-        Log::Info("segment barrier  qpc=%lld  %ux%u  ring_barriers=%zu",
+        if (ring_) ring_->Barrier(pending_barrier_qpc_, seg, pending_barrier_kind_);
+        Log::Info("segment barrier  qpc=%lld  %ux%u  ring_barriers=%zu%s",
                   static_cast<long long>(pending_barrier_qpc_), seg->width, seg->height,
-                  ring_ ? ring_->BarrierCount() : size_t{0});
+                  ring_ ? ring_->BarrierCount() : size_t{0},
+                  pending_barrier_kind_ == BarrierKind::kInterruption ? "  (a save writes both sides)" : "");
         pending_barrier_qpc_ = 0;
     } else if (ring_) {
         // First generation of the process: no cut to mark, but the ring still needs to know what
@@ -656,7 +788,7 @@ bool PipelineSupervisor::ReopenEncodeStage(const char* context, uint32_t w, uint
     // Latched between the last AU of the old segment (the pacer is joined) and the first of the
     // new one (this generation's pacer has not started yet) -- the cut is genuinely empty. Before
     // Recreate, so the fallback rebuild after a failed one still drops it.
-    pending_barrier_qpc_ = QpcNow();
+    CutSegment(BarrierKind::kHard);
     if (w && h && !capture->Recreate(w, h)) return false;
 
     // Same adapter as the capture device that survives this reopen (CurrentEncodeAdapter), and a
@@ -741,15 +873,146 @@ void PipelineSupervisor::TeardownGeneration(FaultInfo* out_fault,
         out_fault->backend = CurrentEncodeAdapter().backend;
         if (on_fault) on_fault(*out_fault);
     }
-    const uint32_t leaked_before = EncodersLeaked();
+    const uint32_t leaked_before = EncodersLeakedOnThisThread();  // this pipeline's, not another's
     if (encoder) encoder->Close();
+    const bool leaked = EncodersLeakedOnThisThread() > leaked_before;
+    // An encoder can fail before its device says it's gone, and closing it can take a minute: ask again
+    // while the device is still here. The fault keeps the code it was logged with.
+    if (out_fault && capture && !capture->IsHealthy() &&
+        std::string_view(capture->HealthIssue()).find("capture item closed") == std::string_view::npos)
+        BeginOutage(/*gpu=*/true);
     scaler.reset();  // after the encoder (its output was registered), before the capture slots it reads
     if (capture) capture->Close();
-    // Only on the fault path, which is where a stuck encode or a removed device lands: Stop and
-    // disarm teardowns must never restart the engine, least of all on Exit.
+    // Not on Stop (running_ is already false): Exit must never wait for a probe or restart.
+    if (leaked && running_.load(std::memory_order_acquire)) NoteLeak();
+}
+
+void PipelineSupervisor::NoteLeak() {
     const uint32_t leaked = EncodersLeaked();
-    if (out_fault && running_.load(std::memory_order_acquire) && leaked > leaked_before && leaked >= kLeakedEncodersBeforeRestart && encoder_leak_cb_)
-        encoder_leak_cb_(leaked);
+    const bool was_closed = hang_gate_.IsClosed();
+    if (!was_closed) adapters_at_hang_ = adapters_at_open_;
+    hung_gpu_back_ = false;
+    leaked_while_gated_ = was_closed;
+    hang_gate_.Close(last_open_, std::chrono::steady_clock::now());
+    hang_gated_.store(true, std::memory_order_release);
+    if (!was_closed)
+        Log::Warn("pipeline  encoder session leaked (%u so far): no %s encoder on this GPU until a test "
+                  "encode in a child process passes (strike %d)",
+                  leaked, BackendName(last_open_.backend), hang_gate_.Strikes());
+    // The restart itself waits for a passing probe (PassHangGate): a successor on a GPU that
+    // is still hung would only hang again, and leak again.
+    if (leaked >= kLeakedEncodersBeforeRestart && encoder_leak_cb_) hang_gate_.RequestRestart();
+}
+
+bool PipelineSupervisor::IsHungGpu(const EncodeAdapter& adapter) {
+    if (!hang_gate_.IsClosed()) return false;
+    if (hang_gate_.Blocks(adapter.luid, adapter.backend)) return true;
+    if (adapter.backend != hang_gate_.Request().backend) return false;
+    // Another GPU of the same make may open; the hung one back under a new LUID may not yet. It is
+    // the hung one when that is gone and this one wasn't here when the encoder opened.
+    const LUID hung = hang_gate_.Request().luid;
+    for (const LUID& l : adapters_at_hang_)
+        if (SameLuid(l, adapter.luid)) return false;
+    for (const AdapterFacts& a : ListAdapters())
+        if (SameLuid(a.luid, hung)) return false;
+    Log::Info("pipeline  the GPU whose encoder hung is gone, a new %s one is here: testing it first",
+              BackendName(adapter.backend));
+    hang_gate_.Follow(adapter.luid);
+    return true;
+}
+
+bool PipelineSupervisor::HungGpuIsBack() const {
+    const EncoderHealthRequest& hung = hang_gate_.Request();
+    const UINT vendor = hung.backend == EncoderBackend::Nvenc ? kVendorNvidia
+                        : hung.backend == EncoderBackend::Amf ? kVendorAmd
+                                                              : kVendorIntel;
+    bool back = false;
+    for (const AdapterFacts& a : ListAdapters()) {
+        if (SameLuid(a.luid, hung.luid)) return false;
+        if (a.vendor_id == vendor && !a.software &&
+            std::none_of(adapters_at_hang_.begin(), adapters_at_hang_.end(),
+                         [&](const LUID& l) { return SameLuid(l, a.luid); }))
+            back = true;
+    }
+    return back;
+}
+
+bool PipelineSupervisor::PassHangGate(const EncodeAdapter& adapter, bool recording) {
+    if (restarting_) return false;
+    if (!hang_gate_.IsClosed()) return true;
+    if (!IsHungGpu(adapter)) {
+        if (adapter.backend != EncoderBackend::X264 || encoder_opts_.adapter == "cpu") return true;
+        // The hung GPU left the system (a driver reset can do that) and only the CPU is left. The gate
+        // stays closed for the GPU, and a leak restart waits for its passing test.
+        // Back as a new adapter that failed its encoder probe, there is nothing to wait for. Seen twice:
+        // it may have come back since `adapter` was picked.
+        const bool seen = hung_gpu_back_;
+        hung_gpu_back_  = HungGpuIsBack();
+        const bool back = seen && hung_gpu_back_;
+        if (back) hang_gate_.AllowCpu();
+        if (hang_gate_.AwaitMissing(std::chrono::steady_clock::now())) return false;
+        Log::Warn("pipeline  the GPU whose encoder hung %s: recording on the CPU",
+                  back ? "is back but can't encode yet" : "hasn't come back");
+        return true;
+    }
+    hang_gate_.Present();
+    hung_gpu_back_ = false;
+    if (probe_task_.valid()) {
+        if (recording) return false;  // ShouldReturnToPickedAdapter takes the outcome
+        SetEvent(probe_interrupt_);   // the recording it ran beside is gone
+        const EncoderHealthResult r = probe_task_.get();
+        if (r.verdict != HealthVerdict::kStopped) return SettleProbe(probe_request_, r);
+    }
+    if (!hang_gate_.ProbeDue(std::chrono::steady_clock::now())) return false;
+    ResetEvent(probe_interrupt_);
+    // Set before the reset is seen: a Stop, disarm or reconfigure that already happened.
+    if (!running_.load(std::memory_order_acquire) || reconfig_requested_.load(std::memory_order_acquire) ||
+        !armed_.load(std::memory_order_acquire))
+        return false;
+    const EncoderHealthRequest req = hang_gate_.Request();
+    const auto run = [probe = health_probe_, stop = probe_interrupt_, req] {
+        return probe ? probe(req, stop) : CheckEncoderHealth(req, stop);
+    };
+    if (!recording) return SettleProbe(req, run());
+    probe_request_ = req;
+    probe_task_    = std::async(std::launch::async, run);
+    return false;
+}
+
+bool PipelineSupervisor::SettleProbe(const EncoderHealthRequest& req, const EncoderHealthResult& r) {
+    // The gate may have moved on to the GPU's new LUID while the test ran: it says nothing about that.
+    if (r.verdict == HealthVerdict::kStopped || !hang_gate_.Blocks(req.luid, req.backend)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    hang_gate_.Record(r.verdict, now);
+    const bool passed = !hang_gate_.IsClosed();
+    hang_gated_.store(!passed, std::memory_order_release);
+    Telemetry::Event("encoder_health", "backend=%s verdict=%s ms=%lu strikes=%d failed=%d", BackendName(req.backend),
+                     HealthVerdictName(r.verdict), r.elapsed_ms, hang_gate_.Strikes(), hang_gate_.FailedProbes());
+    if (r.verdict == HealthVerdict::kPassed) {
+        Log::Info("pipeline  test encode passed (%lldms): the %s encoder may open again",
+                  static_cast<long long>(r.elapsed_ms), BackendName(req.backend));
+    } else if (passed) {
+        Log::Warn("pipeline  test encode refused %d times in a row (%s): the usual fallback decides",
+                  HangGate::kOpenFailuresBeforeOpening, r.detail.c_str());
+    } else {
+        const auto wait = std::chrono::duration_cast<std::chrono::seconds>(hang_gate_.NextProbe() - now).count();
+        Log::Warn("pipeline  test encode failed: %s%s%s (%lldms, %d failed so far) -- next in %llds",
+                  HealthVerdictName(r.verdict), r.detail.empty() ? "" : ", ", r.detail.c_str(),
+                  static_cast<long long>(r.elapsed_ms), hang_gate_.FailedProbes(), static_cast<long long>(wait));
+    }
+    if (r.lingering && !reported_lingering_) {
+        // A child stuck in a driver call past TerminateProcess: the GPU is wedged beyond one session.
+        reported_lingering_ = true;
+        crash_upload::ReportError(crash_upload::ErrorKind::Encoder, "encprobe_lingering", BackendName(req.backend),
+                                  "test encode child outlived TerminateProcess", std::nullopt,
+                                  {{"verdict", HealthVerdictName(r.verdict)}, {"detail", r.detail}});
+    }
+    if (!passed) return false;
+    if (encoder_leak_cb_ && hang_gate_.TakeRestart() && encoder_leak_cb_(EncodersLeaked(), hang_gate_.Strikes())) {
+        restarting_ = true;
+        return false;
+    }
+    return true;
 }
 
 PipelineSupervisor::RunStats PipelineSupervisor::LastStats() const {
@@ -893,12 +1156,8 @@ void PipelineSupervisor::TestForceContentSize(uint32_t w, uint32_t h) {
 // was ever appended after the cut it would have marked.
 bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
     // Each failed attempt is a WARN; recording that stays down this long is footage the user loses,
-    // so it is reported once as an ERROR.
-    constexpr auto kDownIsLoss  = std::chrono::seconds(10);
-    const auto     down_since   = std::chrono::steady_clock::now();
-    // The fault that began this outage, if one did (not a window switch or a reconfigure).
-    const FaultInfo cause = std::exchange(outage_fault_, {});
-    bool           reported_down = false;
+    // so it is reported once as an ERROR (ShownOutage).
+    const auto     down_since   = std::chrono::steady_clock::now();  // the display wait's clock
     constexpr auto kDisplayWaitReport    = std::chrono::seconds(60);
     bool           reported_display_wait = false;
     constexpr auto kDisplayWaitBuild       = std::chrono::seconds(30);
@@ -907,17 +1166,32 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         return static_cast<long long>(
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - down_since).count());
     };
+    struct ClearWaiting {
+        PipelineSupervisor& self;
+        ~ClearWaiting() { self.SetWait(TargetWait::None); }
+    } clear_waiting{*this};
     for (;;) {
         // A wait is polled, not backed off (see last_build_wait_), and quietly: BuildGeneration
         // logged it once.
         const TargetWait wait               = last_build_wait_;
         const bool       polling_for_target = wait != TargetWait::None;
+        // The hang gate keeps its own schedule (PassHangGate): poll it each second, don't back off.
+        const bool       gated              = last_build_gated_;
+        const bool       polling            = polling_for_target || gated;
         // Waiting for a window that isn't open is the user's choice of target, and waiting for a
         // display is nothing to record yet: neither is a failure.
-        if (!reported_down && !polling_for_target && std::chrono::steady_clock::now() - down_since >= kDownIsLoss) {
-            Log::Error("pipeline  recording has been down %llds and rebuilds keep failing -- still retrying",
-                       down_seconds());
-            reported_down = true;
+        // Nor is the wait for an engine restart (the engine finishing its saves before it exits).
+        // A display that goes dark only pauses an outage (SetWait): a hung GPU can take it along.
+        if (restarting_ || (polling_for_target && wait != TargetWait::NoDisplay)) EndOutage();
+        SetWait(wait);
+        if (!polling_for_target && !restarting_) BeginOutage(/*gpu=*/gated);
+        if (const auto outage = ShownOutage(); outage && !polling_for_target && !outage_reported_) {
+            const long long seconds = static_cast<long long>(outage->Seconds());
+            // Can come before the first retry: closing an encoder on a hung GPU can take that long.
+            Log::Error("pipeline  recording has been down %llds -- still trying to rebuild", seconds);
+            outage_reported_ = true;
+            // The fault that began this outage, if one did (not a window switch or a reconfigure).
+            const FaultInfo& cause = outage_fault_;
             // Grouped by what started it: "down:device_removed" and an AMF timeout's outage are
             // different issues.
             const bool encoder_fault = !cause.code.empty() && !cause.capture;
@@ -925,7 +1199,10 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             crash_upload::ReportError(encoder_fault ? crash_upload::ErrorKind::Encoder : crash_upload::ErrorKind::Capture,
                                       cause.code.empty() ? std::string("rebuilds_failing") : "down:" + cause.code,
                                       BackendName(backend), "recording down, rebuilds failing",
-                                      std::nullopt, {{"down_seconds", std::to_string(down_seconds())}});
+                                      std::nullopt,
+                                      {{"down_seconds", std::to_string(seconds)},
+                                       {"hang_gated", gated ? "1" : "0"},
+                                       {"hang_probes_failed", std::to_string(hang_gate_.FailedProbes())}});
         }
         // A display wait is told apart from a fault by DXGI showing no output for the monitor. If
         // Windows has active display paths all the while, that guess may be wrong (a display DXGI
@@ -943,8 +1220,8 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
                                            {"active_paths", std::to_string(paths)}});
             }
         }
-        const int  backoff_sec        = polling_for_target ? 1 : kBackoffSeconds[backoff_index];
-        if (!polling_for_target) Log::Info("pipeline rebuild attempt=%d backing off %ds", attempt, backoff_sec);
+        const int  backoff_sec        = polling ? 1 : kBackoffSeconds[backoff_index];
+        if (!polling) Log::Info("pipeline rebuild attempt=%d backing off %ds", attempt, backoff_sec);
         // Slept in 1s chunks (not one this_thread::sleep_for(backoff_sec)) so a pending
         // RequestReconfigure -- waiting on reconfig_mutex_, which this loop holds via WatchdogLoop's
         // reconfig_lock for its entire duration -- is noticed within ~1s instead of blocking behind
@@ -957,7 +1234,7 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
                 break;
             }
         }
-        if (!polling_for_target && backoff_index + 1 < kBackoffSteps) ++backoff_index;
+        if (!polling && backoff_index + 1 < kBackoffSteps) ++backoff_index;
 
         if (!running_.load(std::memory_order_acquire)) {
             rebuilding_.store(false, std::memory_order_release);
@@ -967,7 +1244,9 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             // Disarmed mid-retry (BufferController: the One window program stayed closed, the game
             // is gone, or the switch went off). Stop chasing the target; the watchdog's disarmed
             // branch takes over, so the ring can be released and the audio hub can sleep. The cut
-            // stays latched in pending_barrier_qpc_ for the next arm.
+            // stays latched in pending_barrier_qpc_ for the next arm, and is now a stop like any
+            // other disarm: saves don't reach past it.
+            pending_barrier_kind_ = BarrierKind::kHard;
             rebuilding_.store(false, std::memory_order_release);
             return false;
         }
@@ -979,6 +1258,8 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
             rebuilding_.store(false, std::memory_order_release);
             return false;
         }
+
+        if (restarting_) continue;  // the engine is exiting for its own restart: until Stop, build nothing
 
         // Waiting: look before building, so a target that stays closed or minimized costs one
         // window snapshot a second, and a display that stays dark one walk of DXGI's outputs, not
@@ -1012,7 +1293,6 @@ bool PipelineSupervisor::RebuildWithBackoff(int attempt, int& backoff_index) {
         rebuilding_.store(false, std::memory_order_release);
         Log::Info("pipeline rebuilt  attempt=%d  ring_barriers=%zu", attempt,
                   ring_ ? ring_->BarrierCount() : size_t{0});
-        if (reported_down) Log::Info("pipeline  recording is back after %llds", down_seconds());
         return true;
     }
 }
@@ -1065,7 +1345,7 @@ bool PipelineSupervisor::MaybeSwitchWindow(ICaptureSource& capture, int& backoff
     }
     rebuilding_.store(true, std::memory_order_release);
     TeardownGeneration();
-    pending_barrier_qpc_     = QpcNow();
+    CutSegment(BarrierKind::kHard);
     target_.preferred_window = want;
     bool built = false;
     try {
@@ -1108,6 +1388,7 @@ void PipelineSupervisor::WatchdogLoop() {
 
         const bool want_armed = armed_.load(std::memory_order_acquire);
         if (!want_armed) {
+            EndOutage();
             if (capture || encoder) {
                 // SetArmed(false) just landed with a live generation — tear it down and stay
                 // down. This is deliberately not TeardownGeneration()'s caller elsewhere (fault,
@@ -1116,7 +1397,7 @@ void PipelineSupervisor::WatchdogLoop() {
                 Log::Info("pipeline disarm  tearing down, buffer left intact, no rebuild until rearmed");
                 rebuilding_.store(true, std::memory_order_release);
                 TeardownGeneration();
-                pending_barrier_qpc_ = QpcNow();
+                CutSegment(BarrierKind::kHard);
                 rebuilding_.store(false, std::memory_order_release);
             }
             judged_pacer_ = nullptr;  // no encoder: no preset running, nothing overloaded
@@ -1300,6 +1581,10 @@ void PipelineSupervisor::WatchdogLoop() {
 
         const int attempt = static_cast<int>(rebuild_count_.load(std::memory_order_acquire)) + 1;
         rebuilding_.store(true, std::memory_order_release);
+        // Before the teardown: closing an encoder on a hung GPU can block for over a minute. A closed
+        // capture item is no fault, though an outage follows it if the rebuilds keep failing.
+        if (capture_ok || std::string_view(capture->HealthIssue()).find("capture item closed") == std::string_view::npos)
+            BeginOutage(/*gpu=*/!capture_ok);
 
         // TeardownGeneration joins the pacer thread before reading `reason` from encoder.h's
         // FaultReason() -- the only point that read is safe (see its own comment).
@@ -1314,6 +1599,7 @@ void PipelineSupervisor::WatchdogLoop() {
                 Log::Info("pipeline  capture closed (%s), rebuilding  attempt=%d", f.reason.c_str(), attempt);
                 return;
             }
+            BeginOutage(/*gpu=*/f.capture || FaultIsGpu(f.code));
             Log::Warn("pipeline fault  reason=\"%s\"  attempt=%d, rebuilding", f.reason.c_str(), attempt);
             // What the encoder did just before: the pacer is joined, its ticks are all in.
             Log::Warn("%s", flight_.Summary(2.0).c_str());
@@ -1339,8 +1625,9 @@ void PipelineSupervisor::WatchdogLoop() {
         // it on the far side, once the new generation's SPS/PPS exist to attach to it (rather than
         // dropping a bare, params-less barrier at this point). Latched once
         // per fault, not once per retry: a barrier just marks "don't read past here," and retrying
-        // BuildGeneration() does not create a second cut to mark.
-        pending_barrier_qpc_ = QpcNow();
+        // BuildGeneration() does not create a second cut to mark. A closed capture item is no fault:
+        // the window closed or the display changed.
+        CutSegment(fault.code == "item_closed" ? BarrierKind::kHard : BarrierKind::kInterruption);
 
         if (!RebuildWithBackoff(attempt, backoff_index)) {
             if (!running_.load(std::memory_order_acquire)) return;
@@ -1383,6 +1670,7 @@ bool PipelineSupervisor::RequestReconfigure(const SupervisorReconfigParams& req)
     // attempt instead of making this call block behind it. Cleared on every return path below so a
     // genuine future fault still gets its normal backoff.
     reconfig_requested_.store(true, std::memory_order_release);
+    SetEvent(probe_interrupt_);  // and a running test encode (PassHangGate), up to ~17 s otherwise
     struct ReconfigRequestedGuard {
         std::atomic<bool>& flag;
         ~ReconfigRequestedGuard() { flag.store(false, std::memory_order_release); }
@@ -1418,7 +1706,7 @@ bool PipelineSupervisor::RequestReconfigure(const SupervisorReconfigParams& req)
         }
         pending_barrier_qpc_ = 0;
     } else {
-        pending_barrier_qpc_ = QpcNow();
+        CutSegment(BarrierKind::kHard);
     }
 
     fps_ = req.fps;

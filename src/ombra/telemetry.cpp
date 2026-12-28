@@ -3,6 +3,7 @@
 
 #include "ombra/log.h"
 #include "ombra/paths.h"
+#include "ombra/util.h"
 
 #include <knownfolders.h>
 #include <pdh.h>
@@ -220,17 +221,9 @@ ProcessStats ReadProcessStats(HANDLE process) {
 }
 
 std::wstring ExeBaseName(DWORD pid) {
-    std::wstring name;
-    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-        wchar_t image[MAX_PATH]{};
-        DWORD   len = MAX_PATH;
-        if (QueryFullProcessImageNameW(h, 0, image, &len)) {
-            name.assign(image, len);
-            const size_t slash = name.find_last_of(L"\\/");
-            if (slash != std::wstring::npos) name.erase(0, slash + 1);
-        }
-        CloseHandle(h);
-    }
+    std::wstring name  = ProcessImagePath(pid);
+    const size_t slash = name.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) name.erase(0, slash + 1);
     return name;
 }
 

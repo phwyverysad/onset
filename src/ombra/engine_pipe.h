@@ -50,6 +50,9 @@ struct PipeApi {
     std::function<void(const std::string& app, bool on)> replay_toast;
     // A recording's toasts, naming the app that started it. Empty shows nothing.
     std::function<RecordFeedback(const std::string& app)> record_feedback;
+    // How long record_start waits for the first file before answering for one that still waits for
+    // the picture: past the point where a recording with none coming has given up.
+    double record_answer_seconds = kRecordStartSeconds + 2;
     // The user's own recording's toasts (the overlay's Record and its hotkey). Empty shows nothing.
     std::function<RecordFeedback()> user_record_feedback;
     AddonHost* addons = nullptr;  // addon_host.h; nullptr refuses `addon_run`
@@ -174,6 +177,8 @@ std::map<std::string, std::string> HotkeySpecsFromConfig(const Config& cfg);
 // first call in a process does anything. `reason` goes to telemetry. Resident engine only. True
 // when this call started the successor.
 bool EngineSelfRestart(const char* reason);
+// The reason of the restart this process is exiting for; null when it isn't. Any thread.
+const char* SelfRestartReason();
 // Set in a self-restarted engine's environment to the predecessor's pid: it waits for that process
 // to exit before taking the instance lock.
 inline constexpr wchar_t kSelfRestartEnv[] = L"OMBRA_SELF_RESTARTED";
@@ -223,7 +228,7 @@ JsonValue HandlePipeRequest(const JsonValue& req, Config& cfg, PipelineSuperviso
                              PipeSurface surface = PipeSurface::kInternal,
                              // What the public API acts through; nullptr refuses clip.
                              const PipeApi* api = nullptr,
-                             // Who sent an API request; nullptr is an app with no rights.
+                             // Who sent it; nullptr is an app with no rights (or, inside, no connection).
                              const PipeCaller* caller = nullptr);
 
 }  // namespace ombra

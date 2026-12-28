@@ -1,5 +1,5 @@
 // BGRA to NV12 on the GPU (shaders/nv12.hlsl, BT.709 limited range), for encoders that don't take
-// BGRA: x264 reads the planes back from two textures, Quick Sync encodes one NV12 texture.
+// BGRA: x264 reads the planes back from two textures, Quick Sync and (NvencInputFor) NVENC encode one NV12 texture.
 #pragma once
 
 #include <windows.h>

@@ -117,6 +117,21 @@ TEST_CASE("addon catalog: entry fields are checked") {
     REQUIRE(odd);
     REQUIRE(odd->entries.size() == 1);
     CHECK(odd->entries[0].group.empty());
+    // Nor is a malformed picture: both its address and its hash, or none.
+    const auto icon = [&](const std::string& value) {
+        const auto c = Parse(Catalog(with("}", ",\"icon\":" + value + "}")));
+        REQUIRE(c);
+        REQUIRE(c->entries.size() == 1);
+        return std::pair(c->entries[0].icon_url, c->entries[0].icon_sha256);
+    };
+    const std::pair<std::string, std::string> none;
+    const std::string at = "\"url\":\"https://example.com/a.png\"", hash = "\"sha256\":\"" + kHash + "\"";
+    CHECK(icon("{" + at + "," + hash + "}") == std::pair(std::string("https://example.com/a.png"), kHash));
+    CHECK(icon("{" + at + "}") == none);
+    CHECK(icon("{" + hash + "}") == none);
+    CHECK(icon("{" + at + ",\"sha256\":\"../../x\"}") == none);
+    CHECK(icon("{\"url\":\"https://example.com/a b.png\"," + hash + "}") == none);
+    CHECK(icon("\"https://example.com/a.png\"") == none);
     // Uppercase hex is taken, lowercased.
     std::string upper = kHash;
     for (char& ch : upper) ch = 'A';
@@ -130,11 +145,52 @@ TEST_CASE("addon catalog: the newest version this Ombra runs") {
     const auto c = Parse(Catalog(Entry("a", "1.2.0") + "," + Entry("a", "1.10.0") + "," + Entry("a", "2.0.0", "", 9) +
                                  "," + Entry("b", "0.1.0")));
     REQUIRE(c);
-    const AddonCatalogEntry* a = NewestAddonEntry(*c, "a", 1);
+    const AddonCatalogEntry* a = NewestAddonEntry(*c, "a", {1, {0, 4, 0}});
     REQUIRE(a);
     CHECK(a->version == AddonVersion{1, 10, 0});
-    CHECK(NewestAddonEntry(*c, "a", 9)->version == AddonVersion{2, 0, 0});
-    CHECK_FALSE(NewestAddonEntry(*c, "c", 9));
+    CHECK(NewestAddonEntry(*c, "a", {9, {0, 4, 0}})->version == AddonVersion{2, 0, 0});
+    CHECK_FALSE(NewestAddonEntry(*c, "c", {9, {0, 4, 0}}));
+
+    const auto later = Parse(Catalog(Entry("a", "1.0.0") + "," + Entry("a", "1.1.0", ",\"min_ombra\":\"0.4.2\"") + "," +
+                                     Entry("a", "1.2.0", ",\"min_ombra\":\"soon\"")));
+    REQUIRE(later);
+    CHECK(later->warnings.size() == 1);
+    CHECK(NewestAddonEntry(*later, "a", {1, {0, 4, 1}})->version == AddonVersion{1, 0, 0});
+    CHECK(NewestAddonEntry(*later, "a", {1, {0, 4, 2}})->version == AddonVersion{1, 1, 0});
+}
+
+TEST_CASE("addon catalog: a version for an API Ombra no longer speaks is never the newest, only what Browse explains") {
+    const AddonPlatform platform{3, {0, 9, 0}, 2};  // speaks API 2 and 3
+    const auto          c = Parse(Catalog(
+        Entry("mixed", "1.0.0", "", 1) + "," + Entry("mixed", "1.1.0", "", 2) + "," + Entry("mixed", "1.2.0", "", 1) + "," +
+        Entry("old", "1.0.0", "", 1) + "," + Entry("old", "1.1.0", "", 1) + "," +
+        Entry("gap", "1.0.0", "", 1) + "," + Entry("gap", "3.0.0", "", 5) + "," + Entry("gap", "2.0.0", "", 4) + "," +
+        Entry("soon", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 3) + "," + Entry("soon", "1.0.0", ",\"min_ombra\":\"1.0.0\"", 3) + "," +
+        Entry("tie", "1.0.0", "", 4) + "," + Entry("tie", "1.2.0", "", 4) + "," + Entry("tie", "1.1.0", "", 4) + "," +
+        Entry("near", "1.0.0", ",\"min_ombra\":\"2.0.0\"", 4) + "," + Entry("near", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 5) + "," +
+        Entry("named", "1.0.0", ",\"min_ombra\":\"0.8.0\"", 4) + "," + Entry("named", "1.1.0", ",\"min_ombra\":\"1.1.0\"", 5) + "," +
+        Entry("reached", "1.0.0", ",\"min_ombra\":\"0.8.0\"", 4) + "," + Entry("reached", "1.1.0", "", 5)));
+    REQUIRE(c);
+    REQUIRE(c->entries.size() == 19);
+    CHECK(NewestAddonEntry(*c, "mixed", platform)->version == AddonVersion{1, 1, 0});
+    CHECK_FALSE(NewestAddonEntry(*c, "old", platform));
+
+    const auto browse = [&](const char* id, AddonFit fit, AddonVersion version) {
+        INFO(id);
+        const AddonBrowseEntry b = BrowseAddonEntry(*c, id, platform);
+        REQUIRE(b.entry);
+        CHECK(b.fit == fit);
+        CHECK(b.entry->version == version);
+    };
+    browse("mixed", AddonFit::kRuns, {1, 1, 0});
+    browse("old", AddonFit::kOutdated, {1, 1, 0});
+    browse("gap", AddonFit::kTooNew, {2, 0, 0});  // updating Ombra helps, so that is what it says
+    browse("soon", AddonFit::kTooNew, {1, 0, 0});
+    browse("tie", AddonFit::kTooNew, {1, 2, 0});
+    browse("near", AddonFit::kTooNew, {1, 1, 0});   // Ombra 1.1.0 runs it, whatever API that speaks
+    browse("named", AddonFit::kTooNew, {1, 1, 0});  // the other names an Ombra older than this one
+    browse("reached", AddonFit::kTooNew, {1, 0, 0});  // neither names a newer Ombra: the lower API
+    CHECK_FALSE(BrowseAddonEntry(*c, "none", platform).entry);
 }
 
 TEST_CASE("addon catalog: text in Ombra's language") {

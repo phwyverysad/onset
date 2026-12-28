@@ -22,8 +22,13 @@ AMD or Intel GPU or on the CPU. One key turns the buffer into a clip, another re
 stop, even from before you pressed it, and the overlay lets you watch, trim and copy clips without
 leaving the game.
 
+Very light by default, without missing out on features: [add-ons](#add-ons) bring the rest, and you
+pick which.
+
 ## Why Ombra
 
+- **Very light, without missing out.** Ombra does recording and clips. Anything else, from motion blur
+  to cloud uploads, can be an [add-on](#add-ons), and you install only what you use.
 - **Small.** A native C++ app in a 5 MB installer, with no browser engine, .NET or OBS runtime
   inside. While it buffers a game it uses about 0.4% of the CPU (median over 16 hours of play:
   NVENC, AV1, 1080p at 30 fps).
@@ -55,6 +60,21 @@ The first run picks settings for your PC. Keep them or change any row.
 
 Pick the displays to record, laid out as they sit on your desk.
 
+## Add-ons
+
+<a href="#add-ons"><img src="docs/img/readme/addons.jpg" alt="Settings > Add-ons: Game events, Motion blur, Performance overlay and Mini player, each with its own settings and switch"></a>
+
+Get them in Settings > Add-ons, or install anyone's from its GitHub link.
+
+- **Game events** (included) marks your best moments and can clip them for you.
+  Supported games: Counter-Strike 2, with more to come.
+- **Motion blur** adds motion blur to clips recorded at 120 fps or more.
+- **Performance overlay** shows your fps over the game, and tells you when your clips lose frames.
+- **Mini player** shows the song or video that is playing, over your game or always on the desktop.
+
+Something missing? [Make your own](sdk/README.md), or see how the
+[official ones](https://github.com/Zyrecx/ombra-addons) are built.
+
 ## Make it yours
 
 Twelve themes come with Ombra, Catppuccin, Nord, Dracula, Gruvbox and Rosé Pine among them, or
@@ -67,10 +87,11 @@ out in a row or a column.
 
 <a href="#make-it-yours"><img src="docs/img/readme/home.webp" alt="Home cycling five looks: Dark floating in the middle, Gruvbox attached to the right edge, Latte to the top, Nord to the left, Catppuccin floating as a column"></a>
 
-Notifications sit in any corner, as a card or a compact line, with or without details and a time
-bar. Each event, from a saved clip to a problem, has its own popup and sound switch.
+Notifications sit in any corner or at the middle of the top or bottom edge, floating or attached to
+it, as a card or a compact line, with or without details and a time bar. Each
+event, from a saved clip to a problem, has its own popup and sound switch.
 
-<a href="#make-it-yours"><img src="docs/img/readme/notifications.jpg" alt="Six notifications: a clip saving and saved, a recording saved and nothing new to save, as cards with a details line and time bar and as compact pills"></a>
+<a href="#make-it-yours"><img src="docs/img/readme/notifications.jpg" alt="Six notifications: a clip saving and saved, a recording saved and nothing new to save, as cards with a details line and time bar and as compact pills, attached to the top edge or floating at the bottom"></a>
 
 ## Features
 
@@ -88,7 +109,7 @@ bar. Each event, from a saved clip to a problem, has its own popup and sound swi
 - Every monitor (a file each), just the game, or one window; native, 1440p, 1080p or 720p; 30 to
   144 fps or the display's refresh rate
 - NVENC (NVIDIA), AMF (AMD), Quick Sync (Intel) or x264 (CPU); AV1 when the GPU supports it,
-  else H.264
+  else H.264. With optional HEVC.
 - Quality presets from Low to Ultra, or your own bitrate and rate control
 - Gaming laptops: encodes on the NVIDIA GPU while the game runs there, otherwise on the GPU
   driving the display when it can encode. Your GPU settings and MUX switch are never changed
@@ -112,13 +133,13 @@ bar. Each event, from a saved clip to a problem, has its own popup and sound swi
 **Looks**
 - Twelve themes or your own, accent colour, font, corners, density
 - Panel position, floating or attached, an optional screen frame, Home in a row or a column
-- Notifications: corner, style, details, time bar, length, and a popup and sound switch per event
+- Notifications: position, floating or attached, style, details, time bar, length, and a popup and sound switch per event
 
 **Automation**
 - The `ombra` command line: clips, recordings, markers, status, live events, `--json` output
 
 **Languages**
-- English, Português (Brasil) and Русский; Auto follows Windows. [Add yours](CONTRIBUTING.md#translating)
+- English, Português (Brasil), Русский and 简体中文; Auto follows Windows. [Add yours](CONTRIBUTING.md#translating)
 
 ## Command line
 
@@ -189,12 +210,13 @@ Pausing the buffer has no key until you set one. Clips are saved to
 
 ## Privacy
 
-Clips never leave your PC, and there's no account. During setup you choose what Ombra may report:
-nothing, error reports (crashes and failures, with paths and names removed), or error reports plus
+Ombra never sends your clips anywhere, and there's no account. During setup you choose what it
+may report: nothing, error reports (crashes and failures, with paths and names removed), or error reports plus
 daily performance numbers and the games you recorded. Nothing is sent before setup finishes, and a
 crash before then only if you say so. Logs go to the developer only when you press Send. Twice a day
 Ombra asks GitHub whether a new version is out; nothing about you or your PC goes with it, and
-Settings > Advanced turns it off. [What exactly is sent](PRIVACY.md).
+Settings > Advanced turns it off. An add-on can use the internet only if you allow it.
+[What exactly is sent](PRIVACY.md).
 
 ## How it works
 
@@ -211,13 +233,13 @@ Ombra is two programs:
 
 - [ ] **Ombra as a library:** other apps can offer replay and recording without their users
       installing Ombra, and use the installed Ombra when there is one
-- [ ] **Add-ons:** developers can change how Ombra looks and add features of their own
+- [ ] **More games in Game events**
 
 **Not done yet** (ideas, open to suggestions and pull requests)
 
 Linux · several clip lengths and a bookmark key · per-game quality profiles ·
 the desktop at a lower frame rate than games · export as H.264 for players without AV1 · smaller
-exports for Discord · crop · GIF · automatic clips on game events
+exports for Discord · crop · GIF
 
 ## Contributing
 
@@ -226,7 +248,8 @@ Bug reports, ideas and pull requests are welcome.
 - **Found a bug?** [Open a bug report](../../issues/new?template=bug_report.yml) and attach the
   logs: right-click the tray icon, **Get logs**.
 - **Have an idea?** [Suggest a feature](../../issues/new?template=feature_request.yml).
-- **Want to code?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+- **Want to add a feature?** [Make an add-on](sdk/README.md) in your own repo.
+- **Want to work on Ombra itself?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 <details>
 <summary><b>Build from source</b></summary>

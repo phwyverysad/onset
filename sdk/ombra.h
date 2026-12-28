@@ -415,6 +415,12 @@ public:
         DWORD             wrote = 0;
         return WriteFile(pipe_, data.data(), static_cast<DWORD>(data.size()), &wrote, nullptr) && wrote == data.size();
     }
+    // Whether Receive has something to read; false too when the pipe broke (`broken`).
+    bool Ready(bool& broken) {
+        DWORD waiting = 0;
+        broken        = !pipe_ || !PeekNamedPipe(pipe_, nullptr, 0, nullptr, &waiting, nullptr);
+        return pending_.find('\n') != std::string::npos || waiting > 0;
+    }
     // The next message; false when the pipe broke or sent something that isn't JSON.
     bool Receive(Json& message) {
         if (!pipe_) return false;
@@ -441,19 +447,67 @@ inline HANDLE HandleOf(const Json& value) {
     return value.IsNumber() ? reinterpret_cast<HANDLE>(static_cast<uintptr_t>(value.Number())) : nullptr;
 }
 
+inline std::string Base64(const void* data, size_t bytes) {
+    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto*           in = static_cast<const unsigned char*>(data);
+    std::string           out;
+    for (size_t i = 0; i < bytes; i += 3) {
+        const size_t   left = bytes - i;
+        const unsigned bits = in[i] << 16 | (left > 1 ? in[i + 1] << 8 : 0) | (left > 2 ? in[i + 2] : 0);
+        out += kDigits[bits >> 18];
+        out += kDigits[bits >> 12 & 63];
+        out += left > 1 ? kDigits[bits >> 6 & 63] : '=';
+        out += left > 2 ? kDigits[bits & 63] : '=';
+    }
+    return out;
+}
+
 }  // namespace detail
 
 // ---------------------------------------------------------------------------------------------
 // Connection: the add-on's line to Ombra.
 
+// A template setting's value in pieces: the user's text, and the variables in it by their ids.
+// `variables` are the ids addon.json gives the setting; any other {word} is text.
+//     std::string line;
+//     for (const auto& p : ombra::TemplateParts(ombra.Settings()["line"].String(), {"fps"}))
+//         line += p.variable ? std::to_string(fps) : p.text;
+struct TemplatePart {
+    bool        variable = false;
+    std::string text;  // the variable's id, or the text itself
+};
+inline std::vector<TemplatePart> TemplateParts(std::string_view value, const std::vector<std::string>& variables) {
+    std::vector<TemplatePart> parts;
+    size_t                    text = 0;  // where the text not yet in `parts` starts
+    const auto flush = [&](size_t end) {
+        if (end > text) parts.push_back({false, std::string(value.substr(text, end - text))});
+    };
+    for (size_t at = value.find('{'); at != std::string_view::npos; at = value.find('{', at)) {
+        const std::string* found = nullptr;
+        for (const std::string& v : variables)
+            if (value.substr(at + 1, v.size()) == v && value.substr(at + 1 + v.size(), 1) == "}") found = &v;
+        if (!found) {
+            ++at;
+            continue;
+        }
+        flush(at);
+        parts.push_back({true, *found});
+        text = at += found->size() + 2;
+    }
+    flush(value.size());
+    return parts;
+}
+
 // Why Ombra started the add-on, from the hello's reply.
 struct Run {
-    std::string trigger;  // "clip_action"
-    std::string action;   // the clip action's id from addon.json
-    std::string path;     // the clip (with scope clip_read), for showing; open it with ReadClip
+    std::string trigger;  // "clip_action", "clip_saved", "game" or "desktop"
+    std::string action;   // clip_action: its id from addon.json
+    std::string path;     // clip_action, clip_saved: the clip (with scope clip_read), for showing; open it with ReadClip
+    std::string game;     // game: its exe's name, "cs2.exe"
+    std::string name;     // game: what the user's Games list calls it
 };
 
-// The clip a clip action was started for (ReadClip).
+// The clip a clip action or a saved clip's run was started for (ReadClip).
 struct ClipInfo {
     std::string              path;
     HANDLE                   file = nullptr;  // read only, yours to close (the path itself won't open
@@ -501,6 +555,8 @@ public:
             run->trigger  = r["trigger"].String();
             run->action   = r["action"].String();
             run->path     = r["path"].String();
+            run->game     = r["game"].String();
+            run->name     = r["name"].String();
         }
         return true;
     }
@@ -508,7 +564,8 @@ public:
     const std::string& EngineVersion() const { return engine_; }
     // The add-on's settings, after Hello: {"<setting id>": value} for each setting addon.json
     // declares (an info setting has none), the user's value or its default. A "settings" event
-    // (NextEvent) means the user saved new values mid-run; this already holds them then.
+    // (NextEvent) means the user saved new values mid-run, or is only trying them if addon.json has
+    // "preview_settings"; this already holds them then.
     const Json& Settings() const { return settings_; }
     // The language Ombra shows ("en", "pt-BR", ...), after Hello: what the user reads in it.
     const std::string& Language() const { return language_; }
@@ -539,7 +596,24 @@ public:
     // A reply that isn't a refusal.
     static bool Ok(const Json& reply) { return reply["ok"].Bool(true) && reply.IsObject(); }
 
-    // Blocks for the next event (after a "subscribe" request); false when the connection closed.
+    // The next event if one has arrived, without waiting for it: for an add-on with something of its
+    // own to wait on. False when none has, with ErrorCode() empty, or when the connection closed
+    // ("disconnected"): exit then.
+    bool PollEvent(Json& event) {
+        for (;;) {
+            if (!events_.empty()) return NextEvent(event);
+            bool broken = false;
+            if (!link_.Ready(broken))
+                return broken ? Failed("disconnected", "Ombra closed the connection") : Failed("", "");
+            if (!link_.Receive(event)) return Failed("disconnected", "Ombra closed the connection");
+            if (event["type"].String() != "event") continue;
+            TakeSettings(event);
+            return true;
+        }
+    }
+
+    // Blocks for the next event ("settings", "stopping", and those a "subscribe" request asked for);
+    // false when the connection closed.
     bool NextEvent(Json& event) {
         if (!events_.empty()) {
             event = std::move(events_.front());
@@ -553,6 +627,35 @@ public:
         }
         return Failed("disconnected", "Ombra closed the connection");
     }
+
+    // Scope clips: marks the moment `seconds_ago` in what Ombra keeps; every file that covers it gets
+    // the marker. `kind`: generic, kill, death, assist, win, loss, objective, highlight, round_start
+    // or round_end. `label`: at most 64 characters. Errors: replay_off (nothing is being kept),
+    // too_many_markers.
+    bool Mark(std::string_view kind, std::string_view label = {}, double seconds_ago = 0, bool important = false) {
+        Json fields = Json::Object();
+        fields.Set("kind", Json(kind));
+        if (!label.empty()) fields.Set("label", Json(label));
+        if (seconds_ago > 0) fields.Set("at", -seconds_ago);
+        if (important) fields.Set("important", true);
+        return Ok(Request("marker", std::move(fields)));
+    }
+    // Scope clips: saves the last `before` seconds and the next `after` as a clip. Returns at once;
+    // asking again before `after` has passed makes that clip longer, under the new title if there is
+    // one, instead of saving another.
+    // Error: replay_off.
+    bool SaveClip(double before, double after = 0, std::string_view title = {}) {
+        return AskClip(before, after, title, false);
+    }
+    // Scope clips: as SaveClip, for a moment that may grow (a 3K that may become a 4K). The clip stays
+    // open for later SaveClip and HoldClip calls to join, whenever they come, so all of them give one
+    // file, with the last title given. ReleaseClip finishes it, as do the end of this run and 5 minutes
+    // from the first call; footage nobody asked for is not in the file.
+    bool HoldClip(double before, double after = 0, std::string_view title = {}) {
+        return AskClip(before, after, title, true);
+    }
+    // Scope clips: ends the hold. Ok when nothing was held.
+    bool ReleaseClip() { return Ok(Request("clip_release")); }
 
     // Scope clip_read: the clip this run is for, opened read only.
     bool ReadClip(ClipInfo& clip) {
@@ -594,6 +697,51 @@ public:
         if (!text.empty()) fields.Set("text", Json(text));
         return Ok(Request("progress", std::move(fields)));
     }
+    // Scope performance, in a game run: from now on a "numbers" event comes once a second, its
+    // "numbers" holding those of `names` that could be read just then: "fps", "gpu_load", "gpu_temp",
+    // "gpu_power", "gpu_memory_clock", "dropped" (README "Performance numbers"). Calling it again
+    // replaces the list; an empty one ends the events. `unreadable` gets the names this game doesn't
+    // let Ombra read. Error: no_game (a run from the command line, and the game isn't running yet).
+    bool WatchNumbers(const std::vector<std::string>& names, std::vector<std::string>* unreadable = nullptr) {
+        Json want = Json::Array();
+        for (const std::string& n : names) want.Push(Json(n));
+        Json fields = Json::Object();
+        fields.Set("want", std::move(want));
+        const Json reply = Request("numbers", std::move(fields));
+        if (!Ok(reply)) return false;
+        if (unreadable) {
+            unreadable->clear();
+            for (const Json& n : reply["unreadable"].Items()) unreadable->push_back(n.String());
+        }
+        return true;
+    }
+    // Scope panels, in a game run: puts a panel up over the game, or replaces the one with that name
+    // whole (README "On-screen panels"). `look` is what goes around the layout: "background",
+    // "opacity"... At most 4 at once. After the first, and whenever it changes, a "panels" event's
+    // "shown" says whether they can be seen. A press of a button in one is a "panel_button" event with
+    // the "panel" and the "button".
+    bool ShowPanel(std::string_view panel, Json layout, Json look = Json::Object()) {
+        look.Set("panel", Json(panel)).Set("layout", std::move(layout));
+        return Ok(Request("panel", std::move(look)));
+    }
+    // Scope panels: hands Ombra a picture you made while running, the bytes of a PNG or JPEG file, at
+    // most 45 KB. What comes back is its name for "picture" in a layout; empty:
+    // it was refused. Ombra keeps those your panels show and your last few others, until your run ends.
+    std::string AddPicture(const void* file, size_t bytes) {
+        if (bytes > 45 * 1024) {  // sent, it could be more than a message may hold, which ends the connection
+            Failed("bad_request", "\"image\" is over 45 KB");
+            return {};
+        }
+        Json fields = Json::Object();
+        fields.Set("image", Json(detail::Base64(file, bytes)));
+        const Json reply = Request("picture", std::move(fields));
+        return Ok(reply) ? reply["picture"].String() : std::string();
+    }
+    bool HidePanel(std::string_view panel) {
+        Json fields = Json::Object();
+        fields.Set("panel", Json(panel));
+        return Ok(Request("panel", std::move(fields)));
+    }
     // Lines into Ombra's log, named after the add-on (no scope needed). Each line is cut at 1000
     // bytes; Ombra's log keeps the first 500 lines of a run. A developer's add-on's lines also
     // show in `ombra addon run` and on its card.
@@ -618,6 +766,14 @@ public:
 
 private:
     friend class FramePass;
+    friend class Cs2Data;  // ombra_cs2.h
+    bool AskClip(double before, double after, std::string_view title, bool hold) {
+        Json fields = Json::Object();
+        fields.Set("before", before).Set("after", after);
+        if (!title.empty()) fields.Set("title", Json(title));
+        if (hold) fields.Set("hold", true);
+        return Ok(Request("clip", std::move(fields)));
+    }
     bool Failed(std::string code, std::string message) {
         error_code_    = std::move(code);
         error_message_ = std::move(message);

@@ -22,6 +22,7 @@
 #include "ombra/nvenc.h"
 #include "ombra/engine_pipe.h"
 #include "ombra/json.h"
+#include "ombra/log.h"
 #include "ombra/audio_tracks.h"
 #include "ombra/reconfig.h"
 #include "ombra/ring.h"
@@ -33,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -128,11 +130,13 @@ public:
         });
     }
 
-    SaveOutcome Save(int64_t t_end) {
+    ReplaySaveResult SaveFiles(int64_t t_end) {
         ctx.save_in_flight.store(true);
         StdoutSilencer quiet;
         return DoSave(&ctx, t_end);
     }
+
+    SaveOutcome Save(int64_t t_end) { return SaveFiles(t_end).outcome; }
 
     std::wstring SavedPath() {
         std::lock_guard<std::mutex> lock(ctx.last_save_mutex);
@@ -562,8 +566,9 @@ TEST_CASE("gpu: auto moves to the NVIDIA GPU a game renders on at once, and back
     CHECK(rig.Save(QpcNow()) == SaveOutcome::kSaved);  // the game's footage is still there
     REQUIRE(WaitFor([&] { return rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::Amf; }, 6000ms));
     CHECK(std::chrono::steady_clock::now() - cleared_at >= 2500ms);
+    CHECK(WaitFor([&] { return rig.scene->opens.load() == 3; }, 5000ms));  // the adapter shows before the open
     std::this_thread::sleep_for(500ms);
-    CHECK(rig.scene->opens.load() == 3);
+    CHECK(rig.scene->opens.load() == 3);  // and it stays there
 }
 
 // encode.adapter=amd end to end: the supervisor resolves the AMD adapter, opens the synthetic
@@ -1494,28 +1499,41 @@ TEST_CASE("gpu: a real frame-pool recreate failure rebuilds once and saves keep 
     CHECK(rig.supervisor.RebuildCount() == 1);
 }
 
-TEST_CASE("gpu: a device fault rebuilds the pipeline and saves keep working" * doctest::test_suite("gpu")) {
+TEST_CASE("gpu: a device fault rebuilds the pipeline and a save runs on over it" * doctest::test_suite("gpu")) {
     PipelineRig rig(L"fault");
+    rig.ctx.buffer_seconds = 20.0;
+    rig.scene->window_id   = 1;
+    bool same_window       = true;
+    SUBCASE("the same window comes back") {}
+    SUBCASE("the window went with the GPU: only the new source's side") { same_window = false; }
     rig.Start();
     std::this_thread::sleep_for(1500ms);
 
+    if (!same_window) rig.scene->window_id = 0;
     rig.supervisor.TestInjectDeviceRemoved();
     REQUIRE(WaitFor([&] { return rig.supervisor.RebuildCount() >= 1; }, 10000ms));
     CHECK(rig.supervisor.FaultCount() == 1);
     std::this_thread::sleep_for(2000ms);
 
-    REQUIRE(rig.Save(QpcNow()) == SaveOutcome::kSaved);
-    CheckCleanH264(rig.SavedPath(), 320, 180);
-    CHECK(ProbeVideoFrames(rig.SavedPath()).first_is_key);
+    const ReplaySaveResult r = rig.SaveFiles(QpcNow());
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CheckCleanH264(r.path, 320, 180);
+    const VideoFrames frames = ProbeVideoFrames(r.path);
+    CHECK(frames.first_is_key);
+    // 1.5 s before the fault, 2 s after it, and the break between.
+    CHECK((r.seconds > 3.0) == same_window);
+    CHECK(frames.last_pts_s - frames.first_pts_s == doctest::Approx(r.seconds).epsilon(0.02));
     CHECK(rig.scene->opens.load() == 2);
-    CHECK(rig.ring.BarrierCount() >= 1);
+    CHECK(rig.ring.BarrierCount() == 1);
 }
 
 // The capture item closing (window gone, display detached) takes the same rebuild path as a device
-// fault, and each rebuild drops exactly one barrier.
+// fault, and each rebuild drops exactly one barrier. A save reaches back over the fault only.
 TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds again" *
           doctest::test_suite("gpu")) {
     PipelineRig rig(L"item-closed");
+    rig.ctx.buffer_seconds = 20.0;
     rig.Start();
     std::this_thread::sleep_for(1500ms);
 
@@ -1524,7 +1542,7 @@ TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds aga
     CHECK(rig.ring.BarrierCount() == 1);
     CHECK(rig.supervisor.FaultCount() == 0);  // a closed item is expected, not a fault
     const uint64_t ticks = rig.supervisor.CurrentTicksSubmitted();
-    std::this_thread::sleep_for(800ms);
+    std::this_thread::sleep_for(1500ms);
     CHECK(rig.supervisor.CurrentTicksSubmitted() > ticks);
 
     rig.supervisor.TestInjectDeviceRemoved();
@@ -1533,8 +1551,11 @@ TEST_CASE("gpu: a closed capture item rebuilds, then a device fault rebuilds aga
     CHECK(rig.supervisor.FaultCount() == 1);
     std::this_thread::sleep_for(2000ms);
 
-    REQUIRE(rig.Save(QpcNow()) == SaveOutcome::kSaved);
-    CheckCleanH264(rig.SavedPath(), 320, 180);
+    const ReplaySaveResult r = rig.SaveFiles(QpcNow());
+    REQUIRE(r.outcome == SaveOutcome::kSaved);
+    REQUIRE(r.paths.size() == 1);
+    CheckCleanH264(r.path, 320, 180);
+    CHECK(r.seconds > 3.0);
     CHECK(rig.scene->opens.load() == 3);
 }
 
@@ -1762,9 +1783,11 @@ TEST_CASE("gpu: each live-apply tier on a running pipeline leaves saves working"
 namespace {
 // x264 inside, faulting after a few frames and leaving its session leaked on Close, as AmfEncoder does
 // when a frame never comes back from a hung GPU.
-class LeakingEncoder final : public IVideoEncoder {
+class LeakingEncoder : public IVideoEncoder {
 public:
-    explicit LeakingEncoder(bool hangs) : inner_(CreateVideoEncoder(EncoderBackend::X264)), hangs_(hangs) {}
+    // With `hold_close`, Close blocks while it is true (a driver stuck on a hung GPU) and leaks nothing.
+    explicit LeakingEncoder(bool hangs, const std::atomic<bool>* hold_close = nullptr)
+        : inner_(CreateVideoEncoder(EncoderBackend::X264)), hangs_(hangs), hold_close_(hold_close) {}
     bool Open(ID3D11Device* d, uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps, uint32_t key, const EncoderOptions& o) override {
         return opened_ = inner_->Open(d, w, h, fps, kbps, key, o);
     }
@@ -1785,9 +1808,12 @@ public:
     void               UnlockLast() override { inner_->UnlockLast(); }
     bool               Faulted() const override { return faulted_ || inner_->Faulted(); }
     const std::string& FaultReason() const override { return reason_; }
-    std::string        FaultCode() const override { return "injected hang"; }
+    std::string        FaultCode() const override {
+        return hold_close_ ? "QueryOutput returned no frame within the timeout" : "injected hang";
+    }
     void               Close() override {
-        if (opened_) NoteEncoderLeaked();
+        while (hold_close_ && hangs_ && opened_ && hold_close_->load()) Sleep(10);
+        if (opened_ && !hold_close_) NoteEncoderLeaked();
         opened_ = false;
         inner_->Close();
     }
@@ -1799,33 +1825,593 @@ private:
     uint32_t                       frames_ = 0;
     std::atomic<bool>              faulted_{false};
     std::string                    reason_ = "injected: no frame within the timeout";
+    const std::atomic<bool>*       hold_close_;
+};
+
+class RefusingEncoder final : public LeakingEncoder {
+public:
+    RefusingEncoder() : LeakingEncoder(false) {}
+    bool Open(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return false; }
+    bool TryOpen(ID3D11Device*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const EncoderOptions&) override { return false; }
 };
 }  // namespace
 
-// Encoders that leak on every fault (a GPU that keeps hanging) ask the engine to restart once the
-// process holds kLeakedEncodersBeforeRestart leaks, on the fault teardown that leaked; never on Stop.
-TEST_CASE("gpu: repeated encoder leaks ask for an engine restart, never on Stop" * doctest::test_suite("gpu")) {
-    const uint32_t threshold = PipelineSupervisor::kLeakedEncodersBeforeRestart;
-    const uint32_t before    = EncodersLeaked();  // other tests in this process may have leaked
-    const uint32_t need      = before >= threshold ? before + 1 : threshold;
-    const uint32_t hanging   = need - before;  // generations that fault and leak; the next one records
+// The outage is there from the fault, so also while closing the hung encoder blocks, and lasts over
+// rebuilds that fail until one succeeds or recording is switched off.
+TEST_CASE("gpu: an outage runs from the fault, before the encoder closes, until recording is back" *
+          doctest::test_suite("gpu")) {
+    bool disarm = false;
+    SUBCASE("a rebuild succeeds") {}
+    SUBCASE("recording is switched off") { disarm = true; }
+
     // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
-    std::atomic<uint32_t> made{0}, calls{0}, first_arg{0};
-    PipelineRig rig(L"encoder-leak-restart");
+    std::atomic<bool>     hold{true}, refuse{true};
+    std::atomic<uint32_t> made{0}, refused{0}, changes{0};
+    PipelineRig rig(L"outage");
+    rig.supervisor.SetOutageCallback([&] { ++changes; });
     rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
-        return std::make_unique<LeakingEncoder>(++made <= hanging);
+        if (made > 0 && refuse) {
+            ++refused;
+            return std::make_unique<RefusingEncoder>();
+        }
+        return std::make_unique<LeakingEncoder>(++made == 1, &hold);
     });
-    rig.supervisor.SetEncoderLeakCallback([&](uint32_t leaked) {
-        if (calls++ == 0) first_arg = leaked;
+    CHECK_FALSE(rig.supervisor.CurrentOutage());
+    rig.Start();
+    const bool began = WaitFor([&] { return rig.supervisor.CurrentOutage().has_value(); }, 10000ms);
+    Sleep(300);
+    const auto closing = rig.supervisor.CurrentOutage();
+    CHECK(made.load() == 1);
+    CHECK(refused.load() == 0);  // still closing the first one
+    CHECK_FALSE(rig.supervisor.ShownOutage());  // too short to tell anyone
+    CHECK(changes.load() == 1);
+    hold = false;  // before any REQUIRE: the rig's destructor waits for Close
+    REQUIRE(began);
+    REQUIRE(closing);
+    CHECK(closing->gpu);
+
+    REQUIRE(WaitFor([&] { return refused.load() > 0; }, 10000ms));
+    const auto failing = rig.supervisor.CurrentOutage();
+    REQUIRE(failing);
+    CHECK(failing->since == closing->since);  // one outage, not one per attempt
+    CHECK(changes.load() == 1);
+    if (disarm) {
+        rig.supervisor.SetArmed(false);
+        CHECK_FALSE(rig.supervisor.CurrentOutage());  // at once, whatever the watchdog is doing
+        refuse = false;
+    } else {
+        refuse = false;
+        REQUIRE(WaitFor([&] { return !rig.supervisor.CurrentOutage(); }, 20000ms));
+        CHECK(made.load() == 2);
+    }
+    CHECK(WaitFor([&] { return changes.load() == 2; }, 20000ms));
+    rig.supervisor.Stop();
+    CHECK_FALSE(rig.supervisor.CurrentOutage());
+}
+
+// An encoder can fail before its device says it's gone (NVENC's fault names no GPU), so a removal that
+// comes while that encoder closes still makes the GPU the outage's cause.
+TEST_CASE("gpu: a device removed while the faulted encoder closes makes the GPU the outage's cause" *
+          doctest::test_suite("gpu")) {
+    bool removed = true;
+    SUBCASE("the device is removed") {}
+    SUBCASE("only the capture item closes") { removed = false; }
+
+    class UnnamedFaultEncoder final : public LeakingEncoder {
+    public:
+        using LeakingEncoder::LeakingEncoder;
+        std::string FaultCode() const override { return "nvEncEncodePicture:20"; }
+    };
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>              hold{true};
+    std::atomic<uint32_t>          made{0}, refused{0};
+    std::atomic<SyntheticCapture*> first{nullptr};
+    PipelineRig rig(L"late-removal");
+    rig.supervisor.SetCaptureFactory([&, s = rig.scene] {
+        auto              capture = std::make_unique<SyntheticCapture>(s);
+        SyntheticCapture* none    = nullptr;
+        first.compare_exchange_strong(none, capture.get());
+        return capture;
+    });
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        if (++made == 1) return std::make_unique<UnnamedFaultEncoder>(true, &hold);
+        ++refused;
+        return std::make_unique<RefusingEncoder>();
     });
     rig.Start();
-    REQUIRE(WaitFor([&] { return calls.load() > 0; }, 30000ms));
-    CHECK(first_arg.load() == need);  // not on an earlier leak
-    REQUIRE(WaitFor([&] { return made.load() > hanging && !rig.supervisor.Rebuilding(); }, 30000ms));
-    std::this_thread::sleep_for(500ms);  // the healthy generation records
+    const bool began = WaitFor([&] { return rig.supervisor.CurrentOutage().has_value(); }, 10000ms);
+    Sleep(300);  // past the fault's own look at the device, into Close
+    const auto closing = rig.supervisor.CurrentOutage();
+    if (began) {  // the capture closes after the encoder, so it is still there
+        if (removed) first.load()->TestInjectDeviceRemoved();
+        else first.load()->TestInjectItemClosed();
+    }
+    hold = false;  // before any REQUIRE: the rig's destructor waits for Close
+    REQUIRE(began);
+    REQUIRE(closing);
+    CHECK_FALSE(closing->gpu);
+
+    REQUIRE(WaitFor([&] { return refused.load() > 0; }, 10000ms));
+    const auto failing = rig.supervisor.CurrentOutage();
+    REQUIRE(failing);
+    CHECK(failing->since == closing->since);
+    CHECK(failing->gpu == removed);
+}
+
+// A leak closes the hang gate: no encoder opens on that GPU until the test encode passes, and a
+// failed one waits for the next on the schedule (5 s after the first failure). At
+// kLeakedEncodersBeforeRestart leaks the restart is asked for only after a pass; never on Stop.
+TEST_CASE("gpu: after a leak, nothing opens until a test encode passes; the restart waits for it" *
+          doctest::test_suite("gpu")) {
+    bool restarts = false;
+    SUBCASE("the restart starts") { restarts = true; }
+    SUBCASE("the restart can't start") {}
+
+    // The process-wide count (other tests may have leaked): one more leak reaches the threshold.
+    while (EncodersLeaked() + 1 < PipelineSupervisor::kLeakedEncodersBeforeRestart) NoteEncoderLeaked();
+    const uint32_t need = EncodersLeaked() + 1;
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<uint32_t> made{0}, probes{0}, made_at_probe2{0}, calls{0}, probes_at_call{0}, leaked_arg{0};
+    std::atomic<int>      strikes_arg{-1};
+    std::mutex            req_mutex;
+    EncoderHealthRequest  probed;
+    PipelineRig rig(L"encoder-leak-gate");
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        return std::make_unique<LeakingEncoder>(++made == 1);  // the first one hangs
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest& req, HANDLE) {
+        {
+            std::lock_guard<std::mutex> lock(req_mutex);
+            probed = req;
+        }
+        EncoderHealthResult r;
+        if (++probes == 2) made_at_probe2 = made.load();
+        r.verdict = probes.load() == 1 ? HealthVerdict::kHung : HealthVerdict::kPassed;
+        return r;
+    });
+    rig.supervisor.SetEncoderLeakCallback([&](uint32_t leaked, int strikes) {
+        if (calls++ == 0) leaked_arg = leaked, strikes_arg = strikes, probes_at_call = probes.load();
+        return restarts;
+    });
+    rig.Start();
+    const EncodeAdapter adapter = rig.supervisor.CurrentEncodeAdapter();
+    if (adapter.backend == EncoderBackend::X264) {
+        MESSAGE("no hardware encode adapter (x264 never leaks): skipped");
+        return;
+    }
+    REQUIRE(WaitFor([&] { return probes.load() == 1; }, 10000ms));
+    CHECK(rig.supervisor.HangGated());
+    REQUIRE(WaitFor([&] { return probes.load() == 2; }, 10000ms));
+    CHECK(made_at_probe2.load() == 1);  // nothing opened while the gate was closed
+    {
+        std::lock_guard<std::mutex> lock(req_mutex);
+        CHECK(probed.backend == adapter.backend);
+        CHECK(SameLuid(probed.luid, adapter.luid));
+        CHECK(probed.width > 0);
+        CHECK(probed.fps > 0);
+    }
+    REQUIRE(WaitFor([&] { return calls.load() > 0; }, 5000ms));
+    CHECK(probes_at_call.load() == 2);  // after the pass, not at the leak
+    CHECK(leaked_arg.load() == need);
+    CHECK(strikes_arg.load() == 1);  // one failed probe: the successor continues from there
+    CHECK_FALSE(rig.supervisor.HangGated());
+    if (restarts) {
+        std::this_thread::sleep_for(1500ms);
+        CHECK(made.load() == 1);  // the engine is exiting: no rebuild
+    } else {
+        REQUIRE(WaitFor([&] { return made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == adapter.backend);  // probes never reach x264
+        std::this_thread::sleep_for(500ms);  // the healthy generation records
+    }
     rig.supervisor.Stop();
-    CHECK(EncodersLeaked() == need + 1);  // Stop closed (and leaked) the healthy one...
-    CHECK(calls.load() == 1);             // ...without asking
+    CHECK(calls.load() == 1);  // Stop's teardown (which leaks the healthy one) never asks
+}
+
+// The AMD driver was replaced under a running engine: this process still holds the old runtime, so
+// the engine restarts instead of failing AMF opens and falling back to x264.
+TEST_CASE("gpu: a replaced AMD runtime restarts the engine before AMF opens again" * doctest::test_suite("gpu")) {
+    bool restarts = false;
+    SUBCASE("the restart starts") { restarts = true; }
+    SUBCASE("the restart can't start") {}
+
+    auto gpu = PickEncodeAdapter(EnumerateAdapters(nullptr), "auto", EncoderProbeCapsSnapshot());
+    if (!gpu || gpu->backend == EncoderBackend::X264) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    gpu->backend = EncoderBackend::Amf;  // the encoder is a stand-in, so any GPU will do
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     replaced{false};
+    std::atomic<uint32_t> made{0}, calls{0}, fallbacks{0};
+    PipelineRig rig(L"amf-runtime-replaced");
+    rig.supervisor.SetAdapterResolver([&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return *gpu; }, 500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        ++made;
+        return std::make_unique<LeakingEncoder>(false);
+    });
+    rig.supervisor.SetEncoderFallbackCallback([&](const std::string&) { ++fallbacks; });
+    // Losing the device leaks the stand-in encoder, as a real one does: the test encode passes first.
+    rig.supervisor.SetHealthProbe([](const EncoderHealthRequest&, HANDLE) {
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        return r;
+    });
+    rig.supervisor.SetRuntimeReplacedCheck([&] { return replaced.load(); });
+    rig.supervisor.SetRuntimeReplacedCallback([&](int) {
+        ++calls;
+        return restarts;
+    });
+    rig.Start();
+    REQUIRE(made.load() == 1);
+    CHECK(calls.load() == 0);
+
+    replaced = true;
+    rig.supervisor.TestInjectDeviceRemoved();
+    REQUIRE(WaitFor([&] { return calls.load() > 0; }, 10000ms));
+    if (restarts) {
+        std::this_thread::sleep_for(2500ms);
+        CHECK(made.load() == 1);  // the engine is exiting: no rebuild
+        CHECK_FALSE(rig.supervisor.CurrentOutage());
+    } else {
+        CHECK(WaitFor([&] { return made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::Amf);
+    }
+    rig.supervisor.Stop();
+    CHECK(calls.load() == 1);
+    CHECK(fallbacks.load() == 0);
+}
+
+// That restart costs the buffer, so a return to the AMD GPU asks for it only from the CPU.
+TEST_CASE("gpu: a replaced AMD runtime doesn't restart an engine another GPU records for" * doctest::test_suite("gpu")) {
+    EncoderBackend from = EncoderBackend::Nvenc;
+    SUBCASE("another GPU records") {}
+    SUBCASE("the CPU records") { from = EncoderBackend::X264; }
+
+    auto gpu = PickEncodeAdapter(EnumerateAdapters(nullptr), "auto", EncoderProbeCapsSnapshot());
+    if (!gpu || gpu->backend == EncoderBackend::X264) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    std::atomic<bool>     amd_back{false};
+    std::atomic<uint32_t> made{0}, calls{0};
+    PipelineRig rig(L"amf-runtime-replaced-return");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> {
+            EncodeAdapter a = *gpu;
+            a.backend       = amd_back.load() ? EncoderBackend::Amf : from;
+            return a;
+        },
+        200ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend) -> std::unique_ptr<IVideoEncoder> {
+        ++made;
+        return CreateVideoEncoder(EncoderBackend::X264);  // stands in for each
+    });
+    rig.supervisor.SetRuntimeReplacedCheck([] { return true; });
+    rig.supervisor.SetRuntimeReplacedCallback([&](int) { return ++calls, true; });
+    rig.Start();
+    amd_back = true;
+    if (from == EncoderBackend::X264) {
+        CHECK(WaitFor([&] { return calls.load() == 1; }, 8000ms));
+    } else {
+        std::this_thread::sleep_for(2000ms);  // several return checks
+        CHECK(calls.load() == 0);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == from);
+    }
+    CHECK(made.load() == 1);
+    rig.supervisor.Stop();
+}
+
+// A hung GPU can leave the system while its driver resets, so the build resolves to the CPU. The gate
+// holds that build: a GPU that returns records again without x264 in between, one that stays away
+// falls back after kMissingWait. Back later still, it is tested while the CPU goes on recording.
+TEST_CASE("gpu: a GPU that disappears after a leak is waited for before the CPU takes over" *
+          doctest::test_suite("gpu")) {
+    bool returns = false;
+    SUBCASE("it comes back") { returns = true; }
+    SUBCASE("it comes back after the CPU took over") {}
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     gone{false}, probe_ends{false};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0};
+    PipelineRig rig(L"encoder-leak-gone");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return gone.load() ? *cpu : *gpu; }, 500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        const bool first = ++hw_made == 1;
+        if (first) gone = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        if (++probes == 1 && !returns) {  // hangs until the test lets it end
+            r.verdict = HealthVerdict::kHung;
+            while (!probe_ends.load())
+                if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                    r.verdict = HealthVerdict::kStopped;
+                    break;
+                }
+        }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return rig.supervisor.HangGated(); }, 10000ms));
+    Sleep(3000);  // several polls of a system without the GPU
+    CHECK(cpu_made.load() == 0);
+    CHECK(probes.load() == 0);
+    if (returns) {
+        gone = false;
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+        CHECK(probes.load() == 1);
+        CHECK(cpu_made.load() == 0);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == gpu->backend);
+    } else {
+        REQUIRE(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 40000ms));
+        CHECK(probes.load() == 0);
+        CHECK(hw_made.load() == 1);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::X264);
+        CHECK(rig.supervisor.HangGated());
+        gone = false;
+        REQUIRE(WaitFor([&] { return probes.load() == 1; }, 10000ms));
+        Sleep(1000);
+        CHECK(cpu_made.load() == 1);  // never torn down for the test
+        // The recording is still looked after while the test hangs.
+        rig.supervisor.TestForceContentSize(1024, 576);
+        CHECK(WaitFor([&] { return cpu_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 5000ms));
+        CHECK(probes.load() == 1);
+        probe_ends = true;
+        Sleep(1500);  // it failed: several rechecks pass before the next one is due
+        CHECK_FALSE(rig.supervisor.Rebuilding());
+        CHECK(hw_made.load() == 1);
+        CHECK(cpu_made.load() == 2);
+        // A rebuild for another reason, the GPU listed but untested: the CPU goes on.
+        PipelineSupervisor::SupervisorReconfigParams req;
+        req.tier         = ApplyTier::Rebuild;
+        req.fps          = kFps;
+        req.bitrate_kbps = kBitrateKbps;
+        req.keyframe_sec = kKeyframeSec;
+        REQUIRE(rig.supervisor.RequestReconfigure(req));
+        REQUIRE(WaitFor([&] { return cpu_made.load() == 3 && !rig.supervisor.Rebuilding(); }, 2500ms));
+        CHECK(probes.load() == 1);
+        CHECK(hw_made.load() == 1);
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+        CHECK(probes.load() == 2);
+        CHECK(cpu_made.load() == 3);
+        CHECK(rig.supervisor.CurrentEncodeAdapter().backend == gpu->backend);
+    }
+    CHECK_FALSE(rig.supervisor.HangGated());
+}
+
+// A driver reset can bring the hung GPU back as another adapter. `second` stands in for it: a real
+// one, so capture opens there.
+TEST_CASE("gpu: a hung GPU back as a new adapter is tested there, or not waited for when it can't encode" *
+          doctest::test_suite("gpu")) {
+    bool encodes = true, late = false;
+    SUBCASE("it can encode") {}
+    SUBCASE("it can encode, and came back just after the pick") { late = true; }
+    SUBCASE("its encoder probe failed: the CPU records at once") { encodes = false; }
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    const auto facts  = std::find_if(adapters.begin(), adapters.end(), [&](const AdapterFacts& a) { return SameLuid(a.luid, gpu->luid); });
+    const auto second = std::find_if(adapters.begin(), adapters.end(), [&](const AdapterFacts& a) { return !a.software && !SameLuid(a.luid, gpu->luid); });
+    if (second == adapters.end()) {
+        MESSAGE("one GPU only: skipped");
+        return;
+    }
+    AdapterFacts back = *facts;
+    back.luid         = second->luid;
+    EncodeAdapter picked_back = *gpu;
+    picked_back.luid          = second->luid;
+
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    enum { kHere, kGone, kBack };
+    std::atomic<int>      state{kHere};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0}, probes_there{0};
+    std::atomic<bool>     stale_pick{late};
+    struct HangsAndLeaves final : LeakingEncoder {
+        explicit HangsAndLeaves(std::atomic<int>& s) : LeakingEncoder(true), state(s) {}
+        AccessUnit EncodeSlot(uint32_t a, uint32_t b, uint32_t c, uint64_t d) override {
+            AccessUnit au = LeakingEncoder::EncodeSlot(a, b, c, d);
+            if (Faulted()) state = kGone;
+            return au;
+        }
+        std::atomic<int>& state;
+    };
+    PipelineRig rig(L"encoder-leak-new-luid");
+    rig.supervisor.SetAdapterLister([&] {
+        return state == kHere ? std::vector{*facts} : state == kBack ? std::vector{back} : std::vector<AdapterFacts>{};
+    });
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> {
+            if (state == kHere) return *gpu;
+            return state == kBack && encodes && !stale_pick.exchange(false) ? picked_back : *cpu;
+        },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        if (++hw_made == 1) return std::make_unique<HangsAndLeaves>(state);
+        return std::make_unique<LeakingEncoder>(false);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest& req, HANDLE) {
+        ++probes;
+        if (SameLuid(req.luid, second->luid)) ++probes_there;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return rig.supervisor.HangGated(); }, 10000ms));
+    Sleep(1500);
+    CHECK(hw_made.load() + cpu_made.load() == 1);  // waited for
+    state = kBack;
+    if (encodes) {
+        REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        CHECK(probes.load() == 1);
+        CHECK(probes_there.load() == 1);
+        CHECK(cpu_made.load() == 0);
+        CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, second->luid));
+        CHECK_FALSE(rig.supervisor.HangGated());
+    } else {
+        CHECK(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 5000ms));
+        CHECK(probes.load() == 0);
+        CHECK(rig.supervisor.HangGated());  // the GPU still needs its test
+    }
+}
+
+// The CPU records after a hang when a game starts on the gated GPU. The move there waits for the test
+// encode, over several rechecks, and is still logged as the game's.
+TEST_CASE("gpu: a move for the game that waited on a test encode is logged as the game's" *
+          doctest::test_suite("gpu")) {
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto gpu = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    const auto cpu = PickEncodeAdapter(adapters, "cpu", {});
+    if (!gpu || gpu->backend == EncoderBackend::X264 || !cpu) {
+        MESSAGE("no hardware encode adapter: skipped");
+        return;
+    }
+    const std::wstring log_path = Log::Init();
+    REQUIRE_FALSE(log_path.empty());
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     gone{false}, probe_ends{false};
+    std::atomic<uint32_t> hw_made{0}, cpu_made{0}, probes{0};
+    PipelineRig rig(L"game-gated");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID* game) -> std::optional<EncodeAdapter> { return gone.load() && !game ? *cpu : *gpu; },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == EncoderBackend::X264) {
+            ++cpu_made;
+            return CreateVideoEncoder(backend);
+        }
+        const bool first = ++hw_made == 1;
+        if (first) gone = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        ++probes;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        while (!probe_ends.load())
+            if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                r.verdict = HealthVerdict::kStopped;
+                break;
+            }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return cpu_made.load() == 1 && !rig.supervisor.Rebuilding(); }, 40000ms));
+
+    std::ifstream log(log_path, std::ios::binary | std::ios::ate);
+    REQUIRE(log);
+    rig.supervisor.SetGameGpu(gpu->luid);
+    REQUIRE(WaitFor([&] { return probes.load() == 1; }, 5000ms));
+    Sleep(1500);  // several rechecks, none of them the game's change
+    CHECK(hw_made.load() == 1);
+    probe_ends = true;
+    REQUIRE(WaitFor([&] { return hw_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 10000ms));
+    const std::string logged((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    CHECK(logged.find("the game renders on another GPU") != std::string::npos);
+    CHECK(logged.find("the GPU encode.adapter wants is back") == std::string::npos);
+}
+
+// Another GPU records (a game ran there) when the pick goes back to the one whose encoder hung. A
+// rebuild for another reason keeps recording where it was; the hung GPU is still tested meanwhile.
+// Not on a second GPU that hangs as well: reopening it would only leak again.
+TEST_CASE("gpu: a rebuild on another GPU stays there while the hung one is untested" * doctest::test_suite("gpu")) {
+    bool other_hangs = false;
+    SUBCASE("the other GPU works") {}
+    SUBCASE("the other GPU hangs too") { other_hangs = true; }
+
+    const auto adapters = EnumerateAdapters(nullptr);
+    const auto hung = PickEncodeAdapter(adapters, "auto", EncoderProbeCapsSnapshot());
+    std::optional<EncodeAdapter> other;
+    if (hung && hung->backend != EncoderBackend::X264)
+        for (const AdapterFacts& a : adapters) {
+            if (a.software || SameLuid(a.luid, hung->luid)) continue;
+            const EncoderBackend b = a.vendor_id == kVendorNvidia  ? EncoderBackend::Nvenc
+                                     : a.vendor_id == kVendorIntel ? EncoderBackend::Qsv
+                                                                   : EncoderBackend::Amf;
+            if (b != hung->backend) other = EncodeAdapter{b, a.luid, a.description};
+        }
+    if (!other) {
+        MESSAGE("needs two GPUs of different makes: skipped");
+        return;
+    }
+    // Declared before the rig: its destructor joins the watchdog that calls the lambdas reading them.
+    std::atomic<bool>     on_other{false}, probe_ends{false};
+    std::atomic<uint32_t> hung_made{0}, other_made{0}, probes{0};
+    PipelineRig rig(L"hung-other-gpu");
+    rig.supervisor.SetAdapterResolver(
+        [&](const LUID*, const LUID*) -> std::optional<EncodeAdapter> { return on_other.load() ? *other : *hung; },
+        500ms);
+    rig.supervisor.SetEncoderFactory([&](EncoderBackend backend) -> std::unique_ptr<IVideoEncoder> {
+        if (backend == other->backend) {
+            ++other_made;
+            on_other = false;  // the pick goes back once this one records
+            if (other_hangs) return std::make_unique<LeakingEncoder>(true);
+            return CreateVideoEncoder(EncoderBackend::X264);  // closes without a leak
+        }
+        const bool first = ++hung_made == 1;
+        if (first) on_other = true;  // by the time it has hung
+        return std::make_unique<LeakingEncoder>(first);
+    });
+    rig.supervisor.SetHealthProbe([&](const EncoderHealthRequest&, HANDLE stop) {
+        ++probes;
+        EncoderHealthResult r;
+        r.verdict = HealthVerdict::kPassed;
+        while (!probe_ends.load())
+            if (WaitForSingleObject(stop, 20) == WAIT_OBJECT_0) {
+                r.verdict = HealthVerdict::kStopped;
+                break;
+            }
+        return r;
+    });
+    rig.Start();
+    REQUIRE(WaitFor([&] { return other_made.load() == 1; }, 15000ms));
+    CHECK(rig.supervisor.HangGated());
+    if (other_hangs) {
+        Sleep(4000);  // it hangs within a second; then several polls
+        CHECK(rig.supervisor.Rebuilding());
+        CHECK(other_made.load() == 1);
+    } else {
+        REQUIRE(WaitFor([&] { return probes.load() == 1 && !rig.supervisor.Rebuilding(); }, 10000ms));
+        PipelineSupervisor::SupervisorReconfigParams req;
+        req.tier         = ApplyTier::Rebuild;
+        req.fps          = kFps;
+        req.bitrate_kbps = kBitrateKbps;
+        req.keyframe_sec = kKeyframeSec;
+        const bool asked = rig.supervisor.RequestReconfigure(req);
+        const bool stayed =
+            asked && WaitFor([&] { return other_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 5000ms);
+        CHECK(asked);
+        CHECK(stayed);
+        CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, other->luid));
+    }
+    CHECK(hung_made.load() == 1);
+    probe_ends = true;
+    REQUIRE(WaitFor([&] { return hung_made.load() == 2 && !rig.supervisor.Rebuilding(); }, 15000ms));
+    CHECK(SameLuid(rig.supervisor.CurrentEncodeAdapter().luid, hung->luid));
+    CHECK_FALSE(rig.supervisor.HangGated());
 }
 
 }  // namespace ombra::test

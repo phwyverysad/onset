@@ -11,10 +11,14 @@
 
 #include <cmath>
 
+#include "ombra-ui/hud_screen.h"
 #include "ombra-ui/clips_screen.h"
+#include "ombra-ui/marker_icon.h"
 #include "ombra-ui/overlay_window.h"
+#include "ombra-ui/panel_window.h"
 #include "ombra-ui/screens.h"
 #include "ombra-ui/setup_screen.h"
+#include "ombra-ui/popup_window.h"
 #include "ombra-ui/toast_window.h"
 #include "ombra-ui/pipe_client.h"
 #include "ombra-ui/ui/attached_panel.h"
@@ -22,15 +26,18 @@
 #include "ombra-ui/ui/disk_location.h"
 #include "ombra-ui/ui/flex.h"
 #include "ombra-ui/ui/notes_sheet.h"
+#include "ombra-ui/ui/panel_view.h"
 #include "ombra-ui/ui/theme.h"
 #include "support/h264_fixture.h"
 #include "support/test_env.h"
 #include "ombra/clip_file.h"
 #include "ombra/config.h"
+#include "ombra/displays_down.h"
 #include "ombra/mux.h"
 #include "ombra/json.h"
 #include "ombra/paths.h"
 #include "ombra/screenshot.h"
+#include "ombra/sent_records.h"
 #include "ombra/toast_events.h"
 #include "ombra/util.h"
 
@@ -49,6 +56,8 @@
 #include <map>
 #include <typeinfo>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -72,11 +81,15 @@ public:
     bool        set_config_ok = true;
     bool        set_config_no_answer = false;
     std::string set_config_error;
+    std::map<std::string, JsonValue> canned;  // a test's own answer for a type, before the ones below
+    std::map<std::string, JsonValue> last;    // the latest request of each type
 
     std::optional<JsonValue> Request(JsonValue req, DWORD /*timeout_ms*/) override {
         const auto* type_v = req.Find("type");
         const std::string type = (type_v && type_v->type == JsonValue::Type::String) ? type_v->str : "";
         ++counts[type];
+        last[type] = req;
+        if (const auto it = canned.find(type); it != canned.end()) return it->second;
 
         if (type == "preview_config") {
             JsonValue resp = JsonValue::MakeObject();
@@ -164,9 +177,13 @@ public:
     void RequestRepaint() override { ++repaint_count; }
     void SwitchScreen(ActiveScreen) override {}
     ModalButtons   last_modal_buttons;
+    std::wstring   last_modal_note;
+    std::function<void()> while_modal_open;  // what happens before the answer
     void ShowModal(const std::wstring&, const std::wstring&, bool, std::function<void()> on_confirm,
-                   std::function<void()>, ModalButtons buttons) override {
+                   std::function<void()>, ModalButtons buttons, const std::wstring& note) override {
         ++modal_count;
+        last_modal_note = note;
+        if (while_modal_open) while_modal_open();
         last_modal_buttons = std::move(buttons);
         // Tests never need to decline a confirm-gated path -- auto-confirming keeps
         // StageAudioGainForTest-style tests simple.
@@ -261,6 +278,8 @@ public:
     // real out-of-order-arrival hazard async introduces.
     bool                          defer_set_config_replies = false;
     std::vector<std::function<void()>> pending_set_config_replies;
+    std::string defer_type;  // requests of this type wait in `deferred` for the test to run them
+    std::vector<std::function<void()>> deferred;
     void RequestAsync(JsonValue req, DWORD timeout_ms,
                       std::function<void(std::optional<JsonValue>)> on_result) override {
         const JsonValue* type = req.Find("type");
@@ -269,7 +288,9 @@ public:
             auto resp = pipe.Request(req, timeout_ms);
             if (on_result) on_result(resp);
         };
-        if (defer_set_config_replies && is_set_config) {
+        if (type && !defer_type.empty() && type->str == defer_type) {
+            deferred.push_back(std::move(run));
+        } else if (defer_set_config_replies && is_set_config) {
             pending_set_config_replies.push_back(std::move(run));
         } else {
             run();
@@ -474,6 +495,79 @@ TEST_CASE("ui: setup finishes with one set_config of the recommendation, and mar
     CHECK(patch->Find("audio.sources")->arr.size() == 2);
     CHECK(FirstRunComplete());
     DeleteFileW(FirstRunMarkerPath().c_str());
+}
+
+// The engine tests the clip folder; the setup warns only on its answer, never on a guess.
+TEST_CASE("ui: setup asks the engine about the clip folder and keeps its answer") {
+    FakeScreenHost host;
+    {
+        SetupScreen setup(&host);
+        setup.Open(nullptr, nullptr);  // the fake has no answer for check_folder
+        CHECK(host.pipe.counts["check_folder"] == 1);
+        const JsonValue* root = host.pipe.last["check_folder"].Find("root");
+        REQUIRE(root);
+        CHECK(root->str == ombra::Config{}.output_root);  // as the config holds it, unresolved
+        CHECK(setup.FolderState().writable);
+    }
+    JsonValue refused = JsonValue::MakeObject();
+    refused.Set("ok", JsonValue::MakeBool(true));
+    refused.Set("writable", JsonValue::MakeBool(false));
+    refused.Set("reason", JsonValue::MakeStr("read_only"));
+    refused.Set("instead", JsonValue::MakeStr("D:\\Onset"));
+    host.pipe.canned["check_folder"] = refused;
+    SetupScreen setup(&host);
+    setup.Open(nullptr, nullptr);
+    CHECK_FALSE(setup.FolderState().writable);
+    CHECK(setup.FolderState().reason == "read_only");
+    CHECK(setup.FolderState().instead == L"D:\\Onset");
+    CHECK(setup.FolderState().instead_known);
+    refused.Set("instead", JsonValue::MakeStr(""));
+    refused.Set("instead_unchecked", JsonValue::MakeBool(true));
+    host.pipe.canned["check_folder"] = refused;
+    setup.Open(nullptr, nullptr);
+    CHECK(setup.FolderState().instead.empty());
+    CHECK_FALSE(setup.FolderState().instead_known);  // the warning can't say nowhere takes clips
+    CHECK_FALSE(setup.FolderState().cfa);
+    // Controlled Folder Access: block mode plus the error it gives a blocked create.
+    refused.Set("reason", JsonValue::MakeStr("blocked"));
+    refused.Set("controlled_folder_access", JsonValue::MakeStr("block"));
+    refused.Set("error_code", JsonValue::MakeNum(2));
+    host.pipe.canned["check_folder"] = refused;
+    setup.Open(nullptr, nullptr);
+    CHECK(setup.FolderState().cfa);
+    refused.Set("error_code", JsonValue::MakeNum(5));  // denied by something else while CFA is on
+    host.pipe.canned["check_folder"] = refused;
+    setup.Open(nullptr, nullptr);
+    CHECK_FALSE(setup.FolderState().cfa);
+    // Opening again starts from no answer: a refusal isn't kept past the request that found it.
+    host.pipe.canned["check_folder"] = JsonValue::MakeObject();
+    setup.Open(nullptr, nullptr);
+    CHECK(setup.FolderState().writable);
+}
+
+TEST_CASE("ui: the setup's notification places never touch each other") {
+    for (const bool attached : {true, false})
+        for (const float w : {234.0f, 386.0f, 520.0f}) {
+            const auto slots = SetupScreen::NotifySlots(w, 160, attached);
+            for (size_t i = 0; i < slots.size(); ++i) {
+                CHECK(slots[i].left >= 0);
+                CHECK(slots[i].right <= w);
+                for (size_t j = i + 1; j < slots.size(); ++j) {
+                    const auto &a = slots[i], &b = slots[j];
+                    CHECK((a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top));
+                }
+            }
+        }
+}
+
+TEST_CASE("ui: a long path keeps its drive and as many of its last folders as fit") {
+    const std::wstring path = L"C:\\Users\\Someone\\Videos\\Onset";
+    const auto upto = [](size_t n) { return [n](const std::wstring& s) { return s.size() <= n; }; };
+    CHECK(ShortenPath(path, upto(100)) == path);
+    CHECK(ShortenPath(path, upto(20)) == L"C:\\\x2026\\Videos\\Onset");
+    CHECK(ShortenPath(path, upto(10)) == L"C:\\\x2026\\Onset");
+    CHECK(ShortenPath(path, upto(3)) == path);  // nothing shorter fits: the caller's ellipsis cuts it
+    CHECK(ShortenPath(L"Onset", upto(2)) == L"Onset");
 }
 
 TEST_CASE("ui: an unfinished setup keeps coming back, until its last appearance") {
@@ -2012,6 +2106,44 @@ TEST_CASE("ui: Home's Instant Replay tile says Off while switched off, not what 
     CHECK_FALSE(screen.BufferToggleCheckedForTest());
 }
 
+TEST_CASE("ui: Home keeps the replay ready with one display down, and a recording says what it misses") {
+    FakeScreenHost host;
+    HomeScreen screen(&host);
+    JsonValue cfg = JsonValue::MakeObject();
+    cfg.Set("buffer.seconds", JsonValue::MakeNum(60));
+    JsonValue config = JsonValue::MakeObject();
+    config.Set("config", std::move(cfg));
+    JsonValue mine = JsonValue::MakeObject();
+    mine.Set("recording", JsonValue::MakeNum(1));
+    mine.Set("seconds", JsonValue::MakeNum(10));
+    const auto update = [&](const ombra::DisplaysDown& down) {
+        JsonValue status = JsonValue::MakeObject();
+        status.Set("enabled", JsonValue::MakeBool(true));
+        status.Set("armed", JsonValue::MakeBool(true));
+        status.Set("my_recording", mine);
+        JsonValue conditions = JsonValue::MakeArray();
+        if (down.Any()) {
+            JsonValue c = JsonValue::MakeObject();
+            c.Set("kind", JsonValue::MakeStr("recording_down"));
+            if (down.Partial()) c.Set("displays", ombra::DisplaysDownToJson(down));
+            conditions.arr.push_back(std::move(c));
+        }
+        status.Set("conditions", std::move(conditions));
+        screen.UpdateState(&status, &config);
+        screen.UpdateRecording(status, GetTickCount64() + 1);
+    };
+    update({});
+    const std::wstring healthy = screen.RecordTileForTest().detail;
+    update({1, 2, 2, false});
+    CHECK(screen.ReplayDetailForTest() == L"Last 60 s ready");
+    CHECK(screen.RecordTileForTest().detail == L"No picture from Display 2");
+    CHECK(screen.RecordTileForTest().detail_warn);
+    update({2, 2, 0, false});
+    CHECK(screen.RecordTileForTest().detail == L"No picture right now");
+    update({});
+    CHECK(screen.RecordTileForTest().detail == healthy);
+}
+
 TEST_CASE("ui: a recording's time formats as m:ss, then h:mm:ss, and ticks on locally") {
     CHECK(FormatElapsed(0) == L"0:00");
     CHECK(FormatElapsed(40.9) == L"0:40");
@@ -2123,6 +2255,31 @@ TEST_CASE("ui: Home's Record tile starts from now or seconds back, and shows the
     status.Set("armed", JsonValue::MakeBool(true));
     screen.UpdateState(&status, nullptr);
     CHECK(screen.RecordTileForTest().from.selected == 1);  // the pick came back with the replay
+
+    // Recording is down: nothing new is held, so it starts now and says why.
+    const auto with_down = [&](const ombra::DisplaysDown& down) {
+        JsonValue conditions = JsonValue::MakeArray();
+        if (down.Any()) {
+            JsonValue c = JsonValue::MakeObject();
+            c.Set("kind", JsonValue::MakeStr("recording_down"));
+            if (down.Partial()) c.Set("displays", ombra::DisplaysDownToJson(down));
+            conditions.arr.push_back(std::move(c));
+        }
+        status.Set("conditions", std::move(conditions));
+        screen.UpdateState(&status, nullptr);
+    };
+    with_down({2, 2, 0, false});
+    CHECK_FALSE(screen.RecordTileForTest().from.enabled);
+    CHECK(screen.RecordTileForTest().from.selected == 0);
+    CHECK(screen.RecordTileForTest().from.tooltip == L"No picture right now");
+    tile.on_click();
+    REQUIRE(host.sent.size() == 4);
+    CHECK_FALSE(host.sent[3].Find("before"));
+    with_down({1, 2, 2, false});  // the other display still holds its last seconds
+    CHECK(screen.RecordTileForTest().from.enabled);
+    CHECK(screen.RecordTileForTest().from.selected == 1);
+    with_down({});
+    CHECK(screen.RecordTileForTest().from.selected == 1);
 }
 
 TEST_CASE("ui: Home's Record tile opens on the last pick, and a config older than a pick doesn't undo it") {
@@ -2196,6 +2353,33 @@ TEST_CASE("ui: HomeScreen lays its three tiles on one centered row, stats clear 
     CHECK(stats.top > screen.HintBarBoundsForTest().bottom - 0.5f);
 }
 
+TEST_CASE("ui: HomeScreen's row tiles stay tall enough for their words in a short body") {
+    FakeScreenHost host;
+    HomeScreen screen(&host);
+    screen.UpdateState(nullptr, nullptr);
+    const auto& z = host.GetTheme().size;
+    // The smallest disc, title, state and live line above the foot, a card's padding at each end.
+    const float need = 2 * z.card_padding() + z.control_sm() + z.space_md() + LineHeight(TypeRole::Title) +
+                       2 * z.space_xxs() + LineHeight(TypeRole::Body) + LineHeight(TypeRole::Caption) +
+                       z.control_sm() + 2 * z.space_sm();
+    for (const float s : {1.0f, 1.5f}) {
+        for (const float w : {480.0f, 700.0f}) {
+            CAPTURE(s);
+            CAPTURE(w);
+            const D2D1_SIZE_F box = screen.Measure(w * s, 220.0f * s, s, 600.0f * s);
+            CHECK(box.width <= w * s + 0.01f);
+            screen.Layout(D2D1::RectF(0, 0, box.width, box.height), s);
+            const D2D1_RECT_F a = screen.ReplayCardBoundsForTest();
+            CHECK(a.bottom - a.top >= need * s - 0.01f);
+            CHECK(a.left >= -0.01f);
+            CHECK(screen.OpenRecordingsCardBoundsForTest().right <= box.width + 0.01f);
+            CHECK(screen.StatsBoundsForTest().bottom <= box.height + 0.01f);
+            // A screen with less height than that takes what there is.
+            CHECK(screen.Measure(w * s, 220.0f * s, s, box.height - 10 * s).height == doctest::Approx(box.height - 10 * s));
+        }
+    }
+}
+
 TEST_CASE("ui: HomeScreen's column layout stacks wide tiles and fills the box it measured") {
     FakeScreenHost host;
     HomeScreen screen(&host);
@@ -2203,7 +2387,7 @@ TEST_CASE("ui: HomeScreen's column layout stacks wide tiles and fills the box it
     screen.SetColumn(true);
     for (const float s : {1.0f, 1.5f}) {
         CAPTURE(s);
-        const D2D1_SIZE_F box = screen.Measure(1100.0f * s, 300.0f * s, s);
+        const D2D1_SIZE_F box = screen.Measure(1100.0f * s, 300.0f * s, s, 600.0f * s);
         CHECK(box.width < box.height);  // a column suits the panel on a side edge
         CHECK(box.height == doctest::Approx(screen.ColumnHeight(s)));  // what the overlay checks fits
         screen.Layout(D2D1::RectF(0, 0, box.width, box.height), s);
@@ -2361,6 +2545,168 @@ TEST_CASE("ui: attached-panel path is concave on the edge side and convex away f
         }
         CHECK_FALSE(Filled(path.Get(), far_x, far_y));
     }
+}
+
+TEST_CASE("ui: a corner panel fills its screen corner, with a fillet on both edges") {
+    auto factory = MakeD2DFactory();
+    REQUIRE(factory);
+    const float b = 12.0f, w = 300.0f, h = 60.0f;
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        const bool right = (i & 1) != 0, bottom = (i & 2) != 0;
+        const D2D1_RECT_F c = D2D1::RectF(right ? 1000 - w : 0, bottom ? 600 - h : 0, right ? 1000 : w, bottom ? 600 : h);
+        auto path = BuildCornerPanelPath(factory.Get(), c, right, bottom, b, b);
+        REQUIRE(path);
+        const auto filled = [&](float u, float v) {  // from the screen's corner inwards
+            return Filled(path.Get(), right ? 1000 - u : u, bottom ? 600 - v : v);
+        };
+        CHECK(filled(0.5f, 0.5f));                 // the screen's corner itself, square
+        CHECK(filled(w / 2, h / 2));
+        CHECK(filled(w + 0.5f, 0.5f));             // both fillets, concave
+        CHECK_FALSE(filled(w + b - 1, b - 1));
+        CHECK(filled(0.5f, h + 0.5f));
+        CHECK_FALSE(filled(b - 1, h + b - 1));
+        CHECK_FALSE(filled(w - 0.5f, h - 0.5f));   // the free corner, convex
+    }
+}
+
+TEST_CASE("ui: a toast's window holds its card, its gap or its fillets, on the chosen edge") {
+    const RECT area{100, 50, 2020, 1090};
+    for (int i = 0; i < kToastSpots; ++i) {
+        for (const bool attached : {false, true}) {
+            CAPTURE(i);
+            CAPTURE(attached);
+            const auto spot = static_cast<ToastSpot>(i);
+            const ToastPlacement p = PlaceToast(spot, attached, area, 300, 64, 11.5f, 1.0f);
+            CHECK(p.card.right - p.card.left == 300);
+            CHECK(p.card.bottom - p.card.top == 64);
+            CHECK(p.x >= area.left);
+            CHECK(p.y >= area.top);
+            CHECK(p.x + p.w <= area.right);
+            CHECK(p.y + p.h <= area.bottom);
+            // The card's gap to the area's edges, on screen.
+            const float left = p.x + p.card.left - area.left, right = area.right - (p.x + p.card.right);
+            const float top = p.y + p.card.top - area.top, bottom = area.bottom - (p.y + p.card.bottom);
+            if (ToastSpotCenter(spot)) CHECK(left == right);
+            else CHECK((ToastSpotRight(spot) ? right : left) == (attached ? 0.0f : 4.0f));
+            CHECK((ToastSpotTop(spot) ? top : bottom) == (attached ? 0.0f : 24.0f));
+            if (!attached) continue;
+            // Room for the fillets: along the edge, and down the side in a corner.
+            if (ToastSpotCenter(spot) || ToastSpotRight(spot)) CHECK(p.card.left == 12.0f);
+            if (ToastSpotCenter(spot) || !ToastSpotRight(spot)) CHECK(p.w - p.card.right == 12.0f);
+            CHECK(p.h == (ToastSpotCenter(spot) ? 64 : 76));
+        }
+    }
+}
+
+TEST_CASE("ui: an attached toast floats past a panel at its edge, and covers it with no room") {
+    const RECT screen{0, 0, 1920, 1080}, work{0, 0, 1920, 1032};
+    // As a pill and a card differ: the size may depend on the look.
+    const auto size  = [](bool attached) { return attached ? SIZE{300, 64} : SIZE{280, 60}; };
+    const auto stand = [&](const std::vector<RECT>& panels, bool attached) {
+        return StandToast(panels, ToastSpot::BottomRight, attached, screen, work, size, 12.0f, 1.0f);
+    };
+    const auto bottom = [](const ToastStand& s) { return s.at.y + s.at.card.bottom; };
+
+    const ToastStand usual = stand({}, true);
+    CHECK(usual.attached);
+    CHECK(bottom(usual) == 1080);  // the screen's edge
+    CHECK(bottom(stand({}, false)) == 1008);  // the work area's
+
+    const ToastStand past = stand({{1700, 900, 1920, 1080}}, true);
+    CHECK_FALSE(past.attached);
+    CHECK(bottom(past) == 892);
+    CHECK(past.at.card.right - past.at.card.left == 280);
+
+    const RECT full{1500, 0, 1920, 1080};
+    for (const bool attached : {true, false}) {
+        CAPTURE(attached);
+        const ToastStand over = stand({full}, attached);
+        CHECK(over.attached == attached);
+        CHECK(bottom(over) == bottom(stand({}, attached)));
+    }
+}
+
+TEST_CASE("ui: a toast goes past the panels in its way") {
+    const RECT area{100, 50, 2020, 1130};
+    const auto place = [&](const std::vector<RECT>& panels, ToastSpot spot, bool attached = false, float s = 1.0f) {
+        return PlaceToastPast(panels, spot, attached, area, 300, 64, 12.0f, s);
+    };
+    const auto top    = [](const ToastPlacement& p) { return p.y + p.card.top; };
+    const auto bottom = [](const ToastPlacement& p) { return p.y + p.card.bottom; };
+
+    // Nothing in its way: its usual place, whatever stands elsewhere.
+    const std::vector<RECT> elsewhere = {{1000, 500, 1100, 600}, {-500, 50, 90, 1130}};
+    for (int i = 0; i < kToastSpots; ++i)
+        for (const bool attached : {false, true}) {
+            CAPTURE(i);
+            CAPTURE(attached);
+            const auto usual = PlaceToast(static_cast<ToastSpot>(i), attached, area, 300, 64, 12.0f, 1.0f);
+            const auto p     = place(elsewhere, static_cast<ToastSpot>(i), attached);
+            REQUIRE(p);
+            CHECK(p->x == usual.x);
+            CHECK(p->y == usual.y);
+        }
+
+    // 8 past the panel, away from the edge, and not moved sideways.
+    const auto down = place({{116, 66, 300, 200}}, ToastSpot::TopLeft);
+    REQUIRE(down);
+    CHECK(top(*down) == 208);
+    CHECK(down->x == PlaceToast(ToastSpot::TopLeft, false, area, 300, 64, 12.0f, 1.0f).x);
+    const auto up = place({{1800, 1000, 2004, 1114}}, ToastSpot::BottomRight);
+    REQUIRE(up);
+    CHECK(bottom(*up) == 992);
+    const auto centre = place({{900, 50, 1200, 90}}, ToastSpot::TopCenter, false, 2.0f);
+    REQUIRE(centre);
+    CHECK(top(*centre) == 106);  // the gap at 200%
+    CHECK(centre->y == 90);      // its window starts at the panel, so its slide doesn't cross it
+    CHECK(centre->h == 80);
+    const auto low = place({{900, 1090, 1200, 1130}}, ToastSpot::BottomCenter);
+    REQUIRE(low);
+    CHECK(bottom(*low) == 1082);
+    CHECK(low->y + low->h == 1090);
+
+    // Past every one, in whatever order they are found; another spot's wide one counts too.
+    const RECT a{116, 66, 300, 130}, b{116, 138, 300, 300}, wide{300, 320, 1800, 400};
+    for (const auto& panels : {std::vector<RECT>{a, b, wide}, {wide, b, a}, {b, a, wide}}) {
+        const auto p = place(panels, ToastSpot::TopLeft);
+        REQUIRE(p);
+        CHECK(top(*p) == 408);
+    }
+
+    // Attached needs the edge; and no room is no place, not one past the other edge.
+    CHECK_FALSE(place({{100, 50, 312, 132}}, ToastSpot::TopLeft, true));
+    CHECK(place({{100, 50, 312, 1034}}, ToastSpot::TopLeft));  // 1034 + 8 + 64 + 24 = 1130
+    CHECK_FALSE(place({{100, 50, 312, 1035}}, ToastSpot::TopLeft));
+    CHECK_FALSE(place({{100, 145, 312, 1130}}, ToastSpot::BottomLeft));
+}
+
+TEST_CASE("ui: a panel is in a toast's way within the gap between them, at the monitor's scale") {
+    const RECT toast{1600, 0, 1920, 80};
+    CHECK(PanelInWay(toast, {1800, 0, 1920, 50}, 1.0f));
+    CHECK(PanelInWay(toast, {1800, 87, 1920, 200}, 1.0f));
+    CHECK_FALSE(PanelInWay(toast, {1800, 88, 1920, 200}, 1.0f));
+    CHECK(PanelInWay(toast, {1800, 88, 1920, 200}, 2.0f));
+    CHECK_FALSE(PanelInWay(toast, {1400, 0, 1592, 80}, 1.0f));
+    CHECK(PanelInWay(toast, {1400, 0, 1593, 80}, 1.0f));
+}
+
+TEST_CASE("ui: a panel's way out and back starts and ends in place, and can be read midway") {
+    for (const bool ease_out : {false, true}) {
+        CAPTURE(ease_out);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, -1) == 0.25f);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 0) == 0.25f);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 0.2) == 1);
+        CHECK(CurveAt(0.25f, 1, 0.2, ease_out, 9) == 1);
+    }
+    CHECK(CurveAt(0, 1, 0.2, /*ease_out=*/false, 0.1) == doctest::Approx(0.125));
+    CHECK(CurveAt(1, 0, 0.2, /*ease_out=*/true, 0.1) == doctest::Approx(0.125));
+}
+
+TEST_CASE("ui: every notification position in the config has its own place") {
+    const char* const keys[kToastSpots] = {"top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center"};
+    for (int i = 0; i < kToastSpots; ++i) CHECK(ParseToastSpot(keys[i]) == static_cast<ToastSpot>(i));
+    CHECK(ParseToastSpot("nonsense") == ToastSpot::TopRight);
 }
 
 TEST_CASE("ui: screen frame is a ring with rounded inner corners") {
@@ -2651,6 +2997,333 @@ struct HeadlessDraw {
     }
 };
 
+// ---- On-screen panels (ui/panel_view.h) ----------------------------------------------------------
+namespace {
+std::unique_ptr<PanelView> MakePanel(const std::string& json, PanelView::Pictures pictures = {}) {
+    std::string error;
+    auto        layout = ombra::ParsePanelLayout(ombra::ParseJson(json), error);
+    INFO(error);
+    REQUIRE(layout);
+    auto view = std::make_unique<PanelView>();
+    view->Set(std::move(*layout), std::move(pictures));
+    return view;
+}
+// Draws it at 0,0 in its own size; the size comes back.
+D2D1_SIZE_F DrawPanel(HeadlessDraw& h, PanelView& view) {
+    struct Drawn {
+        PanelView&  view;
+        D2D1_SIZE_F size;
+        void Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
+            view.Draw(dc, t, s, D2D1::RectF(0, 0, size.width, size.height));
+        }
+    } drawn{view, view.Measure(h.theme, 1.0f)};
+    h.Draw(drawn);
+    return drawn.size;
+}
+bool Near(const D2D1_COLOR_F& c, float r, float g, float b) {
+    INFO(c.r, " ", c.g, " ", c.b, " ", c.a);
+    const bool same = std::abs(c.r - r) < 0.02f && std::abs(c.g - g) < 0.02f && std::abs(c.b - b) < 0.02f && c.a > 0.98f;
+    CHECK(same);
+    return same;
+}
+}  // namespace
+
+TEST_CASE("panel view: every icon name draws an icon") {
+    for (const std::string_view name : ombra::kPanelIcons) {
+        INFO(std::string(name));
+        CHECK(PanelIcon(name) != IconType::None);
+    }
+    CHECK(PanelIcon("nope") == IconType::None);
+}
+
+TEST_CASE("panel view: sizes add up, at any scale") {
+    HeadlessDraw h;
+    REQUIRE(h.ok);
+    const std::string bars = R"({"panel":"p","pad":10,"layout":{"row":[{"bar":1,"width":40,"height":8},{"bar":1,"width":20,"height":30}],"gap":5}})";
+    const auto        view = MakePanel(bars);
+    CHECK(view->Measure(h.theme, 1.0f).width == 85);
+    CHECK(view->Measure(h.theme, 1.0f).height == 50);
+    CHECK(view->Measure(h.theme, 1.5f).width == 128);  // whole pixels, up
+    // Nothing is larger than the largest panel.
+    CHECK(MakePanel(R"({"panel":"p","layout":{"text":")" + std::string(250, 'W') + R"(","size":40}})")->Measure(h.theme, 1.0f).width == 480);
+    // A number that changes keeps the panel's size.
+    const auto number = [&](const char* text) {
+        return MakePanel(std::string(R"({"panel":"p","layout":{"text":")") + text + R"("}})")->Measure(h.theme, 1.0f).width;
+    };
+    CHECK(number("111") == number("888"));
+}
+
+TEST_CASE("panel view: a text stays within its max_width in a wider place") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const std::string text = R"({"text":")" + std::string(60, 'W') + R"(","color":"#ffffff","max_width":90)";
+    const std::string bar  = R"({"bar":1,"width":200,"height":4,"color":"#0000ff"})";
+    const std::string card = R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":)";
+    // Whether anything but the background is drawn between two columns of pixels, below the bar.
+    const auto drawn = [&](UINT from, UINT to) {
+        for (UINT x = from; x < to; ++x)
+            if (h.Pixel(x, 14).r > 0.1f) return true;
+        return false;
+    };
+    for (const std::string& layout : {R"({"column":[)" + bar + "," + text + R"(}],"gap":0,"align":"stretch"})",
+                                      R"({"column":[)" + bar + R"(,{"row":[)" + text + R"(,"grow":1},{"bar":1,"width":4,"height":1,"color":"#0000ff"}]}],"gap":0,"align":"stretch"})"}) {
+        INFO(layout);
+        const auto view = MakePanel(card + layout + "}");
+        DrawPanel(h, *view);
+        CHECK(drawn(0, 90));
+        CHECK_FALSE(drawn(91, 194));
+    }
+    const auto end = MakePanel(card + R"({"column":[)" + bar + "," + text + R"(,"align":"end"}],"gap":0,"align":"stretch"}})");
+    DrawPanel(h, *end);
+    CHECK_FALSE(drawn(0, 109));
+    CHECK(drawn(110, 200));
+}
+
+TEST_CASE("panel view: grow, bars and own colours land where they should") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"background":"#0000ff","layout":{"column":[
+        {"bar":0.5,"width":200,"height":20,"color":"#ff0000","track":"#00ff00"},
+        {"row":[{"bar":1,"width":20,"height":20,"color":"#ffffff"},{"text":"","grow":1},{"bar":1,"width":20,"height":20,"color":"#ff0000"}]}],"gap":10}})");
+    const D2D1_SIZE_F size = DrawPanel(h, *view);
+    CHECK(size.width == 200);
+    CHECK(size.height == 50);
+    Near(h.Pixel(50, 10), 1, 0, 0);
+    Near(h.Pixel(150, 10), 0, 1, 0);
+    Near(h.Pixel(100, 25), 0, 0, 1);   // the gap
+    Near(h.Pixel(10, 40), 1, 1, 1);
+    Near(h.Pixel(190, 40), 1, 0, 0);   // pushed to the far end
+    CHECK(h.Pixel(250, 40).a == 0);
+}
+
+TEST_CASE("panel view: an item's opacity fades all it holds as one, and keeps its place") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+        {"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5},
+        {"row":[{"bar":1,"width":40,"height":40,"color":"#ffffff"}],"background":"#ff0000","opacity":0.5},
+        {"row":[{"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5}],"opacity":0.5},
+        {"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0},
+        {"bar":1,"width":40,"height":40,"color":"#ffffff"}],"gap":0}})");
+    CHECK(DrawPanel(h, *view).width == 200);
+    Near(h.Pixel(20, 20), 0.5f, 0.5f, 0.5f);
+    Near(h.Pixel(60, 20), 0.5f, 0.5f, 0.5f);  // no red through the bar
+    Near(h.Pixel(100, 20), 0.25f, 0.25f, 0.25f);
+    Near(h.Pixel(140, 20), 0, 0, 0);
+    Near(h.Pixel(180, 20), 1, 1, 1);  // and what follows isn't faded
+}
+
+TEST_CASE("panel view: buttons are where they are drawn, and show the pointer") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto json = [](const char* icon) {
+        return std::string(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+            {"button":"play","icon":")") + icon + R"("},{"button":"off","icon":"stop","enabled":false},
+            {"row":[{"button":"gone","icon":"stop"}],"opacity":0},{"button":"next","text":"Next"}],"gap":10}})";
+    };
+    const auto        view = MakePanel(json("play"));
+    const D2D1_SIZE_F size = view->Measure(h.theme, 1.0f);
+    CHECK(size.height == 28);
+    const auto buttons = view->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, size.width, size.height));
+    REQUIRE(buttons.size() == 2);
+    CHECK(buttons[0].id == "play");
+    CHECK(buttons[0].rect.left == 0);
+    CHECK(buttons[0].rect.right == 28);
+    CHECK(buttons[1].id == "next");
+    CHECK(buttons[1].rect.left == 114);  // the two between keep their places
+    CHECK(buttons[1].rect.right == size.width);
+    // Cut at a card with less room, and out of it.
+    const auto cut = view->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, 20, 28));
+    REQUIRE(cut.size() == 1);
+    CHECK(cut[0].rect.right == 20);
+    // At the smallest scale, for a card elsewhere.
+    const D2D1_SIZE_F little = view->Measure(h.theme, 0.85f);
+    const auto        at    = view->Buttons(h.theme, 0.85f, D2D1::RectF(100, 50, 100 + little.width, 50 + little.height));
+    REQUIRE(at.size() == 2);
+    CHECK(at[0].rect.left == 100);
+    CHECK(at[1].rect.right <= 100 + little.width);
+
+    // A long text gives way: the button after it stays on the card.
+    const auto        longer = MakePanel(R"({"panel":"p","pad":0,"layout":{"row":[{"button":"a","text":")" + std::string(200, 'W') +
+                                  R"("},{"button":"b","icon":"next"}],"gap":10}})");
+    const D2D1_SIZE_F full   = longer->Measure(h.theme, 1.0f);
+    const auto        both   = longer->Buttons(h.theme, 1.0f, D2D1::RectF(0, 0, full.width, full.height));
+    REQUIRE(both.size() == 2);
+    CHECK(both[1].rect.right == full.width);
+    CHECK(both[1].rect.right - both[1].rect.left == 28);
+
+    // Beside the icon: nothing at rest, lighter under the pointer, lighter still held down.
+    const auto shade = [&] {
+        DrawPanel(h, *view);
+        return h.Pixel(14, 3).r;
+    };
+    CHECK(shade() < 0.01f);
+    CHECK(view->Point("play", false));
+    CHECK_FALSE(view->Point("play", false));
+    const float over = shade();
+    CHECK(over > 0.05f);
+    CHECK(view->Point("play", true));
+    const float held = shade();
+    CHECK(held > over + 0.03f);
+    // The panel sent again keeps it, by the button's name.
+    std::string error;
+    view->Set(*ombra::ParsePanelLayout(ombra::ParseJson(json("pause")), error));
+    CHECK(shade() == held);
+    CHECK(view->Point("", false));
+    CHECK(shade() < 0.01f);
+}
+
+TEST_CASE("panels: the user's opacity for what a panel holds replaces the layout's own") {
+    HeadlessDraw h(300, 200);
+    REQUIRE(h.ok);
+    ombra::PanelFeed::Item item;
+    item.addon = "a";
+    item.id    = "p";
+    item.spot  = "top_left";
+    item.panel = ombra::ParseJson(R"({"panel":"p","pad":0,"radius":0,"background":"#000000","layout":{"row":[
+        {"bar":1,"width":40,"height":40,"color":"#ffffff"},{"bar":1,"width":40,"height":40,"color":"#ffffff","opacity":0.5}],"gap":0,"opacity":0.5}})");
+    PanelBoard board;
+    // Of each bar, what is drawn over the black card.
+    const auto check = [&](std::optional<double> opacity, float first, float second) {
+        item.content_opacity = opacity;
+        board.Set({1, {item}});
+        board.Place(h.theme, RECT{0, 0, 300, 200}, 1.0f);
+        REQUIRE(board.Windows().size() == 1);
+        const RECT at = board.Windows()[0].items.at(0).rect;
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        board.Draw(h.dc.Get(), h.theme, 1.0f, board.Windows()[0]);
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+        Near(h.Pixel(at.left + 20, at.top + 20), first, first, first);
+        Near(h.Pixel(at.left + 60, at.top + 20), second, second, second);
+        CHECK(h.Pixel(at.left + 20, at.top + 20).a > 0.99f);  // the card isn't faded
+    };
+    check(std::nullopt, 0.5f, 0.25f);
+    check(1, 1, 0.5f);
+    check(0.2, 0.2f, 0.1f);
+}
+
+TEST_CASE("panel view: a tight row never draws a picture or bar over what is beside it") {
+    HeadlessDraw h(500, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"row":[
+        {"row":[{"bar":1,"width":200,"height":40,"color":"#ff0000"}]},{"text":")" + std::string(200, 'W') + R"("},
+        {"bar":1,"width":40,"height":40,"color":"#0000ff"}],"gap":0}})");
+    CHECK(DrawPanel(h, *view).width == 480);
+    Near(h.Pixel(180, 20), 1, 0, 0);
+    CHECK(h.Pixel(202, 2).a == 0);     // the text's place, above its letters
+    Near(h.Pixel(460, 20), 0, 0, 1);   // whole, at the end
+}
+
+TEST_CASE("panel view: a column's align places rows, unless they fill its width") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto draw = [&](const char* row, const char* align) {
+        const auto view = MakePanel(std::string(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"column":[
+            {"bar":1,"width":200,"height":20,"color":"#00ff00"},{"row":[)") + row + R"(]}],"gap":0,"align":")" + align + R"("}})");
+        DrawPanel(h, *view);
+    };
+    const char* red = R"({"bar":1,"width":20,"height":20,"color":"#ff0000"})";
+    draw(red, "center");
+    Near(h.Pixel(100, 30), 1, 0, 0);
+    CHECK(h.Pixel(10, 30).a == 0);
+    draw(red, "end");
+    Near(h.Pixel(190, 30), 1, 0, 0);
+    // A bar without a width takes what is left of its place.
+    draw(R"({"bar":1,"width":20,"height":20,"color":"#ff0000"},{"bar":1,"height":20,"color":"#0000ff"})", "center");
+    Near(h.Pixel(10, 30), 1, 0, 0);
+    Near(h.Pixel(100, 30), 0, 0, 1);
+    Near(h.Pixel(185, 30), 0, 0, 1);
+}
+
+TEST_CASE("panel view: what is in a panel stays inside its round corners") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":0,"radius":20,"layout":{"row":[{"text":"","min_width":100},{"bar":0,"width":20,"height":60}],"background":"#ff0000"}})");
+    DrawPanel(h, *view);
+    CHECK(h.Pixel(1, 1).a == 0);
+    Near(h.Pixel(50, 30), 1, 0, 0);
+}
+
+TEST_CASE("panel view: a graph with one end given stays inside it") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = [&](const char* ends) {
+        return MakePanel(std::string(R"({"panel":"p","pad":0,"radius":0,"opacity":0,"layout":{"graph":[1,2],"width":60,"height":40,"color":"#ff0000")") + ends + "}}");
+    };
+    DrawPanel(h, *view(R"(,"min":5)"));
+    CHECK(h.Pixel(30, 39).a > 0.5f);  // along the bottom
+    CHECK(h.Pixel(30, 20).a == 0);
+    DrawPanel(h, *view(R"(,"max":0)"));
+    CHECK(h.Pixel(30, 0).a > 0.5f);   // along the top
+}
+
+TEST_CASE("panel view: attached panels keep their colours inside one rounded shape") {
+    HeadlessDraw h(300, 200);
+    REQUIRE(h.ok);
+    struct Shape {
+        void Draw(ID2D1DeviceContext* dc, const Theme&, float) {
+            DrawAttachedShape(dc, ToastSpot::TopLeft, D2D1::RectF(0, 0, 200, 100), 20,
+                              {{0, 50, D2D1::ColorF(1, 0, 0)}, {50, 100, D2D1::ColorF(0, 0, 1)}});
+        }
+    } shape;
+    h.Draw(shape);
+    Near(h.Pixel(100, 49), 1, 0, 0);
+    Near(h.Pixel(100, 50), 0, 0, 1);
+    Near(h.Pixel(202, 1), 1, 0, 0);    // the fillet along the top edge
+    Near(h.Pixel(1, 102), 0, 0, 1);    // and down the left one
+    CHECK(h.Pixel(199, 99).a == 0);    // the free corner is round
+}
+
+TEST_CASE("panel view: opacity fades the card, not what is in it") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const auto view = MakePanel(R"({"panel":"p","pad":10,"radius":0,"opacity":0,"layout":{"bar":1,"width":40,"height":20,"color":"#ff0000"}})");
+    DrawPanel(h, *view);
+    CHECK(h.Pixel(5, 5).a == 0);
+    Near(h.Pixel(30, 20), 1, 0, 0);
+}
+
+TEST_CASE("panel view: a picture is whole in its place, a missing one leaves it empty") {
+    HeadlessDraw h(300, 100);
+    REQUIRE(h.ok);
+    const std::string json = R"({"panel":"p","pad":0,"radius":0,"background":"#0000ff","layout":{"picture":"a.png","width":60,"height":20}})";
+    const auto red = std::make_shared<FileIcon>();
+    red->w = red->h = 2;
+    for (int i = 0; i < 4; ++i) red->bgra.insert(red->bgra.end(), {0, 0, 255, 255});
+    const auto with = MakePanel(json, [&](const std::string& path) { return path == "a.png" ? red : nullptr; });
+    DrawPanel(h, *with);
+    Near(h.Pixel(30, 10), 1, 0, 0);
+    Near(h.Pixel(10, 10), 0, 0, 1);  // square, so not stretched to 60
+    const auto without = MakePanel(json);
+    CHECK(DrawPanel(h, *without).width == 60);
+    Near(h.Pixel(30, 10), 0, 0, 1);
+}
+
+TEST_CASE("ui: an icon is as see-through as the brush it is drawn with") {
+    HeadlessDraw d(48, 48);
+    REQUIRE(d.ok);
+    struct Icon {
+        float alpha;
+        void Draw(ID2D1DeviceContext* dc, const Theme& t, float) {
+            Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> b;
+            dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), &b);
+            DrawIcon(dc, t, IconType::Kill, 24, 24, 48, b.Get());
+        }
+    };
+    // The strongest pixel on the row through the middle, where the ring and its ticks cross.
+    const auto strongest = [&](float alpha) {
+        Icon icon{alpha};
+        d.Draw(icon);
+        float most = 0;
+        for (UINT x = 0; x < d.width; ++x) most = (std::max)(most, d.Pixel(x, 24).a);
+        return most;
+    };
+    CHECK(strongest(1.0f) > 0.95f);
+    CHECK(strongest(0.4f) == doctest::Approx(0.4f).epsilon(0.05));
+    CHECK(strongest(1.0f) > 0.95f);  // the icon is shared: the last use's opacity doesn't stay
+}
+
 TEST_CASE("ui: release notes read as headings, bullets and paragraphs") {
     const std::string md =
         "### Added\r\n\r\n- `ombra help` lists every command\r\n  with one line each.\r\n\r\n"
@@ -2717,7 +3390,7 @@ TEST_CASE("ui: Home no longer shows an update plate, and asks no update_status")
     HomeScreen screen(&host);
     screen.UpdateState(nullptr, nullptr);
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
-    const float plain = screen.Measure(1280, 800, 1.0f).height;
+    const float plain = screen.Measure(1280, 800, 1.0f, 1000).height;
 
     UpdateView v;
     v.state = "ready";
@@ -2726,7 +3399,7 @@ TEST_CASE("ui: Home no longer shows an update plate, and asks no update_status")
     v.latest = "0.2.9";
     v.notes = {{"0.2.9", "- A change worth a line of its own."}};
     screen.SeedUpdateForSnapshot(v);
-    CHECK(screen.Measure(1280, 800, 1.0f).height == doctest::Approx(plain));  // no plate added
+    CHECK(screen.Measure(1280, 800, 1.0f, 1000).height == doctest::Approx(plain));  // no plate added
 
     // A real status refresh doesn't ask the engine about updates from Home either.
     JsonValue status = JsonValue::MakeObject();
@@ -3104,18 +3777,16 @@ D2D1_POINT_2F RowCenter(const MenuPopup& m, const wchar_t* label, const Theme& t
     return D2D1::Point2F(-1, -1);
 }
 
-// The submenu's show delay on a hand-driven clock, with motion off: the delay is a timer, not a fade.
+// The submenu's show delay on a hand-driven clock.
 double g_menu_now = 1000.0;
 struct MenuClock {
     MenuClock() {
         g_menu_now = 1000.0;
         motion::SetClockForTest([] { return g_menu_now; });
-        motion::SetForcedOff(true);
         motion::TakeRunning();
     }
     ~MenuClock() {
         motion::SetClockForTest(nullptr);
-        motion::SetForcedOff(false);
     }
 };
 
@@ -3322,6 +3993,15 @@ std::shared_ptr<CardContainer> FindContainerIn(const std::shared_ptr<Widget>& w,
     }
     return nullptr;
 }
+// Every T under `w`, in page order.
+template <class T>
+void FindAllIn(const std::shared_ptr<Widget>& w, std::vector<std::shared_ptr<T>>& out) {
+    if (auto t = std::dynamic_pointer_cast<T>(w)) out.push_back(t);
+    if (auto c = std::dynamic_pointer_cast<CardContainer>(w))
+        for (const auto& r : c->rows) FindAllIn(r, out);
+    if (auto f = std::dynamic_pointer_cast<FlexWidget>(w))
+        for (const auto& it : f->items) FindAllIn(it.widget, out);
+}
 std::shared_ptr<CardContainer> PageCard(const SettingsScreen& screen, const wchar_t* title) {
     for (const auto& w : screen.PageChildrenForTest()) {
         if (auto c = FindContainerIn(w, title)) return c;
@@ -3368,7 +4048,8 @@ TEST_CASE("ui: Appearance shows a setting's dependents only while they apply") {
         CAPTURE(key);
         CHECK(screen.ControlForTest(key));  // the event table's Popup and Sound columns
     }
-    CHECK(screen.ControlForTest("ui.toast_position"));       // its own corner picture
+    CHECK(screen.ControlForTest("ui.toast_position"));       // its own picture
+    CHECK(screen.ControlForTest("ui.toast_attach"));
     CHECK(screen.ControlForTest("ui.toast_style"));
     screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(false));
     CHECK(screen.ControlForTest("ui.toast_enabled"));
@@ -3403,6 +4084,21 @@ TEST_CASE("ui: every toast event sits on exactly one Notifications row, and the 
     c.ui_toast_on_problem = false;
     CHECK_FALSE(ombra::ToastPopupOn(c, L"cpu_encoder"));
     CHECK(ombra::ToastPopupOn(c, L"buffer_on"));
+    // A recording's bad end shows with either row on.
+    for (const wchar_t* e : {L"record_disk_low", L"record_write_failed", L"record_failed", L"record_ended_driver", L"record_ended_gpu"}) {
+        c.ui_toast_on_record = c.ui_toast_sound_on_record = true;
+        c.ui_toast_on_problem = c.ui_toast_sound_on_problem = false;
+        CHECK(ombra::ToastPopupOn(c, e));
+        CHECK(ombra::ToastSoundOn(c, e));
+        c.ui_toast_on_record = c.ui_toast_sound_on_record = false;
+        CHECK_FALSE(ombra::ToastPopupOn(c, e));
+        CHECK_FALSE(ombra::ToastSoundOn(c, e));
+        c.ui_toast_on_problem = true;
+        CHECK(ombra::ToastPopupOn(c, e));
+        c.ui_toast_on_problem = false;
+    }
+    c.ui_toast_on_record = true;
+    CHECK_FALSE(ombra::ToastPopupOn(c, L"recording_down"));  // about the buffer too: Problems alone
     c.ui_toast_enabled = false;  // the master switch silences every row
     CHECK_FALSE(ombra::ToastPopupOn(c, L"buffer_on"));
 }
@@ -3425,11 +4121,59 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     CHECK(failed.note == L"Upload refused");
     CHECK(failed.detail.empty());  // the add-on's sentence replaces the generic detail
 
+    ombra_ui::ToastCard down;
+    p = {};
+    p.seconds = 200;
+    REQUIRE(ombra_ui::ToastCardFor(L"save_recording_down", p, &down));
+    CHECK(down.title == L"Nothing to save");
+    CHECK(down.detail == L"Recording has been down for 3 min");
+    CHECK(down.tone == ombra_ui::ToastCard::Tone::Danger);
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_gpu", {}, &down));
+    CHECK(down.title == L"Not recording");
+    CHECK(down.detail == L"The GPU stopped responding");
+    p = {};
+    p.displays_down = {1, 2, 2, false};
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_some", p, &down));
+    CHECK(down.title == L"Display 2 isn't recording");
+    CHECK(down.detail == L"Capture keeps failing");
+    CHECK(down.tone == ombra_ui::ToastCard::Tone::Warning);
+    REQUIRE(ombra_ui::ToastCardFor(L"recording_down_some_gpu", {}, &down));
+    CHECK(down.title == L"Some displays aren't recording");
+
+    ombra_ui::ToastCard some;
+    p = {};
+    p.partly = {1, 2, false, true};
+    REQUIRE(ombra_ui::ToastCardFor(L"save_partly", p, &some));
+    CHECK(some.title == L"Saved 1 of 2 parts");
+    CHECK(some.detail == L"Save again to retry the rest");
+    CHECK(some.tone == ombra_ui::ToastCard::Tone::Warning);
+
     ombra_ui::ToastCard plain;
     REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &plain));
     CHECK_FALSE(plain.title.empty());
     CHECK(plain.note.empty());
     CHECK_FALSE(ombra_ui::ToastCardFor(L"not_an_event", {}, &plain));
+}
+
+TEST_CASE("ui: an add-on's picture takes the save mark's place on its toast, one that can't be read doesn't") {
+    ombra_ui::Theme t;
+    ombra_ui::ToastCard card, brand;
+    ombra::NoticeParams p;
+    p.app = L"Motion blur";
+    p.reason = L"This clip has no rounds in it. Pick one from a match.";
+    REQUIRE(ombra_ui::ToastCardFor(L"addon_failed", p, &card));
+    const float plain = card.GlyphDip(t);
+    CHECK(plain == t.size.control());
+    card.picture.picture = std::make_shared<const FileIcon>(FileIcon{L"gone.png"});
+    CHECK(card.GlyphDip(t) == plain);
+    card.picture.picture = std::make_shared<const FileIcon>(FileIcon{L"blur.png", 1, 1, {0, 0, 0, 255}});
+    brand.brand = true;
+    CHECK(card.GlyphDip(t) == brand.GlyphDip(t));
+    CHECK(card.GlyphDip(t) > plain);
+    CHECK(card.NoteTextW(t, 1.0f) == brand.NoteTextW(t, 1.0f));  // the reason wraps beside it
+    // A card worded again for another event keeps no picture.
+    REQUIRE(ombra_ui::ToastCardFor(L"save_failed", {}, &card));
+    CHECK_FALSE(card.HasPicture());
 }
 
 TEST_CASE("ui: an Earlier row links to where the file went, else the log for a failure") {
@@ -3459,6 +4203,21 @@ TEST_CASE("ui: an Earlier row links to where the file went, else the log for a f
     CHECK(e.detail == L"Tool · Upload refused");
 
     n = {};
+    n.event = L"save_partly";
+    n.params.partly = {1, 2, true, false};
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.title == L"Saved 1 of 2 clips");
+    CHECK(e.action == ombra_ui::NoticeAction::ShowLog);
+    CHECK(e.detail.empty());  // the link says it
+    n.params.app = L"Tool";
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.detail == L"Tool");
+    n.params.last_resort.folder = L"D:\\Ombra";
+    REQUIRE(ombra_ui::EarlierItemFor(n, &e));
+    CHECK(e.action == ombra_ui::NoticeAction::OpenFolder);
+    CHECK(e.detail == L"Tool");  // the log isn't what the link opens
+
+    n = {};
     n.event = L"cpu_encoder";
     REQUIRE(ombra_ui::EarlierItemFor(n, &e));
     CHECK(e.action == ombra_ui::NoticeAction::None);  // a warning with no file to show
@@ -3470,9 +4229,9 @@ TEST_CASE("ui: a toast's sound follows its row's Sound switch, apart from its po
     using ombra::ToastSound;
     for (const auto& r : ombra::kToastEventRows) {
         CAPTURE(ombra::NarrowUtf8(std::wstring(r.event)));
-        // Every problem sounds like one; only the pending save has none (its result makes it).
+        // Every problem sounds like one; only a pending save and a held clip have none (the result makes it).
         CHECK((r.row == ombra::ToastRow::kProblems) == (r.sound == ToastSound::kProblem));
-        CHECK((r.sound == ToastSound::kNone) == (r.event == L"save"));
+        CHECK((r.sound == ToastSound::kNone) == (r.event == L"save" || r.event == L"clip_held"));
     }
     CHECK(ombra::ToastSoundFor(L"save_nothing_new") == ToastSound::kNeutral);
     CHECK(ombra::ToastSoundFor(L"not_an_event") == ToastSound::kProblem);
@@ -3655,6 +4414,7 @@ TEST_CASE("ui: every Appearance and Notifications setting has a control on one o
     }
     for (const auto& spec : specs) {
         if (!spec.implemented || (spec.group != "Appearance" && spec.group != "Notifications")) continue;
+        if (std::string_view(spec.key) == "ui.toast_with_panel") continue;  // in the HUD editor only
         CAPTURE(spec.key);
         CHECK(found.count(spec.key));
     }
@@ -3706,7 +4466,7 @@ TEST_CASE("ui: the cursor is a hand over controls and an arrow elsewhere") {
     screen.Layout(D2D1::RectF(0, 0, 1280, 450), 1.0f);
     const float sy = 40.0f;
     REQUIRE(screen.MaxScrollForTest() >= sy);
-    sw = screen.ControlForTest("ui.toast_style");  // lower down: still in view once scrolled
+    sw = screen.ControlForTest("ui.toast_attach");  // lower down: still in view once scrolled
     REQUIRE(sw);
     const D2D1_RECT_F hs = sw->bounds;
     REQUIRE(hs.top - sy > 0.0f);
@@ -3813,6 +4573,788 @@ TEST_CASE("ui: Replay length's Custom steps a length of its own") {
     CHECK(staged() == -1.0);  // the saved length
     CHECK_FALSE(custom());
     CHECK(menu()->options[menu()->selected] == L"2 min");
+}
+
+namespace {
+void PressAt(SettingsScreen& screen, const Widget& w) {
+    const D2D1_POINT_2F pt = D2D1::Point2F((w.bounds.left + w.bounds.right) * 0.5f,
+                                           (w.bounds.top + w.bounds.bottom) * 0.5f - screen.ScrollYForTest());
+    screen.OnMouseDown(pt);
+    screen.OnMouseUp(pt);
+}
+// The focused controls of a page, wherever they sit.
+std::vector<Widget*> FocusedIn(const SettingsScreen& screen) {
+    std::vector<Widget*> open, found;
+    for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+    while (!open.empty()) {
+        Widget* w = open.back();
+        open.pop_back();
+        if (w->focused) found.push_back(w);
+        w->AppendChildren(open);
+    }
+    return found;
+}
+}  // namespace
+
+// Space chooses what has the keys; the eye and the action link are the mouse's.
+TEST_CASE("ui: a key on a display or a tile chooses it, never its hide or action spot") {
+    int hidden = 0, acted = 0;
+    ScreenControl screen;
+    screen.focused = true;
+    screen.on_hide = [&] { ++hidden; };
+    CHECK(screen.OnKeyDown(VK_SPACE));
+    CHECK(screen.selected);
+    CHECK(screen.OnKeyDown(VK_RETURN));
+    CHECK_FALSE(screen.selected);
+
+    TileControl tile;
+    tile.focused = tile.multi = true;
+    tile.on_hide = [&] { ++hidden; };
+    tile.on_action = [&] { ++acted; };
+    CHECK(tile.OnKeyDown(VK_SPACE));
+    CHECK(tile.selected);
+    CHECK(hidden == 0);
+    CHECK(acted == 0);
+    tile.enabled = false;
+    CHECK_FALSE(tile.OnKeyDown(VK_SPACE));
+    CHECK(tile.selected);
+}
+
+TEST_CASE("ui: Space or Enter opens a folder row, a fold and a shortcut, only with the focus") {
+    int browsed = 0, folded = 0, clicked = 0, recording = 0;
+    PathControl path;
+    path.on_browse = [&] { ++browsed; };
+    FoldRow fold;
+    fold.on_toggle = [&] { ++folded; };
+    RowButton line;
+    line.on_click = [&] { ++clicked; };
+    KeyCaptureControl keys;
+    keys.on_recording_changed = [&](bool on) { recording += on; };
+    const std::vector<Control*> all{&path, &fold, &line, &keys};
+    for (Control* c : all) {
+        CHECK_FALSE(c->OnKeyDown(VK_RETURN));
+        c->focused = true;
+        CHECK_FALSE(c->OnKeyDown(VK_RIGHT));
+        c->enabled = false;
+        CHECK_FALSE(c->OnKeyDown(VK_SPACE));
+        c->enabled = true;
+        CHECK(c->OnKeyDown(VK_RETURN));
+    }
+    for (Control* c : {all[0], all[1], all[2]}) CHECK(c->OnKeyDown(VK_SPACE));
+    CHECK_FALSE(keys.OnKeyDown(VK_SPACE));  // recording: its keys come another way
+    CHECK(browsed == 2);
+    CHECK(folded == 2);
+    CHECK(clicked == 2);
+    CHECK(recording == 1);
+}
+
+TEST_CASE("ui: arrows pick an accent, and the custom swatch waits for Enter") {
+    int changed = 0, edited = 0;
+    ColorPickerControl colors;
+    colors.presets.resize(3);
+    colors.selected = 1;
+    colors.focused = true;
+    colors.on_change = [&](int) { ++changed; };
+    colors.on_edit_custom = [&](const D2D1_RECT_F&) { ++edited; };
+    CHECK(colors.OnKeyDown(VK_RIGHT));
+    CHECK(colors.selected == 2);
+    CHECK(colors.OnKeyDown(VK_RIGHT));
+    CHECK(colors.cursor == 3);
+    CHECK(colors.selected == 2);
+    CHECK_FALSE(colors.OnKeyDown(VK_RIGHT));
+    CHECK(changed == 1);
+    CHECK(edited == 0);
+    CHECK(colors.OnKeyDown(VK_RETURN));
+    CHECK(edited == 1);
+    CHECK(colors.cursor == 3);  // where the editor closes back to
+    CHECK(colors.focus_visible);
+}
+
+TEST_CASE("ui: arrows walk the theme tiles, and New waits for Enter") {
+    using Kind = ThemePickerControl::Kind;
+    ThemePickerControl themes;
+    for (int i = 0; i < 7; ++i) themes.tiles.push_back({i == 6 ? Kind::New : Kind::Palette, L"Theme", {}});
+    themes.selected = 0;
+    themes.focused = true;
+    std::vector<int> chosen;
+    themes.on_change = [&](int i) { chosen.push_back(i); };
+    LayoutContext ctx;
+    const Theme theme;
+    ctx.theme = &theme;
+    const float h = themes.Measure(LayoutConstraints::Available(500), ctx).height;
+    themes.Arrange(D2D1::RectF(0, 0, 500, h), ctx);
+    CHECK_FALSE(themes.OnKeyDown(VK_LEFT));
+    CHECK_FALSE(themes.OnKeyDown(VK_UP));
+    CHECK(themes.OnKeyDown(VK_DOWN));  // the tile under the first, so not its neighbour
+    CHECK(themes.selected > 1);
+    CHECK(themes.OnKeyDown(VK_UP));
+    CHECK(themes.selected == 0);
+    for (int i = 0; i < 6; ++i) CHECK(themes.OnKeyDown(VK_RIGHT));
+    CHECK(themes.selected == 5);
+    CHECK(themes.cursor == 6);
+    CHECK(themes.focus_visible);
+    CHECK(chosen.back() == 5);
+    CHECK(themes.OnKeyDown(VK_SPACE));
+    CHECK(chosen.back() == 6);
+}
+
+TEST_CASE("ui: an arrow moves the panel that way, through the middle") {
+    PanelPositionControl panel;
+    panel.options = {L"left", L"center", L"right", L"top", L"bottom"};
+    panel.selected = 0;
+    panel.focused = true;
+    CHECK_FALSE(panel.OnKeyDown(VK_LEFT));  // already there: the page may use the key
+    CHECK(panel.OnKeyDown(VK_RIGHT));
+    CHECK(panel.selected == 1);
+    CHECK(panel.OnKeyDown(VK_RIGHT));
+    CHECK(panel.selected == 2);
+    CHECK(panel.OnKeyDown(VK_UP));
+    CHECK(panel.selected == 3);
+    CHECK(panel.OnKeyDown(VK_DOWN));
+    CHECK(panel.selected == 1);
+    CHECK_FALSE(panel.OnKeyDown(VK_SPACE));
+}
+
+TEST_CASE("ui: the sent list's lines take keys and clicks, its buttons after the open one") {
+    SentList list;
+    list.items.resize(3);
+    for (int i = 0; i < 3; ++i) list.items[i].id = "sent:" + std::to_string(i);
+    list.open = 1;
+    std::vector<int> toggled;
+    list.on_toggle = [&](int i) { toggled.push_back(i); };
+    LayoutContext ctx;
+    const Theme theme;
+    ctx.theme = &theme;
+    list.Arrange(D2D1::RectF(0, 0, 800, 600), ctx);
+    std::vector<Widget*> kids;
+    list.AppendChildren(kids);
+    REQUIRE(kids.size() == 6);
+    CHECK(kids[0] == list.folder.get());
+    CHECK(kids[2]->id == "sent:1");
+    CHECK(kids[3] == list.copy.get());
+    CHECK(kids[4] == list.notepad.get());
+    kids[5]->focused = true;
+    CHECK(list.OnKeyDown(VK_RETURN));
+    const D2D1_RECT_F r = list.RowRect(0);
+    CHECK(list.OnMouseDown(D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2)));
+    CHECK(toggled == std::vector<int>{2, 0});
+    CHECK(kids[1]->focused);
+    CHECK_FALSE(kids[5]->focused);
+    bool row_had_keys = true;  // Copy rebuilds the page, which hands the focus on to the row that has it
+    list.copy->on_click = [&] { row_had_keys = kids[1]->focused; };
+    const D2D1_RECT_F c = list.copy->bounds;
+    CHECK(list.OnMouseDown(D2D1::Point2F((c.left + c.right) / 2, (c.top + c.bottom) / 2)));
+    list.OnMouseUp(D2D1::Point2F((c.left + c.right) / 2, (c.top + c.bottom) / 2));
+    CHECK_FALSE(row_had_keys);
+}
+
+TEST_CASE("ui: a tile grid takes keys and keeps one tile chosen") {
+    TileGrid grid;
+    for (int i = 0; i < 3; ++i) grid.tiles.push_back(std::make_shared<TileControl>());
+    grid.tiles[0]->selected = true;
+    grid.tiles[2]->focused = true;
+    int changes = 0;
+    grid.tiles[2]->on_change = [&](bool) { ++changes; };
+    CHECK_FALSE(grid.OnKeyDown(VK_LEFT));
+    CHECK(grid.tiles[0]->selected);
+    CHECK(grid.OnKeyDown(VK_SPACE));
+    CHECK(changes == 1);
+    CHECK_FALSE(grid.tiles[0]->selected);
+    CHECK(grid.tiles[2]->selected);
+    std::vector<Widget*> kids;
+    grid.AppendChildren(kids);
+    CHECK(kids.size() == 3);
+}
+
+TEST_CASE("ui: the displays beside a game tile take keys; the game tile doesn't") {
+    auto diagram = std::make_shared<MonitorDiagram>();
+    diagram->screens.push_back(std::make_shared<ScreenControl>());
+    diagram->screens[0]->focused = true;
+    RecordingSources both;
+    both.game = std::make_shared<TileControl>();
+    both.game->focused = true;
+    both.displays = diagram;
+    CHECK(both.OnKeyDown(VK_SPACE));
+    CHECK(diagram->screens[0]->selected);
+    CHECK_FALSE(both.game->selected);
+    std::vector<Widget*> kids;
+    both.AppendChildren(kids);
+    CHECK(kids == std::vector<Widget*>{diagram.get()});
+
+    RecordingSources alone;
+    alone.game = both.game;
+    CHECK_FALSE(alone.OnKeyDown(VK_SPACE));
+    kids.clear();
+    alone.AppendChildren(kids);
+    CHECK(kids.empty());
+}
+
+// Tab, and the focus kept over a rebuild, find a control by its id.
+TEST_CASE("ui: every stop on every Settings page has an id of its own") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen.InitSchema(RealSpecs(), &config);
+    std::set<std::string> problems;
+    const auto check = [&](const std::string& where) {
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        std::map<std::string, int> seen;
+        for (Control* c : screen.KeyStopsForTest()) {
+            std::string what = where + ": " + typeid(*c).name();
+            if (auto* b = dynamic_cast<ButtonControl*>(c)) what += " " + ombra::NarrowUtf8(b->label);
+            if (c->id.empty()) problems.insert(what + " has no id");
+            else if (++seen[c->id] == 2) problems.insert(what + " repeats " + c->id);
+        }
+    };
+    screen.SeedGamesForSnapshot();
+    screen.SeedRecordingGpusForSnapshot();
+    screen.SeedAddonsForSnapshot();
+    for (int rail = kRailCapture; rail <= kRailAddons; ++rail) {
+        screen.SetActiveRail(rail);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto* tabs = screen.SubTabBarForTest();
+        const int n = tabs ? static_cast<int>(tabs->tabs.size()) : 1;
+        for (int sub = 0; sub < n; ++sub) {
+            screen.SetActiveSubTab(sub);
+            check("page " + std::to_string(rail) + "/" + std::to_string(sub));
+        }
+    }
+    screen.SetActiveRail(kRailCapture);
+    screen.SetActiveSubTab(0);
+    screen.SeedMonitorsForSnapshot(3, true);
+    check("monitors");
+    screen.SeedWindowsForSnapshot(4, "");
+    check("windows");
+    screen.SetActiveSubTab(1);
+    screen.SeedAudioForSnapshot(0.0f);
+    check("audio");
+    screen.SetActiveRail(kRailAdvanced);
+    screen.SetActiveSubTab(1);
+    for (const char* state : {"idle", "checking", "downloading", "available", "ready", "installing", "failed"})
+        for (const char* kind : {"installer", "portable"}) {
+            screen.SeedUpdateForSnapshot(state, kind, "9.9.9");
+            check(std::string("update ") + state + " " + kind);
+        }
+    screen.SetActiveRail(kRailAppearance);
+    screen.SetActiveSubTab(kLook);
+    screen.OpenThemeGalleryForTest(true);
+    check("themes");
+    screen.SetActiveRail(kRailAddons);
+    for (const auto& a : screen.AddonsForTest()) {
+        screen.OpenAddonPage(a.id);
+        check("add-on " + a.id);
+        // Every game row open.
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->id.ends_with(":fold")) {
+                c->focused = true;
+                c->OnKeyDown(VK_RETURN);
+                break;
+            }
+        check("add-on " + a.id + " unfolded");
+    }
+    screen.OpenAddonPage("");
+    screen.SetActiveSubTab(0);
+    for (const char* kind : {"confined", "full", "update", "refused"}) {
+        screen.SeedAddonOfferForSnapshot(kind);
+        check(std::string("offer ") + kind);
+    }
+    for (const char* state : {"list", "missing", "offline", "stale", "downloading", "refused", "offer"}) {
+        screen.SeedCatalogForSnapshot(state);
+        check(std::string("browse ") + state);
+    }
+    screen.SetActiveRail(kRailCapture);
+    screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+    check("save bar");
+    // This fork locks the page while an edit is staged (Save/Discard first), so clear the staged
+    // change before moving on to the Diagnostics page below.
+    screen.DiscardAllForTest();
+    // One sent record, open.
+    namespace fs = std::filesystem;
+    const fs::path dir = ombra::sent_records::Dir();
+    fs::create_directories(dir);
+    const fs::path record = dir / L"9c0d1e2f.txt";
+    std::ofstream(record) << ombra::sent_records::kErrorTitle << "9c0d1e2f\n\nEvent:\n{}\n";
+    screen.SetActiveRail(kRailAdvanced);
+    screen.SetActiveSubTab(1);
+    screen.ReloadSentRecords();
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    for (Control* c : screen.KeyStopsForTest())
+        if (c->id.starts_with("sent:")) {
+            c->focused = true;
+            c->OnKeyDown(VK_RETURN);
+            break;
+        }
+    check("sent record");
+    CHECK(screen.SentListForTest()->open == 0);
+    fs::remove(record);
+    for (const auto& p : problems) FAIL_CHECK(p);
+}
+
+namespace {
+void HoldShift(bool on) {  // this thread's key state, which GetKeyState reads
+    BYTE keys[256] = {};
+    if (on) keys[VK_SHIFT] = 0x80;
+    SetKeyboardState(keys);
+}
+}  // namespace
+
+TEST_CASE("ui: Tab goes round every stop of a Settings page and Shift+Tab back, each in view") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1100, 460), 1.0f); };
+    std::set<std::string> problems;
+    const auto round = [&](const std::string& where) {
+        layout();
+        std::vector<std::string> ids;
+        for (Control* c : screen.KeyStopsForTest()) ids.push_back(c->id);
+        REQUIRE(!ids.empty());
+        const auto at = [&]() -> Control* {
+            Control* on = nullptr;
+            for (Control* c : screen.KeyStopsForTest())
+                if (c->focused) {
+                    if (on) problems.insert(where + ": both " + on->id + " and " + c->id + " focused");
+                    on = c;
+                }
+            return on;
+        };
+        // From nothing to the last stop, so that the next Tab is on the first.
+        for (Control* c : screen.KeyStopsForTest()) c->focused = c->focus_visible = false;
+        screen.KeyStopsForTest().back()->focused = true;
+        const auto step = [&](const std::string& want) {
+            screen.OnKeyDown(VK_TAB);
+            screen.RebuildForTest();  // as a reply landing does
+            layout();
+            Control* on = at();
+            if (!on || on->id != want) {
+                problems.insert(where + ": on " + (on ? on->id : "nothing") + ", not " + want);
+                return;
+            }
+            if (!on->focus_visible) problems.insert(where + ": no ring on " + want);
+            bool in_page = false;
+            std::vector<Widget*> open;
+            for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+            while (!open.empty() && !in_page) {
+                Widget* w = open.back();
+                open.pop_back();
+                in_page = w == on;
+                w->AppendChildren(open);
+            }
+            if (!in_page) return;
+            const D2D1_RECT_F view = screen.PageViewForTest(), r = on->FocusRect();
+            const float y = screen.PageScrollForTest();
+            const bool top_in = r.top - y >= view.top - 0.5f && r.top - y < view.bottom;
+            const bool fits = r.bottom - r.top <= view.bottom - view.top;
+            if (!top_in || (fits && r.bottom - y > view.bottom + 0.5f)) problems.insert(where + ": out of view: " + want);
+            const D2D1_RECT_F clip = screen.ScrollAreaForTest().ClipRect(host.GetTheme(), 1.0f);
+            const float room = host.GetTheme().size.focus_room() - 0.01f;
+            if (r.left - room < clip.left || r.right + room > clip.right || r.top - y - room < clip.top ||
+                (fits && r.bottom - y + room > clip.bottom))
+                problems.insert(where + ": ring cut off: " + want);
+        };
+        for (const auto& id : ids) step(id);
+        step(ids.front());
+        HoldShift(true);
+        for (size_t i = ids.size(); i-- > 0;) step(ids[i]);
+        HoldShift(false);
+    };
+    screen.SeedGamesForSnapshot();
+    screen.SeedAddonsForSnapshot();
+    for (int rail = kRailCapture; rail <= kRailAddons; ++rail) {
+        screen.SetActiveRail(rail);
+        layout();
+        const auto* tabs = screen.SubTabBarForTest();
+        const int n = tabs ? static_cast<int>(tabs->tabs.size()) : 1;
+        for (int sub = 0; sub < n; ++sub) {
+            screen.SetActiveSubTab(sub);
+            round("page " + std::to_string(rail) + "/" + std::to_string(sub));
+        }
+    }
+    screen.SetActiveRail(kRailAppearance);
+    screen.SetActiveSubTab(kLook);
+    screen.OpenThemeGalleryForTest(true);
+    round("themes");
+    screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+    round("themes, Save bar up");
+    for (const auto& p : problems) FAIL_CHECK(p);
+}
+
+TEST_CASE("ui: the keys stay where they were when Settings changes under them") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f); };
+    const auto key = [&](UINT vk) {
+        const bool took = screen.OnKeyDown(vk);
+        layout();
+        return took;
+    };
+    const auto on = [&] {
+        std::string id;
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->focused) id += c->id + ";";
+        return id;
+    };
+    const auto tab_to = [&](const std::string& id) {
+        for (int i = 0; i < 200 && on() != id + ";"; ++i) key(VK_TAB);
+        REQUIRE(on() == id + ";");
+    };
+    layout();
+
+    SUBCASE("the rail keeps them while its arrows change the page") {
+        key(VK_TAB);
+        CHECK(on() == "rail;");
+        CHECK(key(VK_DOWN));
+        CHECK(key(VK_DOWN));
+        CHECK(on() == "rail;");
+    }
+    SUBCASE("a page opened by key takes them on its first stop, and so does the page it goes back to") {
+        screen.SetActiveRail(kRailAppearance);
+        screen.SetActiveSubTab(kLook);
+        layout();
+        tab_to("themes-open");
+        CHECK(key(VK_RETURN));
+        CHECK(on() == "themes-back;");
+        CHECK(key(VK_RETURN));
+        CHECK(on() != "");
+    }
+    SUBCASE("the file name: Tab leaves it with the edit kept, Esc then Tab goes on after it") {
+        screen.SetActiveRail(kRailReplay);
+        screen.SetActiveSubTab(1);
+        layout();
+        std::string field;
+        for (Control* c : screen.KeyStopsForTest())
+            if (dynamic_cast<TemplateFieldControl*>(c)) field = c->id;
+        REQUIRE(!field.empty());
+        tab_to(field);
+        CHECK(screen.OnChar(L'x'));
+        layout();
+        CHECK(on() == field + ";");
+        key(VK_TAB);
+        const std::string after = on();
+        CHECK(after != field + ";");
+        CHECK(after != "");
+        CHECK(screen.KeyStopsForTest().back()->id == "save");  // staged
+        HoldShift(true);
+        key(VK_TAB);
+        HoldShift(false);
+        CHECK(on() == field + ";");
+        key(VK_ESCAPE);
+        CHECK(on() == "");
+        key(VK_TAB);
+        CHECK(on() == after);
+    }
+    SUBCASE("a link to another page goes there on the key, onto its first stop") {
+        screen.SeedRecordingGpusForSnapshot();
+        screen.SetActiveRail(kRailReplay);
+        screen.SetActiveSubTab(0);
+        layout();
+        tab_to("gpu-change");
+        CHECK(key(VK_RETURN));
+        for (Control* c : screen.KeyStopsForTest())
+            if (auto* r = dynamic_cast<NavRail*>(c)) CHECK(r->selected == kRailAdvanced);
+        CHECK(on() != "");
+    }
+    SUBCASE("a row removed by key: Tab goes on to the next row, Shift+Tab to the one before") {
+        screen.SeedAudioForSnapshot(0.0f);
+        screen.SetActiveRail(kRailCapture);
+        screen.SetActiveSubTab(1);
+        layout();
+        screen.EditAudioListForTest();  // every source but the first gets its Remove
+        layout();
+        std::vector<std::string> ids, removes;
+        const auto stops = [&] {
+            ids.clear();
+            removes.clear();
+            for (Control* c : screen.KeyStopsForTest()) {
+                ids.push_back(c->id);
+                if (c->id.starts_with("audio.remove:")) removes.push_back(c->id);
+            }
+        };
+        stops();
+        REQUIRE(removes.size() >= 2);
+        const std::string gone = removes[0];
+        const std::vector<std::string> before = ids;
+        for (const bool back : {false, true}) {
+            tab_to(back ? removes[1] : gone);
+            const std::string from = back ? removes[1] : gone;
+            CHECK(key(VK_RETURN));
+            stops();
+            // The nearest stop on that side that is still there.
+            std::string want;
+            const auto at = std::find(before.begin(), before.end(), from);
+            const auto left = [&](const std::string& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+            if (back) {
+                for (auto it = at; it != before.begin() && want.empty();) if (left(*--it)) want = *it;
+            } else {
+                for (auto it = at + 1; it != before.end() && want.empty(); ++it) if (left(*it)) want = *it;
+            }
+            REQUIRE(!left(from));
+            HoldShift(back);
+            key(VK_TAB);
+            HoldShift(false);
+            CHECK(on() == want + ";");
+        }
+    }
+    SUBCASE("a control scrolled away is back in view before its menu opens") {
+        screen.SetActiveRail(kRailAppearance);
+        screen.SetActiveSubTab(kLook);
+        screen.Layout(D2D1::RectF(0, 0, 1100, 300), 1.0f);
+        for (Control* c : screen.KeyStopsForTest())
+            if (c->id == "ui.language") c->focused = true;
+        REQUIRE(on() == "ui.language;");
+        screen.OnMouseWheel(-40.0f);
+        const float away = screen.PageScrollForTest();
+        REQUIRE(away > 0.0f);
+        screen.OnKeyDown(VK_SPACE);
+        CHECK(screen.PageScrollForTest() < away);  // at once, not at the next Layout
+    }
+    SUBCASE("a click takes them from the rail, and a reopen from everything") {
+        key(VK_TAB);
+        const D2D1_RECT_F v = screen.PageViewForTest();
+        screen.OnMouseDown(D2D1::Point2F(v.left + 1, v.bottom - 1));
+        CHECK(on() == "");
+        key(VK_TAB);
+        CHECK(on() == "rail;");
+        screen.InitSchema(RealSpecs(), &config);
+        layout();
+        CHECK(on() == "");
+    }
+}
+
+// Every staged change rebuilds the page's widgets, so a second arrow key used to go nowhere.
+TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild its change causes") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    auto config = DefaultConfigJson();
+    ombra::JsonValue desktop = ombra::JsonValue::MakeObject();
+    desktop.Set("id", JsonValue::MakeStr("desktop"));
+    desktop.Set("kind", JsonValue::MakeStr("output_loopback"));
+    desktop.Set("device", JsonValue::MakeStr("default"));
+    desktop.Set("mode", JsonValue::MakeStr("all"));
+    desktop.Set("target", JsonValue::MakeStr(""));
+    desktop.Set("enabled", JsonValue::MakeBool(true));
+    desktop.Set("gain_db", JsonValue::MakeNum(0.0));
+    ombra::JsonValue sources = ombra::JsonValue::MakeArray();
+    sources.arr.push_back(desktop);
+    config.Set("audio.sources", sources);
+    screen.InitSchema(RealSpecs(), &config);
+    const auto layout = [&] { screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f); };  // every frame does
+    const auto key = [&](UINT vk) {
+        const bool took = screen.OnKeyDown(vk);
+        layout();
+        return took;
+    };
+    const auto page = [&](int rail, int sub) {
+        screen.SetActiveRail(rail);
+        screen.SetActiveSubTab(sub);
+        layout();
+    };
+    const auto control = [&](const char* k) {
+        auto c = std::dynamic_pointer_cast<Control>(screen.ControlForTest(k));
+        REQUIRE(c);
+        return c;
+    };
+
+    SUBCASE("a segmented row steps twice, and keeps its ring") {
+        page(kRailAppearance, 2);
+        const auto seg = [&] { return std::dynamic_pointer_cast<SegmentedControl>(control("ui.toast_duration")); };
+        const int first = seg()->selected;
+        REQUIRE(first + 2 < static_cast<int>(seg()->options.size()));
+        seg()->focused = seg()->focus_visible = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(seg()->selected == first + 2);
+        CHECK(seg()->focus_visible);
+        CHECK(FocusedIn(screen).size() == 1);
+    }
+    SUBCASE("the notification position moves twice") {
+        page(kRailAppearance, 2);
+        const auto at = [&] { return std::dynamic_pointer_cast<ToastPositionControl>(control("ui.toast_position")); };
+        at()->on_change(static_cast<int>(ToastSpot::TopLeft));
+        layout();
+        at()->focused = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(at()->selected == static_cast<int>(ToastSpot::TopRight));
+        CHECK_FALSE(at()->focus_visible);  // focused without a ring, as a click leaves it
+    }
+    SUBCASE("sharing tiles step twice") {
+        page(kRailAdvanced, 1);
+        const auto tiles = [&] { return std::dynamic_pointer_cast<LevelTilesControl>(control("diagnostics.sharing")); };
+        tiles()->focused = true;
+        CHECK(key(VK_LEFT));
+        CHECK(tiles()->selected == 0);
+        CHECK(key(VK_RIGHT));
+        CHECK(tiles()->selected == 1);
+    }
+    SUBCASE("an audio source's volume steps twice") {
+        page(kRailCapture, 1);
+        const auto gain = [&]() -> StepperControl* {
+            std::vector<Widget*> open;
+            for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+            while (!open.empty()) {
+                Widget* w = open.back();
+                open.pop_back();
+                if (auto* st = dynamic_cast<StepperControl*>(w)) return st;
+                w->AppendChildren(open);
+            }
+            return nullptr;
+        };
+        REQUIRE(gain());
+        const double first = gain()->value;
+        gain()->focused = true;
+        CHECK(key(VK_LEFT));
+        const double second = gain()->value;
+        CHECK(second < first);
+        CHECK(key(VK_LEFT));
+        CHECK(gain()->value < second);
+    }
+    SUBCASE("an accent steps twice") {
+        page(kRailAppearance, 0);
+        const auto colors = [&] { return std::dynamic_pointer_cast<ColorPickerControl>(control("ui.accent")); };
+        const int first = colors()->selected;
+        REQUIRE(first + 2 < static_cast<int>(colors()->presets.size()));
+        colors()->focused = true;
+        CHECK(key(VK_RIGHT));
+        CHECK(key(VK_RIGHT));
+        CHECK(colors()->selected == first + 2);
+    }
+    SUBCASE("a picker keeps its place on a part it hasn't chosen") {
+        page(kRailAppearance, 0);
+        const auto colors = [&] { return std::dynamic_pointer_cast<ColorPickerControl>(control("ui.accent")); };
+        const int custom = static_cast<int>(colors()->presets.size());
+        colors()->focused = true;
+        colors()->cursor = custom;
+        screen.ApplySettingChangeForTest("ui.card_borders", JsonValue::MakeBool(false));
+        layout();
+        CHECK(colors()->focused);
+        CHECK(colors()->cursor == custom);
+    }
+    SUBCASE("the Save bar takes keys, and comes back without them") {
+        page(kRailAppearance, 2);
+        auto& bar = const_cast<SaveBar&>(screen.SettingsBarForTest());
+        const auto edit = [&](bool on) {
+            screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(on));
+            layout();
+        };
+        edit(false);
+        REQUIRE(bar.visible);
+        bar.discard.focused = true;
+        CHECK(key(VK_RETURN));
+        CHECK_FALSE(bar.visible);
+        CHECK_FALSE(screen.StagedValueForTest("ui.toast_enabled"));
+        edit(false);
+        REQUIRE(bar.visible);
+        CHECK_FALSE(key(VK_RETURN));
+        CHECK(screen.StagedValueForTest("ui.toast_enabled"));
+        bar.discard.focused = true;
+        screen.OnMouseDown(D2D1::Point2F(1, 1));  // off the bar
+        CHECK_FALSE(bar.discard.focused);
+    }
+    SUBCASE("a click off the page takes the keys from a shortcut row") {
+        page(kRailShortcuts, 0);
+        auto row = screen.ShortcutRowForTest("hotkeys.save_replay").capture;
+        REQUIRE(row);
+        row->focused = true;
+        screen.OnMouseDown(D2D1::Point2F(1, 1));
+        CHECK(FocusedIn(screen).empty());
+        CHECK_FALSE(key(VK_RETURN));
+        CHECK_FALSE(screen.IsRecordingShortcut());
+    }
+    SUBCASE("another page, or opening Settings again, starts unfocused") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        page(kRailAppearance, 0);
+        CHECK(FocusedIn(screen).empty());
+        page(kRailAppearance, 2);
+        CHECK(FocusedIn(screen).empty());
+        control("ui.toast_duration")->focused = true;
+        screen.InitSchema(RealSpecs(), &config);
+        layout();
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a control the change takes away leaves nothing focused") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        screen.ApplySettingChangeForTest("ui.toast_enabled", JsonValue::MakeBool(false));
+        layout();
+        CHECK_FALSE(screen.ControlForTest("ui.toast_duration"));
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a click in one card takes the focus from a card under it") {
+        page(kRailReplay, 0);
+        const auto below = control("encode.video_codec"), above = control("buffer.seconds");
+        REQUIRE(above->bounds.bottom < below->bounds.top);
+        below->focused = true;
+        PressAt(screen, *above);
+        CHECK(control("buffer.seconds")->focused);
+        CHECK(FocusedIn(screen).size() == 1);
+    }
+    SUBCASE("a press outside the page (Save, a tab) takes the focus with it") {
+        page(kRailAppearance, 2);
+        control("ui.toast_duration")->focused = true;
+        screen.ApplySettingChangeForTest("ui.toast_time_bar", JsonValue::MakeBool(false));  // the Save bar shows
+        layout();
+        REQUIRE(FocusedIn(screen).size() == 1);
+        const D2D1_RECT_F b = screen.SettingsBarForTest().discard.bounds;
+        REQUIRE(b.right > b.left);
+        const D2D1_POINT_2F discard = D2D1::Point2F((b.left + b.right) * 0.5f, (b.top + b.bottom) * 0.5f);
+        CHECK(screen.OnMouseDown(discard));
+        screen.OnMouseUp(discard);
+        layout();
+        CHECK(FocusedIn(screen).empty());
+    }
+    SUBCASE("a clicked button doesn't stay armed for Enter; the field it opens has the focus") {
+        page(kRailAddons, 1);
+        std::vector<Widget*> open;
+        for (const auto& c : screen.PageChildrenForTest()) open.push_back(c.get());
+        Widget* link = nullptr;
+        while (!open.empty() && !link) {
+            Widget* w = open.back();
+            open.pop_back();
+            if (w->id == "addon-link-open") link = w;
+            w->AppendChildren(open);
+        }
+        REQUIRE(link);
+        PressAt(screen, *link);
+        layout();
+        const auto focused = FocusedIn(screen);
+        REQUIRE(focused.size() == 1);
+        CHECK(focused[0]->id == "addon-link");
+        // Enter submits it; what isn't a link is said there, with the field still in use.
+        CHECK(screen.IsEditingText());
+        for (wchar_t c : std::wstring(L"nonsense")) screen.OnChar(c);
+        CHECK(screen.OnKeyDown(VK_RETURN));
+        layout();
+        CHECK(screen.LinkErrorForTest() != L"");
+        REQUIRE(FocusedIn(screen).size() == 1);
+        CHECK(FocusedIn(screen)[0]->id == "addon-link");
+        // A link the engine can't look up: busy, then back in the field with the reason.
+        while (!FocusedIn(screen).empty() && screen.LinkTextForTest() != L"") screen.OnKeyDown(VK_BACK);
+        CHECK(screen.OnPaste(L"https://github.com/a/b"));
+        CHECK(screen.LinkTextForTest() == L"https://github.com/a/b");
+        host.defer_type = "addon_link";
+        CHECK(screen.OnKeyDown(VK_RETURN));
+        layout();
+        CHECK(FocusedIn(screen).empty());
+        REQUIRE(host.deferred.size() == 1);
+        host.deferred[0]();
+        layout();
+        CHECK(screen.LinkErrorForTest() != L"");
+        REQUIRE(FocusedIn(screen).size() == 1);
+        CHECK(FocusedIn(screen)[0]->id == "addon-link");
+        // Esc leaves the field, not the overlay.
+        CHECK(screen.IsEditingText());
+        CHECK(screen.OnKeyDown(VK_ESCAPE));
+        CHECK_FALSE(screen.IsEditingText());
+    }
 }
 
 // A value outside the presets used to leave the control on index 0: a 90 s buffer showed "30s" as
@@ -4017,6 +5559,8 @@ TEST_CASE("ui: every Custom setting has a control on some Settings page") {
         "encode.bitrate_kbps", "encode.cq", "encode.amf_av1_unaligned", "buffer.file_path",
         "capture.target_window", "ui.panel_attach", "ui.screen_frame_color", "ui.screen_frame_thickness",
         "ui.screen_frame_radius", "ui.themes",
+        // In the HUD editor only.
+        "ui.toast_with_panel",
     };
     for (const auto& spec : specs) {
         if (!spec.implemented || spec.form != FieldForm::Custom) continue;
@@ -4655,6 +6199,27 @@ TEST_CASE("ui: a shortcut another action already uses is refused against the sta
     CHECK(p.screen.StagedValueForTest("hotkeys.save_replay") == nullptr);
 }
 
+TEST_CASE("ui: Backspace while recording takes any shortcut away") {
+    HotkeysPage p;
+    for (const char* key : {"hotkeys.save_replay", "hotkeys.overlay"}) {
+        CAPTURE(key);
+        auto row = p.screen.ShortcutRowForTest(key).capture;
+        REQUIRE(row);
+        REQUIRE_FALSE(row->spec.empty());
+        row->BeginRecording();
+        p.screen.OnShortcutKey(VK_BACK, true);
+        CHECK_FALSE(p.screen.IsRecordingShortcut());
+        CHECK(p.host.hotkey_suspends.back() == false);
+        const auto* staged = p.screen.StagedValueForTest(key);
+        REQUIRE(staged);
+        CHECK(staged->str.empty());
+        p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto v = p.screen.ShortcutRowForTest(key);
+        CHECK(v.capture->spec.empty());
+        CHECK(v.reset->visible);  // back to the default
+    }
+}
+
 TEST_CASE("ui: reset to a default another action took records with the reason, in one click") {
     HotkeysPage p;
     p.screen.ApplySettingChangeForTest("hotkeys.save_replay", ombra::JsonValue::MakeStr("F13"));
@@ -4669,6 +6234,42 @@ TEST_CASE("ui: reset to a default another action took records with the reason, i
     CHECK(v.capture->Refusal().find(L"Screenshot") != std::wstring::npos);
     CHECK(v.row->help == v.capture->Refusal());
     CHECK(p.host.hotkey_suspends.back() == true);
+}
+
+TEST_CASE("ui: Backspace takes no shortcut away where the field can't be cleared") {
+    KeyCaptureControl c;
+    c.spec = L"Alt+F10";
+    c.can_clear = false;
+    c.validate = [](const std::wstring&) { return std::wstring(L"no"); };
+    bool committed = false;
+    c.on_commit = [&](const std::wstring&) { committed = true; };
+    SetHeldModsSourceForTest([]() -> UINT { return 0; });
+    c.BeginRecording();
+    c.OnCaptureKey(VK_BACK, true);
+    CHECK_FALSE(committed);
+    CHECK(c.Recording());
+    c.OnCaptureKey(VK_ESCAPE, true);
+    CHECK_FALSE(c.Recording());
+    SetHeldModsSourceForTest(nullptr);
+}
+
+TEST_CASE("ui: with every shortcut off, Settings doesn't claim they work and says how to open the overlay") {
+    HotkeysPage p;
+    const auto method_note = [&](const char* status) {
+        p.screen.ApplyHotkeyStatusForTest(ombra::ParseJson(status));
+        p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        const auto card = ContainerTitled(p.screen, L"Troubleshooting");
+        REQUIRE(card);
+        return std::dynamic_pointer_cast<SettingRow>(card->rows.at(0))->note;
+    };
+    CHECK(method_note(R"({"hotkeys":{"policy":"auto","bindings":[
+        {"key":"hotkeys.overlay","spec":"Alt+Z","backend":"poll","ok":true}]}})") == L"All shortcuts working, via polling.");
+    CHECK(method_note(R"({"hotkeys":{"policy":"auto","bindings":[]}})").empty());
+
+    CHECK(p.screen.ShortcutRowForTest("hotkeys.overlay").row->help == L"Opens and closes this overlay");
+    p.screen.ApplySettingChangeForTest("hotkeys.overlay", ombra::JsonValue::MakeStr(""));
+    p.screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    CHECK(p.screen.ShortcutRowForTest("hotkeys.overlay").row->help == L"Without a shortcut, open it from the tray icon");
 }
 
 TEST_CASE("ui: Buffer on/off has no shortcut by default; one set is taken away by the row's reset") {
@@ -5340,18 +6941,6 @@ std::vector<std::pair<int, int>> AllPages(SettingsScreen& screen) {
 }
 }  // namespace
 
-TEST_CASE("ui: Settings leaves Add-ons off the rail until add-ons ship") {
-    struct Restore { ~Restore() { SetAddonsPageShown(true); } } restore;
-    SetAddonsPageShown(false);
-    DrawnSettings d;
-    REQUIRE(d.h.ok);
-    d.Frame();
-    CHECK(d.screen.RailForTest().items.size() == kRailAddons);
-    const int before = d.screen.RailForTest().selected;
-    d.screen.SetActiveRail(kRailAddons);
-    CHECK(d.screen.RailForTest().selected == before);
-}
-
 TEST_CASE("ui: Settings routes a real click to every rail tile and every sub-tab after Draw") {
     DrawnSettings d;
     REQUIRE(d.h.ok);
@@ -5607,8 +7196,8 @@ TEST_CASE("ui: a segmented row stages the option under a real click, first and l
     CHECK(checked >= 3);
 }
 
-// Notifications' own corner picture stages the corner a click lands on.
-TEST_CASE("ui: a click on a corner of the notifications picture stages that corner") {
+// Notifications' own picture stages the place a click lands on.
+TEST_CASE("ui: a click on a place in the notifications picture stages it") {
     DrawnSettings d;
     REQUIRE(d.h.ok);
     d.screen.SetActiveRail(kRailAppearance);
@@ -5622,6 +7211,11 @@ TEST_CASE("ui: a click on a corner of the notifications picture stages that corn
     const JsonValue* staged = d.screen.StagedValueForTest("ui.toast_position");
     REQUIRE(staged);
     CHECK(staged->str == "top_left");
+    d.Frame();
+    d.Click(D2D1::Point2F((b.left + b.right) * 0.5f, b.bottom - (b.bottom - b.top) * 0.2f));
+    staged = d.screen.StagedValueForTest("ui.toast_position");
+    REQUIRE(staged);
+    CHECK(staged->str == "bottom_center");
 }
 
 // The Clips screen lists only the sandbox in an isolated instance (tests, --drive), whatever
@@ -5657,6 +7251,28 @@ TEST_CASE("clips: an isolated instance lists its own clips folder, grouped by ga
     clips.ApplyListForTest({1});  // its new index 0 left, so the other file remains
     CHECK_FALSE(clips.PlayerOpen());
     CHECK(clips.ClipCount() == 1);
+}
+
+TEST_CASE("clips: a file still being written isn't listed until it is finished") {
+    const std::wstring folder = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    const size_t before = clips.ClipCount();
+
+    const ombra::test::H264Fixture& fx = ombra::test::StandardFixture();
+    const std::wstring path = folder + L"\\Desktop 2026-10-19 12-00-00 - open.mp4";
+    ombra::Mp4FragmentedWriter w;
+    REQUIRE(w.Open(path, fx.sps_pps, fx.width, fx.height, fx.fps, ombra::VideoCodec::H264, {}, {}));
+    for (size_t i = 0; i < 70; ++i) REQUIRE(w.AddVideo({fx.aus[i].idr, i}, fx.aus[i].annexb));
+    clips.Open(L"");
+    CHECK(clips.ClipCount() == before);
+
+    REQUIRE(w.Finish(1, {}));
+    clips.Open(L"");
+    CHECK(clips.ClipCount() == before + 1);
+    DeleteFileW(path.c_str());
 }
 
 // Screenshots (the screenshot hotkey's PNGs) share the clips folder and now share this grid:
@@ -5824,6 +7440,17 @@ TEST_CASE("clips: frame steps count frames, never round onto the same one") {
     }
 }
 
+TEST_CASE("clips: the user's bookmark has the ribbon on the timeline, an app's plain marker the dot") {
+    ombra::FileMarker m;
+    m.label = "Bookmark";
+    CHECK(MarkerIcon(m) == IconType::Bookmark);
+    m.app = "Tool";  // an app may call its own marker that
+    CHECK(MarkerIcon(m) == IconType::MarkerGeneric);
+    m = {};
+    m.type = ombra::MarkerType::kKill;
+    CHECK(MarkerIcon(m) == IconType::Kill);
+}
+
 TEST_CASE("clips: a marker jump always moves, compared as frames") {
     const double fps = 60.0;
     std::vector<ombra::FileMarker> ms(5);
@@ -5985,6 +7612,7 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     REQUIRE(pos != grid.end());
     clips.OnMouseDown(clips.TileCenterForTest(static_cast<int>(pos - grid.begin())));
     CHECK_FALSE(clips.PlayerOpen());
+    host.asked.clear();  // the click offered to stop the add-on, and the host says yes to every question
 
     // The run ends having written a clip: the next poll sees it gone and lists the new file.
     const size_t before = clips.ClipCount();
@@ -5992,9 +7620,30 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     host.running.clear();
     host.ended = 1;
     clips.OnStatusTick();
-    CHECK(polls() == 2);
+    CHECK(polls() == 1);
     CHECK(host.asked.back() == "addon_clip_actions");  // a run's end may have turned its add-on off
     CHECK(clips.ClipCount() == before + 1);
+    // A cancel sent holds off a second for that run only: the add-on's next clip can be stopped too.
+    {
+        const std::vector<std::string> asked = host.asked;
+        const auto click = [&](const std::wstring& path) {
+            const std::vector<std::wstring> names = clips.GridNamesForTest(0);
+            const auto at = std::find(names.begin(), names.end(), std::filesystem::path(path).filename().wstring());
+            REQUIRE(at != names.end());
+            clips.OnMouseDown(clips.TileCenterForTest(static_cast<int>(at - names.begin())));
+            return std::count(host.asked.begin(), host.asked.end(), "addon_cancel");
+        };
+        host.running = src;
+        clips.OnStatusTick();
+        CHECK(click(src) == 1);
+        CHECK(click(src) == 1);
+        host.running = made;
+        clips.OnStatusTick();
+        CHECK(click(made) == 2);
+        host.running.clear();
+        clips.OnStatusTick();
+        host.asked = asked;
+    }
     // A run too short for any poll to list still counts as ended: its clip shows up too.
     const std::wstring quick = sandbox + L"\\Run 2026-11-06 10-00-00 (Quick).mp4";
     REQUIRE(CopyFileW(src.c_str(), quick.c_str(), FALSE));
@@ -6004,7 +7653,7 @@ TEST_CASE("clips: a clip an add-on is working on stays shut, and its end lists t
     clips.OnMouseDown(clips.TileCenterForTest(0));
     CHECK(clips.PlayerOpen());  // nothing holds a tile now
     clips.OnStatusTick();
-    CHECK(polls() == 3);  // not polled behind an open clip
+    CHECK(polls() == 2);  // not polled behind an open clip
     clips.Leave();
     DeleteFileW(quick.c_str());
     DeleteFileW(made.c_str());
@@ -6183,6 +7832,9 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
 
     struct ActionsHost : FakeScreenHost {
         std::vector<JsonValue> runs_asked;  // addon_run requests
+        std::vector<std::string> cancels;   // addon_cancel's add-ons
+        std::vector<std::string> cancel_paths;  // and its path, "" without one
+        double                 icon_time = 7;
         bool                   list = false;
         bool                   refuse = false;
         void RequestAsync(JsonValue req, DWORD, std::function<void(std::optional<JsonValue>)> cb) override {
@@ -6191,16 +7843,25 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
             resp.Set("ok", JsonValue::MakeBool(true));
             if (type == "addon_clip_actions") {
                 resp.Set("addons", list ? ombra::ParseJson(R"([
-                    {"addon":"a.blur","name":"Motion blur","actions":[{"id":"blur","title":"Blur motion"}],"dev":false,"state":"ready"},
+                    {"addon":"a.blur","name":"Motion blur","actions":[{"id":"blur","title":"Blur motion"}],"dev":false,"state":"ready",
+                     "icon":"C:\\Windows\\explorer.exe"},
                     {"addon":"a.up","name":"Upscale","actions":[{"id":"x2","title":"Upscale 2x"},{"id":"x4","title":"Upscale 4x"}],"dev":false,"state":"needs_setting"},
-                    {"addon":"a.none","name":"Empty","actions":[],"dev":false,"state":"ready"}])")
+                    {"addon":"a.none","name":"Empty","actions":[],"dev":false,"state":"ready"},
+                    {"addon":"a.off","name":"Off","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"off"},
+                    {"addon":"a.crash","name":"Crashed","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"crashed"},
+                    {"addon":"a.old","name":"Old","actions":[{"id":"go","title":"Go"}],"dev":false,"state":"outdated"}])")
                                         : JsonValue::MakeArray());
+                if (list) resp.obj.back().second.arr[0].Set("icon_time", JsonValue::MakeNum(icon_time));
             } else if (type == "addon_run") {
                 runs_asked.push_back(req);
                 if (refuse) {
                     resp.Set("ok", JsonValue::MakeBool(false));
                     resp.Set("error", JsonValue::MakeStr("that clip can't be found"));
                 }
+            } else if (type == "addon_cancel") {
+                cancels.push_back(req.Find("addon")->str);
+                cancel_paths.push_back(req.Find("path") ? req.Find("path")->str : "");
+                resp.Set("ok", JsonValue::MakeBool(true));
             } else {
                 resp.Set("runs", JsonValue::MakeArray());
                 resp.Set("ended", JsonValue::MakeNum(0));
@@ -6236,7 +7897,12 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
     const MenuItem& r = host.menu_items[addons];
     CHECK(r.icon == IconType::Puzzle);
     // An add-on that offers nothing has no heading.
-    REQUIRE(r.children.size() == 5);
+    REQUIRE(r.children.size() == 11);
+    const std::pair<int, const wchar_t*> why[] = {{6, L"Turned off"}, {8, L"Turned off after crashing"}, {10, L"Needs an update"}};
+    for (const auto& [i, detail] : why) {
+        CHECK_FALSE(r.children[i].enabled);
+        CHECK(r.children[i].detail == detail);
+    }
     CHECK(r.children[0].kind == MenuItem::Kind::Heading);
     CHECK(r.children[0].label == L"Motion blur");
     CHECK(r.children[1].label == L"Blur motion");
@@ -6248,6 +7914,47 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
         CHECK_FALSE(r.children[i].enabled);
         CHECK(r.children[i].detail == L"Needs a setting");
     }
+
+    // No picture loaded yet: the headings are plain. Then each has one, the puzzle where there is none.
+    CHECK_FALSE(r.children[0].picture);
+    REQUIRE(host.file_icon_requests.size() == 1);
+    const std::wstring icon = L"C:\\Windows\\explorer.exe";  // any file that has a picture
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{icon});
+    // The picture changed while its first load was on its way: that load is dropped, the second kept.
+    host.icon_time = 8;
+    clips.Open(L"");
+    REQUIRE(host.pending_file_icons.size() == 2);
+    const auto loaded = [&] {
+        open_menu();
+        return host.menu_items[row(L"Add-ons")].children[0].picture.has_value();
+    };
+    host.pending_file_icons[0]();
+    CHECK_FALSE(loaded());
+    host.pending_file_icons[1]();
+    CHECK(loaded());
+    // Loaded and unchanged: not asked for again. Changed: asked for.
+    clips.Open(L"");
+    CHECK(host.file_icon_requests.size() == 2);
+    host.icon_time = 9;
+    clips.Open(L"");
+    CHECK(host.file_icon_requests.size() == 3);
+
+    clips.SetAddonActionsForTest({{"a.blur", L"Motion blur", {{"blur", L"Blur motion"}}, "ready", icon},
+                                  {"a.off", L"Off", {{"go", L"Go"}}, "off"}},
+                                 {FileIcon{icon, 1, 1, {0, 0, 0, 255}}});
+    open_menu();
+    {
+        const std::vector<MenuItem>& c = host.menu_items[row(L"Add-ons")].children;
+        REQUIRE(c.size() == 4);
+        REQUIRE((c[0].picture && c[2].picture));
+        CHECK(c[0].picture->picture);
+        CHECK(c[0].enabled);
+        CHECK_FALSE(c[2].picture->picture);
+        CHECK_FALSE(c[2].enabled);  // pale, as its row on the Add-ons page
+        CHECK_FALSE(c[1].picture);
+    }
+    clips.Open(L"");
+    open_menu();
 
     // Picking it asks the engine to run that action on that clip.
     host.menu_pick(addons, 1);
@@ -6269,6 +7976,52 @@ TEST_CASE("clips: the tile menu's Add-ons submenu starts an add-on's action on t
     open_menu();
     CHECK_FALSE(host.menu_items[row(L"Add-ons")].children[1].enabled);
     CHECK(host.menu_items[row(L"Add-ons")].children[1].detail == L"42%");
+    // A click on its tile doesn't open it: it asks whether to stop the add-on (the host says yes).
+    {
+        const int asked = host.modal_count;
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.modal_count == asked + 1);
+        CHECK(host.last_modal_buttons.confirm == L"Stop it");
+        REQUIRE(host.cancels.size() == 1);
+        CHECK(host.cancels[0] == "a.blur");
+        CHECK(host.last_modal_note.empty());
+        CHECK(host.cancel_paths.back() == ombra::NarrowUtf8(run.path));
+        // One is saved while the question is open: it didn't say so, that clip still gets its run.
+        clips.SetAddonRunsForTest({});
+        clips.SetAddonRunsForTest({run});
+        host.while_modal_open = [&] {
+            ClipAddonRun queued = run;
+            queued.more_wait    = true;
+            clips.SetAddonRunsForTest({queued});
+        };
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        host.while_modal_open = nullptr;
+        CHECK(host.last_modal_note.empty());
+        REQUIRE(host.cancels.size() == 2);
+        CHECK(host.cancel_paths.back() == ombra::NarrowUtf8(run.path));
+        // With other saved clips waiting for it, the question says they're skipped too.
+        clips.SetAddonRunsForTest({});
+        run.more_wait = true;
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK_FALSE(host.last_modal_note.empty());
+        CHECK(host.cancels.size() == 3);
+        CHECK(host.cancel_paths.back().empty());
+        // It goes on to one of those while the question is open: "Stop it" still stops it.
+        ClipAddonRun next = run;
+        next.path = sandbox + L"\\elsewhere.mp4";
+        host.while_modal_open = [&] { clips.SetAddonRunsForTest({next}); };
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.cancels.size() == 4);
+        CHECK(host.cancel_paths.back().empty());
+        // Without any waiting, the run it's on now was started apart from the question: left alone.
+        run.more_wait = false;
+        clips.SetAddonRunsForTest({run});
+        clips.OnMouseDown(clips.TileCenterForTest(0));
+        CHECK(host.cancels.size() == 4);
+        host.while_modal_open = nullptr;
+    }
     // On another clip: off, "Running".
     run.path = sandbox + L"\\elsewhere.mp4";
     clips.SetAddonRunsForTest({run});
@@ -6409,7 +8162,8 @@ TEST_CASE("ui inventory: every setting's shape and the widget that renders it" *
     }
 
     const std::wstring path = ombra::test::TestOutputPath(L"ui-inventory.md");
-    FILE* f = _wfopen(path.c_str(), L"w");
+    FILE* f = nullptr;
+    REQUIRE(_wfopen_s(&f, path.c_str(), L"w") == 0);
     REQUIRE(f);
     std::fprintf(f, "# Settings inventory (generated by ui_tests.cpp \"ui inventory\")\n\n");
     auto join = [](const std::vector<std::string>& v) {
@@ -6460,6 +8214,234 @@ void PumpHostMessages(int ms) {
 }
 }  // namespace
 
+TEST_CASE("ui: a press on one flex item takes the focus from the ones after it") {
+    FlexWidget flex;
+    const auto first = std::make_shared<SwitchControl>(), second = std::make_shared<SwitchControl>();
+    first->bounds = D2D1::RectF(0, 0, 40, 20);
+    second->bounds = D2D1::RectF(0, 30, 40, 50);
+    for (const auto& w : {first, second}) {
+        flex.items.emplace_back();
+        flex.items.back().widget = w;
+    }
+    second->focused = true;
+    CHECK(flex.OnMouseDown(D2D1::Point2F(20, 10)));
+    CHECK(first->focused);
+    CHECK_FALSE(second->focused);
+}
+
+TEST_CASE("overlay: holding Space on a setting's switch flips it once") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(2);
+    host.RenderForDriver();
+    const auto sw = [&] { return std::dynamic_pointer_cast<SwitchControl>(screen->ControlForTest("ui.toast_time_bar")); };
+    REQUIRE(sw());
+    const bool was = sw()->on;
+    sw()->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);
+    CHECK(sw()->on != was);
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 1 << 30);  // auto-repeat
+    CHECK(sw()->on != was);
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);
+    CHECK(sw()->on == was);
+}
+
+TEST_CASE("overlay: the Enter that starts a shortcut's recording isn't taken as the shortcut") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailShortcuts);
+    host.RenderForDriver();
+    const auto capture = [&] { return screen->ShortcutRowForTest("hotkeys.save_replay").capture; };
+    REQUIRE(capture());
+    capture()->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    REQUIRE(screen->IsRecordingShortcut());
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 1 << 30);  // auto-repeat, then let go
+    host.DispatchForDriver(WM_KEYUP, VK_RETURN, 0);
+    CHECK(screen->IsRecordingShortcut());
+    CHECK(capture()->Refusal().empty());  // nor refused as a bare key
+    host.DispatchForDriver(WM_KEYDOWN, VK_F13, 0);
+    host.DispatchForDriver(WM_KEYUP, VK_F13, 0);
+    CHECK_FALSE(screen->IsRecordingShortcut());
+    CHECK(screen->StagedValueForTest("hotkeys.save_replay"));
+}
+
+TEST_CASE("overlay: the Space that opens a name field types nothing into it, the next one does") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(kLook);
+    screen->OpenThemeGalleryForTest(true);
+    host.RenderForDriver();
+    const auto rename = [&]() -> Control* {
+        for (Control* c : screen->KeyStopsForTest())
+            if (c->id == "theme-rename") return c;
+        return nullptr;
+    };
+    REQUIRE(rename());
+    rename()->focused = true;
+    const auto space = [&](LPARAM lp) {  // as TranslateMessage queues it
+        host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, lp);
+        host.DispatchForDriver(WM_CHAR, L' ', lp);
+    };
+    const auto press = [&](WPARAM vk, wchar_t ch) {
+        host.DispatchForDriver(WM_KEYDOWN, vk, 0);
+        host.DispatchForDriver(WM_CHAR, ch, 0);
+        host.DispatchForDriver(WM_KEYUP, vk, 0);
+    };
+    space(0);
+    REQUIRE(host.PopupOpen());
+    space(1 << 30);  // auto-repeat
+    host.DispatchForDriver(WM_KEYUP, VK_SPACE, 0);
+    press(VK_SPACE, L' ');
+    press('B', L'b');
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    CHECK_FALSE(host.PopupOpen());
+    const auto staged = screen->StagedValueForTest("ui.themes");
+    REQUIRE(staged);
+    CHECK(ombra::WriteJsonCompact(*staged).find("Mine b") != std::string::npos);
+}
+
+TEST_CASE("overlay: a paste types the clipboard's first line into the field in use") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    SettingsScreen* screen = host.GetSettingsScreen();
+    REQUIRE(screen);
+    host.SwitchScreen(ActiveScreen::Settings);
+    auto config = DefaultConfigJson();
+    config.Set("ui.themes", ombra::SerializeUserThemes({{"user1", "Mine", ombra::kUiPalettes[0].colors}}));
+    config.Set("ui.theme", JsonValue::MakeStr("user1"));
+    screen->InitSchema(RealSpecs(), &config);
+    screen->SetActiveRail(kRailAppearance);
+    screen->SetActiveSubTab(kLook);
+    screen->OpenThemeGalleryForTest(true);
+    host.RenderForDriver();
+    host.PasteText(L"nowhere to go");
+    Control* rename = nullptr;
+    for (Control* c : screen->KeyStopsForTest())
+        if (c->id == "theme-rename") rename = c;
+    REQUIRE(rename);
+    rename->focused = true;
+    host.DispatchForDriver(WM_KEYDOWN, VK_SPACE, 0);  // still down: its guard isn't for a paste
+    REQUIRE(host.PopupOpen());
+    host.PasteText(L" \r\n");
+    host.PasteText(L"\r\n  and yours \t\r\nsecond line");
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    const auto staged = screen->StagedValueForTest("ui.themes");
+    REQUIRE(staged);
+    CHECK(ombra::WriteJsonCompact(*staged).find("\"Mineand yours\"") != std::string::npos);
+}
+
+TEST_CASE("ui: a text field steps over and deletes an emoji whole") {
+    TextFieldControl f;
+    f.focused = true;
+    f.text = L"a\xD83D\xDE00" L"b";
+    f.SetCaret(3);
+    f.OnKeyDown(VK_LEFT);
+    CHECK(f.Caret() == 1);
+    f.OnKeyDown(VK_RIGHT);
+    CHECK(f.Caret() == 3);
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text == L"ab");
+    CHECK(f.Caret() == 1);
+    f.text = L"a\xD83D\xDE00" L"b";
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"ab");
+    f.OnKeyDown(VK_DELETE);
+    CHECK(f.text == L"a");
+    f.OnKeyDown(VK_BACK);
+    CHECK(f.text.empty());
+}
+
+TEST_CASE("ui: a paste is one edit, cut where the field is full and never through a character") {
+    TextFieldControl f;
+    int edits = 0;
+    f.on_edit = [&](const std::wstring&) { ++edits; };
+    CHECK_FALSE(f.Paste(L"x"));
+    f.focused = true;
+    f.text = L"ad";
+    f.SetCaret(1);
+    CHECK(f.Paste(L"b\tc"));
+    CHECK(f.text == L"abcd");
+    CHECK(f.Caret() == 3);
+    CHECK(edits == 1);
+    f.max_length = 5;
+    f.Paste(L"\xD83D\xDE00z");  // no room for the pair, so nothing after it either
+    CHECK(f.text == L"abcd");
+    f.max_length = 6;
+    f.Paste(L"\xD83D\xDE00z");
+    CHECK(f.text == L"abc\xD83D\xDE00" L"d");
+    f.max_length = 0;
+    f.max_paste_bytes = 9;
+    f.Paste(L"\x00E9" L"b");  // one byte left
+    CHECK(f.text == L"abc\xD83D\xDE00" L"d");
+    f.Paste(L"b");
+    CHECK(f.text.size() == 7);
+
+    ColorEditorPopup editor;
+    Theme theme;
+    editor.SetColor(0x3d7eff);
+    editor.Place(D2D1::RectF(0, 0, 10, 10), D2D1::RectF(0, 0, 1000, 1000), theme, 1.0f);
+    editor.OnPaste(L"red");
+    CHECK(editor.HexField().text == L"#3d7eff");
+    editor.HexField().focused = true;
+    editor.OnPaste(L"112233");
+    CHECK(editor.HexField().text == L"#112233");
+    CHECK(editor.Color() == 0x112233);
+}
+
+TEST_CASE("ui: the key that opened the colour editor doesn't start its hex field") {
+    ColorEditorPopup editor;
+    for (const wchar_t ch : {L'\r', L' ', L'z'}) {
+        editor.OnChar(ch);
+        CHECK_FALSE(editor.HexField().focused);
+    }
+    editor.OnChar(L'a');
+    CHECK(editor.HexField().focused);
+}
+
+TEST_CASE("overlay: an Enter held since before a modal opened doesn't answer it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    int confirmed = 0;
+    host.ShowModal(L"Title", L"Message", true, [&] { ++confirmed; }, [] {}, ModalButtons{});
+    for (const WPARAM key : {VK_RETURN, VK_SPACE}) host.DispatchForDriver(WM_KEYDOWN, key, 1 << 30);  // auto-repeat
+    CHECK(confirmed == 0);
+    host.DispatchForDriver(WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(confirmed == 1);
+}
+
+TEST_CASE("overlay: a held Esc closes the dialog, not the overlay behind it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    int cancelled = 0;
+    host.ShowModal(L"Title", L"Message", true, [] {}, [&] { ++cancelled; }, ModalButtons{});
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK(cancelled == 1);
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 1 << 30);  // auto-repeat
+    CHECK(host.HeadlessOpen());
+    host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK_FALSE(host.HeadlessOpen());
+}
+
 TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     OverlayHost host;
     REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
@@ -6477,6 +8459,266 @@ TEST_CASE("overlay: Esc on a one-button modal acknowledges it") {
     host.DispatchForDriver(WM_KEYDOWN, VK_ESCAPE, 0);
     CHECK(confirmed == 0);
     CHECK(cancelled == 1);
+}
+
+TEST_CASE("overlay: the header's Back leaves an open clip for the grid, then the grid for Home") {
+    const std::wstring folder = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const ombra::test::H264Fixture& fx = ombra::test::StandardFixture();
+    std::vector<ombra::MuxAu> aus;
+    for (size_t i = 0; i < 60; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i});
+    REQUIRE(ombra::MuxWriteMp4(folder + L"\\Desktop 2026-10-19 10-00-00.mp4", fx.sps_pps, fx.width, fx.height, fx.fps, aus));
+
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.SwitchScreen(ActiveScreen::Clips);
+    ClipsScreen* clips = host.GetClipsScreen();
+    REQUIRE(clips);
+    for (int i = 0; i < 500 && clips->ClipCount() == 0; ++i) {  // the list comes from a worker
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        Sleep(10);
+    }
+    REQUIRE(clips->ClipCount() >= 1);
+    clips->OpenClipForTest(0);
+    REQUIRE(clips->PlayerOpen());
+    const auto press_back = [&] {
+        host.RenderForDriver();
+        const D2D1_RECT_F b = host.HeaderButtonBounds(false);
+        const LPARAM at = MAKELPARAM(static_cast<int>((b.left + b.right) / 2), static_cast<int>((b.top + b.bottom) / 2));
+        host.DispatchForDriver(WM_MOUSEMOVE, 0, at);
+        host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, at);
+        host.DispatchForDriver(WM_LBUTTONUP, 0, at);
+    };
+    press_back();
+    CHECK_FALSE(clips->PlayerOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Clips);
+    press_back();
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+}
+
+namespace {
+void PressKey(OverlayHost& host, UINT vk, bool shift = false) {
+    HoldShift(shift);
+    host.DispatchForDriver(WM_KEYDOWN, vk, 0);
+    host.DispatchForDriver(WM_KEYUP, vk, 0);
+    HoldShift(false);
+}
+void ClickAt(OverlayHost& host, const D2D1_RECT_F& b) {
+    const LPARAM at = MAKELPARAM(static_cast<int>((b.left + b.right) / 2), static_cast<int>((b.top + b.bottom) / 2));
+    host.DispatchForDriver(WM_MOUSEMOVE, 0, at);
+    host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, at);
+    host.DispatchForDriver(WM_LBUTTONUP, 0, at);
+}
+int Rings(OverlayHost& host) {
+    int n = host.GetHomeScreen()->FocusedForTest() ? 1 : 0;
+    for (const Control* c : host.HeaderStopsForTest()) n += c->focus_visible;
+    for (const Control* c : host.GetSettingsScreen()->KeyStopsForTest()) n += c->focus_visible;
+    return n;
+}
+// The ringed control, or null. Never more than one.
+Control* Ringed(OverlayHost& host) {
+    CHECK(Rings(host) <= 1);
+    if (Control* c = host.GetHomeScreen()->FocusedForTest()) return c;
+    for (Control* c : host.HeaderStopsForTest())
+        if (c->focus_visible) return c;
+    for (Control* c : host.GetSettingsScreen()->KeyStopsForTest())
+        if (c->focus_visible) return c;
+    return nullptr;
+}
+}  // namespace
+
+TEST_CASE("overlay: Tab goes round each screen and the header, and Shift+Tab back") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    for (const ActiveScreen screen : {ActiveScreen::Home, ActiveScreen::Settings, ActiveScreen::Clips}) {
+        CAPTURE(static_cast<int>(screen));
+        host.SwitchScreen(screen);
+        host.RenderForDriver();
+        CHECK(Rings(host) == 0);
+        std::vector<Control*> seen;
+        for (int i = 0; i < 200; ++i) {
+            PressKey(host, VK_TAB);
+            Control* c = Ringed(host);
+            REQUIRE(c);
+            if (!seen.empty() && c == seen.front()) break;
+            CHECK(std::find(seen.begin(), seen.end(), c) == seen.end());
+            seen.push_back(c);
+        }
+        const std::vector<Control*> header = host.HeaderStopsForTest();
+        REQUIRE(seen.size() >= header.size());
+        CHECK(std::equal(header.begin(), header.end(), seen.end() - static_cast<ptrdiff_t>(header.size())));
+        if (screen != ActiveScreen::Clips) CHECK(seen.size() > header.size() + 2);
+        for (size_t i = seen.size(); i-- > 0;) {
+            PressKey(host, VK_TAB, true);
+            CHECK(Ringed(host) == seen[i]);
+        }
+    }
+}
+
+TEST_CASE("overlay: the header's eye shows while an add-on has panels, and turns them off and on") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.RenderForDriver();
+    const auto status = [&](const char* json) {
+        host.ApplyStatusForTest(ombra::ParseJson(json));
+        host.RenderForDriver();
+    };
+    const size_t without = host.HeaderStopsForTest().size();
+    CHECK(host.HudBounds().right == 0);
+    status(R"({"panels":{"on":true}})");
+    CHECK(host.HudOnForTest() == true);
+    CHECK(host.HeaderStopsForTest().size() == without + 2);
+    CHECK(host.HudBounds().right <= host.HudEditBounds().left);
+    CHECK(host.HudEditBounds().right < host.BellBounds().left);
+    ClickAt(host, host.HudBounds());
+    CHECK(host.HudOnForTest() == false);
+    ClickAt(host, host.HudBounds());
+    CHECK(host.HudOnForTest() == true);
+    host.SwitchScreen(ActiveScreen::Settings);
+    host.RenderForDriver();
+    CHECK(host.HudBounds().right == 0);
+    host.SwitchScreen(ActiveScreen::Home);
+    status(R"({"panels":null})");
+    CHECK_FALSE(host.HudOnForTest().has_value());
+    CHECK(host.HeaderStopsForTest().size() == without + 1);  // the notifications can still be arranged
+    CHECK(host.HudBounds().right == 0);
+    CHECK(host.HudEditBounds().right > 0);
+    CHECK(host.HudEditBounds().right < host.BellBounds().left);
+}
+
+TEST_CASE("overlay: Space and Enter act on Home and the header only where Tab put the ring") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    HomeScreen* home = host.GetHomeScreen();
+    // A clicked button keeps no ring: Space after the click doesn't press it again.
+    ClickAt(host, host.HeaderButtonBounds(false));
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    CHECK(Rings(host) == 0);
+    host.RenderForDriver();
+    ClickAt(host, host.HeaderButtonBounds(false));
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    PressKey(host, VK_SPACE);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+
+    // Keys open Settings with the ring on its first stop, and bring it back to the gear.
+    const auto tab_to = [&](const auto& is) {
+        for (int i = 0; i < 100; ++i) {
+            PressKey(host, VK_TAB);
+            Control* c = Ringed(host);
+            if (c && is(c)) return true;
+        }
+        return false;
+    };
+    const auto at = [&](const D2D1_RECT_F& b) {
+        return [b](const Control* c) { return c->bounds.left == b.left && c->bounds.top == b.top; };
+    };
+    REQUIRE(tab_to(at(host.HeaderButtonBounds(false))));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    host.RenderForDriver();
+    CHECK(Ringed(host) == host.GetSettingsScreen()->KeyStopsForTest().front());
+    REQUIRE(tab_to(at(host.HeaderButtonBounds(false))));
+    PressKey(host, VK_SPACE);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    REQUIRE(Ringed(host));
+    CHECK(at(host.HeaderButtonBounds(false))(Ringed(host)));
+
+    // Clips and back: on Back, then on the tile.
+    REQUIRE(tab_to(at(home->OpenRecordingsCardBoundsForTest())));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Clips);
+    host.RenderForDriver();
+    REQUIRE(Ringed(host));
+    CHECK(at(host.HeaderButtonBounds(false))(Ringed(host)));
+    PressKey(host, VK_RETURN);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    CHECK(home->FocusedForTest() != nullptr);
+    CHECK(at(home->OpenRecordingsCardBoundsForTest())(Ringed(host)));
+
+    // A press anywhere takes the ring away.
+    ClickAt(host, D2D1::RectF(2, 2, 4, 4));
+    CHECK(Rings(host) == 0);
+}
+
+TEST_CASE("overlay: the setup has no Tab order") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.SwitchScreen(ActiveScreen::Setup);
+    REQUIRE(host.ActiveScreenForTest() == ActiveScreen::Setup);
+    PressKey(host, VK_TAB);
+    CHECK(Rings(host) == 0);
+    PressKey(host, VK_RETURN);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Setup);
+}
+
+TEST_CASE("ui: the keys stay on an app recording's button when one before it ends") {
+    HeadlessDraw h(900, 200);
+    REQUIRE(h.ok);
+    FakeScreenHost host;
+    REQUIRE(host.GetTheme().InitFonts(h.theme.dwrite.Get()));
+    RecordingPillsControl pills;
+    using Entry = RecordingPillsControl::Entry;
+    const Entry a{1, L"One", L"", L"0:01"}, b{2, L"Two", L"", L"0:02"};
+    pills.SetEntries({a, b});
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    std::vector<Control*> stops;
+    pills.AppendStops(stops);
+    REQUIRE(stops.size() == 2);
+    stops[1]->focused = stops[1]->focus_visible = true;
+    uint64_t stopped = 0;
+    pills.on_stop = [&](const Entry& e) { stopped = e.id; };
+    pills.SetEntries({b});
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    stops.clear();
+    pills.AppendStops(stops);
+    REQUIRE(stops.size() == 1);
+    CHECK(stops[0]->focus_visible);
+    stops[0]->OnKeyDown(VK_SPACE);
+    CHECK(stopped == 2);
+    pills.Place(0, 20, 50, host.GetTheme(), 1.0f);  // no room: folded away, it gives up the keys
+    CHECK_FALSE(stops[0]->focused);
+    stops[0]->focused = true;
+    pills.SetEntries({a});  // its recording ended
+    pills.Place(0, 900, 50, host.GetTheme(), 1.0f);
+    CHECK_FALSE(stops[0]->focused);
+}
+
+TEST_CASE("overlay: back from an external window it is topmost again and checks once") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.RenderForDriver();
+    const auto topmost = [&] { return (GetWindowLongW(host.OwnerWindow(), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
+    const bool was_topmost = topmost();
+    const LPARAM empty = MAKELPARAM(5, 700);
+    int back = 0;
+    host.OpenExternalWindow([] { return true; }, [&] { ++back; });
+    host.DispatchForDriver(WM_KEYDOWN, VK_SHIFT, 0);  // nothing took the foreground yet: not back
+    CHECK(back == 0);
+    host.ForegroundElsewhereForTest();
+    host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, empty);
+    host.DispatchForDriver(WM_LBUTTONUP, 0, empty);
+    CHECK(back == 1);
+    CHECK(topmost() == was_topmost);
+    host.ForegroundElsewhereForTest();
+    host.DispatchForDriver(WM_KEYDOWN, VK_SHIFT, 0);
+    CHECK(back == 1);  // once per open
+
+    // It didn't open: nothing to come back from, so no check later.
+    host.OpenExternalWindow([] { return false; }, [&] { ++back; });
+    CHECK(topmost() == was_topmost);
+    host.ForegroundElsewhereForTest();
+    host.DispatchForDriver(WM_KEYDOWN, VK_SHIFT, 0);
+    CHECK(back == 1);
+
+    // Closed while away: nothing runs after the window is gone.
+    host.OpenExternalWindow([] { return true; }, [&] { ++back; });
+    host.ForegroundElsewhereForTest();
+    host.CloseOverlay();
+    CHECK(back == 1);
 }
 
 TEST_CASE("overlay: a lost graphics device closes the overlay") {
@@ -6535,6 +8777,11 @@ public:
         }
     }
 
+    std::vector<bool> PanelsSet() {  // each `ui.panels` it was sent, in order
+        std::lock_guard<std::mutex> lock(mutex_);
+        return panels_;
+    }
+
 private:
     void Serve() {
         HANDLE pipe = CreateNamedPipeW(ombra::Instance().pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
@@ -6558,6 +8805,11 @@ private:
                 ombra::JsonValue resp = ombra::JsonValue::MakeObject();
                 if (const auto* id = req.Find("id")) resp.Set("id", *id);
                 resp.Set("ok", ombra::JsonValue::MakeBool(true));
+                if (const auto* config = req.Find("config"))
+                    if (const auto* panels = config->Find("ui.panels")) {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        panels_.push_back(panels->b);
+                    }
                 if (const auto* type = req.Find("type"); type && type->str == "get_config") {
                     ombra::JsonValue config = ombra::JsonValue::MakeObject();
                     config.Set("buffer.seconds", ombra::JsonValue::MakeNum(30));
@@ -6572,6 +8824,8 @@ private:
         CloseHandle(pipe);
     }
     int delay_ms_;
+    std::mutex mutex_;
+    std::vector<bool> panels_;
     std::atomic<bool> stop_{false};
     std::vector<std::thread> threads_;
 };
@@ -6608,6 +8862,25 @@ TEST_CASE("overlay: opening on a stalled engine doesn't block, says so, and fill
     for (int i = 0; i < 100 && host.GetHomeScreen()->ReplayDetailForTest() == L"Not responding"; ++i)
         PumpHostMessages(50);
     CHECK(host.GetHomeScreen()->ReplayDetailForTest() == L"Last 30 s ready");
+}
+
+TEST_CASE("overlay: the last click on the eye reaches the engine when the overlay closes at once") {
+    for (const int clicks : {1, 2, 3}) {
+        CAPTURE(clicks);
+        SlowEngine engine(150);
+        Sleep(50);
+        PipeClient client;
+        REQUIRE(client.Connect(1000));
+        {
+            OverlayHost host;
+            REQUIRE(host.StartHeadless(1280, 720, 1.0f, &client));
+            host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":{"on":true}})"));
+            host.RenderForDriver();
+            for (int i = 0; i < clicks; ++i) ClickAt(host, host.HudBounds());
+            CHECK(host.HudOnForTest() == (clicks % 2 == 0));
+        }
+        CHECK(engine.PanelsSet() == (clicks == 2 ? std::vector<bool>{false, true} : std::vector<bool>{false}));
+    }
 }
 
 TEST_CASE("overlay: a healthy engine's answers are in the first frame, the setup's too") {
@@ -6718,6 +8991,26 @@ TEST_CASE("ui: Now words the engine's frame conditions, in their tone") {
     REQUIRE(items.size() == 1);
     CHECK(items[0].title == L"Last 45 s: the game sent 47 of 60 fps");
 
+    // Recording is down, and whether the GPU is why.
+    JsonValue down = condition("recording_down", "danger", 180, 0);
+    down.Set("cause", JsonValue::MakeStr("gpu"));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].title == L"Not recording");
+    CHECK(items[0].detail == L"The GPU stopped responding. Onset keeps trying to start again.");
+    CHECK(items[0].tone == ToastCard::Tone::Danger);
+    down.Set("cause", JsonValue::MakeStr("other"));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].detail == L"Capture keeps failing. Onset keeps trying to start again.");
+
+    // Only some of the displays: which, as a warning.
+    down.Set("displays", ombra::DisplaysDownToJson({2, 3, 0, false}));
+    items = NowItemsFromStatus(status_with({down}));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].title == L"2 of 3 displays aren't recording");
+    CHECK(items[0].tone == ToastCard::Tone::Warning);
+
     // A kind from a newer engine is left out, not shown blank.
     items = NowItemsFromStatus(status_with({condition("something_new", "danger", 60, 0), slow}));
     CHECK(items.size() == 1);
@@ -6776,6 +9069,93 @@ TEST_CASE("ui: Now leads with a game in exclusive fullscreen, its How to fix clo
     CHECK(panel.OnMouseDown(at));
     CHECK(got == NowAction::ExclusiveHowTo);
     CHECK(panel.Closed());
+}
+
+TEST_CASE("ui: Tab goes round the Notifications panel, and the keys follow their entry") {
+    HeadlessDraw h(900, 800);
+    REQUIRE(h.ok);
+    FakeScreenHost host;
+    REQUIRE(host.GetTheme().InitFonts(h.theme.dwrite.Get()));
+    const Theme& theme = host.GetTheme();
+    NotificationsPanel panel;
+    NowItem card;
+    card.title = L"Slow";
+    card.primary = NowAction::UseAutoPreset;
+    panel.now = {card};
+    const auto entry = [](uint64_t id, NoticeAction action) {
+        EarlierItem e;
+        e.id = id;
+        e.title = L"Entry";
+        e.when = L"14:02";
+        e.action = action;
+        return e;
+    };
+    for (uint64_t id = 1; id <= 12; ++id) panel.earlier.push_back(entry(id, id == 1 ? NoticeAction::ShowLog : NoticeAction::None));
+    panel.earlier_loaded = true;
+    std::vector<uint64_t> gone;
+    panel.on_dismiss = [&](uint64_t id) { gone.push_back(id); };
+    NowAction acted = NowAction::None;
+    panel.on_now_action = [&](NowAction a) { acted = a; };
+    panel.Place(D2D1::RectF(800, 10, 840, 50), D2D1::RectF(0, 0, 900, 400), theme, 1.0f);  // short: it scrolls
+    const auto tab = [&](bool back = false) {
+        HoldShift(back);
+        panel.OnKeyDown(VK_TAB);
+        HoldShift(false);
+        return panel.KeyForTest();
+    };
+    CHECK(panel.OnKeyDown(VK_RETURN));  // nothing ringed, nothing done
+    CHECK_FALSE(panel.Closed());
+    const std::wstring now = L"now " + std::to_wstring(static_cast<int>(NowAction::UseAutoPreset));
+    CHECK(tab() == now);
+    CHECK(tab() == L"clear 0");
+    CHECK(tab() == L"dismiss 1");
+    CHECK(tab() == L"action 1");
+    CHECK(tab() == L"dismiss 2");
+    for (int id = 3; id <= 12; ++id) {
+        CHECK(tab() == L"dismiss " + std::to_wstring(id));
+        const D2D1_RECT_F r = panel.KeyRectForTest();
+        CHECK(r.top >= panel.bounds.top);
+        CHECK(r.bottom <= panel.bounds.bottom);
+    }
+    CHECK(tab() == now);
+    CHECK(tab(true) == L"dismiss 12");
+
+    // Dismissed, the last one hands on to the one before; one in the middle to the next.
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone == std::vector<uint64_t>{12});
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    CHECK(tab(true) == L"dismiss 10");
+    panel.OnKeyDown(VK_SPACE);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+
+    // Wheeled out of view, Enter brings it back and does nothing else.
+    panel.OnMouseWheel(100.0f);
+    const size_t held = gone.size();
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone.size() == held);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    CHECK(panel.KeyRectForTest().bottom <= panel.bounds.bottom);
+
+    // A newer entry on top: the keys stay on theirs.
+    panel.earlier.insert(panel.earlier.begin(), entry(20, NoticeAction::None));
+    panel.Relayout(theme, 1.0f);
+    CHECK(panel.KeyForTest() == L"dismiss 11");
+    // Theirs gone: no ring, Enter does nothing, and Tab goes on from there.
+    panel.earlier.resize(3);
+    panel.Relayout(theme, 1.0f);
+    CHECK(panel.KeyForTest().empty());
+    const size_t before = gone.size();
+    panel.OnKeyDown(VK_RETURN);
+    CHECK(gone.size() == before);
+    CHECK(tab(true) == L"dismiss 2");
+
+    // A press takes the ring away; the card's button closes the panel and acts.
+    panel.OnMouseDown(D2D1::Point2F(panel.bounds.left + 2, panel.bounds.top + 2));
+    CHECK(panel.KeyForTest().empty());
+    CHECK(tab() == now);
+    panel.OnKeyDown(VK_SPACE);
+    CHECK(panel.Closed());
+    CHECK(acted == NowAction::UseAutoPreset);
 }
 
 TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon_set_enabled on Save") {
@@ -6839,6 +9219,19 @@ TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon
     CHECK(screen.StagedAddonSwitchesForTest().empty());
     CHECK_FALSE(screen.HasPendingChangesForTest());
 
+    // Saved from elsewhere (the panel layout's card): what is staged for the others stays staged.
+    screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("day"));
+    screen.AdoptSavedValue("addons", ombra::ParseJson(R"({"blur":{"amount":1.5},"sorter":{"by":"game"}})"));
+    CHECK(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("blur", "amount", JsonValue::MakeNum(1.5));  // what is saved now
+    CHECK(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("game"));
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+    screen.StageAddonValueForTest("blur", "amount", JsonValue::MakeNum(2.0));
+    screen.AdoptSavedValue("addons", ombra::ParseJson(R"({"blur":{"amount":2.0},"sorter":{"by":"game"}})"));
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+    screen.AdoptSavedValue("addons", saved);
+
     // Save: the switch goes as addon_set_enabled, the value as set_config's diff of "addons".
     screen.StageAddonSwitchForTest("blur", false);
     screen.StageAddonValueForTest("sorter", "by", JsonValue::MakeStr("day"));
@@ -6869,6 +9262,973 @@ TEST_CASE("ui: Add-ons stage settings as a per-add-on diff and switches as addon
     // An add-on the list no longer has is left out of the diff (the engine would refuse the key).
     JsonValue staged2 = ombra::ParseJson(R"({"blur":{"amount":0.5},"sorter":{"by":"day"},"gone":{"x":1}})");
     CHECK(screen.AddonsPatchForTest(staged2).obj.empty());
+}
+
+TEST_CASE("ui: an add-on's picture is loaded once, and again when its file changes") {
+    ombra::ComInit com;
+    const std::wstring path = ombra::test::TestOutputPath(L"addon-picture.png");
+    REQUIRE(ombra::EnsureParentDir(path));
+    REQUIRE(ombra::WriteBgraPng(path, 64, 64, 64 * 4, std::vector<uint8_t>(64 * 64 * 4, 0x80)));
+
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const auto apply = [&](double time) {
+        JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+            {"addon":"a","state":"ready","name":"A","settings":[]},
+            {"addon":"b","state":"ready","name":"B","settings":[]}]})");
+        JsonValue& a = const_cast<JsonValue*>(reply.Find("addons"))->arr[0];
+        a.Set("icon", JsonValue::MakeStr(ombra::NarrowUtf8(path)));
+        a.Set("icon_time", JsonValue::MakeNum(time));
+        screen.ApplyAddonsReply(&reply);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        screen.SetActiveRail(kRailCapture);  // the page is built again
+        screen.SetActiveRail(kRailAddons);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    };
+    const auto picture = [&](const wchar_t* name) -> std::shared_ptr<const FileIcon> {
+        std::vector<std::shared_ptr<AddonRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<AddonRow>(w, rows);
+        for (const auto& r : rows)
+            if (r->name == name) return r->icon.picture;
+        FAIL("no such row");
+        return nullptr;
+    };
+    apply(1);
+    REQUIRE(host.file_icon_requests.size() == 1);
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{path});
+    CHECK_FALSE(picture(L"A"));
+    host.pending_file_icons[0]();
+    REQUIRE(picture(L"A"));
+    CHECK_FALSE(picture(L"A")->bgra.empty());
+    CHECK_FALSE(picture(L"B"));
+
+    apply(1);
+    CHECK(host.file_icon_requests.size() == 1);
+    CHECK(picture(L"A"));
+    apply(2);
+    CHECK(host.file_icon_requests.size() == 2);
+    // Changed again while that load runs: what it brings is already old.
+    apply(3);
+    CHECK(host.file_icon_requests.size() == 2);
+    host.pending_file_icons[1]();
+    REQUIRE(host.file_icon_requests.size() == 3);
+    CHECK_FALSE(picture(L"A"));
+    host.pending_file_icons[2]();
+    CHECK(picture(L"A"));
+    CHECK(host.file_icon_requests.size() == 3);
+}
+
+TEST_CASE("ui: a see-through picture that would vanish into what it sits on gets a tile") {
+    const auto flat = [](uint8_t premultiplied, uint8_t alpha, size_t painted) {
+        std::vector<uint8_t> px(100 * 4);
+        for (size_t i = 0; i < painted; ++i) {
+            for (size_t c = 0; c < 3; ++c) px[i * 4 + c] = premultiplied;
+            px[i * 4 + 3] = alpha;
+        }
+        return PictureLuminance(px);
+    };
+    const D2D1_COLOR_F dark = D2D1::ColorF(0x1C1C21), light = D2D1::ColorF(0xFFFFFF);
+    const float black = flat(0, 255, 40), white = flat(255, 255, 40), faint_white = flat(128, 128, 40);
+    CHECK(black == doctest::Approx(0));
+    CHECK(white == doctest::Approx(1));
+    CHECK(faint_white == doctest::Approx(1));
+    CHECK(NeedsTile(black, dark));
+    CHECK_FALSE(NeedsTile(black, light));
+    CHECK(NeedsTile(white, light));
+    CHECK_FALSE(NeedsTile(white, dark));
+    // Opaque all over, or nothing there at all.
+    CHECK_FALSE(NeedsTile(flat(0, 255, 100), dark));
+    CHECK_FALSE(NeedsTile(flat(0, 0, 100), dark));
+}
+
+TEST_CASE("ui: an add-on that comes with Onset is tagged Official and offers no Uninstall") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"events","state":"ready","name":"Events","author":"Onset","bundled":true,"scopes":["clips","cs2_data"],"settings":[]},
+        {"addon":"fake","state":"ready","name":"Fake","author":"Onset","settings":[]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    REQUIRE(screen.AddonsForTest().size() == 2);
+    CHECK(screen.AddonsForTest()[0].scopes == std::vector<std::string>{"clips", "cs2_data"});
+
+    auto row = [&](const wchar_t* name) -> std::shared_ptr<AddonRow> {
+        auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows)
+            if (auto found = std::dynamic_pointer_cast<AddonRow>(r); found && found->name == name) return found;
+        return nullptr;
+    };
+    auto has_more = [](const AddonRow& r) {
+        return std::any_of(r.controls.begin(), r.controls.end(),
+                           [](const auto& c) { return std::dynamic_pointer_cast<IconButtonControl>(c) != nullptr; });
+    };
+    REQUIRE(row(L"Events"));
+    CHECK(row(L"Events")->official);
+    CHECK(row(L"Events")->by.empty());
+    CHECK_FALSE(has_more(*row(L"Events")));
+    REQUIRE(row(L"Fake"));  // the author it claims proves nothing
+    CHECK_FALSE(row(L"Fake")->official);
+    CHECK(row(L"Fake")->by == L"by Onset");
+    CHECK(has_more(*row(L"Fake")));
+}
+
+TEST_CASE("ui: an add-on with panels is arranged from its own page, once it runs") {
+    struct Host : FakeScreenHost {
+        std::vector<std::string> arranged;
+        void ArrangeAddon(const std::string& addon, const std::wstring&) override { arranged.push_back(addon); }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"stats","state":"ready","name":"Stats","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"off","state":"off","name":"Off","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"new","state":"too_new","name":"New","scopes":["panels"],"games":["*"],"settings":[]},
+        {"addon":"no-game","state":"ready","name":"No game","scopes":["panels"],"settings":[]},
+        {"addon":"plain","state":"ready","name":"Plain","scopes":["clips"],"games":["*"],"settings":[]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    const auto arrange = [&](const char* addon) {
+        screen.OpenAddonPage(addon);
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        std::shared_ptr<ButtonControl> found;
+        for (const auto& w : screen.PageChildrenForTest())
+            if (auto card = std::dynamic_pointer_cast<CardContainer>(w))
+                for (const auto& r : card->rows)
+                    if (auto row = std::dynamic_pointer_cast<SettingRow>(r))
+                        for (const auto& c : row->controls)
+                            if (c->id == "addon-arrange") found = std::dynamic_pointer_cast<ButtonControl>(c);
+        return found;
+    };
+    CHECK_FALSE(arrange("plain"));
+    CHECK_FALSE(arrange("new"));
+    CHECK_FALSE(arrange("no-game"));
+    REQUIRE(arrange("off"));
+    CHECK_FALSE(arrange("off")->enabled);
+    const auto button = arrange("stats");
+    REQUIRE(button);
+    CHECK(button->enabled);
+    button->on_click();
+    CHECK(host.arranged == std::vector<std::string>{"stats"});
+
+    // Its panels alone are reason enough for a way to the page.
+    const auto linked = [&](const std::string& addon) {
+        screen.OpenAddonPage("");
+        screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+        auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows)
+            if (auto row = std::dynamic_pointer_cast<AddonRow>(r))
+                for (const auto& c : row->controls)
+                    if (c->id == "addon-settings:" + addon) return true;
+        return false;
+    };
+    CHECK(linked("stats"));
+    CHECK_FALSE(linked("plain"));
+
+    // Back from the editor: that page again, whatever was opened meanwhile.
+    screen.SetActiveRail(0);
+    screen.ReturnToAddon("stats");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    CHECK(screen.OpenAddonPageForTest() == "stats");
+    CHECK(screen.FocusById("addon-arrange"));
+    CHECK_FALSE(screen.FocusById("no-such-control"));
+}
+
+TEST_CASE("ui: an add-on's name line fits its row: a linked folder shortens before the name") {
+    HeadlessDraw h(1200, 200);
+    REQUIRE(h.ok);
+    AddonRow row;
+    auto unlink = std::make_shared<ButtonControl>();
+    unlink->label = L"Unlink";
+    row.controls.push_back(unlink);
+
+    DrawProbe probe(h.theme.dwrite.Get());
+    auto draw = [&](float w) {  // probe.texts: the name, then `by`
+        const LayoutContext ctx{1.0f, &h.theme};
+        row.Arrange(D2D1::RectF(0, 0, w, row.Measure(LayoutConstraints::Available(w), ctx).height), ctx);
+        probe.Clear();
+        g_draw_probe = &probe;
+        h.dc->BeginDraw();
+        row.Draw(h.dc.Get(), h.theme, 1.0f);
+        const HRESULT hr = h.dc->EndDraw();
+        g_draw_probe = nullptr;
+        REQUIRE(SUCCEEDED(hr));
+        REQUIRE(probe.texts.size() >= 2);
+    };
+    auto hover = [&](const DrawnText& t) {
+        row.OnMouseMove(D2D1::Point2F(t.rect.left + 4, (t.rect.top + t.rect.bottom) * 0.5f));
+        std::wstring tip;
+        return row.QueryTooltip(&tip, nullptr) ? tip : std::wstring();
+    };
+
+    const std::wstring folder = L"E:\\Projects\\ombra-addons\\build\\Release\\addons\\motion-blur";
+    row.name = L"Motion blur";
+    row.by = folder;
+    row.by_is_folder = true;
+    draw(1100);
+    CHECK(probe.texts[1].text == folder);
+    CHECK(hover(probe.texts[1]).empty());  // all of it shows
+
+    draw(460);
+    CHECK_FALSE(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].text.starts_with(L"E:\\\x2026\\"));
+    CHECK(probe.texts[1].text.ends_with(L"\\motion-blur"));
+    CHECK_FALSE(probe.texts[1].trimmed);
+    CHECK(probe.texts[0].rect.right <= probe.texts[1].rect.left);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+    CHECK(hover(probe.texts[1]) == folder);
+    CHECK(hover(probe.texts[0]).empty());
+
+    // A rebuilt row hears where the mouse is before its first draw.
+    AddonRow rebuilt = row;
+    const D2D1_RECT_F by_at = probe.texts[1].rect;
+    row = AddonRow();
+    row.name = rebuilt.name;
+    row.by = folder;
+    row.by_is_folder = true;
+    row.controls = rebuilt.controls;
+    row.OnMouseMove(D2D1::Point2F(by_at.left + 4, (by_at.top + by_at.bottom) * 0.5f));
+    draw(460);
+    std::wstring tip;
+    CHECK(row.QueryTooltip(&tip, nullptr));
+    CHECK(tip == folder);
+
+    // A name that fills the line leaves the folder some of it.
+    row.name = L"An add-on whose name goes on for much longer than the row that it is in";
+    draw(460);
+    CHECK(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].rect.right - probe.texts[1].rect.left > 60);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+    CHECK(hover(probe.texts[1]) == folder);
+
+    // Whoever made it keeps their place over a long name...
+    row.by_is_folder = false;
+    row.name = L"An add-on whose name goes on for much longer than the row that it is in";
+    row.by = L"by mirelle";
+    draw(460);
+    CHECK(probe.texts[0].trimmed);
+    CHECK_FALSE(probe.texts[1].trimmed);
+    // ...but a link longer than the row is cut, and leaves the name room.
+    row.name = L"Motion blur";
+    row.by = L"by mirelle  \x00b7  github.com/someone-with-a-long-name/a-repository-with-a-long-name";
+    draw(460);
+    CHECK_FALSE(probe.texts[0].trimmed);
+    CHECK(probe.texts[1].trimmed);
+    CHECK(probe.texts[0].rect.right <= probe.texts[1].rect.left);
+    CHECK(probe.texts[1].rect.right <= unlink->bounds.left);
+}
+
+TEST_CASE("ui: an add-on whose Counter-Strike 2 must restart says so, unless it or that game is off") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"events","state":"ready","name":"Events","version":"1.0.0","cs2_restart":true,
+         "scopes":["cs2_data"],"games":["Counter-Strike 2","Racer"],
+         "settings":[{"id":"cs2","type":"checkbox","title":"Counter-Strike 2","default":true},
+                     {"id":"racer","type":"checkbox","title":"Racer","default":true}],
+         "game_settings":[{"game":"cs2.exe","title":"Counter-Strike 2","switch":"cs2","settings":[]},
+                          {"game":"racer.exe","title":"Racer","switch":"racer","settings":[]}]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("events");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    // Built afresh by every change, so looked up each time.
+    auto header = [&] {
+        std::vector<std::shared_ptr<AddonRow>> out;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<AddonRow>(w, out);
+        REQUIRE(out.size() == 1);
+        return out[0];
+    };
+    auto flip = [&](size_t game, bool on) {
+        std::vector<std::shared_ptr<GameSettingsRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<GameSettingsRow>(w, rows);
+        REQUIRE(rows.size() == 2);
+        rows[game]->on->on_change(on);
+    };
+    CHECK(header()->status == L"Restart Counter-Strike 2 to get its events");
+    CHECK(header()->tone == AddonRow::Tone::Warning);
+    flip(1, false);
+    CHECK(header()->status == L"Restart Counter-Strike 2 to get its events");
+    flip(1, true);
+    flip(0, false);
+    CHECK(header()->status == L"Runs while you play Racer");
+    flip(0, true);
+    CHECK(header()->status == L"Restart Counter-Strike 2 to get its events");
+    screen.StageAddonSwitchForTest("events", false);
+    CHECK(header()->status == L"Off");
+}
+
+TEST_CASE("ui: an add-on's dropdown opens its menu, and an edit drops what the add-on no longer declares") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    config.Set("addons", ombra::ParseJson(R"({"p":{"gone":1,"mode":"a"}})"));
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"p","state":"ready","name":"P","settings":[
+            {"id":"mode","type":"dropdown","title":"Mode","default":"a",
+             "options":[{"value":"a","title":"First"},{"value":"b","title":"Second"}]}]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("p");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+
+    std::shared_ptr<SelectControl> mode;
+    std::vector<std::shared_ptr<SettingRow>> rows;
+    for (const auto& w : screen.PageChildrenForTest()) FindAllIn<SettingRow>(w, rows);
+    for (const auto& r : rows)
+        if (r->title == L"Mode") mode = std::dynamic_pointer_cast<SelectControl>(r->controls.at(0));
+    REQUIRE(mode);
+    REQUIRE(mode->on_open);
+    mode->on_open(*mode);
+    CHECK(host.dropdown_options == std::vector<std::wstring>{L"First", L"Second"});
+    REQUIRE(host.dropdown_pick);
+    host.dropdown_pick(1);
+    // The engine refuses the whole edit over a setting it doesn't know.
+    CHECK(ombra::WriteJsonCompact(screen.StagedAddonValuesForTest()) == R"({"p":{"mode":"b"}})");
+}
+
+TEST_CASE("ui: a stored value an add-on no longer takes shows its default and goes with the next edit") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    config.Set("addons", ombra::ParseJson(
+        R"({"p":{"gone":1,"mode":"old","kill":"all","amount":9,"fine":0.25,"key":"toolong","on":false},"q":{"gone":1},"r":{"kept":1}})"));
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"p","state":"ready","name":"P","settings":[
+            {"id":"mode","type":"dropdown","title":"Mode","default":"b",
+             "options":[{"value":"a","title":"First"},{"value":"b","title":"Second"}]},
+            {"id":"kill","type":"event","title":"Kill","default":"marker"},
+            {"id":"amount","type":"number","title":"Amount","default":1,"min":0,"max":2,"step":0.5},
+            {"id":"fine","type":"number","title":"Fine","default":0.5,"min":0,"max":1,"step":0.05},
+            {"id":"thirds","type":"number","title":"Thirds","default":0,"min":0,"max":1,"step":0.3},
+            {"id":"key","type":"text","title":"Key","default":"","max_length":4},
+            {"id":"on","type":"checkbox","title":"On","default":true}]},
+        {"addon":"q","state":"ready","name":"Q","settings":[{"id":"on","type":"checkbox","title":"On","default":true}]},
+        {"addon":"r","state":"too_new","name":"R","needs_ombra":"9.0.0","settings":[]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("p");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+
+    auto row = [&](const wchar_t* title) {
+        std::vector<std::shared_ptr<SettingRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<SettingRow>(w, rows);
+        for (const auto& r : rows)
+            if (r->title == title) return r;
+        return std::shared_ptr<SettingRow>();
+    };
+    REQUIRE(row(L"Mode"));
+    CHECK(std::dynamic_pointer_cast<SelectControl>(row(L"Mode")->controls.at(0))->selected == 1);
+    REQUIRE(row(L"Kill"));
+    CHECK(std::dynamic_pointer_cast<SegmentedControl>(row(L"Kill")->controls.at(0))->selected == 1);
+    CHECK_FALSE(row(L"Kill")->faded);
+    REQUIRE(row(L"Amount"));
+    CHECK(std::dynamic_pointer_cast<SliderControl>(row(L"Amount")->controls.at(0))->value == 1.0);
+
+    // An edit sends only what the engine takes; undone, nothing is left to save.
+    screen.StageAddonValueForTest("p", "on", JsonValue::MakeBool(true));
+    CHECK(ombra::WriteJsonCompact(screen.StagedAddonValuesForTest().Find("p") ? *screen.StagedAddonValuesForTest().Find("p")
+                                                                              : JsonValue{}) == R"({"fine":0.25,"on":true})");
+    CHECK(screen.HasPendingChangesForTest());
+    // One too new for this Onset declares nothing here, and keeps what is stored for it.
+    CHECK_FALSE(screen.AddonsPatchForTest(screen.StagedAddonValuesForTest()).Find("r"));
+    CHECK(screen.AddonsPatchForTest(JsonValue::MakeObject()).Find("p"));
+    CHECK_FALSE(screen.AddonsPatchForTest(JsonValue::MakeObject()).Find("r"));
+    screen.StageAddonValueForTest("p", "on", JsonValue::MakeBool(false));
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+
+    // A slider ends at the last whole step, so its far end is a value the engine takes too.
+    REQUIRE(row(L"Thirds"));
+    const auto thirds = std::dynamic_pointer_cast<SliderControl>(row(L"Thirds")->controls.at(0));
+    REQUIRE(thirds);
+    CHECK(thirds->max == doctest::Approx(0.9));
+    thirds->on_change(1.0);
+    const JsonValue far_end = screen.AddonsPatchForTest(screen.StagedAddonValuesForTest());
+    REQUIRE(far_end.Find("p"));
+    REQUIRE(far_end.Find("p")->Find("thirds"));
+    CHECK(far_end.Find("p")->Find("thirds")->num == doctest::Approx(0.9));
+    screen.DiscardAllForTest();
+
+    // An emoji typed comes in two halves, and the page rebuilds between edits.
+    const auto key = [&] { return std::dynamic_pointer_cast<TextFieldControl>(row(L"Key")->controls.at(0)); };
+    REQUIRE(key());
+    key()->focused = true;
+    CHECK(screen.OnChar(L'\xD83D'));
+    CHECK(screen.OnChar(L'\xDE00'));
+    CHECK(key()->text == L"\xD83D\xDE00");
+    const JsonValue typed = screen.StagedAddonValuesForTest();
+    REQUIRE(typed.Find("p"));
+    REQUIRE(typed.Find("p")->Find("key"));
+    CHECK(typed.Find("p")->Find("key")->str == "\xF0\x9F\x98\x80");
+    screen.DiscardAllForTest();
+
+    // Nor after a Reset where nothing stored was of use.
+    screen.OpenAddonPage("q");
+    screen.StageAddonValueForTest("q", "on", JsonValue::MakeBool(false));
+    CHECK(screen.HasPendingChangesForTest());
+    const auto card = PageCard(screen, L"Settings");
+    REQUIRE(card);
+    std::dynamic_pointer_cast<ButtonControl>(card->actions.at(0))->on_click();
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+}
+
+TEST_CASE("ui: an add-on's template stages as typed, each field its own edit") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    config.Set("addons", ombra::ParseJson(R"({"p":{"a":"{fps} now"}})"));
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[{"addon":"p","state":"ready","name":"P","settings":[
+        {"id":"a","type":"template","title":"A","default":"{fps} fps","max_length":14,"variables":[
+            {"id":"fps","title":"FPS","sample":"144"},{"id":"temp","title":"Temperature","sample":"62"}]},
+        {"id":"b","type":"template","title":"B","default":"","max_length":14,"variables":[{"id":"fps","title":"FPS","sample":"144"}]}]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("p");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    const auto field = [&](const wchar_t* title) {
+        std::vector<std::shared_ptr<SettingRow>> rows;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<SettingRow>(w, rows);
+        for (const auto& r : rows)
+            if (r->title == title) return std::dynamic_pointer_cast<TemplateFieldControl>(r->controls.at(0));
+        return std::shared_ptr<TemplateFieldControl>();
+    };
+    const auto stored = [&](const char* id) {
+        const JsonValue all = screen.StagedAddonValuesForTest();
+        const JsonValue* p = all.Find("p");
+        const JsonValue* v = p ? p->Find(id) : nullptr;
+        return v ? v->str : std::string("-");
+    };
+    REQUIRE(field(L"A"));
+    REQUIRE(field(L"B"));
+    CHECK(field(L"A")->Preview() == L"144 now");
+    CHECK(field(L"A")->on_reset);
+    CHECK_FALSE(field(L"B")->on_reset);
+
+    field(L"A")->focused = true;
+    field(L"A")->SetCaret(0);
+    CHECK(screen.IsEditingText());
+    for (wchar_t c : std::wstring(L"a\u00b7bcdef")) CHECK(screen.OnChar(c));  // room for five bytes
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+    CHECK(field(L"A")->focused);
+    CHECK(field(L"A")->Caret() == 4);
+    CHECK_FALSE(field(L"B")->focused);
+
+    // The other field's edit begins with its own text, and Esc there leaves the first alone.
+    screen.OnKeyDown(VK_RETURN);
+    CHECK_FALSE(screen.IsEditingText());
+    field(L"B")->focused = true;
+    screen.OnChar(L'x');
+    CHECK(stored("b") == "x");
+    CHECK(field(L"B")->focused);
+    screen.OnKeyDown(VK_ESCAPE);
+    CHECK(field(L"B")->text.empty());
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+
+    field(L"A")->focused = true;  // as the click on Reset does
+    field(L"A")->on_reset();
+    CHECK(field(L"A")->text == L"{fps} fps");
+    CHECK_FALSE(field(L"A")->on_reset);
+    screen.OnKeyDown(VK_ESCAPE);
+    CHECK(stored("a") == "a\xc2\xb7" "bc{fps} now");
+}
+
+TEST_CASE("ui: an add-on's games are cards of their own, folded, locked while switched off") {
+    FakeScreenHost host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    config.Set("addons", ombra::ParseJson(R"({"events":{"kill":"clip","goal":"off","volume":2}})"));
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"events","state":"ready","name":"Events","scopes":["clips"],"games":["Shooter","Racer"],"settings":[
+            {"id":"shooter","type":"checkbox","title":"Shooter","default":true},
+            {"id":"kill","type":"event","title":"Kill","default":"marker","kind":"kill","important":true},
+            {"id":"death","type":"event","title":"Death","default":"off"},
+            {"id":"note","type":"info","title":"Ranked matches only"},
+            {"id":"racer","type":"checkbox","title":"Racer","default":true},
+            {"id":"goal","type":"event","title":"Goal","default":"marker"},
+            {"id":"volume","type":"number","title":"Volume","default":1,"min":0,"max":3,"step":1}],
+         "game_settings":[
+            {"game":"shooter.exe","title":"Shooter","switch":"shooter","settings":["kill","death","note"]},
+            {"game":"racer.exe","title":"Racer","switch":"racer","settings":["goal"]},
+            {"game":"odd.exe","title":"Odd","switch":"nothing","settings":[]}]}]})");
+    screen.ApplyAddonsReply(&reply);
+    screen.SetActiveRail(kRailAddons);
+    screen.OpenAddonPage("events");
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+
+    // Built afresh by every change, so looked up each time.
+    auto rows = [&] {
+        std::vector<std::shared_ptr<GameSettingsRow>> out;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<GameSettingsRow>(w, out);
+        return out;
+    };
+    auto header = [&] {
+        std::vector<std::shared_ptr<AddonRow>> out;
+        for (const auto& w : screen.PageChildrenForTest()) FindAllIn<AddonRow>(w, out);
+        REQUIRE(out.size() == 1);
+        return out[0];
+    };
+    auto staged = [&](const char* id) -> const JsonValue* {
+        static JsonValue all;
+        all = screen.StagedAddonValuesForTest();
+        const JsonValue* events = all.Find("events");
+        return events ? events->Find(id) : nullptr;
+    };
+    REQUIRE(rows().size() == 2);  // the one whose switch isn't declared is left out
+    CHECK_FALSE(rows()[0]->open);
+    CHECK(rows()[0]->rows.empty());
+    CHECK(rows()[0]->summary == L"1 clipped, 1 off");
+    CHECK(rows()[1]->summary == L"1 off");
+    CHECK(header()->status == L"Runs while you play Shooter, Racer");
+
+    // Open: a row per event, and a Reset that leaves the other game and the page's own settings.
+    rows()[0]->head->focused = true;
+    CHECK(screen.OnKeyDown(VK_SPACE));
+    REQUIRE(rows()[0]->open);
+    CHECK(rows()[0]->head->focused);  // still there to fold it again
+    CHECK_FALSE(rows()[1]->open);
+    REQUIRE(rows()[0]->rows.size() == 3);  // its line of text too, there and not in Settings
+    auto kill = [&] {
+        const auto row = std::dynamic_pointer_cast<SettingRow>(rows()[0]->rows[0]);
+        REQUIRE(row);
+        const auto seg = std::dynamic_pointer_cast<SegmentedControl>(row->controls.at(0));
+        REQUIRE(seg);
+        return seg;
+    };
+    CHECK(kill()->selected == 2);
+    // Each with the marker a clip's timeline would show, pale while it places none.
+    auto row = [&](size_t i) { return std::dynamic_pointer_cast<SettingRow>(rows()[0]->rows.at(i)); };
+    CHECK(row(0)->mark == IconType::Kill);
+    CHECK(row(0)->mark_important);
+    CHECK_FALSE(row(0)->faded);
+    CHECK(row(1)->mark == IconType::MarkerGeneric);
+    CHECK(row(1)->faded);
+    kill()->on_change(0);
+    CHECK(row(0)->faded);
+    REQUIRE(staged("kill"));
+    CHECK(staged("kill")->str == "off");
+    CHECK(rows()[0]->summary == L"2 off");
+    CHECK(rows()[0]->open);  // an edit rebuilds the page, folded as it was
+    rows()[0]->reset->on_click();
+    CHECK_FALSE(staged("kill"));
+    REQUIRE(staged("goal"));
+    CHECK(staged("goal")->str == "off");
+    CHECK(staged("volume"));
+    CHECK_FALSE(rows()[0]->reset->enabled);
+
+    // Off: its choices stay and can't be changed, and the add-on no longer runs with it.
+    kill()->on_change(2);
+    rows()[0]->on->on_change(false);
+    CHECK(rows()[0]->summary == L"Off");
+    CHECK(rows()[0]->open);
+    CHECK_FALSE(kill()->enabled);
+    CHECK(kill()->selected == 2);
+    CHECK_FALSE(rows()[0]->reset->enabled);
+    CHECK(rows()[0]->on->enabled);
+    CHECK(header()->status == L"Runs while you play Racer");
+    rows()[1]->on->on_change(false);
+    CHECK(header()->status == L"All its games are off");
+
+    // The setting no game has keeps the Settings card, whose Reset leaves the games alone.
+    const auto card = PageCard(screen, L"Settings");
+    REQUIRE(card);
+    CHECK(card->rows.size() == 1);
+    REQUIRE(card->actions.size() == 1);
+    std::dynamic_pointer_cast<ButtonControl>(card->actions[0])->on_click();
+    CHECK_FALSE(staged("volume"));
+    REQUIRE(staged("kill"));
+    CHECK(staged("kill")->str == "clip");
+    REQUIRE(staged("shooter"));
+    CHECK_FALSE(staged("shooter")->b);
+
+    // Folded again the next time the page is opened.
+    screen.OpenAddonPage("events");
+    CHECK_FALSE(rows()[0]->open);
+}
+
+TEST_CASE("ui: a catalog add-on's Update by itself stages as addon_set_updates, and Check now reports") {
+    struct AddonHost : FakeScreenHost {
+        std::vector<JsonValue> sent;  // addon_set_updates, addon_check_updates, addon_fetch_cancel
+        std::function<void(std::optional<JsonValue>)> check_cb;
+        std::optional<JsonValue> list_reply;  // what addon_list answers, once set
+        std::optional<JsonValue> update_reply;
+        int lists = 0;
+        void RequestAsync(JsonValue req, DWORD timeout, std::function<void(std::optional<JsonValue>)> cb) override {
+            const JsonValue* t = req.Find("type");
+            if (t && t->str == "update_status") return cb(update_reply);
+            if (t && t->str == "addon_check_updates") {  // answered by the test
+                sent.push_back(req);
+                check_cb = std::move(cb);
+                return;
+            }
+            if (t && (t->str == "addon_set_updates" || t->str == "addon_fetch_cancel")) {
+                sent.push_back(req);
+                if (cb) cb(ombra::ParseJson(R"({"ok":true})"));
+                return;
+            }
+            if (t && t->str == "addon_list") {
+                ++lists;
+                if (list_reply && cb) cb(*list_reply);
+                return;
+            }
+            FakeScreenHost::RequestAsync(std::move(req), timeout, std::move(cb));
+        }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const JsonValue reply = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"blur","state":"ready","name":"Blur","catalog":true,"updates":false,"settings":[]},
+        {"addon":"mine","state":"ready","name":"Mine","settings":[]}]})");
+    host.list_reply = reply;
+    screen.ApplyAddonsReply(&reply);
+    REQUIRE(screen.AddonsForTest().size() == 2);
+    CHECK_FALSE(screen.AddonsForTest()[0].updates);
+    CHECK(screen.AddonsForTest()[1].updates);  // absent: on
+    screen.SetActiveRail(kRailAddons);
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+
+    auto more = [&](const wchar_t* name) -> std::shared_ptr<IconButtonControl> {
+        auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows)
+            if (auto row = std::dynamic_pointer_cast<AddonRow>(r); row && row->name == name)
+                for (const auto& c : row->controls)
+                    if (auto b = std::dynamic_pointer_cast<IconButtonControl>(c)) return b;
+        return nullptr;
+    };
+    // Only a catalog add-on has the item; unticked here, as the list says.
+    REQUIRE(more(L"Mine"));
+    more(L"Mine")->on_click();
+    REQUIRE(host.menu_items.size() == 1);
+    CHECK(host.menu_items[0].label == L"Uninstall");
+    REQUIRE(more(L"Blur"));
+    more(L"Blur")->on_click();
+    REQUIRE(host.menu_items.size() == 2);
+    CHECK(host.menu_items[0].label == L"Update by itself");
+    CHECK(host.menu_items[0].icon == IconType::None);
+    CHECK(host.menu_items[0].enabled);
+
+    // Picking it stages the tick; picking again puts it back and unstages.
+    host.menu_pick(0, -1);
+    CHECK(screen.StagedAddonUpdatesForTest().at("blur"));
+    CHECK(screen.HasPendingChangesForTest());
+    more(L"Blur")->on_click();
+    CHECK(host.menu_items[0].icon == IconType::Check);
+    host.menu_pick(0, -1);
+    CHECK(screen.StagedAddonUpdatesForTest().empty());
+
+    // With Update add-ons automatically staged off, the item is greyed.
+    screen.ApplySettingChangeForTest("updates.addons", JsonValue::MakeBool(false));
+    more(L"Blur")->on_click();
+    CHECK_FALSE(host.menu_items[0].enabled);
+    screen.DiscardAllForTest();
+
+    // Save sends it and clears it once the engine takes it; Discard drops it.
+    more(L"Blur")->on_click();
+    host.menu_pick(0, -1);
+    screen.DiscardAllForTest();
+    CHECK(screen.StagedAddonUpdatesForTest().empty());
+    more(L"Blur")->on_click();
+    host.menu_pick(0, -1);
+    screen.SaveAllForTest();
+    REQUIRE(host.sent.size() == 1);
+    CHECK(host.sent[0].Find("type")->str == "addon_set_updates");
+    CHECK(host.sent[0].Find("addon")->str == "blur");
+    CHECK(host.sent[0].Find("updates")->b);
+    CHECK(screen.StagedAddonUpdatesForTest().empty());
+    CHECK_FALSE(screen.HasPendingChangesForTest());
+
+    // Check now: busy (Cancel), then what it installed, by name.
+    auto updates_card = [&] { return PageCard(screen, L"Updates"); };
+    auto check = [&] {
+        auto card = updates_card();
+        REQUIRE(card);
+        REQUIRE(card->actions.size() == 1);
+        return std::dynamic_pointer_cast<ButtonControl>(card->actions[0]);
+    };
+    auto note = [&] {
+        auto card = updates_card();
+        REQUIRE(card);
+        auto row = std::dynamic_pointer_cast<SettingRow>(card->rows.at(0));
+        REQUIRE(row);
+        return row->note;
+    };
+    REQUIRE(check());
+    CHECK(check()->label == L"Check now");
+    CHECK(check()->enabled);
+    // It checks with the saved switches: an unsaved one holds it.
+    screen.ApplySettingChangeForTest("updates.addons", JsonValue::MakeBool(false));
+    CHECK_FALSE(check()->enabled);
+    screen.DiscardAllForTest();
+    CHECK(check()->enabled);
+    check()->on_click();
+    REQUIRE(host.sent.size() == 2);
+    CHECK(host.sent[1].Find("type")->str == "addon_check_updates");
+    CHECK(check()->label == L"Cancel");
+    CHECK(note() == L"Looking for updates\u2026");
+    const int lists = host.lists;
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":["blur 1.1.0"]})"));
+    CHECK(note() == L"Updated Blur to 1.1.0.");
+    CHECK(check()->label == L"Check now");
+    CHECK(host.lists == lists + 1);
+
+    // Nothing installed and nothing waiting: up to date. An error says so.
+    check()->on_click();
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[]})"));
+    CHECK(note() == L"Every add-on is up to date.");
+    // An update this Onset can't run isn't "up to date": the row says what it needs, without Update.
+    auto blur_status = [&](const char* state, const char* needs) {
+        const JsonValue blocked = ombra::ParseJson(
+            std::string(R"({"ok":true,"addons":[{"addon":"blur","name":"Blur","version":"1.0.0","catalog":true,"settings":[],)") +
+            R"("blocked":"1.1.0","needs_ombra":")" + needs + R"(","state":")" + state + R"("}]})");
+        host.list_reply = blocked;
+        check()->on_click();
+        host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[]})"));
+        CHECK(note().empty());
+        auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows) {
+            auto row = std::dynamic_pointer_cast<AddonRow>(r);
+            if (!row || row->name != L"Blur") continue;
+            for (const auto& c : row->controls)
+                if (auto b = std::dynamic_pointer_cast<ButtonControl>(c)) CHECK(b->label != L"Update");
+            return row->status;
+        }
+        return std::wstring();
+    };
+    CHECK(blur_status("ready", "9.0.0") == L"1.0.0 installed  \u00b7  1.1.0 needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK(blur_status("ready", "") == L"1.0.0 installed  \u00b7  1.1.0 needs a newer " OMBRA_PRODUCT_NAME);
+    CHECK(blur_status("outdated", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK(blur_status("too_new", "9.0.0") == L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK_FALSE(screen.AddonsForTest()[0].Switchable());
+    // A linked folder is its developer's to update: it doesn't count.
+    for (const char* state : {"outdated", "too_new"}) {
+        host.list_reply = ombra::ParseJson(
+            std::string(R"({"ok":true,"addons":[{"addon":"blur","state":"ready","name":"Blur","catalog":true,"settings":[]},)") +
+            R"({"addon":"mine","dev":true,"name":"Mine","settings":[],"state":")" + state + R"("}]})");
+        check()->on_click();
+        host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[]})"));
+        CHECK(note() == L"Every add-on is up to date.");
+    }
+    host.list_reply = reply;
+    check()->on_click();
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":[],"fetch_error":"the computer looks offline"})"));
+    CHECK(note() == L"Couldn't look for updates: the computer looks offline");
+    check()->on_click();
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":["blur 1.1.0"],"fetch_error":"GitHub didn't answer"})"));
+    CHECK(note() == L"Updated Blur to 1.1.0, but couldn't look for the rest: GitHub didn't answer");
+
+    // Cancel: addon_fetch_cancel, and the late reply says nothing.
+    check()->on_click();
+    auto late = host.check_cb;
+    check()->on_click();
+    CHECK(host.sent.back().Find("type")->str == "addon_fetch_cancel");
+    CHECK(check()->label == L"Check now");
+    late(ombra::ParseJson(R"({"ok":true,"installed":["blur 1.2.0"]})"));
+    CHECK(note() != L"Updated Blur to 1.2.0.");
+
+    // Below the note, whatever it says: what needs a newer Onset, its button following update_status.
+    auto needs = [&] {
+        auto card = updates_card();
+        REQUIRE(card);
+        return card->rows.size() > 1 ? std::dynamic_pointer_cast<SettingRow>(card->rows[1]) : nullptr;
+    };
+    CHECK_FALSE(needs());
+    host.list_reply = ombra::ParseJson(
+        R"({"ok":true,"addons":[{"addon":"blur","name":"Blur","version":"1.0.0","catalog":true,"settings":[],"state":"ready",)"
+        R"("blocked":"1.1.0","needs_ombra":"9.0.0"},{"addon":"mine","state":"ready","name":"Mine","settings":[]}]})");
+    check()->on_click();
+    CHECK_FALSE(needs());  // busy
+    host.update_reply = ombra::ParseJson(R"({"ok":true,"state":"ready","latest":"9.0.0","install_kind":"installer"})");
+    host.check_cb(ombra::ParseJson(R"({"ok":true,"installed":["mine 1.1.0"]})"));
+    CHECK(note() == L"Updated Mine to 1.1.0.");
+    REQUIRE(needs());
+    CHECK(needs()->title == L"Update " OMBRA_PRODUCT_NAME " to get the latest version of Blur");
+    REQUIRE(needs()->controls.size() == 1);
+    auto update = std::dynamic_pointer_cast<ButtonControl>(needs()->controls[0]);
+    REQUIRE(update);
+    CHECK(update->label == L"Update " OMBRA_PRODUCT_NAME);
+    update->on_click();
+    REQUIRE(host.sheet);
+    CHECK(host.sheet->title == L"What's new");
+}
+
+TEST_CASE("ui: add-ons that need a newer Onset: the row says which and offers only an update that covers them") {
+    using Button = OmbraRowText::Button;
+    static constexpr int64_t now = 1'800'000'000;
+    const auto addon = [](const wchar_t* name, const char* state, const wchar_t* blocked, const wchar_t* needs) {
+        AddonView a;
+        a.name = name;
+        a.state = state;
+        a.blocked = blocked;
+        a.needs_ombra = needs;
+        return a;
+    };
+    const auto update = [](const char* state, const char* latest, int64_t checked = now) {
+        UpdateView u;
+        u.state = state;
+        u.latest = latest;
+        u.kind = "installer";
+        u.page_url = "https://example.com";
+        u.last_check_unix = checked;
+        return u;
+    };
+    const AddonView works = addon(L"Blur", "ready", L"2.0", L"0.10.0"), stuck = addon(L"Tagger", "too_new", L"", L"0.6.0");
+    const auto row = [&](std::vector<AddonView> addons, const UpdateView& u) { return AddonsNeedOmbra(addons, u, now); };
+    const std::wstring ombra = L"" OMBRA_PRODUCT_NAME;
+
+    // Nothing to say: up to date, its author's to fix, an update that can install, a linked folder.
+    AddonView newer = works, dev = stuck;
+    newer.newer = L"1.5";
+    dev.dev = true;
+    CHECK(row({addon(L"A", "ready", L"", L""), addon(L"B", "outdated", L"", L""), newer, dev}, update("ready", "0.10.0")).title.empty());
+
+    // Out: by what updating does for them. An installed version that can't run isn't "the latest" to get.
+    OmbraRowText r = row({works}, update("ready", "0.10.0"));
+    CHECK(r.title == L"Update " + ombra + L" to get the latest version of Blur");
+    CHECK(r.help == ombra + L" 0.10.0 is ready to install.");
+    CHECK(r.button == Button::Update);
+    r = row({stuck}, update("available", "0.10.0"));
+    CHECK(r.title == L"Update " + ombra + L" to use Tagger");
+    CHECK(r.help == ombra + L" 0.10.0 is out.");
+    // needs_ombra is the installed version's here, so the one blocked behind it is no promise.
+    CHECK(row({addon(L"Tagger", "too_new", L"2.0", L"0.6.0")}, update("ready", "0.6.0")).title == L"Update " + ombra + L" to use Tagger");
+    CHECK(row({works, works}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to get the latest version of 2 add-ons");
+    CHECK(row({stuck, stuck}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to use 2 add-ons");
+    CHECK(row({works, stuck}, update("ready", "0.10.0")).title == L"Update " + ombra + L" to use or update 2 add-ons");
+    // Only those it covers ("0.9.0" is below "0.10.0").
+    CHECK(row({works, stuck}, update("ready", "0.9.0")).title == L"Update " + ombra + L" to use Tagger");
+
+    // Not out, or not enough: no Update. "Isn't out yet" only from a recent look.
+    r = row({works}, update("ready", "0.9.0"));
+    CHECK(r.title == L"The latest version of Blur needs " + ombra + L" 0.10.0");
+    CHECK(r.help == L"It isn't out yet.");
+    CHECK(r.button == Button::None);
+    r = row({stuck}, update("up_to_date", "0.5.0", now - 7200));
+    CHECK(r.title == L"Tagger needs " + ombra + L" 0.6.0");
+    CHECK(r.help == L"It wasn't out when " + ombra + L" last looked.");
+    CHECK(r.button == Button::Look);
+    CHECK(row({works, stuck}, update("up_to_date", "0.5.0")).title == L"2 add-ons need a newer " + ombra + L" to run or update");
+    for (const char* state : {"idle", "failed"}) CHECK(row({stuck}, update(state, "", 0)).button == Button::Look);
+    for (const char* state : {"", "off", "unreachable", "checking", "downloading", "installing"}) {
+        r = row({stuck}, update(state, "0.6.0"));
+        CHECK(r.button == Button::None);
+        CHECK(r.help != L"It isn't out yet.");
+    }
+
+    // It doesn't say which it needs: no promise.
+    const AddonView vague = addon(L"Blur", "ready", L"2.0", L"");
+    r = row({vague}, update("ready", "0.10.0"));
+    CHECK(r.title == L"The latest version of Blur needs a newer " + ombra);
+    CHECK(r.help == ombra + L" 0.10.0 is out and may be enough.");
+    CHECK(r.button == Button::Update);
+}
+
+TEST_CASE("ui: a linked add-on's Update that needs a newer Onset says so in the row, other failures in red") {
+    struct AddonHost : FakeScreenHost {
+        JsonValue list_reply, link_reply;
+        void RequestAsync(JsonValue req, DWORD timeout, std::function<void(std::optional<JsonValue>)> cb) override {
+            const JsonValue* t = req.Find("type");
+            if (t && t->str == "addon_list") return cb(list_reply);
+            if (t && t->str == "addon_link") return cb(link_reply);
+            if (t && (t->str == "addon_install" || t->str == "addon_uninstall")) return cb(ombra::ParseJson(R"({"ok":true})"));
+            FakeScreenHost::RequestAsync(std::move(req), timeout, std::move(cb));
+        }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    const auto list = [](const std::string& more) {
+        // The id of the offer SeedAddonOfferForSnapshot("confined") opens.
+        return ombra::ParseJson(R"({"ok":true,"addons":[{"addon":"callout-captions","state":"ready","name":"Blur",)"
+                                R"("version":"1.0.0","link":"github.com/a/b","settings":[],)" + more + "}]}");
+    };
+    const JsonValue offered = list(R"("newer":"1.1.0")");
+    host.list_reply = offered;
+    screen.ApplyAddonsReply(&offered);
+    screen.SetActiveRail(kRailAddons);
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    const auto row = [&]() -> std::shared_ptr<AddonRow> {
+        const auto card = PageCard(screen, L"Add-ons");
+        REQUIRE(card);
+        for (const auto& r : card->rows)
+            if (auto a = std::dynamic_pointer_cast<AddonRow>(r); a && a->name == L"Blur") return a;
+        return nullptr;
+    };
+    const auto update = [&]() -> std::shared_ptr<ButtonControl> {
+        const auto r = row();
+        REQUIRE(r);
+        for (const auto& c : r->controls)
+            if (auto b = std::dynamic_pointer_cast<ButtonControl>(c); b && b->label == L"Update") return b;
+        return nullptr;
+    };
+
+    host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"the computer looks offline"})");
+    REQUIRE(update());
+    update()->on_click();
+    CHECK(row()->status == L"the computer looks offline");
+    CHECK(row()->tone == AddonRow::Tone::Danger);
+
+    // Gone once the add-on is installed another way, or uninstalled.
+    REQUIRE(screen.SeedAddonOfferForSnapshot("confined"));
+    std::shared_ptr<AccessCard> access;
+    for (const auto& r : PageCard(screen, L"Add-ons")->rows)
+        if (auto a = std::dynamic_pointer_cast<AccessCard>(r)) access = a;
+    REQUIRE(access);
+    access->install->on_click();
+    CHECK(row()->status != L"the computer looks offline");
+    REQUIRE(update());
+    update()->on_click();
+    CHECK(row()->status == L"the computer looks offline");
+    for (const auto& c : row()->controls)
+        if (auto more = std::dynamic_pointer_cast<IconButtonControl>(c)) more->on_click();
+    REQUIRE(host.menu_items.size() == 1);
+    host.menu_pick(0, -1);
+    std::shared_ptr<SettingRow> ask;
+    for (const auto& r : PageCard(screen, L"Add-ons")->rows)
+        if (auto s = std::dynamic_pointer_cast<SettingRow>(r); s && s->title == L"Uninstall Blur?") ask = s;
+    REQUIRE(ask);
+    std::dynamic_pointer_cast<ButtonControl>(ask->controls.back())->on_click();
+    CHECK(row()->status != L"the computer looks offline");
+
+    // Or once a later list has another version or source of it: changed outside this page.
+    const auto apply = [&](const JsonValue& reply) {
+        screen.ApplyAddonsReply(&reply);
+        screen.SetActiveSubTab(1);  // the page is built again
+        screen.SetActiveSubTab(0);
+    };
+    for (const char* changed : {R"("version":"1.0.1","link":"github.com/a/b")", R"("version":"1.0.0","link":"github.com/a/c")"}) {
+        CAPTURE(changed);
+        REQUIRE(update());
+        update()->on_click();
+        apply(offered);
+        CHECK(row()->status == L"the computer looks offline");
+        apply(ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"callout-captions","state":"ready",)") +
+                               R"("name":"Blur","newer":"1.1.0","settings":[],)" + changed + "}]}"));
+        CHECK(row()->status != L"the computer looks offline");
+        apply(offered);
+    }
+
+    host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"it needs Ombra 9.0.0 or newer"})");
+    host.list_reply = list(R"("blocked":"1.1.0","needs_ombra":"9.0.0")");
+    REQUIRE(update());
+    update()->on_click();
+    CHECK(row()->status == L"1.0.0 installed  \u00b7  1.1.0 needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer");
+    CHECK(row()->tone != AddonRow::Tone::Danger);
+    CHECK_FALSE(update());
 }
 
 TEST_CASE("ui: Add-ons install asks with the access card and uninstall asks in place") {
@@ -6977,6 +10337,51 @@ TEST_CASE("ui: Add-ons install asks with the access card and uninstall asks in p
     CHECK_FALSE(ask());
 }
 
+TEST_CASE("ui: Browse lists before its pictures are downloaded, and asks for them once") {
+    struct IconHost : FakeScreenHost {
+        std::vector<std::pair<JsonValue, std::function<void(std::optional<JsonValue>)>>> asked;  // addon_catalog
+        void RequestAsync(JsonValue req, DWORD timeout, std::function<void(std::optional<JsonValue>)> cb) override {
+            const JsonValue* t = req.Find("type");
+            if (t && t->str == "addon_list") return;
+            if (t && t->str == "addon_catalog") { asked.emplace_back(std::move(req), std::move(cb)); return; }
+            FakeScreenHost::RequestAsync(std::move(req), timeout, std::move(cb));
+        }
+    } host;
+    SettingsScreen screen(&host);
+    JsonValue config = DefaultConfigJson();
+    screen.InitSchema(RealSpecs(), &config);
+    screen.SetActiveRail(kRailAddons);
+    screen.SetActiveSubTab(1);
+    screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    REQUIRE(host.asked.size() == 1);
+    CHECK(host.asked[0].first.Find("refresh")->b);
+
+    const auto row = [&](const wchar_t* name) -> std::shared_ptr<AddonRow> {
+        for (const wchar_t* title : {L"Clips", L"Kairo"})
+            if (auto card = PageCard(screen, title))
+                for (const auto& r : card->rows)
+                    if (auto a = std::dynamic_pointer_cast<AddonRow>(r); a && a->name == name) return a;
+        return nullptr;
+    };
+    host.asked[0].second(ombra::ParseJson(R"({"ok":true,"fetch_error":"offline","icons_missing":true,"addons":[
+        {"addon":"up","version":"1.0.0","group":"clips","name":"Uploader"},
+        {"addon":"cap","version":"1.0.0","group":"clips","name":"Captions"}]})"));
+    REQUIRE(row(L"Uploader"));
+    CHECK_FALSE(row(L"Uploader")->icon.picture);
+    REQUIRE(host.asked.size() == 2);
+    CHECK(host.asked[1].first.Find("icons")->b);
+    CHECK_FALSE(host.asked[1].first.Find("refresh"));
+
+    // One came, one didn't: it is shown, and nothing asks again. A row that changed version meanwhile
+    // keeps its own.
+    host.asked[1].second(ombra::ParseJson(R"({"ok":true,"icons_missing":true,"addons":[
+        {"addon":"up","version":"1.0.0","group":"clips","name":"Uploader","icon":"sample:full"},
+        {"addon":"cap","version":"2.0.0","group":"clips","name":"Captions","icon":"sample:dark"}]})"));
+    REQUIRE(host.file_icon_requests.size() == 1);
+    CHECK(host.file_icon_requests[0] == std::vector<std::wstring>{L"sample:full"});
+    CHECK(host.asked.size() == 2);
+}
+
 TEST_CASE("ui: Browse lists the catalog by group and opens the access card under its row") {
     struct CatalogHost : FakeScreenHost {
         std::vector<JsonValue> sent;  // addon_install_offer, addon_fetch_cancel
@@ -7001,12 +10406,14 @@ TEST_CASE("ui: Browse lists the catalog by group and opens the access card under
     // A version with a build suffix still compares (and doesn't hang the comparison).
     const JsonValue installed = ombra::ParseJson(R"({"ok":true,"addons":[
         {"addon":"blur","state":"ready","name":"Blur","version":"1.0.0+build","settings":[]},
-        {"addon":"up","state":"ready","name":"Uploader","version":"1.0.0","settings":[]}]})");
+        {"addon":"up","state":"ready","name":"Uploader","version":"1.0.0","settings":[]},
+        {"addon":"events","state":"ready","name":"Events","version":"1.0.0","bundled":true,"settings":[]}]})");
     screen.ApplyAddonsReply(&installed);
     const JsonValue catalog = ombra::ParseJson(R"({"ok":true,"addons":[
         {"addon":"blur","version":"1.0.0","group":"playing","name":"Blur"},
         {"addon":"up","version":"1.10.0","group":"clips","name":"Uploader"},
         {"addon":"cap","version":"0.3.1","group":"clips","name":"Captions"},
+        {"addon":"events","version":"1.1.0","group":"playing","name":"Events"},
         {"addon":"odd","version":"2.0","group":"someday","name":"Odd one"}]})");
     screen.ApplyCatalogReply(&catalog);
     screen.SetActiveRail(kRailAddons);
@@ -7026,12 +10433,50 @@ TEST_CASE("ui: Browse lists the catalog by group and opens the access card under
     };
     REQUIRE(row(L"While you play", L"Blur"));
     CHECK(row(L"While you play", L"Blur")->controls.empty());  // installed, same version
+    REQUIRE(row(L"While you play", L"Events"));
+    CHECK(row(L"While you play", L"Events")->controls.empty());  // comes with Onset: no Update of its own
     CHECK(row(L"More", L"Odd one"));                             // an unknown group lists under More
     REQUIRE(button(row(L"Clips", L"Uploader")));
     CHECK(button(row(L"Clips", L"Uploader"))->label == L"Update");  // 1.10.0 > 1.0.0, number by number
     auto install = button(row(L"Clips", L"Captions"));
     REQUIRE(install);
     CHECK(install->label == L"Install");
+
+    // An installed one too new for this Onset gives way to the version that runs: Install, not Installed.
+    const JsonValue ahead = ombra::ParseJson(R"({"ok":true,"addons":[
+        {"addon":"blur","state":"too_new","name":"Blur","version":"2.0.0","needs_ombra":"9.0.0","settings":[]}]})");
+    screen.ApplyAddonsReply(&ahead);
+    screen.SetActiveSubTab(0);
+    screen.SetActiveSubTab(1);
+    REQUIRE(button(row(L"While you play", L"Blur")));
+    CHECK(button(row(L"While you play", L"Blur"))->label == L"Install");
+
+    // The next version needs a newer Onset: an installed one that works says both, as on Installed;
+    // one that doesn't run says only what it needs.
+    auto next_needs = [&](const char* state, const char* needs) {
+        const JsonValue has = ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"blur","name":"Blur","version":"1.0.0",)") +
+                                               R"("settings":[],"state":")" + state + R"("}]})");
+        const JsonValue next = ombra::ParseJson(std::string(R"({"ok":true,"addons":[{"addon":"blur","version":"1.1.0",)") +
+                                                R"("group":"playing","name":"Blur","needs_ombra":")" + needs + R"("}]})");
+        screen.ApplyAddonsReply(&has);
+        screen.ApplyCatalogReply(&next);
+        screen.SetActiveSubTab(0);
+        screen.SetActiveSubTab(1);
+        const auto r = row(L"While you play", L"Blur");
+        REQUIRE(r);
+        CHECK(r->controls.empty());
+        return std::pair(r->status, r->tone == AddonRow::Tone::Warning);
+    };
+    CHECK(next_needs("ready", "9.0.0") == std::pair(std::wstring(L"1.0.0 installed  \u00b7  1.1.0 needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), false));
+    CHECK(next_needs("off", "") == std::pair(std::wstring(L"1.0.0 installed  \u00b7  1.1.0 needs a newer " OMBRA_PRODUCT_NAME), false));
+    CHECK(next_needs("outdated", "9.0.0") == std::pair(std::wstring(L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), true));
+    CHECK(next_needs("broken", "9.0.0") == std::pair(std::wstring(L"Needs " OMBRA_PRODUCT_NAME " 9.0.0 or newer"), true));
+    screen.ApplyCatalogReply(&catalog);
+    screen.ApplyAddonsReply(&installed);
+    screen.SetActiveSubTab(0);
+    screen.SetActiveSubTab(1);
+    install = button(row(L"Clips", L"Captions"));
+    REQUIRE(install);
 
     install->on_click();
     REQUIRE(host.sent.size() == 1);
@@ -7121,6 +10566,1215 @@ TEST_CASE("overlay: the user's switch closes it, an app's steal does not") {
     CHECK(UserMovedForeground(wrap));
     wrap.system_input_ms = 0xFFFFFE00u;  // before the show
     CHECK_FALSE(UserMovedForeground(wrap));
+}
+
+// ---- Arranging the on-screen panels (hud_screen.h) ----
+
+namespace {
+struct HudHost : FakeScreenHost {
+    ActiveScreen went = ActiveScreen::Hud;
+    void SwitchScreen(ActiveScreen s) override { went = s; }
+    int  left = 0;
+    void LeaveHud() override {
+        ++left;
+        ScreenHost::LeaveHud();
+    }
+    int  opened_settings = 0;
+    void OpenNotificationSettings() override { ++opened_settings; }
+    JsonValue patch;
+    std::function<void(std::optional<JsonValue>)> answer;
+    void RequestAsync(JsonValue req, DWORD, std::function<void(std::optional<JsonValue>)> on_result) override {
+        if (const JsonValue* p = req.Find("config")) patch = *p;
+        answer = std::move(on_result);
+    }
+};
+
+struct HudBench {
+    HeadlessDraw h{1280, 720};
+    HudHost      host;
+    HudScreen    screen{&host};
+    D2D1_RECT_F  area = D2D1::RectF(0, 0, 1280, 720);
+    std::optional<D2D1_RECT_F> work;  // without the taskbar; none: `area`
+    float        scale = 1;
+
+    static JsonValue Panels(const char* game = "") {
+        return ombra::ParseJson(std::string(R"({"panels":[
+            {"addon":"a.x","id":"one","name":"Ex","title":"One","folder":"","up":false,"panel":{"panel":"one","layout":{"text":"13 : 9"}}},
+            {"addon":"a.x","id":"two","name":"Ex","title":"Two","folder":"","up":false,"panel":{"panel":"two","layout":{"text":"Kills"}}},
+            {"addon":"b.y","id":"bare","name":"Why","folder":"","up":false}])") + game + "}");
+    }
+    static JsonValue Config(const char* layout) {
+        return ombra::ParseJson(std::string(R"({"config":{"ui.toast_position":"top_left","capture.target":"monitor","ui.hud_layout":)") + layout + "}}");
+    }
+    void Draw() {
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        h.theme.SetFontScale(scale);
+        screen.Draw(h.dc.Get(), h.theme, area, work.value_or(area), scale);
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+    }
+    D2D1_POINT_2F Middle(const char* id) {
+        const auto r = screen.PanelRect(id);
+        REQUIRE(r);
+        return D2D1::Point2F((r->left + r->right) / 2, (r->top + r->bottom) / 2);
+    }
+    void Click(D2D1_POINT_2F at) {
+        screen.OnMouseMove(at);
+        screen.OnMouseDown(at);
+        screen.OnMouseUp(at);
+        Draw();
+    }
+    void Drag(D2D1_POINT_2F from, D2D1_POINT_2F to) {
+        screen.OnMouseMove(from);
+        screen.OnMouseDown(from);
+        screen.OnMouseMove(to);
+        Draw();
+    }
+};
+}  // namespace
+
+namespace {
+// The overlay's display and, unless `one`, another to its right at 150%, which the game may be on.
+struct HudSidesBench : HudBench {
+    bool        one = false;
+    size_t      game = 0;
+    std::vector<ombra::ActiveDisplay> on{{R"(\\?\DISPLAY#AAA0001#1)", "Desk", "first", false, {}}, {R"(\\?\DISPLAY#BBB0002#2)", "Side", "second", false, {}}};
+
+    void Draw() {
+        HudDisplays d;
+        d.on   = on;
+        d.game = game;
+        const D2D1_RECT_F own = D2D1::RectF(0, 0, 1280, 720), other = D2D1::RectF(1280, 0, 2560, 720);
+        d.sides.push_back({"first", own, own, own, 1});
+        if (one) d.on.pop_back();
+        else d.sides.push_back({"second", other, other, other, 1.5f});
+        h.dc->BeginDraw();
+        h.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        h.theme.SetFontScale(1);
+        screen.Draw(h.dc.Get(), h.theme, d);
+        if (!one) screen.DrawSide(h.dc.Get(), h.theme, 1);
+        D2D1::Matrix3x2F left;
+        h.dc->GetTransform(&left);
+        CHECK(left.IsIdentity());
+        REQUIRE(SUCCEEDED(h.dc->EndDraw()));
+    }
+    void Drop(const char* id, D2D1_POINT_2F to) {
+        const D2D1_POINT_2F from = Middle(id);
+        screen.OnMouseMove(from);
+        screen.OnMouseDown(from);
+        screen.OnMouseMove(to);
+        Draw();
+        screen.OnMouseUp(to);
+        Draw();
+    }
+};
+}  // namespace
+
+TEST_CASE("hud screen: only a panel that can be up outside games asks when, and not in one game's layout") {
+    HudBench  b;
+    JsonValue panels = HudBench::Panels(R"(,"game":{"exe":"cs2.exe","name":"Counter-Strike 2"})");
+    JsonValue list   = *panels.Find("panels");
+    list.arr[0].Set("desktop", JsonValue::MakeBool(true));
+    panels.Set("panels", list);
+    REQUIRE(b.screen.Open(panels, HudBench::Config("[]"), nullptr));
+    b.Draw();
+    b.Click(b.Middle("two"));
+    CHECK_FALSE(b.screen.ControlForTest("when"));
+    b.Click(b.Middle("one"));
+    auto* when = static_cast<SegmentedControl*>(b.screen.ControlForTest("when"));
+    REQUIRE(when);
+    CHECK(when->selected == 0);
+    when->on_change(1);
+    b.Draw();
+    CHECK(b.screen.Edit().Get(0).always);
+    CHECK(b.screen.Dirty());
+    static_cast<SegmentedControl*>(b.screen.ControlForTest("game"))->on_change(1);
+    b.Draw();
+    CHECK_FALSE(b.screen.ControlForTest("when"));
+}
+
+TEST_CASE("hud screen: a panel dragged to another display is put there, and back on the game's it names none") {
+    HudSidesBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_right"}]}])")));
+    b.Draw();
+    b.Drop("one", D2D1::Point2F(1300, 700));
+    ombra::HudPanel how = b.screen.Edit().Get(0);
+    CHECK(how.spot == "bottom_left");
+    CHECK(how.display == R"(\\?\DISPLAY#BBB0002#2)");
+    CHECK(how.display_name == "Side");
+    CHECK_FALSE(how.display_alike);
+    CHECK(b.Middle("one").x > 1280);
+    CHECK(b.Middle("one").x < 1500);
+    CHECK(b.Middle("one").y > 600);
+
+    b.Drop("one", D2D1::Point2F(1270, 20));
+    how = b.screen.Edit().Get(0);
+    CHECK(how.spot == "top_right");
+    CHECK(how.display.empty());
+    CHECK(how.display_name.empty());
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Only the display changes: the same spot across.
+    b.Drop("one", D2D1::Point2F(2550, 20));
+    CHECK(b.screen.Edit().Get(0).spot == "top_right");
+    CHECK(b.screen.Edit().Get(0).display_name == "Side");
+}
+
+TEST_CASE("hud screen: with the game on another display, panels that name none are arranged there") {
+    HudSidesBench b;
+    b.game = 1;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 1280);
+    CHECK(b.screen.ToastRect()->left >= 1280);
+    b.Drop("one", D2D1::Point2F(10, 10));
+    CHECK(b.screen.Edit().Get(0).display_name == "Desk");
+    CHECK(b.Middle("one").x < 1280);
+}
+
+TEST_CASE("hud screen: a panel whose display is off stands last on the game's and keeps its own") {
+    HudSidesBench b;
+    b.one = true;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[
+        {"addon":"a.x","id":"one","spot":"top_right","display":"\\\\?\\DISPLAY#BBB0002#2","display_name":"Side"},
+        {"addon":"a.x","id":"two","spot":"top_right"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x < 1280);
+    CHECK(b.Middle("one").y > b.Middle("two").y);
+
+    b.Drop("one", D2D1::Point2F(1270, 710));
+    CHECK(b.screen.Edit().Get(0).spot == "bottom_right");
+    CHECK(b.screen.Edit().Get(0).display_name == "Side");
+
+    // It is back: there at once.
+    b.one = false;
+    b.Draw();
+    CHECK(b.Middle("one").x > 1280);
+}
+
+TEST_CASE("hud screen: an open Display menu still means its own displays once one is unplugged") {
+    HudSidesBench b;
+    b.on.push_back({R"(\\?\DISPLAY#CCC0003#3)", "Third", "third", false, {}});
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    const auto draw = [&](bool all) {
+        HudDisplays d;
+        const D2D1_RECT_F own = D2D1::RectF(0, 0, 1280, 720), second = D2D1::RectF(1280, 0, 2560, 720), third = D2D1::RectF(2560, 0, 3840, 720);
+        d.on = b.on;
+        d.sides.push_back({"first", own, own, own, 1});
+        if (all) d.sides.push_back({"second", second, second, second, 1});
+        else d.on.erase(d.on.begin() + 1);
+        if (!all) d.on.back().device = "second";  // Windows hands the names out anew
+        d.sides.push_back({d.on.back().device, third, third, third, 1});
+        b.h.dc->BeginDraw();
+        b.screen.Draw(b.h.dc.Get(), b.h.theme, d);
+        REQUIRE(SUCCEEDED(b.h.dc->EndDraw()));
+    };
+    draw(true);
+    b.screen.OnMouseDown(b.Middle("one"));
+    b.screen.OnMouseUp(b.Middle("one"));
+    draw(true);
+    auto* menu = dynamic_cast<SelectControl*>(b.screen.ControlForTest("display:menu"));
+    REQUIRE(menu);
+    REQUIRE(menu->on_open);
+    menu->on_open(*menu);
+    REQUIRE(b.host.dropdown_options == std::vector<std::wstring>{L"Game's display", L"Side", L"Third"});
+    const auto pick = b.host.dropdown_pick;
+    draw(false);
+    pick(1);  // gone, though another has its device name now
+    CHECK(b.screen.Edit().Get(0).display.empty());
+    pick(2);
+    CHECK(b.screen.Edit().Get(0).display_name == "Third");
+}
+
+TEST_CASE("hud screen: another display of the same model as the one a panel is put on is remembered") {
+    HudSidesBench b;
+    b.on = {{R"(\\?\DISPLAY#AAA0001#1)", "Desk", "first", false, {}}, {R"(\\?\DISPLAY#AAA0001#2)", "Desk", "second", false, {}}};
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    b.Drop("one", D2D1::Point2F(1300, 700));
+    CHECK(b.screen.Edit().Get(0).display_alike);
+}
+
+TEST_CASE("hud screen: a dragged panel lands in the spot and place it is let go over") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    // The one that names no spot goes to the corner the notifications don't use.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"two","spot":"bottom_left"}]}])")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+    CHECK(b.Middle("one").y < 360);
+    CHECK(b.Middle("bare").x > 640);  // its add-on's name stands in for it
+    CHECK(b.Middle("two").x < 640);
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    b.Drag(b.Middle("two"), D2D1::Point2F(640, 700));
+    CHECK(b.screen.Dragging());
+    CHECK_FALSE(b.screen.Edit().Dirty());  // not before it is let go
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    CHECK(b.screen.Edit().Get(1).spot == "bottom_center");
+    CHECK(b.screen.Selected() == 1);
+
+    // Above another in its spot: before it.
+    const auto one = *b.screen.PanelRect("one");
+    b.Drag(b.Middle("two"), D2D1::Point2F(1200, one.top + 1));
+    b.screen.OnMouseUp(D2D1::Point2F(1200, one.top + 1));
+    b.Draw();
+    CHECK(b.Middle("two").y < b.Middle("one").y);
+
+    // Taken away mid-drag, or Esc: it stays where it was.
+    b.screen.Escape();
+    const auto before = b.screen.Edit().Get(0).spot;
+    b.Drag(b.Middle("one"), D2D1::Point2F(100, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(-1, -1));
+    CHECK(b.screen.Edit().Get(0).spot == before);
+    b.Draw();
+    b.Drag(b.Middle("one"), D2D1::Point2F(100, 700));
+    b.screen.Escape();
+    CHECK_FALSE(b.screen.Dragging());
+    b.screen.OnMouseUp(D2D1::Point2F(100, 700));
+    CHECK(b.screen.Edit().Get(0).spot == before);
+}
+
+TEST_CASE("hud screen: the arrows take a panel past its neighbour, then to the next spot") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const auto spot  = [&](size_t i) { return b.screen.Edit().Get(i).spot; };
+    const auto focus = [&](const char* id) {  // and selects it
+        for (int n = 0; n < 40; ++n) {
+            b.screen.MoveFocus(false);
+            b.Draw();
+            if (b.screen.FocusedForTest()) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            const size_t want = std::string(id) == "one" ? 0 : std::string(id) == "two" ? 1 : 2;
+            if (b.screen.Selected() == want) return;
+        }
+        FAIL("never focused: " << id);
+    };
+
+    // "one" and "bare" name no spot, so both are in the top right.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one"},{"addon":"a.x","id":"two","hidden":true},{"addon":"b.y","id":"bare"}]}])")));
+    b.Draw();
+    REQUIRE(b.Middle("one").y < b.Middle("bare").y);
+    focus("one");
+    CHECK(b.screen.OnKeyDown(VK_UP));  // at the edge already
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(b.screen.OnKeyDown(VK_DOWN));  // the hidden one between them takes no press
+    b.Draw();
+    CHECK(b.Middle("one").y > b.Middle("bare").y);
+    CHECK(spot(0).empty());
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(b.Middle("one").y < b.Middle("bare").y);
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Held: no Draw in between.
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(spot(0) == "bottom_right");
+    CHECK(spot(2).empty());
+
+    // From the bottom the edge is below, and one arriving stands furthest from it.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"bottom_left"},{"addon":"a.x","id":"two","spot":"top_left"}]}])")));
+    b.Draw();
+    focus("two");
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(spot(1) == "bottom_left");
+    CHECK(b.Middle("two").y < b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(b.Middle("two").y > b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_DOWN));
+    b.Draw();
+    CHECK(b.Middle("two").y > b.Middle("one").y);
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(spot(1) == "top_left");
+    CHECK(b.screen.OnKeyDown(VK_RIGHT));
+    CHECK(spot(1) == "top_center");
+
+    // Taken into a full spot it isn't on screen, and pushes nothing out from there.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"},{"addon":"a.x","id":"two","spot":"top_center"},{"addon":"b.y","id":"bare","hidden":true}]}])")));
+    b.Draw();
+    const auto one = *b.screen.PanelRect("one"), two = *b.screen.PanelRect("two");
+    b.area.bottom = one.bottom - one.top + two.bottom - two.top - 1;  // a pixel short of both
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    focus("two");
+    CHECK(b.screen.OnKeyDown(VK_LEFT));
+    b.Draw();
+    REQUIRE_FALSE(b.screen.PanelRect("two"));
+    CHECK(b.screen.OnKeyDown(VK_UP));
+    b.Draw();
+    CHECK(b.screen.PanelRect("one"));
+    CHECK(b.screen.Edit().Places()[0].panel == 0);
+    CHECK(b.screen.OnKeyDown(VK_RIGHT));
+    b.Draw();
+    CHECK(b.screen.PanelRect("two"));
+}
+
+TEST_CASE("hud screen: Save sends the whole layout, and leaving with changes asks first") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const char* saved = R"([{"game":"","panels":[{"addon":"off.z","id":"kept","spot":"top_left"}]},{"game":"other.exe","panels":[]}])";
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(saved)));
+    b.Draw();
+    b.screen.Escape();
+    CHECK(b.host.went == ActiveScreen::Home);
+    CHECK(b.host.modal_count == 0);
+
+    std::optional<JsonValue> now;
+    b.screen.on_saved = [&](const std::string&, const JsonValue& v) { now = v; };
+    b.screen.MoveFocus(false);
+    b.Draw();
+    REQUIRE(b.screen.OnKeyDown(VK_DELETE));  // the first panel, hidden by key
+    b.Draw();
+    CHECK(b.screen.Edit().Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+
+    const auto save = [&] {
+        for (int i = 0; i < 40 && !b.host.answer; ++i) {
+            b.screen.MoveFocus(false);
+            Control* c = b.screen.FocusedForTest();
+            const auto* button = dynamic_cast<ButtonControl*>(c);
+            if (button && button->kind == ButtonControl::Kind::Primary) b.screen.OnKeyDown(VK_RETURN);
+        }
+        REQUIRE(b.host.answer);
+    };
+    save();
+    const JsonValue* sent = b.host.patch.Find("ui.hud_layout");
+    REQUIRE(sent);
+    std::string err;
+    CHECK(ombra::ValidateHudLayout(*sent, err));
+    const auto layout = ombra::ParseHudLayout(*sent);
+    REQUIRE(layout.size() == 2);  // the other game's is still there
+    CHECK(std::any_of(layout[0].panels.begin(), layout[0].panels.end(), [](const auto& p) { return p.addon == "off.z"; }));
+
+    std::exchange(b.host.answer, nullptr)(std::nullopt);  // refused: the edits stay
+    CHECK(b.screen.Edit().Dirty());
+    CHECK_FALSE(now);
+    b.Draw();
+    save();
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(now);
+
+    // An answer that comes after the screen was opened again is not that opening's.
+    b.Draw();
+    b.screen.MoveFocus(false);
+    b.screen.OnKeyDown(VK_DELETE);
+    b.Draw();
+    save();
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    std::exchange(b.host.answer, nullptr)(std::nullopt);
+    b.Draw();
+    CHECK_FALSE(b.screen.Edit().Dirty());
+}
+
+TEST_CASE("hud screen: a drop back in place, Discard and a pressed button leave nothing behind") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left"},
+        {"addon":"a.x","id":"two","spot":"bottom_right"},{"addon":"b.y","id":"bare","spot":"top_right","hidden":true}]}])")));
+    b.Draw();
+    const auto one = b.Middle("one");
+    b.Drag(one, D2D1::Point2F(one.x + 20, one.y));
+    REQUIRE(b.screen.Dragging());
+    b.screen.OnMouseUp(D2D1::Point2F(one.x + 20, one.y));
+    b.Draw();
+    CHECK_FALSE(b.screen.Edit().Dirty());
+
+    // Hidden by a button that had the keys: they are gone when it shows for the next panel.
+    b.Click(b.Middle("one"));
+    const auto press = [&](const wchar_t* label) {
+        for (int i = 0; i < 40; ++i) {
+            b.screen.MoveFocus(false);
+            const auto* button = dynamic_cast<ButtonControl*>(b.screen.FocusedForTest());
+            if (!button || button->label != label) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            return true;
+        }
+        return false;
+    };
+    REQUIRE(press(L"Hide"));
+    CHECK_FALSE(b.screen.PanelRect("one"));
+    b.Click(b.Middle("two"));
+    CHECK_FALSE(b.screen.FocusedForTest());
+    b.screen.OnKeyDown(VK_RETURN);
+    b.Draw();
+    CHECK(b.screen.PanelRect("two"));
+
+    // Shown, which selects it, then discarded: the hidden list is back.
+    REQUIRE(press(L"Discard"));
+    b.screen.OnMouseDown(D2D1::Point2F(640, 40));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 40));
+    b.Draw();
+    REQUIRE(press(L"Show"));
+    REQUIRE(b.screen.Selected());
+    REQUIRE(press(L"Discard"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK_FALSE(b.screen.Selected());
+    CHECK_FALSE(b.screen.PanelRect("bare"));
+
+    // Esc while a save is on its way waits for the answer.
+    b.Click(b.Middle("two"));
+    REQUIRE(press(L"Hide"));
+    REQUIRE(press(L"Save"));
+    REQUIRE(b.host.answer);
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 0);
+    CHECK(b.host.went == ActiveScreen::Hud);
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK(b.host.went == ActiveScreen::Home);
+}
+
+TEST_CASE("hud screen: a change undone while it is being saved is asked about, not left stored") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    const auto press = [&](const wchar_t* label) {
+        for (int i = 0; i < 40; ++i) {
+            b.screen.MoveFocus(false);
+            const auto* button = dynamic_cast<ButtonControl*>(b.screen.FocusedForTest());
+            if (!button || button->label != label) continue;
+            b.screen.OnKeyDown(VK_RETURN);
+            b.Draw();
+            return true;
+        }
+        return false;
+    };
+    b.Click(b.Middle("one"));
+    REQUIRE(press(L"Hide"));
+    REQUIRE(press(L"Save"));
+    REQUIRE(b.host.answer);
+    REQUIRE(press(L"Reset layout"));
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    b.screen.Escape();
+    CHECK(b.host.went == ActiveScreen::Hud);
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true})"));
+    CHECK(b.screen.Edit().Dirty());
+    CHECK(b.host.modal_count == 1);  // the fake host confirms it
+}
+
+namespace {
+// a.x: general settings of every type, more than fit, and two games' own. b.y: none.
+JsonValue HudAddons() {
+    return ombra::ParseJson(R"({"addons":[{"addon":"a.x","settings":[
+        {"id":"bars","type":"checkbox","title":"Bars","default":true},
+        {"id":"units","type":"dropdown","title":"Units","default":"c","options":[{"value":"c","title":"C"},{"value":"f","title":"F"}]},
+        {"id":"many","type":"dropdown","title":"Many","default":"1","options":[{"value":"1","title":"One"},{"value":"2","title":"Two"},
+            {"value":"3","title":"Three"},{"value":"4","title":"Four"}]},
+        {"id":"lines","type":"number","title":"Lines","default":4,"min":1,"max":8,"step":1},
+        {"id":"tag","type":"text","title":"Tag","default":"","max_length":5},
+        {"id":"note","type":"info","title":"A line of text."},
+        {"id":"ace","type":"event","title":"Ace","default":"clip","kind":"kill"},
+        {"id":"cs","type":"checkbox","title":"On","default":true},{"id":"bomb","type":"checkbox","title":"Bomb","default":true},
+        {"id":"val","type":"checkbox","title":"On","default":true},{"id":"spike","type":"checkbox","title":"Spike","default":true}],
+        "game_settings":[{"game":"cs2.exe","title":"CS","switch":"cs","settings":["bomb"]},
+                         {"game":"val.exe","title":"VAL","switch":"val","settings":["spike"]}]},
+        {"addon":"b.y","settings":[{"id":"note","type":"info","title":"Nothing to set."}]}]})");
+}
+JsonValue HudAddonConfig() {
+    return ombra::ParseJson(R"({"config":{"ui.toast_position":"top_left","capture.target":"monitor","ui.hud_layout":[],
+        "addons":{"a.x":{"spike":false,"units":"f","gone":3,"lines":99},"other":{"k":1}}}})");
+}
+struct HudSetsBench : HudBench {
+    HudSetsBench(const char* game = "") {
+        REQUIRE(h.ok);
+        const JsonValue addons = HudAddons();
+        REQUIRE(screen.Open(Panels(game), HudAddonConfig(), &addons));
+        Draw();
+    }
+    static D2D1_POINT_2F Centre(const Control& c) {
+        return D2D1::Point2F((c.bounds.left + c.bounds.right) / 2, (c.bounds.top + c.bounds.bottom) / 2);
+    }
+    Control& At(const std::string& name) {
+        Control* c = screen.ControlForTest(name);
+        REQUIRE(c);
+        return *c;
+    }
+    void Tab() {
+        Click(Middle("one"));
+        const auto r = At("tabs").bounds;
+        Click(D2D1::Point2F(r.right - 10, (r.top + r.bottom) / 2));
+        REQUIRE(static_cast<SegmentedControl&>(At("tabs")).selected == 1);
+    }
+    void Answer(const char* json) { std::exchange(host.answer, nullptr)(ombra::ParseJson(json)); }
+};
+}  // namespace
+
+TEST_CASE("hud screen: opened for an add-on, its first panel that shows is selected, and leaving goes back") {
+    HudBench b;
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_left","hidden":true}]}])")));
+    CHECK(b.screen.Has("a.x"));
+    CHECK_FALSE(b.screen.Has("c.z"));
+    b.screen.SelectAddon("a.x");
+    b.Draw();
+    CHECK(b.screen.SelectedForTest() == "two");
+    b.screen.Escape();
+    CHECK(b.host.left == 1);
+
+    // All of its panels hidden: the card lists them instead.
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":"","panels":[{"addon":"b.y","id":"bare","spot":"top_left","hidden":true}]}])")));
+    b.screen.SelectAddon("b.y");
+    b.Draw();
+    CHECK(b.screen.SelectedForTest().empty());
+    CHECK(b.screen.ControlForTest("show:b.y/bare"));
+}
+
+TEST_CASE("hud screen: the add-on settings tab shows for an add-on with settings, only those that count here") {
+    HudSetsBench b;
+    b.Click(b.Middle("bare"));
+    CHECK_FALSE(b.screen.ControlForTest("tabs"));
+    b.Tab();
+    CHECK(b.screen.ControlForTest("set:a.x/bars#checkbox"));
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/bomb#checkbox"));
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/spike#checkbox"));
+    CHECK(static_cast<SegmentedControl&>(b.At("set:a.x/units#dropdown")).selected == 1);
+    CHECK(static_cast<SliderControl&>(b.At("set:a.x/lines#number")).value == 4);  // 99 doesn't fit
+    CHECK(b.screen.ControlForTest("set:a.x/many#dropdown:menu"));
+    CHECK_FALSE(b.screen.Dirty());
+    const auto tabs = b.At("tabs").bounds;
+    b.Click(D2D1::Point2F(tabs.left + 10, (tabs.top + tabs.bottom) / 2));
+    CHECK(b.At("tabs").bounds.top == tabs.top);  // the card keeps its height
+    CHECK_FALSE(b.screen.ControlForTest("set:a.x/bars#checkbox"));
+
+    HudSetsBench in_game(R"(,"game":{"exe":"CS2.exe","name":"CS"})");
+    in_game.Tab();
+    CHECK(in_game.At("set:a.x/bomb#checkbox").enabled);
+    CHECK_FALSE(in_game.screen.ControlForTest("set:a.x/spike#checkbox"));
+
+    // No list from the engine: the layout can still be changed.
+    HudBench plain;
+    REQUIRE(plain.screen.Open(HudBench::Panels(), HudAddonConfig()));
+    plain.Draw();
+    plain.Click(plain.Middle("one"));
+    CHECK_FALSE(plain.screen.ControlForTest("tabs"));
+}
+
+TEST_CASE("hud screen: add-on settings are saved whole, on their own key, and undone by hand they are no edit") {
+    HudSetsBench b;
+    b.Tab();
+    const auto bars = [&] { b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox"))); };
+    bars();
+    CHECK(b.screen.Dirty());
+    bars();
+    CHECK_FALSE(b.screen.Dirty());
+    bars();
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+    b.host.went = ActiveScreen::Hud;
+
+    std::vector<std::pair<std::string, JsonValue>> now;
+    b.screen.on_saved = [&](const std::string& key, const JsonValue& v) { now.emplace_back(key, v); };
+    const auto save = [&] { b.Click(HudSetsBench::Centre(b.At("save"))); REQUIRE(b.host.answer); };
+    save();
+    CHECK_FALSE(b.host.patch.Find("ui.hud_layout"));
+    const JsonValue* sent = b.host.patch.Find("addons");
+    REQUIRE(sent);
+    CHECK(ombra::JsonEquals(*sent, ombra::ParseJson(R"({"a.x":{"spike":false,"units":"f","bars":false}})")));
+
+    // Undone while it was being saved: still to be saved the other way.
+    bars();
+    CHECK_FALSE(b.screen.Dirty());
+    b.Answer(R"({"ok":true,"rejected":[]})");
+    REQUIRE(now.size() == 1);
+    CHECK(now[0].first == "addons");
+    CHECK(now[0].second.Find("other"));  // the other add-ons' are there
+    CHECK(now[0].second.Find("a.x")->Find("bars")->b == false);
+    CHECK(b.screen.Dirty());
+    b.Draw();
+    b.Click(HudSetsBench::Centre(b.At("discard")));
+    CHECK_FALSE(b.screen.Dirty());
+    CHECK_FALSE(static_cast<SwitchControl&>(b.At("set:a.x/bars#checkbox")).on);
+
+    // One key taken, the other refused, which the engine calls ok.
+    bars();
+    b.Click(b.Middle("two"));
+    b.Click(HudSetsBench::Centre(b.At("hide")));
+    REQUIRE(b.screen.Edit().Dirty());
+    now.clear();
+    save();
+    CHECK(b.host.patch.Find("ui.hud_layout"));
+    b.Answer(R"({"ok":true,"rejected":[{"key":"addons","reason":"no"}]})");
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    CHECK(b.screen.Settings().Dirty());
+    REQUIRE(now.size() == 1);
+    CHECK(now[0].first == "ui.hud_layout");
+}
+
+TEST_CASE("hud screen: a panel is drawn anew once its add-on's settings are saved") {
+    HudSetsBench b;
+    const auto   ask = [&] {
+        b.host.answer = nullptr;
+        b.screen.OnStatusTick();
+        return static_cast<bool>(b.host.answer);
+    };
+    const auto width = [&] {
+        b.Draw();
+        const auto r = b.screen.PanelRect("one");
+        REQUIRE(r);
+        return r->right - r->left;
+    };
+    const auto one = [](const std::string& text) {
+        return R"({"ok":true,"panels":[{"addon":"a.x","id":"one","name":"Ex","folder":"","up":true,"panel":{"panel":"one","layout":{"text":")" + text +
+               R"("}}}]})";
+    };
+    const std::string wide = one("A much longer line than it had before"), narrow = one("i");
+    b.Draw();
+    // Settings may have been saved just before it opened; then it stops asking.
+    int looks = 0;
+    for (; looks < 100 && ask(); ++looks) b.Answer(R"({"ok":true,"panels":[]})");
+    CHECK(looks > 0);
+    CHECK(looks < 100);
+
+    b.Tab();
+    b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox")));
+    b.Click(HudSetsBench::Centre(b.At("save")));
+    REQUIRE(b.host.answer);
+    b.Answer(R"({"ok":true,"rejected":[]})");
+    const float before = width();
+    REQUIRE(ask());
+    const auto first = b.host.answer;
+    CHECK_FALSE(ask());  // one question at a time
+    first(ombra::ParseJson(wide));
+    const float after = width();
+    CHECK(after > before + 50);
+    CHECK(b.screen.PanelRect("two"));  // one the answer leaves out stays
+    CHECK_FALSE(b.screen.Dirty());
+
+    // Unanswered, or answered while a panel is held: asked again, however often.
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(ask());
+        b.host.answer(std::nullopt);
+    }
+    REQUIRE(ask());
+    const auto held = b.host.answer;
+    const auto at   = b.Middle("one");
+    b.screen.OnMouseDown(at);
+    held(ombra::ParseJson(narrow));
+    CHECK(width() == after);
+    b.screen.OnMouseUp(at);
+    REQUIRE(ask());
+
+    // An answer from before the screen was left and opened again changes nothing.
+    const auto late = b.host.answer;
+    b.screen.Close();
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    const float reopened = width();
+    late(ombra::ParseJson(wide));
+    CHECK(width() == reopened);
+}
+
+TEST_CASE("hud screen: the settings tab scrolls, and what is scrolled out takes no click") {
+    HudSetsBench b(R"(,"game":{"exe":"cs2.exe","name":"CS"})");
+    b.Tab();
+    const D2D1_RECT_F view = b.screen.SettingsViewForTest();
+    const Control&    bomb = b.At("set:a.x/bomb#checkbox");
+    const Control&    below = b.At("set:a.x/cs#checkbox");
+    REQUIRE(below.bounds.top > view.bottom);
+    b.Click(HudSetsBench::Centre(below));  // on the footer
+    CHECK_FALSE(b.screen.Dirty());
+
+    b.screen.OnMouseMove(D2D1::Point2F(view.left + 40, view.top + 40));
+    REQUIRE(b.screen.OnMouseWheel(-20));
+    b.Draw();
+    CHECK(bomb.bounds.bottom <= view.bottom);
+    b.Click(HudSetsBench::Centre(bomb));
+    CHECK(b.screen.Dirty());
+    b.Click(HudSetsBench::Centre(b.At("discard")));
+
+    // Tab brings a row back into view.
+    const Control& bars = b.At("set:a.x/bars#checkbox");
+    REQUIRE(bars.bounds.bottom < view.top);
+    for (int i = 0; i < 40 && !bars.focused; ++i) b.screen.MoveFocus(false);
+    REQUIRE(bars.focused);
+    b.Draw();
+    CHECK(bars.bounds.top >= view.top);
+
+    // Hover follows the rows under a still mouse.
+    const D2D1_POINT_2F over = HudSetsBench::Centre(bars);
+    b.screen.OnMouseMove(over);
+    CHECK(bars.hovered);
+    b.screen.OnMouseWheel(-20);
+    CHECK_FALSE(bars.hovered);
+}
+
+TEST_CASE("hud screen: a text setting is typed into, up to its bytes, and Esc ends only that") {
+    HudSetsBench b;
+    b.Tab();
+    CHECK_FALSE(b.screen.OnChar(L'x'));
+    auto& tag = static_cast<TextFieldControl&>(b.At("set:a.x/tag#text"));
+    b.Click(HudSetsBench::Centre(tag));
+    REQUIRE(tag.focused);
+    const auto type = [&](wchar_t ch) {
+        CHECK(b.screen.OnChar(ch));
+        b.Draw();
+    };
+    type(L'a');
+    type(L'\u00e9');
+    type(L'\u00e9');
+    CHECK(tag.text == L"a\u00e9\u00e9");
+    type(L'z');  // the sixth byte
+    CHECK(tag.text == L"a\u00e9\u00e9");
+    CHECK(tag.Caret() == 3);
+    REQUIRE(b.screen.OnKeyDown(VK_BACK));
+    b.Draw();
+    CHECK(b.screen.OnPaste(L"bcd"));
+    b.Draw();
+    CHECK(tag.text == L"a\u00e9" L"bc");
+    // An emoji comes in two halves. The first of one that doesn't fit is refused at once, and so is the rest.
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    REQUIRE(tag.text == L"a\u00e9");
+    type(L'\xD83D');
+    type(L'\xDE00');
+    CHECK(tag.text == L"a\u00e9");
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    type(L'\xD83D');
+    type(L'\xDE00');
+    CHECK(tag.text == L"a\xD83D\xDE00");
+    b.screen.Escape();
+    CHECK_FALSE(tag.focused);
+    CHECK(b.host.modal_count == 0);
+    CHECK(b.screen.Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+}
+
+TEST_CASE("hud screen: an add-on's template is typed in its card, and saved") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    const JsonValue addons = ombra::ParseJson(R"({"addons":[{"addon":"a.x","settings":[
+        {"id":"line","type":"template","title":"Text","default":"{fps} fps","max_length":16,"variables":[
+            {"id":"fps","title":"FPS","sample":"144"},{"id":"temp","title":"GPU temperature","sample":"62"},
+            {"id":"clock","title":"GPU memory clock","sample":"2000"},{"id":"lost","title":"Frames lost","sample":"0"}]},
+        {"id":"bars","type":"checkbox","title":"Bars","default":true}]}]})");
+    REQUIRE(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{"ui.hud_layout":[],"addons":{}}})"), &addons));
+    b.Draw();
+    b.Click(b.Middle("one"));
+    const auto tabs = b.screen.ControlForTest("tabs")->bounds;
+    b.Click(D2D1::Point2F(tabs.right - 10, (tabs.top + tabs.bottom) / 2));
+    auto* line = dynamic_cast<TemplateFieldControl*>(b.screen.ControlForTest("set:a.x/line#template"));
+    REQUIRE(line);
+    CHECK(line->text == L"{fps} fps");
+    const Control* bars = b.screen.ControlForTest("set:a.x/bars#checkbox");
+    REQUIRE(bars);
+    CHECK(bars->bounds.top > line->bounds.bottom);  // the wrapped chips have their room
+
+    const auto top = D2D1::Point2F(line->bounds.right - 20, line->bounds.top + 10);
+    b.Click(top);
+    REQUIRE(line->focused);
+    CHECK(b.screen.OnChar(L'!'));
+    b.Draw();
+    CHECK(line->Caret() == 10);
+    CHECK(b.screen.OnPaste(L" {temp}"));  // doesn't fit whole
+    b.Draw();
+    CHECK(line->text == L"{fps} fps! ");
+    CHECK(b.screen.Dirty());
+    b.screen.Escape();
+    b.Draw();
+    CHECK(line->text == L"{fps} fps");
+    CHECK_FALSE(line->focused);
+    CHECK_FALSE(b.screen.Dirty());
+
+    b.Click(top);
+    b.screen.OnKeyDown(VK_BACK);
+    b.Draw();
+    CHECK(b.screen.OnKeyDown(VK_RETURN));
+    b.Draw();
+    CHECK_FALSE(line->focused);
+    CHECK(line->text == L"{fps} fp");
+    b.Click(top);
+    REQUIRE(line->on_reset);
+    line->on_reset();
+    b.Draw();
+    CHECK(line->text == L"{fps} fps");
+    b.screen.Escape();
+    b.Draw();
+    CHECK(line->text == L"{fps} fp");
+    const auto unsaved = b.screen.Unsaved();
+    HudBench again;
+    REQUIRE(again.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{"ui.hud_layout":[],"addons":{}}})"), &addons));
+    again.screen.Resume(unsaved);
+    CHECK(again.screen.Dirty());
+    b.screen.Escape();
+    CHECK(b.host.modal_count == 1);
+}
+
+TEST_CASE("hud screen: it opens only on answers it can use") {
+    HudBench b;
+    CHECK_FALSE(b.screen.Open(ombra::ParseJson(R"({"ok":false})"), HudBench::Config("[]")));
+    CHECK_FALSE(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"ok":false})")));
+    CHECK(b.screen.Open(HudBench::Panels(), ombra::ParseJson(R"({"config":{}})")));  // nothing saved yet
+    CHECK_FALSE(b.screen.Open(HudBench::Panels(), HudBench::Config(R"([{"game":3}])")));
+    CHECK(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    CHECK_FALSE(b.screen.InGame());
+    CHECK(b.screen.Open(HudBench::Panels(R"(,"game":{"exe":"cs2.exe","name":""})"), HudBench::Config("[]")));
+    CHECK(b.screen.InGame());
+}
+
+TEST_CASE("hud screen: panels with no room are offered another spot") {
+    HudBench b;
+    REQUIRE(b.h.ok);
+    b.area = D2D1::RectF(0, 0, 1280, 110);  // one panel to a spot
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    const bool two = b.screen.PanelRect("two").has_value(), bare = b.screen.PanelRect("bare").has_value();
+    REQUIRE_FALSE((two && bare));
+    const int hidden = two ? 2 : 1;
+    b.area.bottom = 720;
+    b.Draw();
+    CHECK(b.screen.PanelRect("bare"));  // with room they're all back
+    b.area.bottom = 110;
+    b.Draw();
+    for (int i = 0; i < 20 && !b.screen.Selected(); ++i) {
+        b.screen.MoveFocus(false);
+        if (dynamic_cast<ButtonControl*>(b.screen.FocusedForTest())) b.screen.OnKeyDown(VK_RETURN);
+        b.Draw();
+    }
+    REQUIRE(b.screen.Selected());
+    CHECK((*b.screen.Selected() == static_cast<size_t>(hidden) || *b.screen.Selected() == 2));
+    CHECK_FALSE(b.screen.Edit().Get(*b.screen.Selected()).spot.empty());
+}
+
+namespace {
+D2D1_POINT_2F MiddleOf(const D2D1_RECT_F& r) { return D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2); }
+struct HudToastBench : HudBench {
+    D2D1_RECT_F Toast() {
+        const auto r = screen.ToastRect();
+        REQUIRE(r);
+        return *r;
+    }
+    void Press(const char* control) {
+        Control* c = screen.ControlForTest(control);
+        REQUIRE(c);
+        Click(MiddleOf(c->bounds));
+    }
+    // `keys`: more of the config, each followed by a comma.
+    static JsonValue With(const std::string& keys, const char* layout = "[]") {
+        return ombra::ParseJson("{\"config\":{" + keys + "\"capture.target\":\"monitor\",\"ui.hud_layout\":" + layout + "}}");
+    }
+    static JsonValue NoPanels() { return ombra::ParseJson(R"({"panels":[]})"); }
+};
+constexpr const char* kOneTopRight = R"([{"game":"","panels":[{"addon":"a.x","id":"one","spot":"top_right"},
+    {"addon":"a.x","id":"two","spot":"bottom_left"},{"addon":"b.y","id":"bare","hidden":true}]}])";
+}  // namespace
+
+TEST_CASE("hud screen: the notification is dragged to a spot, past the panels there, and styled in the card") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_left","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().left == 0);  // attached, nothing at its edge
+    CHECK(b.Toast().top == 0);
+
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(1270, 10));
+    CHECK(b.screen.Dragging());
+    CHECK_FALSE(b.screen.Dirty());
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 10));
+    b.Draw();
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "top_right");
+    CHECK_FALSE(b.screen.Edit().Dirty());
+    const auto one = *b.screen.PanelRect("one");
+    CHECK(b.Toast().top >= one.bottom);  // under the panel
+    CHECK(b.Toast().right < 1280);       // floats there, though set to attached
+    CHECK(b.screen.Toast().Find("ui.toast_attach")->str == "attached");
+
+    REQUIRE(b.screen.ControlForTest("ui.toast_time_bar"));
+    CHECK(b.screen.ControlForTest("ui.toast_time_bar")->enabled);
+    const auto wide = b.Toast();
+    const auto style = b.screen.ControlForTest("ui.toast_style")->bounds;
+    b.Click(D2D1::Point2F(style.right - 10, (style.top + style.bottom) / 2));
+    CHECK(b.screen.Toast().Find("ui.toast_style")->str == "compact");
+    CHECK_FALSE(b.screen.ControlForTest("ui.toast_time_bar")->enabled);  // a pill has none
+    const auto pill = b.Toast();
+    CHECK(pill.right - pill.left < wide.right - wide.left);
+
+    b.Press("settings");
+    CHECK(b.host.opened_settings == 1);
+
+    // Delete turns nothing off, the arrows take it along the spots.
+    b.Click(D2D1::Point2F(640, 20));
+    REQUIRE_FALSE(b.screen.Selected());
+    for (int i = 0; i < 40 && b.screen.Selected() != HudScreen::kToast; ++i) {
+        b.screen.MoveFocus(false);
+        b.Draw();
+        if (b.screen.FocusedForTest()) continue;  // a button of the card
+        b.screen.OnKeyDown(VK_RETURN);
+        b.Draw();
+    }
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    b.screen.OnKeyDown(VK_DELETE);
+    b.Draw();
+    CHECK(b.screen.ToastRect());
+    b.screen.OnKeyDown(VK_LEFT);
+    b.Draw();
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "top_center");
+}
+
+TEST_CASE("hud screen: the notification floats clear of the taskbar and covers a panel only with no room") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    b.work = D2D1::RectF(0, 0, 1280, 672);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"bottom_right","ui.toast_attach":"floating",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().bottom <= 672);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"bottom_right","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    CHECK(b.Toast().bottom == 720);
+
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_right",)", kOneTopRight)));
+    b.area.bottom = 110;
+    b.work.reset();
+    b.Draw();
+    REQUIRE(b.screen.PanelRect("one"));
+    CHECK(b.Toast().top < b.screen.PanelRect("one")->bottom);
+}
+
+TEST_CASE("hud screen: with a panel in its spot the card asks which gives way, and both still show") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_right","ui.toast_attach":"attached",)", kOneTopRight)));
+    b.Draw();
+    b.Click(MiddleOf(b.Toast()));
+    b.Draw();
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    REQUIRE(b.screen.ControlForTest("ui.toast_with_panel"));
+    const auto before = b.Toast();
+    CHECK(before.top >= b.screen.PanelRect("one")->bottom);
+    const auto pick = b.screen.ControlForTest("ui.toast_with_panel")->bounds;
+    b.Click(D2D1::Point2F(pick.right - 10, (pick.top + pick.bottom) / 2));
+    b.Draw();
+    CHECK(b.screen.Toast().Find("ui.toast_with_panel")->str == "replace");
+    CHECK(b.screen.Dirty());
+    CHECK(b.Toast().top == before.top);
+    CHECK(b.screen.PanelRect("one"));
+
+    // No panel where it goes: nothing to ask.
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(10, 10));
+    b.screen.OnMouseUp(D2D1::Point2F(10, 10));
+    b.Draw();
+    b.Draw();
+    REQUIRE(b.screen.Selected() == HudScreen::kToast);
+    CHECK_FALSE(b.screen.ControlForTest("ui.toast_with_panel"));
+}
+
+TEST_CASE("hud screen: a panel that names no spot keeps out of the corner the notification is moved to") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudBench::Config("[]")));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(1270, 10));
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 10));
+    b.Draw();
+    CHECK(b.Middle("one").x < 640);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(10, 10));
+    CHECK(b.Middle("one").x > 640);  // while it is dragged, too
+    b.screen.OnMouseUp(D2D1::Point2F(10, 10));
+    b.Draw();
+    CHECK(b.Middle("one").x > 640);
+}
+
+TEST_CASE("hud screen: notifications can be arranged without add-ons, and turned off they are only listed") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    REQUIRE(b.screen.Open(HudToastBench::NoPanels(), HudToastBench::With("")));
+    b.Draw();
+    b.Click(MiddleOf(b.Toast()));
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    CHECK(b.screen.Dirty());
+    b.Press("reset");
+    CHECK_FALSE(b.screen.Dirty());
+
+    REQUIRE(b.screen.Open(HudToastBench::NoPanels(), HudToastBench::With(R"("ui.toast_enabled":false,)")));
+    b.Draw();
+    CHECK_FALSE(b.screen.ToastRect());
+    b.Press("settings");
+    CHECK(b.host.opened_settings == 1);
+    CHECK_FALSE(b.screen.ControlForTest("reset")->enabled);
+}
+
+TEST_CASE("hud screen: only the notification keys that changed are saved, and a refused one stays an edit") {
+    HudToastBench b;
+    REQUIRE(b.h.ok);
+    std::vector<std::string> told;
+    b.screen.on_saved = [&](const std::string& key, const JsonValue&) { told.push_back(key); };
+    REQUIRE(b.screen.Open(HudBench::Panels(), HudToastBench::With(R"("ui.toast_position":"top_left",)", kOneTopRight)));
+    b.Draw();
+    b.Drag(MiddleOf(b.Toast()), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    b.Press("ui.toast_details");
+    b.Press("save");
+    REQUIRE(b.host.answer);
+    b.Draw();
+    b.Press("settings");  // not before the answer, which would find this screen gone
+    CHECK(b.host.opened_settings == 0);
+    CHECK(b.host.patch.obj.size() == 2);
+    REQUIRE(b.host.patch.Find("ui.toast_position"));
+    CHECK(b.host.patch.Find("ui.toast_position")->str == "bottom_center");
+    REQUIRE(b.host.patch.Find("ui.toast_details"));
+    std::exchange(b.host.answer, nullptr)(ombra::ParseJson(R"({"ok":true,"rejected":[{"key":"ui.toast_details","reason":"no"}]})"));
+    b.Draw();
+    CHECK(told == std::vector<std::string>{"ui.toast_position"});
+    CHECK(b.screen.Dirty());
+    CHECK(b.host.went == ActiveScreen::Hud);  // stays, and says so
+    b.Press("save");
+    REQUIRE(b.host.answer);
+    CHECK(b.host.patch.obj.size() == 1);
+    CHECK(b.host.patch.Find("ui.toast_details"));
+}
+
+TEST_CASE("hud screen: edits left for Settings come back over what was saved there") {
+    HudSetsBench b;
+    b.Tab();
+    b.Click(HudSetsBench::Centre(b.At("set:a.x/bars#checkbox")));
+    b.Drag(b.Middle("two"), D2D1::Point2F(640, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(640, 700));
+    b.Draw();
+    b.Drag(MiddleOf(*b.screen.ToastRect()), D2D1::Point2F(1270, 700));
+    b.screen.OnMouseUp(D2D1::Point2F(1270, 700));
+    b.Draw();
+    const HudScreen::Edits left = b.screen.Unsaved();
+    CHECK(left.dirty);
+    CHECK(left.notifications);
+    b.screen.Close();
+
+    // Meanwhile Settings saved a place, which was edited here too, and a style, which was not.
+    JsonValue config = HudAddonConfig();
+    for (auto& [key, value] : config.obj)
+        if (key == "config") {
+            value.Set("ui.toast_position", JsonValue::MakeStr("bottom_left"));
+            value.Set("ui.toast_style", JsonValue::MakeStr("compact"));
+        }
+    const JsonValue addons = HudAddons();
+    REQUIRE(b.screen.Open(HudBench::Panels(), config, &addons));
+    b.screen.Resume(left);
+    b.Draw();
+    CHECK(b.screen.Selected() == HudScreen::kToast);
+    CHECK(b.screen.Edit().Get(1).spot == "bottom_center");
+    CHECK(b.screen.Toast().Find("ui.toast_position")->str == "bottom_right");
+    CHECK(b.screen.Toast().Find("ui.toast_style")->str == "compact");
+    b.Click(HudSetsBench::Centre(b.At("save")));
+    REQUIRE(b.host.answer);
+    CHECK(b.host.patch.obj.size() == 3);
+    CHECK(b.host.patch.Find("addons"));
+    CHECK(b.host.patch.Find("ui.hud_layout"));
+    CHECK(b.host.patch.Find("ui.toast_position"));
+}
+
+TEST_CASE("overlay: the notification settings lead back to the arranging as it was left") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":null})"));
+    const auto open = [&] { return host.OpenHud(HudToastBench::NoPanels(), HudToastBench::With("")); };
+    REQUIRE(open());
+    host.RenderForDriver();
+    HudScreen* hud = host.GetHudScreen();
+    REQUIRE(hud->ToastRect());
+    ClickAt(host, *hud->ToastRect());
+    host.RenderForDriver();
+    hud->OnKeyDown(VK_TAB);
+    REQUIRE(hud->ControlForTest("ui.toast_details"));
+    ClickAt(host, hud->ControlForTest("ui.toast_details")->bounds);
+    CHECK(hud->Dirty());
+    host.RenderForDriver();
+    ClickAt(host, hud->ControlForTest("settings")->bounds);
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    host.RenderForDriver();
+
+    // Closing would lose them, so it asks.
+    ClickAt(host, host.HeaderButtonBounds(true));
+    CHECK(host.ModalOpen());
+    PressKey(host, VK_ESCAPE);
+    REQUIRE_FALSE(host.ModalOpen());
+    CHECK(host.HeadlessOpen());
+
+    PressKey(host, VK_ESCAPE);  // back, but there is no engine to ask: it says so and keeps them
+    CHECK(host.HeadlessOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Settings);
+    CHECK(host.ModalOpen());
+    PressKey(host, VK_ESCAPE);
+    REQUIRE(open());
+    host.RenderForDriver();
+    CHECK(hud->Dirty());
+    CHECK(hud->Selected() == HudScreen::kToast);
+
+    // Gone once they are back.
+    hud->Close();
+    REQUIRE(open());
+    CHECK_FALSE(hud->Dirty());
+}
+
+TEST_CASE("overlay: letting go of what is dragged shows at once where it landed") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    REQUIRE(host.OpenHud(HudToastBench::NoPanels(), HudToastBench::With("")));
+    host.RenderForDriver();
+    host.RenderForDriver();
+    REQUIRE(host.FrameResultForTest() == S_OK);
+    HudScreen* hud = host.GetHudScreen();
+    REQUIRE(hud->ToastRect());
+    const D2D1_RECT_F was = *hud->ToastRect();
+    const int  x = static_cast<int>((was.left + was.right) / 2), y = static_cast<int>((was.top + was.bottom) / 2);
+    // Another spot (the other side), then its own again.
+    for (const int to : {1280 - x, x}) {
+        const D2D1_RECT_F at = *hud->ToastRect();
+        const int from = static_cast<int>((at.left + at.right) / 2);
+        host.DispatchForDriver(WM_MOUSEMOVE, 0, MAKELPARAM(from, y));
+        host.DispatchForDriver(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(from, y));
+        host.DispatchForDriver(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(640, y + 40));
+        host.DispatchForDriver(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(to, y));
+        REQUIRE(host.FrameResultForTest() == S_OK);
+        host.DispatchForDriver(WM_LBUTTONUP, 0, MAKELPARAM(to, y));
+        CHECK(host.FrameResultForTest() == S_OK);
+        REQUIRE(hud->ToastRect());
+        CHECK((hud->ToastRect()->left > 640) == (to > 640));
+    }
+}
+
+TEST_CASE("overlay: the button by the eye opens the arranging, and Esc goes back to it") {
+    OverlayHost host;
+    REQUIRE(host.StartHeadless(1280, 720, 1.0f, nullptr));
+    host.ApplyStatusForTest(ombra::ParseJson(R"({"panels":{"on":false}})"));
+    host.RenderForDriver();
+    ClickAt(host, host.HudEditBounds());
+    CHECK(host.ModalOpen());  // no engine to ask: it says so
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+    PressKey(host, VK_ESCAPE);
+    REQUIRE_FALSE(host.ModalOpen());
+
+    REQUIRE(host.OpenHud(HudBench::Panels(), HudBench::Config("[]")));
+    host.RenderForDriver();
+    CHECK(host.HeaderStopsForTest().empty());
+    CHECK(host.HudEditBounds().right == 0);
+    PressKey(host, VK_ESCAPE);
+    CHECK(host.HeadlessOpen());
+    CHECK(host.ActiveScreenForTest() == ActiveScreen::Home);
+    host.RenderForDriver();
+    CHECK(host.HudEditBounds().right > 0);
 }
 
 }  // namespace ombra_ui::test

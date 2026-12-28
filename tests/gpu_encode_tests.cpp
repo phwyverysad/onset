@@ -18,6 +18,8 @@
 #include "ombra/config.h"
 #include "ombra/encode_target.h"
 #include "ombra/encoder.h"
+#include "ombra/encoder_health.h"
+#include "ombra/gpu_scheduling.h"
 #include "ombra/hevc.h"
 #include "ombra/mux.h"
 #include "ombra/nvenc.h"
@@ -276,16 +278,24 @@ void RoundTripColours(const EncodeAdapter& adapter, const std::wstring& out_name
     }
 }
 
+// Both of NVENC's inputs, whatever this PC's GPU scheduling picks.
+void RoundTripNvencColours(const std::wstring& out_name, VideoCodec codec) {
+    for (const bool nv12 : {false, true}) {
+        CAPTURE(nv12);
+        const NvencInputForTest input(nv12 ? NvencInput::Nv12 : NvencInput::Bgra);
+        RoundTripColours(NvidiaAdapter(), (nv12 ? L"nv12-" : L"bgra-") + out_name, codec);
+    }
+}
+
 }  // namespace
 
 TEST_CASE("gpu: NVENC round-trips solid colours and tags the stream BT.709 limited" *
           doctest::test_suite("gpu")) {
-    const auto nv = MaybeNvidiaAdapter();
-    if (!nv) {
+    if (!MaybeNvidiaAdapter()) {
         MESSAGE("no NVIDIA adapter: skipped");
         return;
     }
-    RoundTripColours(*nv, L"colours.h264");
+    RoundTripNvencColours(L"colours.h264", VideoCodec::H264);
 }
 
 TEST_CASE("gpu: AMF round-trips solid colours and tags the stream BT.709 limited" *
@@ -300,22 +310,20 @@ TEST_CASE("gpu: AMF round-trips solid colours and tags the stream BT.709 limited
 
 TEST_CASE("gpu: NVENC HEVC round-trips solid colours, tags BT.709 limited, flags key frames" *
           doctest::test_suite("gpu")) {
-    const auto nv = MaybeNvidiaAdapter();
-    if (!nv) {
+    if (!MaybeNvidiaAdapter()) {
         MESSAGE("no NVIDIA adapter: skipped");
         return;
     }
-    RoundTripColours(*nv, L"colours.hevc", VideoCodec::HEVC);
+    RoundTripNvencColours(L"colours.hevc", VideoCodec::HEVC);
 }
 
 TEST_CASE("gpu: NVENC HEVC through API 11.1 round-trips solid colours" * doctest::test_suite("gpu")) {
-    const auto nv = MaybeNvidiaAdapter();
-    if (!nv) {
+    if (!MaybeNvidiaAdapter()) {
         MESSAGE("no NVIDIA adapter: skipped");
         return;
     }
     NvencApiCapForTest cap(kNvencApi11_1);
-    RoundTripColours(*nv, L"colours-api11.hevc", VideoCodec::HEVC);
+    RoundTripNvencColours(L"colours-api11.hevc", VideoCodec::HEVC);
 }
 
 TEST_CASE("gpu: AMF HEVC round-trips solid colours, tags BT.709 limited, flags key frames" *
@@ -336,7 +344,7 @@ TEST_CASE("gpu: NVENC AV1 round-trips solid colours, tags BT.709 limited, flags 
         MESSAGE("this NVIDIA GPU has no AV1 encoder: skipped");
         return;
     }
-    RoundTripColours(NvidiaAdapter(), L"colours.obu", VideoCodec::AV1);
+    RoundTripNvencColours(L"colours.obu", VideoCodec::AV1);
 }
 
 TEST_CASE("gpu: AMF AV1 round-trips solid colours, tags BT.709 limited, flags key frames" *
@@ -604,6 +612,124 @@ TEST_CASE("gpu: NVENC below API 11.1 reports the driver too old" * doctest::test
     CHECK(encoder->FaultCode() == IVideoEncoder::kFaultDriverTooOld);
 }
 
+TEST_CASE("gpu: a closed NVENC encoder lets go of the driver's library" * doctest::test_suite("gpu")) {
+    const EncodeAdapter adapter = NvidiaAdapter();
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(adapter.luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    constexpr uint32_t kW = 320, kH = 180;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width            = kW;
+    td.Height           = kH;
+    td.MipLevels        = 1;
+    td.ArraySize        = 1;
+    td.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage            = D3D11_USAGE_DEFAULT;
+    td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    winrt::com_ptr<ID3D11Texture2D> texture;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+
+    const auto loaded = [] { return GetModuleHandleW(L"nvEncodeAPI64.dll") != nullptr; };
+    REQUIRE_FALSE(loaded());
+    for (const uint32_t api : {0u, kNvencApi11_1}) {
+        CAPTURE(api);
+        NvencApiCapForTest cap(api);
+        auto               encoder = CreateVideoEncoder(adapter.backend);
+        for (int open = 0; open < 2; ++open) {  // the second time loads the library again
+            REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 2000, 1, {}), encoder->FaultReason());
+            REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
+            const auto au = encoder->EncodeSlot(0, kW, kH, 0);
+            REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
+            encoder->UnlockLast();
+            CHECK(loaded());
+            encoder->Close();
+            CHECK_FALSE(loaded());
+        }
+    }
+    {
+        NvencApiCapForTest cap(0xB0);
+        auto               encoder = CreateVideoEncoder(adapter.backend);
+        CHECK_FALSE(encoder->TryOpen(device.get(), kW, kH, 30, 2000, 1, {}));  // fails before a session
+    }
+    CHECK_FALSE(loaded());
+    CreateVideoEncoder(adapter.backend);  // never opened
+    CHECK_FALSE(loaded());
+}
+
+// With NV12 input every slot is converted into one shared texture, so a slot encoded late or twice in a
+// row must still give its own picture.
+TEST_CASE("gpu: NVENC encodes the slot it is given, in any order" * doctest::test_suite("gpu")) {
+    const EncodeAdapter                 adapter = NvidiaAdapter();
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(adapter.luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    constexpr uint32_t   kW = 320, kH = 180;
+    const Colour         slots[] = {{"red", 255, 0, 0}, {"green", 0, 255, 0}, {"blue", 0, 0, 255}};
+    D3D11_TEXTURE2D_DESC td{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+
+    for (const bool nv12 : {false, true}) {
+        CAPTURE(nv12);
+        const NvencInputForTest input(nv12 ? NvencInput::Nv12 : NvencInput::Bgra);
+        const auto encoder = CreateVideoEncoder(adapter.backend);
+        REQUIRE_MESSAGE(encoder->TryOpen(device.get(), kW, kH, 30, 8000, 1, {}), encoder->FaultReason());
+        for (const Colour& c : slots) {
+            winrt::com_ptr<ID3D11Texture2D>        texture;  // the encoder keeps it
+            winrt::com_ptr<ID3D11RenderTargetView> rtv;
+            REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+            REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.get(), nullptr, rtv.put())));
+            const float rgba[4] = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f};
+            context->ClearRenderTargetView(rtv.get(), rgba);
+            REQUIRE_MESSAGE(encoder->RegisterSlot(texture.get(), kW, kH), encoder->FaultReason());
+        }
+
+        const uint32_t       order[] = {2, 0, 1, 1, 0, 2, 1, 2, 0, 0};
+        std::vector<uint8_t> stream;
+        for (size_t i = 0; i < std::size(order); ++i) {
+            const auto au = encoder->EncodeSlot(order[i], kW, kH, i);
+            REQUIRE_MESSAGE(au.ok, encoder->FaultReason());
+            stream.insert(stream.end(), au.data, au.data + au.size);
+            encoder->UnlockLast();
+        }
+        CHECK_FALSE(encoder->EncodeSlot(3, kW, kH, std::size(order)).ok);  // never registered
+        encoder->Close();
+
+        const std::wstring file = TestOutputPath(nv12 ? L"gpu\\nvenc_slots_nv12.h264" : L"gpu\\nvenc_slots_bgra.h264");
+        REQUIRE(WriteFileBytes(file, stream));
+        const VideoBgra decoded = DecodeVideoBgra(file);
+        REQUIRE(decoded.FrameCount() == std::size(order));
+        for (size_t i = 0; i < std::size(order); ++i) {
+            const Colour& c = slots[order[i]];
+            CAPTURE(i);
+            CHECK(std::abs(CentreMean(decoded, i, 2) - c.r) <= 12);
+            CHECK(std::abs(CentreMean(decoded, i, 1) - c.g) <= 12);
+            CHECK(std::abs(CentreMean(decoded, i, 0) - c.b) <= 12);
+        }
+    }
+}
+
+// Whether Windows' answer is right can't be checked here: the MESSAGE says what it was.
+TEST_CASE("gpu: NVENC's input follows hardware GPU scheduling" * doctest::test_suite("gpu")) {
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(NvidiaAdapter().luid, device, context, error), error);
+    MESSAGE("hardware GPU scheduling " << (HardwareSchedulingOn(device.get()) ? "on" : "off"));
+    CHECK(NvencInputFor(device.get()) == (HardwareSchedulingOn(device.get()) ? NvencInput::Nv12 : NvencInput::Bgra));
+    {
+        const NvencInputForTest forced(NvencInput::Nv12);
+        CHECK(NvencInputFor(device.get()) == NvencInput::Nv12);
+    }
+    {
+        const NvencInputForTest forced(NvencInput::Bgra);
+        CHECK(NvencInputFor(device.get()) == NvencInput::Bgra);
+    }
+}
 
 // Settings offers all seven. H.264's p6 and p7 turn lookahead on in their own config, so every
 // frame faulted with NV_ENC_ERR_NEED_MORE_INPUT (found 2026-11-03).
@@ -1141,6 +1267,59 @@ ProcessUsage SampleProcessUsage() {
 }
 }  // namespace
 
+// A frame 3 s late still lands (a fault would cut the ring); one that never comes faults at 4 s, and
+// Close then asks once more instead of waiting its own 2 s.
+TEST_CASE("gpu: AMF waits for a late frame, and Close doesn't wait twice for a lost one" *
+          doctest::test_suite("gpu")) {
+    const auto amd = AmdAdapter();
+    if (!amd) {
+        MESSAGE("no AMD adapter: skipped");
+        return;
+    }
+    constexpr uint32_t kW = 1280, kH = 720;
+    winrt::com_ptr<ID3D11Device>        device;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    std::string                         error;
+    REQUIRE_MESSAGE(CreateD3D11DeviceOnAdapter(amd->luid, device, context, error), error);
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = kW;
+    td.Height = kH;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage            = D3D11_USAGE_DEFAULT;
+    td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    winrt::com_ptr<ID3D11Texture2D> texture;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, texture.put())));
+    AmfEncoder encoder;
+    REQUIRE_MESSAGE(encoder.TryOpen(device.get(), kW, kH, 60, 8000, 1), encoder.FaultReason());
+    REQUIRE(encoder.RegisterSlot(texture.get(), kW, kH));
+    auto ms_since = [](int64_t qpc) { return (QpcNow() - qpc) * 1000 / QpcFrequency(); };
+
+    encoder.TestHoldOutput(3000);
+    int64_t started = QpcNow();
+    REQUIRE_MESSAGE(encoder.EncodeSlot(0, kW, kH, 0).ok, encoder.FaultReason());
+    encoder.UnlockLast();
+    CHECK(ms_since(started) >= 2900);
+    CHECK(encoder.LateFrames() == 1);
+    REQUIRE_MESSAGE(encoder.EncodeSlot(0, kW, kH, 1).ok, encoder.FaultReason());  // the next is on time
+    encoder.UnlockLast();
+    CHECK(encoder.LateFrames() == 1);
+
+    encoder.TestHoldOutput(60000);
+    const uint32_t leaked = EncodersLeaked();
+    started               = QpcNow();
+    CHECK_FALSE(encoder.EncodeSlot(0, kW, kH, 2).ok);
+    const int64_t fault_ms = ms_since(started);
+    CHECK(fault_ms >= 4000);
+    CHECK(fault_ms < 5000);
+    started = QpcNow();
+    encoder.Close();
+    CHECK(ms_since(started) < 1500);
+    CHECK(EncodersLeaked() == leaked + 1);
+}
+
 // A stuck encode leaves a frame in flight, and Terminate on a stuck engine has crashed in AMD's
 // driver: Close waits for the frame (bounded), then leaks the encoder instead. The frame here is
 // counted, never submitted, so it can't come back. Also reports what one leaked 1080p session
@@ -1260,8 +1439,9 @@ bool HangGpu(ID3D11Device* device, std::string& error) {
 
 // The crash this guards against, for real: AMF records on the AMD GPU, another device hangs that GPU,
 // the encoder stops returning frames while the device still says S_OK, Close must not Terminate it,
-// then the OS resets the GPU and a new encoder records again. Hangs the GPU until a TDR (TdrDelay
-// seconds, 2 by default): opt-in only, `ombra-tests --gpu --no-skip -tc="gpu-hang*"`.
+// then the OS resets the GPU and a new encoder records again; the hang gate's encprobe child runs
+// during and after the hang. Hangs the GPU until a TDR (TdrDelay seconds, 2 by default): opt-in
+// only, `ombra-tests --gpu --no-skip -tc="gpu-hang*"`.
 TEST_CASE("gpu-hang: AMF survives a real GPU hang and the reset after it" * doctest::test_suite("gpu") *
           doctest::skip()) {
     const auto amd = AmdAdapter();
@@ -1329,6 +1509,22 @@ TEST_CASE("gpu-hang: AMF survives a real GPU hang and the reset after it" * doct
     MESSAGE("Close took " << ms_since(close_at) << " ms, leaked " << EncodersLeaked() - leaked_before
                           << ", device hr=0x" << std::hex << live.device->GetDeviceRemovedReason() << std::dec);
 
+    // The hang gate's first probe runs at once after the leak, likely while the GPU is still hung:
+    // the child must come back (any verdict but a pass while hung), never strand the parent.
+    EncoderHealthRequest probe;
+    probe.backend = EncoderBackend::Amf;
+    probe.luid    = amd->luid;
+    probe.width   = kW;
+    probe.height  = kH;
+    probe.fps     = kFps;
+    probe.kbps    = 24000;
+    const bool hung_at_probe = hang_device->GetDeviceRemovedReason() == S_OK;
+    const auto first         = CheckEncoderHealth(probe, nullptr);
+    MESSAGE("probe during the hang (" << std::string(hung_at_probe ? "still hung" : "already reset") << "): "
+                                      << std::string(HealthVerdictName(first.verdict)) << " in " << first.elapsed_ms
+                                      << " ms, lingering=" << first.lingering << ", " << first.detail);
+    CHECK(first.elapsed_ms < 25000);
+
     // The reset: the hanging device is removed within TdrDelay.
     while (hang_device->GetDeviceRemovedReason() == S_OK && ms_since(hung_at) < 60000) Sleep(100);
     MESSAGE("hang device removed " << ms_since(hung_at) << " ms after the hang, hr=0x" << std::hex
@@ -1336,6 +1532,13 @@ TEST_CASE("gpu-hang: AMF survives a real GPU hang and the reset after it" * doct
     REQUIRE_MESSAGE(hang_device->GetDeviceRemovedReason() != S_OK, "no reset within 60 s (TDR off?)");
     // The leaked session's driver threads live through the reset: a late crash in them lands here.
     Sleep(5000);
+
+    // The gate's next probe, after the reset, passes: the gate opens without x264 in between.
+    const auto after = CheckEncoderHealth(probe, nullptr);
+    MESSAGE("probe after the reset: " << std::string(HealthVerdictName(after.verdict)) << " in " << after.elapsed_ms
+                                      << " ms, lingering=" << after.lingering << ", " << after.detail);
+    CHECK(after.verdict == HealthVerdict::kPassed);
+    CHECK_FALSE(after.lingering);
 
     // What a rebuild after the reset does: a new device and encoder record again.
     Session next;

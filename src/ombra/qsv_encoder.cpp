@@ -16,10 +16,10 @@ namespace ombra {
 namespace {
 
 // How long one SyncOperation may block for the frame just submitted, how long EncodeSlot keeps
-// waiting for it before it faults, and how long Close waits on top of that before it leaks the
-// encoder. As AmfEncoder's.
+// waiting for it before it faults, and how long Close waits for a frame still out before it leaks the
+// encoder (one more SyncOperation when EncodeSlot waited its budget out). As AmfEncoder's.
 constexpr mfxU32  kSyncWaitMs        = 500;
-constexpr int64_t kLateFrameBudgetMs = 2000;
+constexpr int64_t kLateFrameBudgetMs = 4000;
 constexpr mfxU32  kCloseWaitMs       = 2000;
 
 constexpr size_t kMaxHeaderBytes = 1024;
@@ -577,20 +577,27 @@ IVideoEncoder::AccessUnit QsvEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
     const int64_t asked = QpcNow();
     mfxSyncPoint  sync  = nullptr;
     mfxStatus     sts   = MFXVideoENCODE_EncodeFrameAsync(s.session, nullptr, &surface, &s.bitstream, &sync);
-    while (sts == MFX_WRN_DEVICE_BUSY && MsSince(asked) < kLateFrameBudgetMs) {
+    while (sts == MFX_WRN_DEVICE_BUSY && MsSince(asked) < kLateFrameBudgetMs &&
+           s.device->GetDeviceRemovedReason() == S_OK) {
         Sleep(1);
         sts = MFXVideoENCODE_EncodeFrameAsync(s.session, nullptr, &surface, &s.bitstream, &sync);
     }
+    if (sts == MFX_WRN_DEVICE_BUSY && s.device->GetDeviceRemovedReason() != S_OK)
+        return Fault("GPU removed while the encoder was busy", sts);
     // MFX_ERR_MORE_DATA would mean the encoder is holding frames, which these parameters rule out.
     if (sts < MFX_ERR_NONE || !sync) return Fault("EncodeFrameAsync", sts);
     s.pending = sync;
 
     // Other work on the same GPU can hold a frame past one wait. Waiting for it costs a stall the
-    // pacer resyncs over; a fault costs a rebuild, and a save afterwards loses everything before it.
+    // pacer resyncs over; a fault costs a rebuild, and seconds of still picture in a save.
+    const int64_t submitted = QpcNow();
     sts = MFXVideoCORE_SyncOperation(s.session, sync, kSyncWaitMs);
     if (sts == MFX_WRN_IN_EXECUTION) {
-        while (sts == MFX_WRN_IN_EXECUTION && MsSince(asked) < kLateFrameBudgetMs)
+        while (sts == MFX_WRN_IN_EXECUTION && MsSince(asked) < kLateFrameBudgetMs &&
+               s.device->GetDeviceRemovedReason() == S_OK)
             sts = MFXVideoCORE_SyncOperation(s.session, sync, kSyncWaitMs);
+        // Not when the submit itself used up the budget: Close then still owes the frame its wait.
+        waited_out_ = sts == MFX_WRN_IN_EXECUTION && MsSince(submitted) >= kCloseWaitMs;
         if (sts == MFX_ERR_NONE) {
             const int64_t waited_ms = MsSince(asked);
             late_frames_.fetch_add(1, std::memory_order_relaxed);
@@ -599,6 +606,8 @@ IVideoEncoder::AccessUnit QsvEncoder::EncodeSlot(uint32_t slot, uint32_t, uint32
         }
     }
     if (sts != MFX_WRN_IN_EXECUTION) s.pending = nullptr;
+    if (sts == MFX_WRN_IN_EXECUTION && s.device->GetDeviceRemovedReason() != S_OK)
+        return Fault("GPU removed with a frame in flight", sts);
     if (sts != MFX_ERR_NONE) return Fault("SyncOperation", sts);
 
     if (s.bitstream.TimeStamp != timestamp) {
@@ -628,7 +637,8 @@ void QsvEncoder::Close() {
         // runtime may still write to the bitstream buffer and call the allocator.
         HRESULT removed = s_->device->GetDeviceRemovedReason();
         if (removed == S_OK && s_->pending) {
-            if (MFXVideoCORE_SyncOperation(s_->session, s_->pending, kCloseWaitMs) != MFX_WRN_IN_EXECUTION)
+            const mfxU32 wait_ms = waited_out_ ? kSyncWaitMs : kCloseWaitMs;
+            if (MFXVideoCORE_SyncOperation(s_->session, s_->pending, wait_ms) != MFX_WRN_IN_EXECUTION)
                 s_->pending = nullptr;
             removed = s_->device->GetDeviceRemovedReason();
         }
@@ -637,9 +647,11 @@ void QsvEncoder::Close() {
             const uint32_t total = NoteEncoderLeaked();
             Log::Warn("quick sync        %s (hr=0x%08lX): leaking the encoder instead of closing it  leaked=%u", why,
                       static_cast<unsigned long>(removed), total);
+            char hr[16];
+            std::snprintf(hr, sizeof hr, "0x%08lX", static_cast<unsigned long>(removed));
             crash_upload::ReportError(crash_upload::ErrorKind::Encoder, std::string("leaked:") + why, "Quick Sync",
                                       "encoder leaked instead of terminated", std::nullopt,
-                                      {{"leaked_sessions", std::to_string(total)}});
+                                      {{"leaked_sessions", std::to_string(total)}, {"removed_reason", hr}});
             (void)s_.release();
         }
         s_.reset();

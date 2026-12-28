@@ -113,6 +113,26 @@ TEST_CASE("events: an add-on hears only its own, and a newer one replaces one st
     CHECK(lines.empty());
 }
 
+TEST_CASE("events: what happened to an add-on is told each time, and can't fill its queue") {
+    EventHub hub;
+    Subscription mine(hub, false, "player"), other(hub, false, "other");
+    hub.PublishEachToAddon("player", "panel_button", Field("n", true));
+    hub.PublishEachToAddon("player", "panel_button", Field("n", false));
+    std::vector<std::string> lines;
+    CHECK(mine.Take(lines));
+    CHECK(lines == std::vector<std::string>{R"({"type":"event","event":"panel_button","n":true})",
+                                            R"({"type":"event","event":"panel_button","n":false})"});
+    lines.clear();
+    for (size_t i = 0; i <= kMaxQueuedEvents; ++i) hub.PublishEachToAddon("player", "panel_button", Field("n", true));
+    hub.PublishToAddon("player", "stopping", JsonValue::MakeObject());
+    CHECK(mine.Take(lines));
+    CHECK(lines.size() == kMaxWaitingEach + 1);
+    CHECK(lines.back() == R"({"type":"event","event":"stopping"})");
+    lines.clear();
+    CHECK(other.Take(lines));
+    CHECK(lines.empty());
+}
+
 TEST_CASE("events: Close stops publishing, and WaitDrained waits for what was taken") {
     EventHub hub;
     Subscription sub(hub, false);

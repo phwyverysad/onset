@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ombra/displays_down.h"
 #include "ombra/i18n.h"
 #include "ombra/last_resort.h"
 
@@ -22,12 +23,17 @@ namespace ombra {
 inline constexpr size_t kToastAppUnits = 64;
 // An add-on's `fail` sentence is at most 120 bytes of UTF-8 (addon_host.h kAddonFailTextMaxBytes).
 inline constexpr size_t kToastReasonUnits = 120;
+// An add-on's picture file; a longer path goes without.
+inline constexpr size_t kToastIconUnits = 520;
+// SaveToastInfo::end_qpc of a toast that is to leave without a result.
+inline constexpr int64_t kToastWithdrawn = -1;
 
 struct SaveToastInfo {
-    uint32_t clips = 0;     // clips written (one per monitor saved)
-    float    seconds = 0;   // the longest clip's length; 0 = unknown
+    uint32_t clips = 0;     // clips written (one per monitor saved, or its parts)
+    float    seconds = 0;   // the longest monitor's footage, its parts together; 0 = unknown
     // An app's clip still taking footage (its `after`): the QPC its footage ends at, 0 when it's
     // all in already. QPC is one clock across processes. An extension moves it on.
+    // kToastWithdrawn: the toast goes away without a result.
     int64_t  end_qpc = 0;
     // Odd while the engine rewrites end_qpc and app with the toast already running (an extension):
     // write through SetToastLive, read through ReadToastLive.
@@ -41,10 +47,25 @@ struct SaveToastInfo {
     // An add-on's failure in its own words (its `fail`), written before the toast starts; empty
     // for anything else. Read it through ToastReason.
     wchar_t  reason[kToastReasonUnits + 1] = {};
+    // An add-on's picture (AddonIconPath), written before the toast starts; empty for none or
+    // anything else. Read it through ToastIcon.
+    wchar_t  icon[kToastIconUnits + 1] = {};
     // The last-resort folder the file went to (last_resort.h), written with the result; empty
     // when a usual folder took it. Read it through ToastLastResort.
     wchar_t  folder[kToastAppUnits + 1] = {};
     FolderRefusal folder_reason = FolderRefusal::kBlocked;
+    // Nothing was saved because recording is down: for how long, written with the result; else 0.
+    float    down_seconds = 0;
+    // The clip was held open (clip.h ClipRequest::hold): it may have ended long before its result.
+    bool     held = false;
+    // The title of a clip that starts being held, written before the toast starts; empty for none
+    // or anything else. Read it through ToastTitle.
+    wchar_t  title[kToastAppUnits + 1] = {};
+    // The displays that don't record while others do: at the save (written with the result), or what
+    // a "recording is down" toast is about.
+    DisplaysDown displays_down;
+    // Set when a failed save wrote some of its files; written with the result.
+    PartlySaved partly;
 };
 
 // Engine side, before the result's signal or the spawn. A folder at a drive's root always fits.
@@ -77,6 +98,20 @@ inline std::wstring ToastReason(const SaveToastInfo& info) {
     return std::wstring(info.reason, n);
 }
 
+// A path is no use cut short: one that doesn't fit leaves none. Engine side, before the spawn.
+inline void SetToastIcon(SaveToastInfo& info, std::wstring_view path) {
+    const size_t n = path.size() <= kToastIconUnits ? path.size() : 0;
+    std::copy_n(path.data(), n, info.icon);
+    info.icon[n] = L'\0';
+}
+
+// From a mapping another process wrote: bounded even if it isn't terminated.
+inline std::wstring ToastIcon(const SaveToastInfo& info) {
+    size_t n = 0;
+    while (n < kToastIconUnits && info.icon[n]) ++n;
+    return std::wstring(info.icon, n);
+}
+
 // Copies a game name in, cut to the buffer on a code-point boundary. Engine side, before the signal.
 inline void SetToastGame(SaveToastInfo& info, std::wstring_view name) {
     size_t n = (std::min)(name.size(), kToastAppUnits);
@@ -90,6 +125,28 @@ inline std::wstring ToastGame(const SaveToastInfo& info) {
     size_t n = 0;
     while (n < kToastAppUnits && info.game[n]) ++n;
     return std::wstring(info.game, n);
+}
+
+// Copies a clip's title in without control characters, cut to the buffer on a code-point boundary.
+// Engine side, before the spawn.
+inline void SetToastTitle(SaveToastInfo& info, std::wstring_view title) {
+    size_t n = 0;
+    for (const wchar_t c : title) {
+        if (c < 0x20 || c == 0x7F) continue;
+        if (n == kToastAppUnits) {
+            if (info.title[n - 1] >= 0xD800 && info.title[n - 1] <= 0xDBFF) --n;  // a split pair
+            break;
+        }
+        info.title[n++] = c;
+    }
+    info.title[n] = L'\0';
+}
+
+// The title from a mapping another process wrote: bounded even if it isn't terminated.
+inline std::wstring ToastTitle(const SaveToastInfo& info) {
+    size_t n = 0;
+    while (n < kToastAppUnits && info.title[n]) ++n;
+    return std::wstring(info.title, n);
 }
 
 // A field another process may be writing (atomic_ref<const T> is C++26): loads never write, so a
@@ -207,6 +264,13 @@ inline ToastText PendingSaveText(int64_t end_qpc, int64_t now_qpc, int64_t freq)
     return {Tr(L"Recording clip"), TrF(L"{0} left", {n}), n};
 }
 
+// A clip that starts being held (a 3K that may become a 4K): what it is of, and that nobody needs to
+// press save for it. Never "saved": its file is finished when the hold ends.
+inline ToastText HeldClipText(std::wstring_view title) {
+    if (title.empty()) return {Tr(L"Clip saves by itself"), Tr(L"No need to press anything"), {}};
+    return {TrF(L"Clipping {0}", {std::wstring(title)}), Tr(L"Saves by itself"), {}};
+}
+
 // When that text next changes: the next whole second of the countdown, or the end; 0 for none.
 inline int64_t PendingTitleChangeQpc(int64_t end_qpc, int64_t now_qpc, int64_t freq) {
     const int64_t left = ClipSecondsLeft(end_qpc, now_qpc, freq);
@@ -234,6 +298,16 @@ inline std::wstring FormatRecordingLength(double seconds) {
     return m ? TrF(L"{0} h {1} min", {std::to_wstring(h), std::to_wstring(m)}) : TrF(L"{0} h", {std::to_wstring(h)});
 }
 
+// A save with nothing left in the buffer because recording is down: "Nothing to save", "Recording
+// has been down for 3 min" (whole minutes past the first).
+inline ToastText SaveRecordingDownText(double seconds) {
+    ToastText t{Tr(L"Nothing to save"), {}, {}};
+    if (seconds > 0)
+        t.detail = TrF(L"Recording has been down for {0}",
+                       {FormatRecordingLength(seconds < 60 ? std::floor(seconds) : std::floor(seconds / 60) * 60)});
+    return t;
+}
+
 // A saved recording: "Recording saved", "12 min 5 s"; no detail without a length.
 inline ToastText RecordingSavedText(double seconds) {
     if (seconds <= 0) return {Tr(L"Recording saved"), {}, {}};
@@ -251,14 +325,35 @@ inline ToastText RecordingRecoveredText(double seconds, uint32_t count) {
     return t;
 }
 
-// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT".
+// Clips a crash left fragmented, made plain at engine start: "Clip recovered", "3K · 1 min 24 s", or
+// "2 clips recovered".
+inline ToastText ClipRecoveredText(std::wstring_view title, double seconds, uint32_t count) {
+    if (count > 1)
+        return {TrNF(count, L"{0} clip recovered", L"{0} clips recovered", {std::to_wstring(count)}), {}, {}};
+    const std::wstring len = seconds > 0 ? FormatClipLength(seconds) : std::wstring{};
+    return {Tr(L"Clip recovered"), JoinToastDetail({title, len}), len};
+}
+
+// A saved clip: "Clip saved" (or "2 clips saved"), "Last 30 s · VALORANT"; a held clip's footage may
+// have ended minutes ago, so its length stands alone: "1 min 24 s · Counter-Strike 2". A display that wasn't
+// recording takes the line's place: "Your main display wasn't recording" leaves no room beside it.
 inline ToastText SavedToastText(const SaveToastInfo& info) {
     ToastText t;
     t.title = info.clips > 1 ? TrNF(info.clips, L"{0} clip saved", L"{0} clips saved", {std::to_wstring(info.clips)})
                              : std::wstring(Tr(L"Clip saved"));
     if (info.seconds > 0) t.stat = FormatClipLength(info.seconds);
-    t.detail = JoinToastDetail({t.stat.empty() ? std::wstring{} : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
+    t.detail = info.displays_down.Partial()
+        ? DisplaysWerentRecordingText(info.displays_down)
+        : JoinToastDetail({t.stat.empty() || info.held ? t.stat : TrF(L"Last {0}", {t.stat}), ToastGame(info)});
     return t;
+}
+
+// A save that wrote only some of its files: how many, then what to do about the rest.
+inline ToastText PartlySavedText(const PartlySaved& p) {
+    const std::wstring saved = std::to_wstring(p.saved), of = std::to_wstring(p.of);
+    return {p.displays ? TrNF(p.of, L"Saved {0} of {1} clip", L"Saved {0} of {1} clips", {saved, of})
+                       : TrNF(p.of, L"Saved {0} of {1} part", L"Saved {0} of {1} parts", {saved, of}),
+            p.retry ? Tr(L"Save again to retry the rest") : Tr(L"See the log"), {}};
 }
 
 // The card's text for a file that went to a last-resort folder: where it is, then why it
@@ -269,6 +364,11 @@ inline bool LastResortText(std::wstring_view event, const LastResort& last_resor
     if (event == L"save_elsewhere")      title = TrF(L"Clip saved to {0}", {last_resort.folder});
     else if (event == L"shot_elsewhere") title = TrF(L"Screenshot saved to {0}", {last_resort.folder});
     else if (event == L"record_saved")   title = TrF(L"Recording saved to {0}", {last_resort.folder});
+    else if (event.starts_with(L"record_ended_")) {
+        // Why it ended stays the detail; the title says where it is.
+        out->title = TrF(L"Recording saved to {0}", {last_resort.folder});
+        return true;
+    }
     else return false;
     const wchar_t* why = Tr(L"Output folder blocked");
     if (last_resort.reason == FolderRefusal::kFull)          why = Tr(L"Output folder full");

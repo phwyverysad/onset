@@ -186,6 +186,25 @@ TEST_CASE("marker: a file's markers become chapters and the tag's JSON") {
     CHECK(MarkersForFile({At(base - kFreq)}, clock).json.empty());
 }
 
+TEST_CASE("marker: one from an add-on that comes with Ombra goes unnamed, in a trim too") {
+    const int64_t base = 5'000'000;
+    FileClock clock(kFreq, kFps);
+    for (uint64_t t = 0; t < 600; ++t) clock.Add(base + static_cast<int64_t>(t) * kFrame, t);
+    Marker ours = At(base + 2 * kFreq, MarkerType::kKill);
+    ours.bundled = true;
+    const MuxMarkers whole = MarkersForFile({ours, At(base + 3 * kFreq, MarkerType::kKill)}, clock);
+    for (const MuxMarkers& file : {whole, CutFileMarkers(whole.json, 1.0, 5.0, kFps)}) {
+        REQUIRE(file.chapters.size() == 2);
+        CHECK(file.chapters[0].title == "Kill");
+        CHECK(file.chapters[1].title == "Kill \xC2\xB7 Tool");
+        const std::vector<FileMarker> read = ReadFileMarkers(file.json);
+        REQUIRE(read.size() == 2);
+        CHECK(read[0].bundled);
+        CHECK(read[0].app == "Tool");  // kept: a marker without one is the user's bookmark
+        CHECK(!read[1].bundled);
+    }
+}
+
 TEST_CASE("marker: a game start just before a file's first frame lands on it") {
     const int64_t base = 50'000'000;
     FileClock clock(kFreq, kFps);

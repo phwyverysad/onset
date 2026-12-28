@@ -10,6 +10,7 @@
 // "Open Settings" path does a CreateProcessW, not a blocking wait, for exactly this reason.
 #pragma once
 
+#include "ombra/conditions.h"
 #include "ombra/ui_palette.h"
 
 #include <windows.h>
@@ -33,6 +34,8 @@ void SetTrayUserThemes(std::vector<UserTheme> themes);
 struct TrayMenuState {
     bool         replay_on = false;   // the Instant Replay switch (BufferController::UserEnabled)
     bool         recording = false;   // the pipelines are armed (footage is going into the ring)
+    DisplaysDown down;                // armed, but these displays don't record (save.h RecordingDownNow)
+    bool         down_gpu = false;    // ...because the GPU stopped responding
     std::wstring game;                // the game being recorded, empty when none
     double       buffer_seconds = 0;
     std::string  theme = "dark";      // ui.theme (ombra/ui_palette.h)

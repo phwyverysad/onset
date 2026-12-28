@@ -30,11 +30,13 @@ $type   = if ($config -eq 'Asan') { 'Release' } else { $config }
 
 # A running engine locks its onset.exe and the link fails (LNK1104). Stop the one that runs from
 # this build (cleanly, so it logs no unclean exit) and start it again afterwards, even on failure.
+# The marker outlives a build that is killed in between, so the next one starts the engine.
 $exe = Join-Path $dir 'onset.exe'
-$restart = $false
+$stopped = Join-Path $dir 'engine-stopped-by-build'
+$restart = (Test-Path $stopped) -and -not (Get-Process onset -ErrorAction SilentlyContinue)
 if (Get-Process onset -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'scripts\stop-engine.ps1') -Path $exe
-    if ($LASTEXITCODE -eq 0) { $restart = $true; Write-Host "stopped the engine running from $exe; it restarts after the build" }
+    if ($LASTEXITCODE -eq 0) { $restart = $true; Set-Content $stopped ''; Write-Host "stopped the engine running from $exe; it restarts after the build" }
     elseif ($LASTEXITCODE -ne 2) { throw "could not stop the engine: $out" }
 }
 try {
@@ -52,8 +54,9 @@ try {
         # The real engine, not an isolated one: drop any OMBRA_HOME this shell carries.
         $home_ = $env:OMBRA_HOME
         Remove-Item Env:OMBRA_HOME -ErrorAction SilentlyContinue
-        Start-Process $exe -WindowStyle Hidden
+        if (Test-Path $exe) { Start-Process $exe -WindowStyle Hidden; Write-Host "restarted the engine" }
         if ($home_) { $env:OMBRA_HOME = $home_ }
-        Write-Host "restarted the engine"
     }
+    # A failed link leaves no exe to start: the next build does it.
+    if (-not $restart -or (Test-Path $exe)) { Remove-Item $stopped -ErrorAction SilentlyContinue }
 }

@@ -167,6 +167,12 @@ TEST_CASE("Steam: every library in libraryfolders.vdf, installed apps only, redi
     CHECK(GameKey(cs->path) == GameKey((steam / "steamapps" / "common" / "Counter-Strike Global Offensive").wstring()));
     CHECK(cs->source == GameSource::Steam);
     CHECK(cs->icon == cs_icon.wstring());
+    CHECK(GameKey(SteamAppFolder(steam.wstring(), "730")) == GameKey(cs->path));
+    CHECK(GameKey(SteamAppFolder(steam.wstring(), "546560")) ==
+          GameKey((lib2 / "steamapps" / "common" / "Half-Life Alyx").wstring()));
+    CHECK_FALSE(SteamAppFolder(steam.wstring(), "111").empty());  // also while it updates
+    CHECK(SteamAppFolder(steam.wstring(), "222").empty());        // its folder is gone
+    CHECK(SteamAppFolder(steam.wstring(), "999").empty());
     const GameEntry* alyx = FindByName(found, L"Half-Life: Alyx");
     REQUIRE(alyx);
     CHECK(alyx->icon == (cache / "546560_icon.jpg").wstring());
@@ -857,6 +863,35 @@ TEST_CASE("SanitizeFolderName: reserved device names, with or without an extensi
     CHECK(SanitizeFolderName(L"Control") == L"Control");
     CHECK(SanitizeFolderName(L"CONSOLE.foo") == L"CONSOLE.foo");
     CHECK(SanitizeFolderName(std::wstring(100, L'x')).size() == 64);
+}
+
+TEST_CASE("ProcessImagePath: a game under a path longer than MAX_PATH is still named") {
+    wchar_t self[MAX_PATH]{};
+    REQUIRE(GetModuleFileNameW(nullptr, self, MAX_PATH) > 0);
+    const std::wstring top = TestRoot() + L"\\long";
+    std::wstring       dir = top;
+    for (int i = 0; i < 5; ++i) dir += L"\\" + std::wstring(60, L'd');
+    const std::wstring exe = dir + L"\\Game.exe";
+    REQUIRE(exe.size() > MAX_PATH);
+    const std::wstring prefix = L"\\\\?\\";
+    fs::create_directories(prefix + dir);
+    fs::copy_file(fs::path(self).parent_path() / L"ombra-addon-stub.exe", prefix + exe,
+                  fs::copy_options::overwrite_existing);
+
+    std::wstring        cmd = L"\"" + exe + L"\" --play";
+    STARTUPINFOW        si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    REQUIRE(CreateProcessW((prefix + exe).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                           nullptr, &si, &pi));
+    CHECK(ProcessImagePath(pi.dwProcessId) == exe);
+    CHECK(ProcessImagePath(pi.hProcess) == exe);
+    TerminateProcess(pi.hProcess, 0);
+    WaitForSingleObject(pi.hProcess, 5000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    std::error_code ec;
+    fs::remove_all(prefix + top, ec);
+    CHECK(ProcessImagePath(DWORD{0}).empty());
 }
 
 TEST_CASE("ForegroundRescoreDue: every 5 s for the first minute of focus") {

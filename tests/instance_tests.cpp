@@ -43,8 +43,8 @@ std::wstring Expand(const wchar_t* s) {
     return (n > 0 && n <= MAX_PATH) ? std::wstring(buf) : std::wstring();
 }
 
-// A raw client on the instance's pipe: CreateFileW/ReadFile/WriteFile, the same calls ombra-ui's
-// PipeClient makes, so the tests exercise the real named pipe rather than a mock of PipeServer.
+// A raw, blocking client on the instance's pipe, so the tests exercise the real named pipe rather
+// than a mock of PipeServer.
 class RawPipeClient {
 public:
     explicit RawPipeClient(DWORD timeout_ms = 2000) {
@@ -162,7 +162,7 @@ double NumOf(const JsonValue& resp, const char* key) {
 class EchoServer {
 public:
     EchoServer()
-        : server_([this](const JsonValue& req) {
+        : server_([this](const JsonValue& req, const PipeCaller&) {
               handled.fetch_add(1);
               JsonValue resp = JsonValue::MakeObject();
               resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
@@ -176,7 +176,7 @@ public:
 }  // namespace
 
 TEST_CASE("pipe server: a message that never ends is dropped, and the server keeps serving") {
-    PipeServer server([](const JsonValue& req) {
+    PipeServer server([](const JsonValue& req, const PipeCaller&) {
         JsonValue resp = JsonValue::MakeObject();
         resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
         return resp;
@@ -212,7 +212,7 @@ TEST_CASE("pipe client: lost replies retry values but never repeat actions") {
         retry = true;
     }
     std::atomic<int> actions{0};
-    PipeServer server([&](const JsonValue& req) {
+    PipeServer server([&](const JsonValue& req, const PipeCaller&) {
         if (StrOf(req, "type") == type && actions.fetch_add(1) == 0) Sleep(150);
         JsonValue resp = JsonValue::MakeObject();
         resp.Set("type", JsonValue::MakeStr(StrOf(req, "type")));
@@ -233,8 +233,18 @@ TEST_CASE("pipe client: lost replies retry values but never repeat actions") {
     CHECK(StrOf(*next, "type") == "get_status");
 }
 
+TEST_CASE("pipe client: a handshake nobody answers leaves no connection behind") {
+    const HANDLE silent = CreateNamedPipeW(Instance().pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
+                                           PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
+    REQUIRE(silent != INVALID_HANDLE_VALUE);
+    ombra_ui::PipeClient client;
+    CHECK_FALSE(client.Request(Request("get_status", 1), 100));
+    CHECK_FALSE(client.Connected());
+    CloseHandle(silent);
+}
+
 TEST_CASE("pipe server: a client that never reads can't hang Stop, and its reply still arrives") {
-    PipeServer server([](const JsonValue&) { return JsonValue::MakeObject(); });
+    PipeServer server([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); });
     REQUIRE(server.Start());
     RawPipeClient client;
     REQUIRE(client.Connected());
@@ -445,7 +455,7 @@ class TwoSurfaceServer {
 public:
     explicit TwoSurfaceServer(PipeServer::InternalGate gate = nullptr)
         : server_(
-              [this](const JsonValue&) {
+              [this](const JsonValue&, const PipeCaller&) {
                   internal.fetch_add(1);
                   return JsonValue::MakeObject();
               },
@@ -785,7 +795,7 @@ namespace {
 class EventServer {
 public:
     EventServer()
-        : server_([](const JsonValue&) { return JsonValue::MakeObject(); },
+        : server_([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                   [](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); }, nullptr, &hub) {}
 
     EventHub   hub;  // declared first: outlives the server's connections
@@ -1053,7 +1063,7 @@ PipeCaller AddonRecord(AddonScopes scopes) {
 class AddonServer {
 public:
     AddonServer()
-        : server_([](const JsonValue&) { return JsonValue::MakeObject(); },
+        : server_([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
                   [this](const JsonValue&, const PipeCaller& caller) {
                       api.fetch_add(1);
                       JsonValue resp = JsonValue::MakeObject();
@@ -1071,6 +1081,50 @@ public:
 };
 
 }  // namespace
+
+TEST_CASE("pipe server: each connection has a number of its own, told when it ends") {
+    std::mutex            mutex;
+    std::vector<uint64_t> asked, ended;
+    PipeServer server([](const JsonValue&, const PipeCaller&) { return JsonValue::MakeObject(); },
+                      [&](const JsonValue&, const PipeCaller& caller) {
+                          std::lock_guard<std::mutex> lock(mutex);
+                          asked.push_back(caller.connection);
+                          return JsonValue::MakeObject();
+                      });
+    server.SetConnectionEnded([&](uint64_t connection) {
+        std::lock_guard<std::mutex> lock(mutex);
+        ended.push_back(connection);
+    });
+    REQUIRE(server.Start());
+    const auto ended_count = [&] { std::lock_guard<std::mutex> lock(mutex); return ended.size(); };
+    HandedOver pair;
+    REQUIRE(pair.client != INVALID_HANDLE_VALUE);
+    REQUIRE(server.ServeAddon(pair.server, AddonRecord(AddonScopes(AddonScope::kClips))));
+    auto addon = std::make_unique<RawPipeClient>(pair.client);
+    auto tool  = std::make_unique<RawPipeClient>();
+    REQUIRE(tool->Connected());
+    REQUIRE(addon->Send(ApiHello()));
+    REQUIRE(OkIs(addon->Receive(), true));
+    REQUIRE(tool->Send(ApiHello()));
+    REQUIRE(OkIs(tool->Receive(), true));
+    for (RawPipeClient* client : {addon.get(), tool.get(), addon.get()}) {
+        REQUIRE(client->Send(Request("clip", 2)));
+        REQUIRE(OkIs(client->Receive(), true));
+    }
+    REQUIRE(asked.size() == 3);
+    CHECK(asked[0] != 0);
+    CHECK(asked[1] != 0);
+    CHECK(asked[0] != asked[1]);
+    CHECK(asked[2] == asked[0]);
+    CHECK(ended_count() == 0);
+    addon.reset();
+    for (int i = 0; i < 200 && ended_count() < 1; ++i) Sleep(5);
+    REQUIRE(ended_count() == 1);
+    CHECK(ended[0] == asked[0]);
+    server.Stop();  // the engine's exit ends the rest
+    REQUIRE(ended_count() == 2);
+    CHECK(ended[1] == asked[1]);
+}
 
 TEST_CASE("pipe addons: a handed-over connection is the add-on its launch record says, never the command line") {
     AddonServer s;
@@ -1095,7 +1149,7 @@ TEST_CASE("pipe addons: a handed-over connection is the add-on its launch record
     CHECK_FALSE(command_line->b);
 
     // Acting commands are the command line's alone: the transport refuses them before the handler.
-    for (const char* type : {"clip", "marker", "record_start", "exit", "made_up"}) {
+    for (const char* type : {"clip", "clip_release", "marker", "record_start", "exit", "made_up"}) {
         CAPTURE(type);
         REQUIRE(client.Send(Request(type, 3)));
         const JsonValue reply = client.Receive();
@@ -1125,6 +1179,8 @@ TEST_CASE("pipe addons: without the observe scope, status and events are refused
     }
     CHECK(s.api.load() == 0);
     CHECK_FALSE(s.hub.Active());
+    REQUIRE(client.Send(Request("clip_release", 3)));  // the clips scope's
+    CHECK(OkIs(client.Receive(), true));
 }
 
 TEST_CASE("pipe addons: the internal surface is refused, and app places aren't used") {

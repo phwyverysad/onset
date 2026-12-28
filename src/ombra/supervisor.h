@@ -29,8 +29,10 @@
 #pragma once
 
 #include "ombra/capture_source.h"
+#include "ombra/conditions.h"
 #include "ombra/config.h"
 #include "ombra/encoder.h"
+#include "ombra/encoder_health.h"
 #include "ombra/game_library.h"
 #include "ombra/flight_recorder.h"
 #include "ombra/pacer.h"
@@ -40,6 +42,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -110,6 +113,11 @@ public:
         adapter_recheck_  = recheck;
     }
 
+    // The GPUs in the system: unset is EnumerateAdapters. Tests make a hung one leave or come back
+    // under a new LUID. Call before Start().
+    using AdapterLister = std::function<std::vector<AdapterFacts>()>;
+    void SetAdapterLister(AdapterLister lister) { adapter_lister_ = std::move(lister); }
+
     // The same for encoders: unset is CreateVideoEncoder. Tests use it to make a hardware encoder
     // fail to open. Call before Start().
     using EncoderFactory = std::function<std::unique_ptr<IVideoEncoder>(EncoderBackend)>;
@@ -137,13 +145,50 @@ public:
     // tries the hardware encoder again first (a fault, an arm, a settings change). Exposed for tests.
     static constexpr int kHwOpenFailuresBeforeCpu = 3;
 
-    // Called on the watchdog thread when a teardown's encoder Close() brings EncodersLeaked()
-    // (encoder.h) to kLeakedEncodersBeforeRestart or past it: each leak holds ~50 MB RAM and
-    // ~30 MB VRAM (AMF, 1080p) until exit, and a GPU that keeps hanging keeps leaking. The engine
-    // restarts itself. Set before Start().
+    // An encoder Close() that leaked (EncodersLeaked(), encoder.h: the GPU hung or was removed)
+    // closes the hang gate on that GPU and backend: no encoder opens there in this process until
+    // the health probe (encoder_health.h) encoded frames in a child. Once EncodersLeaked() reaches
+    // kLeakedEncodersBeforeRestart (each holds ~50 MB RAM and ~30 MB VRAM, AMF 1080p, until exit),
+    // the next passing probe calls this instead of rebuilding, on the watchdog thread, with the
+    // gate's HangGate::Strikes for the successor. It returns whether the engine is restarting;
+    // false rebuilds here. Set before Start().
     static constexpr uint32_t kLeakedEncodersBeforeRestart = 3;
-    using EncoderLeakCallback = std::function<void(uint32_t leaked)>;
+    using EncoderLeakCallback = std::function<bool(uint32_t leaked, int strikes)>;
     void SetEncoderLeakCallback(EncoderLeakCallback cb) { encoder_leak_cb_ = std::move(cb); }
+    // AMF is about to open, but the AMD driver was replaced since this process loaded its runtime
+    // (AmfRuntimeReplaced, encode_target.h): called instead of opening it, on the watchdog thread,
+    // with the hang gate's strikes for the successor. Returns whether the engine is restarting;
+    // false opens the encoder anyway. Set before Start().
+    using RuntimeReplacedCallback = std::function<bool(int strikes)>;
+    void SetRuntimeReplacedCallback(RuntimeReplacedCallback cb) { runtime_replaced_cb_ = std::move(cb); }
+    // Unset is AmfRuntimeReplaced; tests stand in for a replaced driver.
+    void SetRuntimeReplacedCheck(std::function<bool()> check) { runtime_replaced_check_ = std::move(check); }
+    // The health probe: unset is CheckEncoderHealth. Tests stand in for a GPU that stays hung or
+    // comes back. Called on the watchdog thread with an event set on Stop, disarm and reconfigure.
+    using HealthProbe = std::function<EncoderHealthResult(const EncoderHealthRequest&, HANDLE stop)>;
+    void SetHealthProbe(HealthProbe probe) { health_probe_ = std::move(probe); }
+    // A leak restart's successor: continue the predecessor's probe schedule. Call before Start().
+    void InheritHangStrikes(int strikes) {
+        if (strikes > 0) hang_gate_.Inherit(strikes, std::chrono::steady_clock::now());
+    }
+    // Recording is down though armed: from a fault (counted before the old generation closes, which
+    // can block for a minute on a hung GPU) or a build that keeps failing, until one succeeds. None
+    // while disarmed, and waiting for a target starts none; one from before its display went dark stays,
+    // paused, while WaitingForTarget(). Any thread, and never blocks behind a rebuild.
+    std::optional<RecordingOutage> CurrentOutage() const;
+    // The same once it has lasted kOutageShownAfter. What the user is told covers every display:
+    // RecordingDownNow (save.h).
+    std::optional<RecordingOutage> ShownOutage() const;
+    // Rebuilding only waits for its target to appear (a dark or unplugged display, a closed window):
+    // not down, but nothing records either. Any thread.
+    bool WaitingForTarget() const { return waiting_for_target_.load(std::memory_order_acquire); }
+    void TestSetWaitingForTarget(bool waiting) { waiting_for_target_.store(waiting, std::memory_order_release); }
+    // Called when an outage begins, ends, pauses or resumes, on the thread that rebuilds: only post from it. Set
+    // before Start().
+    void SetOutageCallback(std::function<void()> cb) { outage_cb_ = std::move(cb); }
+    void TestSetOutage(std::optional<RecordingOutage> outage);
+    // Whether the gate holds builds back now. Any thread.
+    bool HangGated() const { return hang_gated_.load(std::memory_order_acquire); }
 
     // The Games list "The game" target (capture.target "game") records from; shared by every
     // pipeline, owned by the caller. Read on every window resolve, so a list change needs no
@@ -313,6 +358,10 @@ private:
     // mid-backoff, not that the rebuild is impossible.
     bool RebuildWithBackoff(int attempt, int& backoff_index);
     std::optional<EncodeAdapter> ResolveAdapter(const CaptureTarget& target, const LUID* exclude = nullptr);
+    std::vector<AdapterFacts>    ListAdapters() const;
+    // Listed as a new adapter. DXGI's facts can't tell two GPUs of one vendor apart: when both got new
+    // LUIDs, the other one counts too, and the CPU records sooner than it had to.
+    bool                         HungGpuIsBack() const;
     // True when the GPU encode.adapter picks now has differed from this pipeline's for two checks:
     // a driver update made one vanish for a moment and a rebuild landed on the next, or (auto) the
     // recorded window moved to a monitor another GPU drives. Watchdog thread only. An explicit
@@ -437,6 +486,7 @@ private:
     DisplayProbe             display_probe_;    // see SetDisplayProbe(); unset = DisplayShowsMonitor
     EncoderFactory           encoder_factory_;   // see SetEncoderFactory(); unset = CreateVideoEncoder
     AdapterResolver          adapter_resolver_;  // see SetAdapterResolver(); unset = ResolveEncodeAdapter
+    AdapterLister            adapter_lister_;    // see SetAdapterLister(); unset = EnumerateAdapters
     std::chrono::milliseconds adapter_recheck_{15000};
     std::chrono::steady_clock::time_point next_adapter_check_{};
     bool                     adapter_differed_ = false;  // at the last check
@@ -461,6 +511,41 @@ private:
     RingStorageLostCallback  ring_storage_lost_cb_;
     EncoderStateCallback     encoder_state_cb_;
     EncoderLeakCallback      encoder_leak_cb_;
+    RuntimeReplacedCallback  runtime_replaced_cb_;
+    std::function<bool()>    runtime_replaced_check_;
+    bool                     RuntimeReplaced() const;  // and there is a restart to ask for
+    HealthProbe              health_probe_;  // see SetHealthProbe(); unset = CheckEncoderHealth
+    // Watchdog thread only (and Start/Stop before and after it): see SetEncoderLeakCallback.
+    HangGate                 hang_gate_;
+    std::atomic<bool>        hang_gated_{false};  // hang_gate_.IsClosed(), for other threads
+    bool                     restarting_ = false;  // an engine restart began (a leak, a replaced AMD runtime): build nothing more
+    bool                     reported_lingering_ = false;
+    // What the last encoder opened with: the probe's request when it leaks. Watchdog thread only.
+    EncoderHealthRequest     last_open_;
+    std::vector<LUID>        adapters_at_open_;  // the GPUs in the system then
+    std::vector<LUID>        adapters_at_hang_;  // the same for the encoder that closed the gate
+    bool                     hung_gpu_back_ = false;  // HungGpuIsBack at the last build held at the gate
+    bool                     leaked_while_gated_ = false;  // another GPU's encoder hung too: don't stay on it
+    // Manual-reset; set by Stop, SetArmed(false) and RequestReconfigure so a running probe ends.
+    HANDLE                   probe_interrupt_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    // Why the last BuildGeneration failed when the hang gate held it: RebuildWithBackoff polls each
+    // second (the gate's schedule decides when a probe runs) instead of backing off.
+    bool                     last_build_gated_ = false;
+    // This pipeline's encoder leaked in a teardown: closes the gate (and asks for the restart at
+    // the threshold).
+    void NoteLeak();
+    // The gate check for `adapter`: true when it may open an encoder there. Runs the probe when one
+    // is due: here when nothing records, on its own thread while something does, or a fault there
+    // would wait for it. False also when the leak restart began, and while a hung GPU that left the
+    // system may still come back (instead of dropping to the CPU at once).
+    bool PassHangGate(const EncodeAdapter& adapter, bool recording = false);
+    // Is `adapter` the hung GPU, under its old LUID or a new one (which the gate then follows)?
+    bool IsHungGpu(const EncodeAdapter& adapter);
+    // Takes a probe's outcome: true when the gate is open and no restart began.
+    bool SettleProbe(const EncoderHealthRequest& req, const EncoderHealthResult& r);
+    // The probe running beside a recording, and what it asks. Under reconfig_mutex_.
+    std::future<EncoderHealthResult> probe_task_;
+    EncoderHealthRequest             probe_request_;
     int                      hw_open_failures_ = 0;  // watchdog thread only; see kHwOpenFailuresBeforeCpu
     bool                     on_cpu_fallback_  = false;  // watchdog thread only
 
@@ -489,6 +574,10 @@ private:
     // pending. Touched only by the watchdog thread after Start() returns (and by Start() itself
     // before that thread exists), so it needs no lock — do not read it from a save.
     int64_t               pending_barrier_qpc_ = 0;
+    BarrierKind           pending_barrier_kind_ = BarrierKind::kHard;
+    uint64_t              segment_window_ = 0;  // the window the newest segment records; 0: a display
+    // Latches a cut now. One still pending keeps a hard kind: both fall in the same gap.
+    void CutSegment(BarrierKind kind);
 
     // Debounce for the resolution-reopen reaction in WatchdogLoop. A
     // window drag-resize delivers a new ContentSize many times a second; reopening on every one of
@@ -506,12 +595,23 @@ private:
     std::atomic<bool>     running_{false};
     std::atomic<uint64_t> rebuild_count_{0};
     std::atomic<uint64_t> fault_count_{0};
-    // Watchdog thread only: the last fault, for RebuildWithBackoff's outage report, and each
-    // fault code's count this UTC day (yyyymmdd), for the recurring-fault report.
-    FaultInfo                            outage_fault_;
+    // Under reconfig_mutex_, but outage_, which outage_mutex_ (held for a copy only) guards.
+    FaultInfo                            outage_fault_;             // what began the outage, for its report
+    bool                                 outage_reported_ = false;  // its ERROR line went out
+    mutable std::mutex                   outage_mutex_;
+    std::optional<RecordingOutage>       outage_;
+    std::function<void()>                outage_cb_;
+    void BeginOutage(bool gpu);  // a running one keeps its start; `gpu` once true stays so
+    void EndOutage();
+    std::optional<std::chrono::steady_clock::time_point> outage_paused_at_;  // under reconfig_mutex_
+    // Sets waiting_for_target_. Waiting for a display pauses a running outage, whose start then moves
+    // on by the wait: a display off all night is not a night of failing.
+    void SetWait(TargetWait wait);
+    // Watchdog thread only: each fault code's count this UTC day (yyyymmdd), for the recurring-fault report.
     uint32_t                             fault_day_ = 0;
     std::unordered_map<std::string, int> faults_today_;
     std::atomic<bool>     rebuilding_{false};
+    std::atomic<bool>     waiting_for_target_{false};  // RebuildWithBackoff's, while it runs
     // Set by RequestReconfigure() while it is waiting for (or holding) reconfig_mutex_, cleared
     // when that call returns. RebuildWithBackoff's retry loop polls this so a stale rebuild -- e.g.
     // capture.target=window retrying forever against a window that closed, backoff capped at 30s,

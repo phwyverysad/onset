@@ -52,9 +52,11 @@ struct Marker {
     std::string label;  // may be empty: the chapter is named by the type
     std::string owner;  // the app's name, as its toast shows it
     bool        important = false;
+    bool        bundled = false;  // from an add-on that comes with Onset: shown without the owner
 };
 
-// The chapter a marker becomes: "Pentakill · LeagueTool", or "Kill · LeagueTool" without a label.
+// The chapter a marker becomes: "Pentakill · LeagueTool", or "Kill · LeagueTool" without a label;
+// "Kill" from an add-on that comes with Onset.
 // Onset's own read type then detail, without the owner: "Game start · VALORANT", "Clip saved".
 std::string MarkerChapterTitle(const Marker& marker);
 
@@ -87,7 +89,7 @@ private:
 };
 
 // The markers a file gets: chapters, and the tag's JSON
-// ({"v":1,"markers":[{"ms","kind","label","app","important"}]}). `markers`: those from the file's
+// ({"v":1,"markers":[{"ms","kind","label","app","important","bundled"}]}). `markers`: those from the file's
 // first frame to its end (MarkerTimeline::Between); any before the first frame are left out.
 MuxMarkers MarkersForFile(const std::vector<Marker>& markers, const FileClock& clock);
 
@@ -108,6 +110,7 @@ struct FileMarker {
     std::string label;
     std::string app;
     bool        important = false;
+    bool        bundled = false;  // Marker::bundled
 };
 // The markers in `json` (ClipInfo::markers_json), oldest first; none for a tag this can't read,
 // as CutFileMarkers.
