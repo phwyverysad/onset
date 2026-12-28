@@ -2975,6 +2975,16 @@ void OverlayHost::ApplyEngineState(const std::optional<ombra::JsonValue>& schema
     }
 }
 
+// Runs everything the thread's queue holds right now (non-blocking). Windows shows its busy cursor
+// for a just-shown/activated window until the owning thread retrieves messages; this is that pump.
+static void DrainPendingMessages() {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
 // The shown overlay, for OnForegroundChanged (a WINEVENTPROC carries no user data). UI thread only.
 static OverlayHost* g_foreground_host = nullptr;
 // How long after the show a foreground change can still be the game's minimize handoff.
@@ -3025,7 +3035,16 @@ bool OverlayHost::Show(PipeClient* client, ActiveScreen first_screen) {
     if (first_screen != ActiveScreen::Home) SwitchScreen(first_screen);
 
     ShowWindow(hwnd_, SW_SHOW);
+    // Windows puts up its busy cursor for a window that has just been shown (and again when it is
+    // activated) until the owning thread processes the show's WM_SETCURSOR: waiting for the normal
+    // pump meant the spinner stayed for the whole open (TakeForeground, hooks, RenderFrame — 50-100
+    // ms) before RunModalLoop's first GetMessage. Set the window's own cursor right away to clear it,
+    // then drain the show's queue (WM_SETCURSOR/WM_PAINT/WM_MOUSEMOVE) before the slow work.
+    SetCursor(LoadCursorW(nullptr, CursorResource(cursor_)));
+    DrainPendingMessages();
     const bool took_foreground = TakeForeground();
+    SetCursor(LoadCursorW(nullptr, CursorResource(cursor_)));
+    DrainPendingMessages();
 
     // Closes the overlay when the user moves the foreground elsewhere (OnForegroundChanged). Not
     // WM_ACTIVATEAPP: after TakeForeground's attach, Alt+Tab moves the foreground without ever
@@ -3150,7 +3169,19 @@ void OverlayHost::Hide() {
             // foreground alone doesn't restore it. Async: a hung game can't block this close.
             const bool restore = IsIconic(prev_foreground_);
             if (restore) ShowWindowAsync(prev_foreground_, SW_RESTORE);
-            const bool handed = SetForegroundWindow(prev_foreground_);
+            bool handed = SetForegroundWindow(prev_foreground_) != FALSE;
+            if (!handed) {
+                // Refused after TakeForeground's attach was released (the foreground was taken through
+                // the prior window's input). Linking to the previous window's thread the same way gives
+                // this thread standing to hand it back before DestroyWindow, instead of leaving it to
+                // Windows' fallback activation, which put the busy cursor up briefly at the old app.
+                const DWORD prev_thread = GetWindowThreadProcessId(prev_foreground_, nullptr);
+                const DWORD self = GetCurrentThreadId();
+                const bool attached = prev_thread != 0 && prev_thread != self &&
+                                      AttachThreadInput(self, prev_thread, TRUE);
+                handed = SetForegroundWindow(prev_foreground_) != FALSE;
+                if (attached) AttachThreadInput(self, prev_thread, FALSE);
+            }
             ombra::Log::Info("OverlayHost: foreground back to the previous window (%s%s)",
                              handed ? "done" : "refused", restore ? ", restored from minimized" : "");
             prev_foreground_ = nullptr;
