@@ -35,6 +35,7 @@
 #include "ombra/i18n.h"
 #include "ombra/json.h"
 #include "ombra/log.h"
+#include "ombra/mem_trim.h"
 #include "ombra/mux.h"
 #include "ombra/notice_log.h"
 #include "ombra/pacer.h"
@@ -915,6 +916,11 @@ void PosterWorkerLoop(PosterContext* ctx) {
             Log::Warn("poster: could not write \"%ls\"", path.c_str());
         else
             Log::Info("poster: wrote \"%ls\"", path.c_str());
+        // The readback buffer (a full frame) and the staging texture copy are done with; let the
+        // working set go back down after every poster, as after the save that asked for it.
+        tex = nullptr;
+        std::vector<uint8_t>().swap(bgra);
+        TrimWorkingSet();
     }
 }
 

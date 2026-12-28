@@ -6,6 +6,7 @@
 #include "ombra/crash.h"
 #include "ombra/crash_upload.h"
 #include "ombra/log.h"
+#include "ombra/mem_trim.h"
 #include "ombra/telemetry.h"
 #include "ombra/util.h"
 
@@ -1368,6 +1369,9 @@ void PipelineSupervisor::WatchdogLoop() {
     Log::SetThreadName("watchdog");
     int backoff_index = 0;
     auto healthy_since = std::chrono::steady_clock::now();
+    // The ring release (and its callback: shared audio sleep) runs once per disarm, on the first
+    // poll where nothing holds a pin. Reset when the pipeline arms again.
+    bool ring_release_notified = false;
 
     while (running_.load(std::memory_order_acquire)) {
         std::this_thread::sleep_for(kWatchdogPollInterval);
@@ -1394,7 +1398,7 @@ void PipelineSupervisor::WatchdogLoop() {
                 // down. This is deliberately not TeardownGeneration()'s caller elsewhere (fault,
                 // resolution reopen): no backoff, no rebuild attempt follows, per SetArmed's own
                 // comment on why the watchdog and not Stop()/Start() owns this transition.
-                Log::Info("pipeline disarm  tearing down, buffer left intact, no rebuild until rearmed");
+                Log::Info("pipeline disarm  tearing down, buffer is not saveable past the cut, no rebuild until rearmed");
                 rebuilding_.store(true, std::memory_order_release);
                 TeardownGeneration();
                 CutSegment(BarrierKind::kHard);
@@ -1404,12 +1408,21 @@ void PipelineSupervisor::WatchdogLoop() {
             preset_overloaded_.store(false, std::memory_order_relaxed);
             running_preset_.store(0, std::memory_order_relaxed);
             TellEncoderState();
-            if (ring_ && ring_->ReleaseIfIdle(QpcNow())) {
-                Log::Info("pipeline disarmed for a whole buffer length -- ring memory released");
+            // Nothing appended after the disarm is saveable: the hard barrier CutSegment just cut
+            // puts everything before it out of a save's reach and the pacer is joined, so the ring
+            // holds nothing a later save could reach. Return its memory now instead of keeping it
+            // until the idle max age (a whole buffer length) passes. While a save still holds a pin
+            // Release() returns false and the next poll retries; the UI reads the buffer as empty
+            // anyway (no footage after the cut).
+            if (ring_ && !ring_release_notified && ring_->Release()) {
+                ring_release_notified = true;
+                Log::Info("pipeline disarm  ring memory released");
                 if (on_ring_released_) on_ring_released_();
+                TrimWorkingSet();  // capture/encoder/ring pages are dead weight until the next arm
             }
             continue;  // nothing else to watch while disarmed
         }
+        ring_release_notified = false;
         if (!capture || !encoder) {
             // Armed but no generation exists — either the very first arm-on-demand (game mode
             // booted disarmed) or the far side of a disarm/rearm cycle. Build one on

@@ -371,6 +371,38 @@ TEST_CASE("supervisor: a disarm ends the wait for a closed One window program, s
     sup.Stop();
 }
 
+TEST_CASE("supervisor: a disarm releases ring memory at once, not after the buffer's max age") {
+    // Footage the ring still holds used to stay allocated for a whole max age (buffer.seconds + 2 s)
+    // after Instant Replay went off. The disarm cuts a hard barrier and joins the pacer, so nothing
+    // left is saveable: the ring's memory goes as soon as the disarm lands.
+    Ring video;
+    video.Init(1u << 20, 64u << 10);
+    video.SetMaxAge(static_cast<int64_t>(60) * QpcFrequency());  // far longer than the wait below
+    const int64_t              now = QpcNow();
+    const std::vector<uint8_t> au(64 * 1024, 0x5a);
+    for (int i = 0; i < 4; ++i) video.Append(au.data(), au.size(), now + i * 1000, uint64_t(i), true);
+    REQUIRE(video.LiveBytes() > 0);
+
+    CaptureTarget target;
+    target.mode         = CaptureTarget::Mode::Window;
+    target.window.match = L"ombra-test-no-such-program.exe";
+    PipelineSupervisor sup(60, 10000, 2, &video, EncoderOptions{}, false, target);
+    sup.SetCaptureFactory([] { return std::make_unique<ClosedWindowCapture>(); });
+    std::atomic<bool> released{false};
+    sup.SetRingReleaseCallbacks([&] { released = true; }, [] {});
+
+    sup.Start([](const IVideoEncoder::AccessUnit&, const Tick&) {}, /*initial_armed=*/true);
+    REQUIRE(WaitFor([&] { return sup.Rebuilding(); }, std::chrono::seconds(3)));
+    CHECK_FALSE(released.load());
+
+    sup.SetArmed(false);
+    CHECK(WaitFor([&] { return released.load(); }, std::chrono::seconds(3)));
+    CHECK(video.Released());
+    CHECK(video.LiveBytes() == 0);
+    CHECK(video.CommittedBytes() == 0);
+    sup.Stop();
+}
+
 TEST_CASE("supervisor: a monitor no display shows yet is waited for, at startup too") {
     // An engine started at sign-in before any display was lit: CreateForMonitor refused the primary
     // monitor with E_INVALIDARG, and the startup build's fatal Open() exited the engine for the day.

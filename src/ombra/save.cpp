@@ -6,6 +6,7 @@
 #include "ombra/events.h"
 #include "ombra/log.h"
 #include "ombra/marker.h"
+#include "ombra/mem_trim.h"
 #include "ombra/mux.h"
 #include "ombra/ring.h"
 #include "ombra/supervisor.h"
@@ -662,6 +663,10 @@ ReplaySaveResult DoSave(SaveContext* ctx, int64_t t_end, const std::wstring* gro
                          ctx->buffer_seconds, result.seconds, result.paths.size(), result.fell_back ? 1 : 0,
                          NarrowUtf8(result.path).c_str());
     }
+    // The mux buffers, collected audio and the ring pages this save read are dead weight now.
+    // Returning them from the working set keeps the engine's resident memory down between saves;
+    // private bytes are unchanged and the next touch faults a page back in.
+    TrimWorkingSet();
     return result;
 }
 
