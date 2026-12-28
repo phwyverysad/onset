@@ -983,12 +983,10 @@ msgid "No add-ons installed yet."
 msgstr "尚未安装任何插件。"
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Updates"
 msgstr "更新"
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Check now"
 msgstr "立即检查"
 
@@ -1294,6 +1292,10 @@ msgstr "移除此列表"
 #: src/ombra-ui/addons_page.cpp
 msgid "No add-ons match “{0}”."
 msgstr "没有与“{0}”匹配的插件。"
+
+#: src/ombra-ui/clip_player.cpp
+msgid "Couldn't prepare a preview for this clip"
+msgstr ""
 
 #: src/ombra-ui/clip_player.cpp
 msgid "Playback stopped with an error"
@@ -1739,6 +1741,10 @@ msgstr "此片段为 AV1 编码，Windows 需要 Microsoft 免费的 AV1 视频�
 #: src/ombra-ui/clips_screen.cpp
 msgid "Preview isn't available on this graphics device."
 msgstr "此显卡设备不支持预览。"
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Preparing a preview…"
+msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip can't be played"
@@ -3710,34 +3716,6 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Install now"
-msgstr "立即安装"
-
-#: src/ombra-ui/screens.cpp
-msgid "Release notes"
-msgstr "更新说明"
-
-#: src/ombra-ui/screens.cpp
-msgid "Checking…"
-msgstr "正在检查…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check for updates"
-msgstr "检查更新"
-
-#: src/ombra-ui/screens.cpp
-msgid "Looks for a new release on GitHub twice a day."
-msgstr "每天在 GitHub 上检查两次新版本。"
-
-#: src/ombra-ui/screens.cpp
-msgid "Install automatically"
-msgstr "自动安装"
-
-#: src/ombra-ui/screens.cpp
-msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
-msgstr "在你离开电脑且没有运行游戏时安装。安装会重启 Onset，回放缓冲将被清空。"
-
-#: src/ombra-ui/screens.cpp
 msgid "Setup"
 msgstr "初始设置"
 
@@ -5239,12 +5217,6 @@ msgstr "昨天 {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{0} {1} {2}"
-
-
-
-
-
-
 
 
 

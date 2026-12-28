@@ -1025,12 +1025,10 @@ msgid "No add-ons installed yet."
 msgstr "ยังไม่ได้ติดตั้งแอดออน"
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Updates"
 msgstr "อัปเดต"
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Check now"
 msgstr "ตรวจเลย"
 
@@ -3759,34 +3757,6 @@ msgstr "แสดงโอเวอร์เลย์ในคลิปที่
 #: src/ombra-ui/screens.cpp
 msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and Discord."
 msgstr "การแคปหน้าจอเห็นหน้าต่างโอเวอร์เลย์: คลิปของ Onset เอง, OBS และ Discord"
-
-#: src/ombra-ui/screens.cpp
-msgid "Install now"
-msgstr "ติดตั้งเลย"
-
-#: src/ombra-ui/screens.cpp
-msgid "Release notes"
-msgstr "บันทึกประจำรุ่น"
-
-#: src/ombra-ui/screens.cpp
-msgid "Checking…"
-msgstr "กำลังตรวจ…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check for updates"
-msgstr "ตรวจหาอัปเดต"
-
-#: src/ombra-ui/screens.cpp
-msgid "Looks for a new release on GitHub twice a day."
-msgstr "ตรวจหารุ่นใหม่บน GitHub วันละสองครั้ง"
-
-#: src/ombra-ui/screens.cpp
-msgid "Install automatically"
-msgstr "ติดตั้งอัตโนมัติ"
-
-#: src/ombra-ui/screens.cpp
-msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
-msgstr "เฉพาะตอนคุณไม่อยู่เครื่องและไม่มีเกมรัน การติดตั้งจะรีสตาร์ต Onset ซึ่งล้างบัฟเฟอร์รีเพลย์"
 
 #: src/ombra-ui/screens.cpp
 msgid "Setup"

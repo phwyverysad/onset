@@ -5561,6 +5561,9 @@ TEST_CASE("ui: every Custom setting has a control on some Settings page") {
         "ui.screen_frame_radius", "ui.themes",
         // In the HUD editor only.
         "ui.toast_with_panel",
+        // Onset fork: the Advanced page draws no Updates card, so the engine's update switches
+        // have no controls on any page.
+        "updates.check", "updates.auto_install",
     };
     for (const auto& spec : specs) {
         if (!spec.implemented || spec.form != FieldForm::Custom) continue;

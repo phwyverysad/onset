@@ -2334,7 +2334,6 @@ void SettingsScreen::RebuildGroupRows(float dpi_scale) {
     ++rebuild_count_for_test_;
     current_dpi_scale_ = dpi_scale;
     audio_page_built_ = false;  // BuildAudioSourceRows sets it again if the Audio page is built
-    system_page_built_ = false;
     rows_dirty_ = false;
     last_rebuild_bounds_ = scroll_area_.bounds;
     last_rebuild_dpi_scale_ = dpi_scale;
@@ -4577,63 +4576,8 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         sec.AddRow(card);
     }
 
-    // Updates: what this copy is, what the engine last found, and the two switches.
-    {
-        system_page_built_ = true;
-        if (update_.state.empty() && !update_seeded_) RequestUpdateStatus();
-        auto card = std::make_shared<CardContainer>();
-        card->title = ombra::Tr(L"Updates");
-        const auto* auto_v = EffectiveConfigValue("updates.auto_install");
-        const bool auto_install = !(auto_v && auto_v->type == ombra::JsonValue::Type::Bool) || auto_v->b;
-        bool is_error = false;
-        const std::wstring line = UpdateStatusLine(update_, auto_install, static_cast<int64_t>(std::time(nullptr)), &is_error);
-        std::vector<std::shared_ptr<Widget>> buttons;
-        const auto button = [&](const wchar_t* label, std::function<void()> click, bool enabled = true) {
-            auto b = std::make_shared<ButtonControl>();
-            b->id = "update:" + WideToUtf8(label);
-            b->label = ombra::Tr(label);
-            b->in_row = true;
-            b->enabled = enabled;
-            b->on_click = std::move(click);
-            buttons.push_back(b);
-        };
-        const std::string& st = update_.state;
-        const bool busy = st == "checking" || st == "downloading" || st == "installing";
-        if (st == "ready") {
-            button(L"Install now", [this]() { SendUpdateCommand("update_install"); });
-        } else if (st == "available" && !update_.page_url.empty()) {
-            button(L"Release notes", [this, url = Utf8ToWide(update_.page_url)]() {
-                if (host_) host_->CloseOverlay();  // the browser takes the foreground
-                if (!NativeWindowBlocked(L"the browser at " + url))
-                    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            });
-        }
-        if (st != "ready" && st != "off")
-            button(busy ? L"Checking\u2026" : L"Check now", [this]() { SendUpdateCommand("update_check"); },
-                   !busy && !st.empty() && st != "unreachable");
-        const std::wstring version = update_.current.empty() ? std::wstring(L"" OMBRA_PRODUCT_NAME)
-                                                             : L"" OMBRA_PRODUCT_NAME " " + Utf8ToWide(update_.current);
-        auto status = row_of(version.c_str(), is_error ? std::wstring() : line, std::move(buttons));
-        if (is_error) {
-            status->note = line;
-            status->note_tone = SettingRow::Tone::Error;
-        }
-        card->rows.push_back(status);
-        if (const FieldSpec* spec = FindSpecIn(specs_, "updates.check")) {
-            card->rows.push_back(row_of(L"Check for updates",
-                                        L"Looks for a new release on GitHub twice a day.",
-                                        {switch_for(*spec, true)}));
-        }
-        // Scoop and portable copies are updated outside Onset, so there is nothing to install.
-        if (const FieldSpec* spec = FindSpecIn(specs_, "updates.auto_install");
-            spec && (update_.kind.empty() || update_.kind == "installer")) {
-            card->rows.push_back(row_of(L"Install automatically",
-                                        L"While you're away from the PC and no game is running. Installing restarts "
-                                        L"" OMBRA_PRODUCT_NAME ", which empties the replay buffer.",
-                                        {switch_for(*spec, true)}));
-        }
-        sec.AddRow(card);
-    }
+    // Onset fork: no Updates card here. The engine's updater points at the upstream Ombra releases,
+    // so this page doesn't show its state or offer its switches.
 
     {
         auto card = std::make_shared<CardContainer>();
@@ -6167,7 +6111,7 @@ void SettingsScreen::ApplyUpdateStatus(const ombra::JsonValue* resp) {
                          next.error != update_.error || next.last_check_unix != update_.last_check_unix ||
                          next.kind != update_.kind || next.current != update_.current;
     update_ = std::move(next);
-    if (changed && (system_page_built_ || ShowsOmbraRow())) {
+    if (changed && ShowsOmbraRow()) {
         RebuildGroupRows(current_dpi_scale_);
         if (host_) host_->RequestRepaint();
     }
@@ -6286,7 +6230,7 @@ std::wstring UpdateStatusLine(const UpdateView& u, bool auto_install, int64_t no
 
 void SettingsScreen::OnStatusTick() {
     if ((nav_refused_ || nav_shake_ms_ > 0) && host_) host_->RequestRepaint();  // pulse/shake keep moving
-    if ((system_page_built_ || ShowsOmbraRow()) &&
+    if (ShowsOmbraRow() &&
         (update_.state == "checking" || update_.state == "downloading" || update_.state == "installing"))
         RequestUpdateStatus();
     if (!audio_page_built_ || audio_status_pending_ || !host_) return;

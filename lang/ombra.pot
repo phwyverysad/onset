@@ -997,12 +997,10 @@ msgid "No add-ons installed yet."
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Updates"
 msgstr ""
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Check now"
 msgstr ""
 
@@ -3728,34 +3726,6 @@ msgstr ""
 
 #: src/ombra-ui/screens.cpp
 msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and Discord."
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Install now"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Release notes"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Checking…"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Check for updates"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Looks for a new release on GitHub twice a day."
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "Install automatically"
-msgstr ""
-
-#: src/ombra-ui/screens.cpp
-msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
 msgstr ""
 
 #: src/ombra-ui/screens.cpp

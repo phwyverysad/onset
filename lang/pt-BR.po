@@ -997,12 +997,10 @@ msgid "No add-ons installed yet."
 msgstr "Nenhum complemento instalado ainda."
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Updates"
 msgstr "Atualizações"
 
 #: src/ombra-ui/addons_page.cpp
-#: src/ombra-ui/screens.cpp
 msgid "Check now"
 msgstr "Verificar agora"
 
@@ -1308,6 +1306,10 @@ msgstr "Remover esta lista"
 #: src/ombra-ui/addons_page.cpp
 msgid "No add-ons match “{0}”."
 msgstr "Nenhum complemento corresponde a “{0}”."
+
+#: src/ombra-ui/clip_player.cpp
+msgid "Couldn't prepare a preview for this clip"
+msgstr ""
 
 #: src/ombra-ui/clip_player.cpp
 msgid "Playback stopped with an error"
@@ -1755,6 +1757,10 @@ msgstr "Este clipe é AV1. O Windows o reproduz com a Extensão de Vídeo AV1 gr
 #: src/ombra-ui/clips_screen.cpp
 msgid "Preview isn't available on this graphics device."
 msgstr "A pré-visualização não está disponível nesta placa de vídeo."
+
+#: src/ombra-ui/clips_screen.cpp
+msgid "Preparing a preview…"
+msgstr ""
 
 #: src/ombra-ui/clips_screen.cpp
 msgid "This clip can't be played"
@@ -3731,34 +3737,6 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
-msgid "Install now"
-msgstr "Instalar agora"
-
-#: src/ombra-ui/screens.cpp
-msgid "Release notes"
-msgstr "Notas da versão"
-
-#: src/ombra-ui/screens.cpp
-msgid "Checking…"
-msgstr "Verificando…"
-
-#: src/ombra-ui/screens.cpp
-msgid "Check for updates"
-msgstr "Procurar atualizações"
-
-#: src/ombra-ui/screens.cpp
-msgid "Looks for a new release on GitHub twice a day."
-msgstr "Procura uma nova versão no GitHub duas vezes por dia."
-
-#: src/ombra-ui/screens.cpp
-msgid "Install automatically"
-msgstr "Instalar automaticamente"
-
-#: src/ombra-ui/screens.cpp
-msgid "While you're away from the PC and no game is running. Installing restarts Onset, which empties the replay buffer."
-msgstr "Enquanto você está longe do PC e nenhum jogo está rodando. Instalar reinicia o Onset, o que esvazia o buffer de replay."
-
-#: src/ombra-ui/screens.cpp
 msgid "Setup"
 msgstr "Configuração inicial"
 
@@ -5266,12 +5244,6 @@ msgstr "Ontem {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
-
-
-
-
-
 
 
 

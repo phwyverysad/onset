@@ -1051,14 +1051,13 @@ private:
     float sent_scroll_ = 0.0f;
     std::weak_ptr<SentList> sent_list_;
 
-    // Updates card (Advanced > Diagnostics): the engine's update_status, asked for when the page is
-    // built and every status tick while a check or download runs. Kept across rebuilds.
+    // The engine's update_status for the Add-ons page's "needs a newer Onset" row: asked for after a
+    // Check now and every status tick while a check or download runs. Kept across rebuilds.
     void RequestUpdateStatus();
     void ApplyUpdateStatus(const ombra::JsonValue* resp);
     void SendUpdateCommand(const char* type);
     UpdateView update_;
     bool update_pending_    = false;
-    bool system_page_built_ = false;
     bool update_seeded_     = false;  // a snapshot seed: never overwritten by the engine
     // Shortcuts: a card of KeyCaptureControl rows and a Troubleshooting card with the
     // registration method and what the engine reports is actually live.
