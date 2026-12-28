@@ -2672,7 +2672,7 @@ msgstr "ยังไม่ยืนยันการบันทึกรีเ
 
 #: src/ombra-ui/screens.cpp
 msgid "The engine did not confirm this save. It may still finish. Check Clips before saving again."
-msgstr "ตัวเครื่องยนต์ไม่ได้ยืนยันการบันทึกนี้ อาจยังบันทึกอยู่ ให้ตรวจในคลิปก่อนบันทึกอีกครั้ง"
+msgstr "แกนหลักยังไม่ยืนยันการบันทึกนี้ อาจยังบันทึกอยู่ ให้ตรวจในคลิปก่อนบันทึกอีกครั้ง"
 
 #: src/ombra-ui/screens.cpp
 msgid "Replay buffer"
@@ -2741,7 +2741,7 @@ msgstr "เริ่มการบันทึกไม่ได้"
 #: src/ombra-ui/screens.cpp
 #: src/ombra-ui/setup_screen.cpp
 msgid "The engine didn't answer."
-msgstr "ตัวเครื่องยนต์ไม่ตอบสนอง"
+msgstr "ตัวแกนหลักไม่ตอบสนอง"
 
 #: src/ombra-ui/screens.cpp
 msgid "Not responding"
@@ -3474,7 +3474,7 @@ msgstr "เรียกดูโฟลเดอร์…"
 
 #: src/ombra-ui/screens.cpp
 msgid "Onset's engine didn't answer, so installed games aren't listed. Only the ones you added are."
-msgstr "เครื่องยนต์ของ Onset ไม่ตอบสนอง เกมที่ติดตั้งจึงไม่แสดง จะเห็นเฉพาะที่คุณเพิ่มเอง"
+msgstr "แกนหลักของ Onset ไม่ตอบสนอง เกมที่ติดตั้งจึงไม่แสดง จะเห็นเฉพาะที่คุณเพิ่มเอง"
 
 #: src/ombra-ui/screens.cpp
 msgid "Riot, Steam, Epic, GOG and Ubisoft Connect games are found on their own. Switch one off and it never counts as a game."
@@ -3564,7 +3564,7 @@ msgstr "ไดรเวอร์เก่าเกินไป"
 
 #: src/ombra-ui/screens.cpp
 msgid "Waiting for the engine to report its GPUs."
-msgstr "กำลังรอเครื่องยนต์รายงาน GPU"
+msgstr "กำลังรอให้แกนหลักรายงาน GPU"
 
 #: src/ombra-ui/screens.cpp
 msgid "Your GPU has no video encoder, so Onset records on the CPU. That takes several cores and can lower your game's FPS. A driver update won't change it; a lower resolution or frame rate under Capture eases the load."
@@ -4127,7 +4127,7 @@ msgstr "วิธีปุ่มลัด"
 
 #: src/ombra-ui/screens.cpp
 msgid "Can't reach the engine, so which method is live is unknown."
-msgstr "ติดต่อเครื่องยนต์ไม่ได้ จึงไม่รู้ว่าวิธีไหนทำงานอยู่"
+msgstr "ติดต่อแกนหลักไม่ได้ จึงไม่รู้ว่าวิธีไหนทำงานอยู่"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/screens.cpp
@@ -4495,11 +4495,11 @@ msgstr "หยุดชั่วคราว"
 
 #: src/ombra-ui/screens.cpp
 msgid "The engine refused these settings."
-msgstr "เครื่องยนต์ปฏิเสธการตั้งค่านี้"
+msgstr "แกนหลักปฏิเสธการตั้งค่านี้"
 
 #: src/ombra-ui/screens.cpp
 msgid "The engine didn't answer. Your changes are still here, so try Save again."
-msgstr "เครื่องยนต์ไม่ตอบสนอง การเปลี่ยนแปลงของคุณยังอยู่ ลองกดบันทึกอีกครั้ง"
+msgstr "แกนหลักไม่ตอบสนอง การเปลี่ยนแปลงของคุณยังอยู่ ลองกดบันทึกอีกครั้ง"
 
 #: src/ombra-ui/screens.cpp
 msgid ""
@@ -5051,11 +5051,11 @@ msgstr "บัฟเฟอร์วิดีโอเป็นไฟล์บน
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Replay buffer + engine"
-msgstr "บัฟเฟอร์รีเพลย์ + เครื่องยนต์"
+msgstr "บัฟเฟอร์รีเพลย์ + แกนหลัก"
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Waiting for the engine…"
-msgstr "กำลังรอเครื่องยนต์…"
+msgstr "กำลังรอแกนหลัก…"
 
 #. {0}, {1}... are filled in; keep them, in any order
 #: src/ombra-ui/ui/containers.cpp
@@ -5087,7 +5087,7 @@ msgstr "บัฟเฟอร์เสียง"
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Engine"
-msgstr "เครื่องยนต์"
+msgstr "แกนหลัก"
 
 #: src/ombra-ui/ui/containers.cpp
 msgid "Fixed overhead"
