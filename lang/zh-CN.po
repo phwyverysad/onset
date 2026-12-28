@@ -3744,11 +3744,6 @@ msgid "Go through the recommendations for this PC again."
 msgstr "重新过一遍针对这台电脑的推荐配置。"
 
 #: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Share with the developer"
-msgstr "向开发者分享"
-
-#: src/ombra-ui/screens.cpp
 msgid "Troubleshooting"
 msgstr "故障排查"
 
@@ -4783,6 +4778,10 @@ msgstr "出现问题时"
 #: src/ombra-ui/setup_screen.cpp
 msgid "What Onset may send so it can be fixed. You can change this in Settings > Advanced."
 msgstr "Onset 为修复问题可能发送的内容。可在 设置 > 高级 中更改。"
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Share with the developer"
+msgstr "向开发者分享"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Never sent"

@@ -1709,7 +1709,9 @@ TEST_CASE("ui: ApplySettingChange stages, not commits, until SaveAll") {
     CHECK_FALSE(v->b);
 }
 
-TEST_CASE("ui: Diagnostics' sharing tiles and Detailed logging stage their keys") {
+// Onset fork: the Advanced page has no sharing tiles (the "Share with the developer" card was
+// removed), so only the Detailed logging switch remains here.
+TEST_CASE("ui: Diagnostics' Detailed logging stages its key") {
     FakeScreenHost host;
     SettingsScreen screen(&host);
     const auto specs = RealSpecs();
@@ -1718,20 +1720,13 @@ TEST_CASE("ui: Diagnostics' sharing tiles and Detailed logging stage their keys"
     screen.SetActiveRail(kRailAdvanced);
     screen.SetActiveSubTab(1);
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
-    auto slider = std::dynamic_pointer_cast<LevelTilesControl>(screen.ControlForTest("diagnostics.sharing"));
-    REQUIRE(slider);
-    CHECK(slider->selected == 1);  // Error reports, the schema default
-    slider->focused = true;
-    CHECK(slider->OnKeyDown(VK_LEFT));
-    const JsonValue* staged = screen.StagedValueForTest("diagnostics.sharing");
-    REQUIRE(staged);
-    CHECK(staged->str == "off");
+    CHECK(screen.ControlForTest("diagnostics.sharing") == nullptr);
     auto sw = std::dynamic_pointer_cast<SwitchControl>(screen.ControlForTest("log.level"));
     REQUIRE(sw);
     CHECK_FALSE(sw->on);
     sw->focused = true;
     sw->OnKeyDown(VK_SPACE);
-    staged = screen.StagedValueForTest("log.level");
+    const JsonValue* staged = screen.StagedValueForTest("log.level");
     REQUIRE(staged);
     CHECK(staged->str == "debug");
 }
@@ -4870,25 +4865,12 @@ TEST_CASE("ui: every stop on every Settings page has an id of its own") {
     // This fork locks the page while an edit is staged (Save/Discard first), so clear the staged
     // change before moving on to the Diagnostics page below.
     screen.DiscardAllForTest();
-    // One sent record, open.
-    namespace fs = std::filesystem;
-    const fs::path dir = ombra::sent_records::Dir();
-    fs::create_directories(dir);
-    const fs::path record = dir / L"9c0d1e2f.txt";
-    std::ofstream(record) << ombra::sent_records::kErrorTitle << "9c0d1e2f\n\nEvent:\n{}\n";
+    // Onset fork: the Diagnostics page no longer draws a sent-records list ("Share with the
+    // developer" card removed), so there is no sent record control to open here.
     screen.SetActiveRail(kRailAdvanced);
     screen.SetActiveSubTab(1);
-    screen.ReloadSentRecords();
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
-    for (Control* c : screen.KeyStopsForTest())
-        if (c->id.starts_with("sent:")) {
-            c->focused = true;
-            c->OnKeyDown(VK_RETURN);
-            break;
-        }
-    check("sent record");
-    CHECK(screen.SentListForTest()->open == 0);
-    fs::remove(record);
+    for (Control* c : screen.KeyStopsForTest()) CHECK_FALSE(c->id.starts_with("sent:"));
     for (const auto& p : problems) FAIL_CHECK(p);
 }
 
@@ -5184,15 +5166,6 @@ TEST_CASE("ui: a settings control keeps the keyboard focus across the rebuild it
         CHECK(key(VK_RIGHT));
         CHECK(at()->selected == static_cast<int>(ToastSpot::TopRight));
         CHECK_FALSE(at()->focus_visible);  // focused without a ring, as a click leaves it
-    }
-    SUBCASE("sharing tiles step twice") {
-        page(kRailAdvanced, 1);
-        const auto tiles = [&] { return std::dynamic_pointer_cast<LevelTilesControl>(control("diagnostics.sharing")); };
-        tiles()->focused = true;
-        CHECK(key(VK_LEFT));
-        CHECK(tiles()->selected == 0);
-        CHECK(key(VK_RIGHT));
-        CHECK(tiles()->selected == 1);
     }
     SUBCASE("an audio source's volume steps twice") {
         page(kRailCapture, 1);
@@ -5564,6 +5537,8 @@ TEST_CASE("ui: every Custom setting has a control on some Settings page") {
         // Onset fork: the Advanced page draws no Updates card, so the engine's update switches
         // have no controls on any page.
         "updates.check", "updates.auto_install",
+        // Onset fork: the "Share with the developer" card was removed from Advanced > Diagnostics.
+        "diagnostics.sharing",
     };
     for (const auto& spec : specs) {
         if (!spec.implemented || spec.form != FieldForm::Custom) continue;

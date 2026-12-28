@@ -4605,25 +4605,8 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         sec.AddRow(card);
     }
 
-    // What leaves the PC: three level tiles, the chosen one's words under them.
-    if (const FieldSpec* spec = FindSpecIn(specs_, "diagnostics.sharing")) {
-        auto share = std::make_shared<CardContainer>();
-        share->title = ombra::Tr(L"Share with the developer");
-        auto detail = std::make_shared<LevelDetail>();
-        detail->stops = SharingStops();
-        detail->tiles->id = spec->key;
-        detail->tiles->options = SharingLabels();
-        const auto* v = EffectiveConfigValue(spec->key);
-        detail->tiles->selected = SharingIndex(v && v->type == ombra::JsonValue::Type::String ? v->str : "");
-        detail->tiles->on_change = [this, s = *spec](int i) {
-            ApplySettingChange(s, ombra::JsonValue::MakeStr(kSharingKeys[i]));
-            if (host_) host_->RequestRepaint();
-        };
-        controls_by_key_[spec->key] = detail->tiles;
-        share->rows.push_back(detail);
-        share->rows.push_back(BuildSentList());
-        sec.AddRow(share);
-    }
+    // Onset fork: no "Share with the developer" card here (the sharing level tiles and the list
+    // of what was sent). The setting still exists in config for the engine; it just isn't shown.
 
     auto card = std::make_shared<CardContainer>();
     card->title = ombra::Tr(L"Troubleshooting");

@@ -3765,11 +3765,6 @@ msgid "Go through the recommendations for this PC again."
 msgstr "Ver de novo as recomendações para este PC."
 
 #: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Share with the developer"
-msgstr "Compartilhar com o desenvolvedor"
-
-#: src/ombra-ui/screens.cpp
 msgid "Troubleshooting"
 msgstr "Solução de problemas"
 
@@ -4810,6 +4805,10 @@ msgstr "Quando algo dá errado"
 #: src/ombra-ui/setup_screen.cpp
 msgid "What Onset may send so it can be fixed. You can change this in Settings > Advanced."
 msgstr "O que o Onset pode enviar para que seja corrigido. Você pode mudar isso em Configurações > Avançado."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Share with the developer"
+msgstr "Compartilhar com o desenvolvedor"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Never sent"

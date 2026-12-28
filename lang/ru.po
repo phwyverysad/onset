@@ -3786,11 +3786,6 @@ msgid "Go through the recommendations for this PC again."
 msgstr "Ещё раз пройти рекомендации для этого ПК."
 
 #: src/ombra-ui/screens.cpp
-#: src/ombra-ui/setup_screen.cpp
-msgid "Share with the developer"
-msgstr "Отправлять разработчику"
-
-#: src/ombra-ui/screens.cpp
 msgid "Troubleshooting"
 msgstr "Устранение неполадок"
 
@@ -4837,6 +4832,10 @@ msgstr "Если что-то пойдёт не так"
 #: src/ombra-ui/setup_screen.cpp
 msgid "What Onset may send so it can be fixed. You can change this in Settings > Advanced."
 msgstr "Что Onset может отправить, чтобы ошибку исправили. Это можно изменить в «Настройки > Дополнительно»."
+
+#: src/ombra-ui/setup_screen.cpp
+msgid "Share with the developer"
+msgstr "Отправлять разработчику"
 
 #: src/ombra-ui/setup_screen.cpp
 msgid "Never sent"
