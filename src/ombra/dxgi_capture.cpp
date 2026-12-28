@@ -134,6 +134,9 @@ bool DxgiCapture::DoOpen(bool capture_cursor, const CaptureTarget& target, const
     }
     if (FAILED(CreateStageTextures()))
         return Fail("stage texture creation failed", nonfatal);
+    // The pacer's "a new frame landed" signal (ICaptureSource::FrameEvent); a failure only
+    // leaves it null and the pacer falls back to its own timer batching.
+    if (!frame_event_) frame_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     healthy_.store(true, std::memory_order_release);
     faulted_.store(false, std::memory_order_release);
@@ -184,7 +187,11 @@ void DxgiCapture::StartCapture() {
 
 void DxgiCapture::Close() {
     running_.store(false, std::memory_order_release);
-    if (thread_.joinable()) thread_.join();
+    if (thread_.joinable()) thread_.join();  // no publisher left: the event below is safe to close
+    if (frame_event_) {
+        CloseHandle(frame_event_);
+        frame_event_ = nullptr;
+    }
     dupe_ = nullptr;
     cursor_tex_ = nullptr;
     cursor_srv_ = nullptr;
@@ -521,6 +528,7 @@ void DxgiCapture::Loop() {
             latest_slot_.store(use_slot, std::memory_order_release);
             has_frame_.store(true, std::memory_order_release);
         }
+        if (frame_event_) SetEvent(frame_event_);  // wakes the pacer out of a held run
         dupe_->ReleaseFrame();
         acquired = false;
     }

@@ -309,6 +309,10 @@ public:
     // completing) — tests use this to confirm the pipeline is actually ticking again after
     // a rebuild, not just that RebuildCount() incremented.
     uint64_t CurrentTicksSubmitted() const;
+    // Wakes the running pacer now: the caller has work for its pre-encode callback (a screenshot
+    // or a poster) and the picture may be held (a still screen), where the pacer sleeps until the
+    // screen changes or its ~100 ms hold bound passes. Any thread; a no-op with no pacer.
+    void WakePacer();
     // True while the encoder can't keep up at the preset in use and nothing faster is left to try
     // automatically: an explicit preset, or Auto at p1.
     bool PresetOverloaded() const { return preset_overloaded_.load(std::memory_order_relaxed); }

@@ -149,6 +149,12 @@ public:
     // until this is true, for a bounded time (pacer.cpp).
     virtual bool     HasFrame() const       = 0;
 
+    // Optional: an auto-reset Win32 event (HANDLE as void*) signaled each time a new frame is
+    // published. A source that has one lets the pacer sleep through a held picture (a still
+    // screen) until the picture actually changes, instead of polling at the output frame rate.
+    // Null (the default, and every test fake): the pacer batches its sleeps on its own timer.
+    virtual void*    FrameEvent() const { return nullptr; }
+
     // The source is delivering content at a size it isn't set up for. PipelineSupervisor polls
     // this, debounces it, and drives Recreate() with the pacer stopped and the encoder reopened.
     virtual bool     SizeChanged() const       = 0;

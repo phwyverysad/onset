@@ -180,6 +180,9 @@ public:
     SlotClaim ClaimSlotForEncoding();
     void     ReleaseEncodingSlot() { encoding_slot_.store(kNoSlot, std::memory_order_release); }
     bool     HasFrame() const override { return has_frame_.load(std::memory_order_acquire); }
+    // Signaled by OnFrameArrived whenever a frame is published: lets the pacer sleep through a
+    // still picture instead of waking every period to poll (capture_source.h's FrameEvent).
+    void*    FrameEvent() const override { return frame_event_; }
 
     // The monitor changed resolution and WGC is now delivering
     // frames at a size this Capture is not set up for. Detected in OnFrameArrived by comparing the
@@ -300,8 +303,8 @@ public:
     // dangling `this`. TeardownGeneration() already calls Close() explicitly before dropping the
     // unique_ptr on every normal path; this exists for the nonfatal Open()/TryOpen() failure paths,
     // which return false with no such explicit call -- same reason NvencEncoder's destructor calls
-    // Close() (encoder.h).
-    ~Capture() override { Close(); }
+    // Close() (encoder.h). The frame event is closed here, after Close() revoked the callbacks.
+    ~Capture() override;
 
 private:
     HRESULT CreateStageTextures();  // first failure; the slots are then unusable
@@ -326,6 +329,7 @@ private:
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool pool_{nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureSession     session_{nullptr};
     winrt::event_token                                            frame_arrived_token_{};
+    HANDLE frame_event_ = nullptr;  // auto-reset, set in OnFrameArrived; closed in the destructor
 
     std::mutex            context_mutex_;  // guards every ID3D11DeviceContext call
     uint32_t               write_slot_ = 0;

@@ -128,7 +128,9 @@ public:
     // Encodes every track up to `target_qpc`, as far as each track's active members allow.
     void EncodeThrough(int64_t target_qpc);
 
-    // Background encoding: EncodeThrough(now - kLagSeconds) every 20 ms.
+    // Background encoding: EncodeThrough(now - kLagSeconds) every 20 ms while audio is being
+    // encoded; a silent spell (nothing audible ahead on any track) returns settled and the thread
+    // sleeps on wake_ until Append() sees an audible packet or the tracks change.
     void Start();
     void Stop();
 
@@ -218,10 +220,11 @@ private:
 
     int64_t FrameAt(int64_t qpc) const;       // timeline frame for a QPC, rounded
     int64_t QpcAt(int64_t frame) const;       // QPC for a timeline frame
-    // Returns whether the hub is suspended with nothing left to release: no pass is needed until Wake().
+    // Returns whether no pass is needed until Wake(): the hub is suspended with nothing left to
+    // release, or every track was silent/idle this pass (no encoder work until an audible packet).
     bool    EncodeThrough(int64_t target_qpc, bool hold_idle_cursors);
     void    Wake() { SetEvent(wake_); }
-    void    EncodeTrackLocked(Track& t, int64_t target_frame, bool hold_idle_cursor);
+    bool    EncodeTrackLocked(Track& t, int64_t target_frame, bool hold_idle_cursor);
     void    DropAheadLocked(bool resumed);  // `resumed`: what came while suspended isn't a loss
     void    RebuildTracksLocked();
     void    ProbeEncoderLocked();

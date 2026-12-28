@@ -256,10 +256,11 @@ int64_t AudioTrackHub::Append(size_t source, const int16_t* samples, size_t samp
     int peak = 0;  // scanned before the lock
     for (size_t k = 0; k < sample_count; ++k) peak = (std::max)(peak, std::abs(static_cast<int>(samples[k])));
 
-    std::lock_guard<std::mutex> lock(sources_mutex_);
+    std::unique_lock<std::mutex> lock(sources_mutex_);
     if (source >= sources_.size() || !sources_[source]->live) return 0;
     Source& s = *sources_[source];
-    if (peak > s.audible_threshold) s.last_audible_qpc = qpc;
+    const bool audible = peak > s.audible_threshold;
+    if (audible) s.last_audible_qpc = qpc;
 
     int64_t skip = 0;
     int64_t late = 0;
@@ -305,6 +306,11 @@ int64_t AudioTrackHub::Append(size_t source, const int16_t* samples, size_t samp
     }
     s.oldest = (std::max)(s.oldest, s.write_pos - kStageFrames);
     s.appended += frames - skip;
+    lock.unlock();
+    // An audible packet while the encode thread sleeps through a silent spell (EncodeThrough
+    // returned settled): wake it to start encoding again. Silent packets need no wake — the
+    // encode thread fills silent spans in one pass whenever it next runs.
+    if (audible) Wake();
     return late;
 }
 
@@ -358,7 +364,18 @@ bool AudioTrackHub::EncodeThrough(int64_t target_qpc, bool hold_idle_cursors) {
             for (auto& t : tracks_)
                 if (!t->encoder) t->cursor = (std::max)(t->cursor, FloorToFrame(from));
         }
-        for (auto& t : tracks_) EncodeTrackLocked(*t, target, hold_idle_cursors);
+        // A pass in which every track was silent (or idle) needs nothing until an audible packet
+        // arrives: the background thread sleeps on wake_ instead of polling 50 times a second
+        // through a silent desktop (Append wakes it when sound returns). The silent spans in
+        // between are filled with the canned silent frame here on the next pass (or by a save's
+        // DrainClip), so the rings and clips keep their timeline. `resuming_` makes that next
+        // pass jump the cursors over the sleep without counting it as overrun audio.
+        bool quiet = true;
+        for (auto& t : tracks_) quiet = EncodeTrackLocked(*t, target, hold_idle_cursors) && quiet;
+        if (quiet) {
+            settled   = true;
+            resuming_ = true;
+        }
     }
 
     std::lock_guard<std::mutex> lock_sources(sources_mutex_);
@@ -372,7 +389,10 @@ bool AudioTrackHub::EncodeThrough(int64_t target_qpc, bool hold_idle_cursors) {
     return settled;
 }
 
-void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_cursor) {
+// Returns true when the track needs no encoder work until an audible packet arrives: nothing is
+// active, or everything ahead is silent (the span is filled with the canned silent frame); false
+// while there is audio to encode or the encoder is still open on an active source.
+bool AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_cursor) {
     // Active members hold the track back until their audio has arrived; idle ones don't.
     int64_t allow  = target;
     bool    active = false;
@@ -405,11 +425,11 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
         // A save reaches up to the press, past the lag that gives a resuming source time to deliver.
         // Moving the cursor there would make that source's next packet late, and lose it.
         if (!hold_idle_cursor) t.cursor = (std::max)(t.cursor, FloorToFrame(target));
-        return;
+        return true;
     }
 
     const int64_t end = FloorToFrame(allow);
-    if (end <= t.cursor) return;
+    if (end <= t.cursor) return false;  // caught up; an active source may still have audible audio ahead
 
     // Fills [from, to) with the canned silent frame, one grid slot per AAC frame. A silent
     // span needs no encoder work: a silent desktop loopback still delivers packets, and
@@ -444,7 +464,7 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
         }
         append_silent(t.cursor, end);
         t.cursor = end;
-        return;
+        return true;
     }
 
     if (!t.encoder) {
@@ -453,13 +473,13 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
             overrun_frames_.fetch_add(static_cast<uint64_t>(reach - t.cursor), std::memory_order_relaxed);
             t.cursor = reach;
         }
-        if (end <= t.cursor) return;
+        if (end <= t.cursor) return false;
         auto enc = std::make_unique<AacEncoder>();
         if (!enc->Open(bitrate_kbps_)) {
             failed_frames_.fetch_add(static_cast<uint64_t>(end - t.cursor), std::memory_order_relaxed);
             encoder_errors_.fetch_add(1, std::memory_order_relaxed);
             t.cursor = end;  // logged by Open; try again on the next pass
-            return;
+            return false;
         }
         t.encoder    = std::move(enc);
         t.next_frame = t.cursor / kFrameSamples;
@@ -506,11 +526,12 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
             encoder_errors_.fetch_add(1, std::memory_order_relaxed);
             t.encoder.reset();  // logged; reopened on the next pass
             t.cursor = end;
-            return;
+            return false;
         }
         append(out);
     }
     t.cursor = end;
+    return false;
 }
 
 std::vector<MuxAudioTrack> AudioTrackHub::Collect(int64_t floor_qpc, int64_t t_end_qpc) {

@@ -1118,6 +1118,11 @@ Pacer::PresetReport PipelineSupervisor::CurrentPresetChange() const {
     return pacer_ ? pacer_->LastPresetChange() : Pacer::PresetReport{};
 }
 
+void PipelineSupervisor::WakePacer() {
+    std::lock_guard<std::mutex> lock(gen_mutex_);
+    if (pacer_) pacer_->Wake();
+}
+
 EncodeAdapter PipelineSupervisor::CurrentEncodeAdapter() const {
     std::lock_guard<std::mutex> lock(params_mutex_);
     return encode_adapter_;

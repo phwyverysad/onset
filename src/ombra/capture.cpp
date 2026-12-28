@@ -796,6 +796,10 @@ bool Capture::Open(bool capture_cursor, const CaptureTarget& target, const LUID&
     }
     Log::Info("capture border    %s", border_off ? "disabled" : "NOT disableable (Win10)");
 
+    // The pacer's "a new frame landed" signal (ICaptureSource::FrameEvent). A failure only costs
+    // the pacer's event-driven hold sleep; null falls back to its own timer batching.
+    if (!frame_event_) frame_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
     CAPTURE_HR_OPEN(CreateStageTextures());
     return true;
 }
@@ -1021,6 +1025,7 @@ void Capture::OnFrameArrived(wgc::Direct3D11CaptureFramePool const& sender,
             arrival_probe_({now.QuadPart, wgc_qpc, next_slot});
         }
     }
+    if (frame_event_) SetEvent(frame_event_);  // wakes the pacer out of a held run
     frame.Close();
     if (crop_hwnd_) ResizeWindowPool(content);
 }
@@ -1180,6 +1185,14 @@ void Capture::Close() {
         pool_.Close();
     }
     target_hwnd_ = nullptr;
+}
+
+Capture::~Capture() {
+    Close();
+    if (frame_event_) {
+        CloseHandle(frame_event_);
+        frame_event_ = nullptr;
+    }
 }
 
 }  // namespace ombra

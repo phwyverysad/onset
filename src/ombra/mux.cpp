@@ -1108,7 +1108,7 @@ public:
     uint64_t Pos() const { return flushed_ + buf_.size(); }
 
     void Write(const uint8_t* p, size_t n) {
-        if (!ok_) return;
+        if (!ok_ || n == 0) return;  // a held tick's sample is zero bytes (empty sample in the table)
         if (buf_.size() + n > kBufferBytes) {
             Flush();
             if (n >= kBufferBytes) {
@@ -1251,7 +1251,7 @@ bool WriteVideoSample(VideoCodec codec, const std::vector<uint8_t>& annexb, std:
     if (codec == VideoCodec::AV1) {
         obus.clear();
         if (!FilterAv1Sample(annexb.data(), annexb.size(), obus)) return false;
-        write(obus.data(), obus.size());
+        if (!obus.empty()) write(obus.data(), obus.size());  // empty (a held tick): a zero-byte sample
         size = static_cast<uint32_t>(obus.size());
         return true;
     }
@@ -1359,9 +1359,18 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
     // H.264, HEVC: ConvertAnnexBSample's conversion, written straight to the sink with no per-sample copy.
     // AV1: the temporal unit minus the OBUs MP4 keeps out of samples, through one reused buffer.
     // Only the sample tables grow (MuxWriteMp4Stream); the bytes go straight to disk.
+    //
+    // A held tick (the pacer held the previous picture: no encoded AU, empty Annex-B) is NOT a
+    // sample of its own: it extends the previous real sample's duration (the stts delta) instead.
+    // Zero-byte samples (stsz size 0) are legal ISO BMFF, but demuxers drop them (ffmpeg's mov —
+    // and with it the bundled preview transcoder — among them), which leaves a held tail with no
+    // duration at all. Folding the hold into the previous sample's delta is exactly the shape a
+    // resync-dropped gap has always had.
     std::vector<uint8_t> annexb, obus;
     MuxVideoSample sample;
-    uint64_t prev_tick = 0;
+    uint64_t prev_tick = 0;   // tick of the last real sample written
+    uint64_t last_tick = 0;   // tick of the last input sample seen (held ticks included)
+    bool     have_real = false;
     for (size_t i = 0;; ++i) {
         const MuxPull got = next(sample, annexb);
         if (got == MuxPull::kEnd) break;
@@ -1374,19 +1383,37 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
             sink.Discard();
             return false;
         }
-        if (i > 0) {
-            // Equal ticks are a zero-duration sample (some imported files have them); a tick going
-            // back, or a gap stts can't hold, is a broken source.
-            if (sample.tick_index < prev_tick || sample.tick_index - prev_tick > UINT32_MAX) {
+        // Equal ticks are a zero-duration sample (some imported files have them); a tick going
+        // back, or a gap stts can't hold, is a broken source.
+        if (i > 0 && (sample.tick_index < last_tick || sample.tick_index - last_tick > UINT32_MAX)) {
+            Log::Error("mux: sample %zu's tick %llu can't follow %llu", i,
+                       static_cast<unsigned long long>(sample.tick_index),
+                       static_cast<unsigned long long>(last_tick));
+            sink.Discard();
+            return false;
+        }
+        last_tick = sample.tick_index;
+        if (annexb.empty()) {
+            if (!have_real) {
+                Log::Error("mux: the first video sample is empty (a held tick can't start a stream)");
+                sink.Discard();
+                return false;
+            }
+            continue;  // held: the next real sample's (or the tail's) delta covers it
+        }
+        if (have_real) {
+            const uint64_t delta = sample.tick_index - prev_tick;  // includes held ticks since the last real one
+            if (delta > UINT32_MAX) {
                 Log::Error("mux: sample %zu's tick %llu can't follow %llu", i,
                            static_cast<unsigned long long>(sample.tick_index),
                            static_cast<unsigned long long>(prev_tick));
                 sink.Discard();
                 return false;
             }
-            add_delta(static_cast<uint32_t>(sample.tick_index - prev_tick));
+            add_delta(static_cast<uint32_t>(delta));
         }
         prev_tick = sample.tick_index;
+        have_real = true;
         uint32_t sample_size = 0;
         if (!WriteVideoSample(codec, annexb, obus, [&](const uint8_t* p, size_t n) { sink.Write(p, n); },
                               sample_size)) {
@@ -1395,7 +1422,7 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
             return false;
         }
         t.sample_sizes.push_back(sample_size);
-        if (sample.is_keyframe) t.sync_samples.push_back(static_cast<uint32_t>(i + 1));  // 1-indexed
+        if (sample.is_keyframe) t.sync_samples.push_back(static_cast<uint32_t>(t.sample_sizes.size()));  // 1-indexed
     }
     if (t.sample_sizes.empty()) {
         Log::Error("mux: no video samples");
@@ -1411,10 +1438,18 @@ bool MuxWriteMp4Stream(const MuxFile& file, const std::vector<uint8_t>& codec_he
         sink.Discard();
         return false;
     }
-    // Last sample has no following AU to diff against; the caller says how long it held (one tick
-    // unless a trim cut before a gap), so stts entry counts equal the sample count (ISO/IEC 14496-12
-    // §8.6.1.2 requires this).
-    add_delta(last_sample_ticks ? last_sample_ticks : 1);
+    // Last sample has no following AU to diff against: the caller says how long it held (one tick
+    // unless a trim cut before a gap), plus the ticks held after it (trailing held ticks), so
+    // stts entry counts equal the sample count (ISO/IEC 14496-12 §8.6.1.2 requires this).
+    const uint64_t tail_delta =
+        (last_tick > prev_tick ? last_tick - prev_tick : 0) + static_cast<uint64_t>(last_sample_ticks ? last_sample_ticks : 1);
+    if (tail_delta > UINT32_MAX) {
+        Log::Error("mux: the last sample's held duration (%llu ticks) doesn't fit stts",
+                   static_cast<unsigned long long>(tail_delta));
+        sink.Discard();
+        return false;
+    }
+    add_delta(static_cast<uint32_t>(tail_delta));
     t.duration = total_ticks;
 
     const std::vector<MuxAudioTrack>& audio_tracks = tail.audio ? *tail.audio : kNoAudio;
@@ -1822,6 +1857,27 @@ bool Mp4FragmentedWriter::AddVideo(const MuxVideoSample& sample, const std::vect
     Impl& m = *impl_;
     if (!m.sink || m.failed || m.finished) return false;
     const bool first = m.video.sample_sizes.empty() && m.pending_video.empty();
+    // A held tick (the pacer held the previous picture: no encoded AU, empty Annex-B) is not a
+    // sample of its own: it only extends the previous sample's duration, so no zero-byte sample
+    // ever reaches the file (demuxers drop those; see MuxWriteMp4Stream's comment).
+    if (bytes.empty()) {
+        if (first || sample.is_keyframe) {
+            Log::Error("mux: a recording can't start on, or make a keyframe of, a held tick");
+            m.failed = true;
+            return false;
+        }
+        if (sample.tick_index < m.prev_tick || sample.tick_index - m.prev_tick > UINT32_MAX) {
+            Log::Error("mux: recording tick %llu can't follow %llu", static_cast<unsigned long long>(sample.tick_index),
+                       static_cast<unsigned long long>(m.prev_tick));
+            m.failed = true;
+            return false;
+        }
+        const auto delta = static_cast<uint32_t>(sample.tick_index - m.prev_tick);
+        m.pending_video.back().duration += delta;
+        m.pending_ticks += delta;
+        m.prev_tick = sample.tick_index;
+        return true;
+    }
     if (first && !sample.is_keyframe) {
         Log::Error("mux: a recording's first video sample isn't a keyframe");
         m.failed = true;
@@ -1835,7 +1891,7 @@ bool Mp4FragmentedWriter::AddVideo(const MuxVideoSample& sample, const std::vect
             return false;
         }
         const auto delta = static_cast<uint32_t>(sample.tick_index - m.prev_tick);
-        m.pending_video.back().duration = delta;
+        m.pending_video.back().duration += delta;  // held ticks since it were added above
         m.pending_ticks += delta;
         // A fragment a second long, or one GOP when that's shorter: what a crash can lose.
         if (m.pending_ticks >= m.fps || sample.is_keyframe) {
@@ -1879,7 +1935,10 @@ bool Mp4FragmentedWriter::Finish(uint32_t last_sample_ticks, const MuxMarkers& m
         return false;
     }
     if (!m.failed) {
-        if (!m.pending_video.empty()) m.pending_video.back().duration = last_sample_ticks ? last_sample_ticks : 1;
+        // The last sample's own ticks: one (or what the caller asks), on top of any held ticks
+        // that added their deltas to its duration while the picture stood still.
+        if (!m.pending_video.empty())
+            m.pending_video.back().duration += last_sample_ticks ? last_sample_ticks : 1u;
         m.FlushFragment();
     }
     const bool retry = m.failed;
