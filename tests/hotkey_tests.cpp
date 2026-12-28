@@ -626,6 +626,64 @@ TEST_CASE("hotkey manager: an LL-hook press fires on the pump thread, once per p
     manager.UnregisterAll();
 }
 
+// A bound combo is reserved like RegisterHotKey reserves it: the hook consumes the trigger key's
+// key-down, its auto-repeats and its key-up, so the foreground app never gets them (Alt+Z opens
+// the overlay instead of typing "z" into the open chat). Keys no binding claims — including the
+// trigger key with a different modifier set — pass through untouched.
+TEST_CASE("hotkey manager: the LL hook consumes a bound combo's key and passes everything else") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);  // this thread gets its message queue
+    HotkeyManager::SetKeyStateForTest(&FakeKeyState);
+    g_fake_combo_down = false;
+    const auto pass = [](WPARAM msg, LPARAM lparam) { return CallNextHookEx(nullptr, HC_ACTION, msg, lparam); };
+    {
+        int fired = 0;
+        HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+        REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }}).via_ll_hook);
+
+        KBDLLHOOKSTRUCT kb{};
+        kb.vkCode = VK_F20;
+        const LPARAM f20 = reinterpret_cast<LPARAM>(&kb);
+
+        // No Alt held: plain F20 is not the combo, so the foreground app keeps it.
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) == pass(WM_KEYDOWN, f20));
+
+        g_fake_combo_down = true;  // FakeKeyState reports Alt + F20 held
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) != pass(WM_KEYDOWN, f20));
+        PumpUntil(manager, [&] { return fired == 1; });
+        CHECK(fired == 1);
+
+        // Auto-repeat while held: still consumed (and does not fire again), even after Alt is let
+        // go while F20 stays down.
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_SYSKEYDOWN, f20) != pass(WM_SYSKEYDOWN, f20));
+        g_fake_combo_down = false;
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) != pass(WM_KEYDOWN, f20));
+        PumpUntil(manager, [end = GetTickCount64() + 60] { return GetTickCount64() >= end; });
+        CHECK(fired == 1);
+
+        // The key-up of the consumed press is consumed too; one whose down was never consumed isn't.
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, f20) != pass(WM_KEYUP, f20));
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, f20) == pass(WM_KEYUP, f20));
+
+        // Any other key is never touched.
+        kb.vkCode = 'A';
+        const LPARAM a = reinterpret_cast<LPARAM>(&kb);
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, a) == pass(WM_KEYDOWN, a));
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, a) == pass(WM_KEYUP, a));
+
+        // The next press fires again and is consumed again.
+        kb.vkCode = VK_F20;
+        g_fake_combo_down = true;
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYDOWN, f20) != pass(WM_KEYDOWN, f20));
+        PumpUntil(manager, [&] { return fired == 2; });
+        CHECK(fired == 2);
+        CHECK(HotkeyManager::LowLevelKeyboardProc(HC_ACTION, WM_KEYUP, f20) != pass(WM_KEYUP, f20));
+        manager.UnregisterAll();
+    }
+    g_fake_combo_down = false;
+    HotkeyManager::SetKeyStateForTest(nullptr);
+}
+
 TEST_CASE("hotkey registry: a suspend lapses on its own") {
     HotkeyRegistry reg(NoopActions(), HotkeyPolicy::kPolling);
     reg.SetSuspendLeaseMsForTest(50);

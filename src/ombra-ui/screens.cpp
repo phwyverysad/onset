@@ -5317,9 +5317,10 @@ void SettingsScreen::BuildShortcutsPage() {
     auto trouble = std::make_shared<CardContainer>();
     trouble->title = ombra::Tr(L"Troubleshooting");
     trouble->help = ombra::Tr(L"Automatic installs a low-level keyboard hook first, so a shortcut fires whatever is in front "
-                              L"(a fullscreen game included), then registers with Windows, then polls as a last resort. Polling "
-                              L"reads the keys itself, so it works in games that block the other methods; an app sharing a "
-                              L"shortcut still reacts to it.");
+                              L"(a fullscreen game included), then registers with Windows, then polls as a last resort. The "
+                              L"hook and Windows registration hold the shortcut for " OMBRA_PRODUCT_NAME ", so the app in front "
+                              L"doesn't get the keys; polling only reads them, so it works in games that block the other "
+                              L"methods but an app sharing a shortcut still reacts to it.");
     auto method = std::make_shared<SettingRow>();
     method->title = ombra::Tr(L"Hotkey method");
     if (const FieldSpec* spec = FindSpecIn(specs_, "hotkeys.backend")) {

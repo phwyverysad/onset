@@ -43,9 +43,15 @@
 // unhooked callback is indistinguishable from an idle one — the hook proc only latches modifier
 // state and posts WM_HOTKEY to the pump thread (no action ever runs inside the hook), and every
 // action registered here must itself return quickly (spawn a thread for real work, as OnHotkey
-// already does for saves). CallNextHookEx is always called, never swallowed: a recorder eating
-// keystrokes out from under a game is worse than a hotkey firing in both this process and
-// whatever else is also bound to it.
+// already does for saves).
+//
+// A bound combo is reserved: the hook consumes the trigger key's key-down, its auto-repeats and
+// its key-up, so the foreground app never receives them (Alt+Z opens the overlay instead of
+// typing "z" into a chat; RegisterHotKey reserves its combos the same way). Keys that no binding
+// claims — including the trigger key pressed with a different set of modifiers — pass through
+// untouched. Modifier keys themselves are never withheld: they arrive before the combo is known,
+// so the focused app still sees them. Polling cannot consume anything: a binding that fell back to
+// polling (or was set to it) still lets the key reach the app.
 #pragma once
 
 #include <windows.h>
@@ -147,6 +153,11 @@ public:
     using KeyStateFn = SHORT (*)(int vk);
     static void SetKeyStateForTest(KeyStateFn fn);
 
+    // The WH_KEYBOARD_LL callback (SetWindowsHookEx points here). Returns non-zero to consume an
+    // event — the trigger key of a bound combo — so the foreground app never gets it; tests call
+    // it directly with an OS-shaped KBDLLHOOKSTRUCT to check what is consumed.
+    static LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam);
+
 private:
     struct RegisteredHotkey {
         int            id = 0;
@@ -155,12 +166,13 @@ private:
         bool           via_polling    = false;
         bool           shadowed       = false;  // registered, and polled while a game is focused (auto)
         bool           pressed        = false;  // LL-hook/polling paths' own no-repeat edge tracking
+        bool           consuming      = false;  // LL hook: this press was consumed; consume its up too
         PressPairing   pairing;                 // shadowed only; pump thread
     };
 
     bool EnsureHookInstalled();
-    static LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam);
-    void OnLowLevelKeyEvent(UINT vk, bool down);
+    // True when the event belongs to a consumed press (down that fired, its repeats or its up).
+    bool OnLowLevelKeyEvent(UINT vk, bool down);
 
     bool EnsurePollingStarted();
     RegisterResult RegisterPolled(int id, HotkeyBinding binding);

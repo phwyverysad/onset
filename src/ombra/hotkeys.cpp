@@ -206,48 +206,70 @@ void HotkeyManager::SetForegroundGame(const std::wstring& name) {
 LRESULT CALLBACK HotkeyManager::LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam) {
     // Latch-and-return: this must stay fast enough that Windows never decides to silently unhook
     // it (LowLevelHooksTimeout) — see the header's discipline comment. All it does is read the vk
-    // out of the OS-owned struct and hand off; OnLowLevelKeyEvent does the (still cheap) matching
-    // and posts the press to the pump thread, so no action ever runs inside the hook.
+    // out of the OS-owned struct and hand off; OnLowLevelKeyEvent does the (still cheap) matching,
+    // says whether a binding owns the key, and posts the press to the pump thread, so no action
+    // ever runs inside the hook. A consumed event returns non-zero, which stops it here: the
+    // foreground app never sees a key a bound combo has reserved (down, repeats and up alike).
     if (code == HC_ACTION && s_active_for_hook_) {
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         if (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) {
-            s_active_for_hook_->OnLowLevelKeyEvent(kb->vkCode, /*down=*/true);
+            if (s_active_for_hook_->OnLowLevelKeyEvent(kb->vkCode, /*down=*/true)) return 1;
         } else if (wparam == WM_KEYUP || wparam == WM_SYSKEYUP) {
-            s_active_for_hook_->OnLowLevelKeyEvent(kb->vkCode, /*down=*/false);
+            if (s_active_for_hook_->OnLowLevelKeyEvent(kb->vkCode, /*down=*/false)) return 1;
         }
     }
-    // Never swallow: a recorder eating keystrokes out from under a game is worse than a hotkey
-    // firing in more than one place (see the header comment; RegisterHotKey does consume the
-    // combo, so this is a deliberate asymmetry between the two backends, not an oversight).
+    // Everything no binding claims passes on untouched.
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
-void HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
+bool HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
     // Uncontended-lock cost here is nanoseconds, far under LowLevelHooksTimeout — see the header's
     // hook-proc discipline comment for the budget this must still fit inside. A press is posted,
     // not run: the action belongs on the pump thread, like every other backend's, and the hook
     // proc itself must return at once or Windows silently unhooks it.
+    //
+    // Returns true for the trigger key of a bound combo — the key-down that fires the action, the
+    // auto-repeats of that same held press, and its key-up — so the hook consumes it and the
+    // foreground app never gets it. A key whose modifiers match no binding, or a press the app
+    // already received before the binding was live (`pressed` latched at Register), passes.
     std::vector<int> fire;
+    bool             consumed = false;
     {
         std::lock_guard<std::mutex> lock(bindings_mutex_);
         if (down) {
-            const UINT mods = CurrentModifierMask();
-            for (auto& rh : bindings_) {
-                // Exact modifier match, not subset — RegisterHotKey doesn't fire Alt+F10 for
-                // Ctrl+Alt+F10 either, and the two backends must agree.
-                if (rh.via_ll_hook && rh.binding.vk == vk && rh.binding.mods == mods) {
-                    if (!rh.pressed) {
-                        rh.pressed = true;
-                        // RegisterHotKey's MOD_NOREPEAT has no LL-hook equivalent — the hook delivers
-                        // every OS key-repeat WM_KEYDOWN, so `pressed` is this backend's own
-                        // no-repeat edge, or a held key would spam the action.
-                        fire.push_back(rh.id);
+            // A held press that was already consumed keeps consuming its auto-repeats whatever
+            // the modifiers read now (releasing Alt while Z is still down must not leak repeats).
+            for (const auto& rh : bindings_) {
+                if (rh.via_ll_hook && rh.binding.vk == vk && rh.consuming) consumed = true;
+            }
+            if (!consumed) {
+                const UINT mods = CurrentModifierMask();
+                for (auto& rh : bindings_) {
+                    // Exact modifier match, not subset — RegisterHotKey doesn't fire Alt+F10 for
+                    // Ctrl+Alt+F10 either, and the two backends must agree.
+                    if (rh.via_ll_hook && rh.binding.vk == vk && rh.binding.mods == mods) {
+                        if (!rh.pressed) {
+                            rh.pressed = true;
+                            // RegisterHotKey's MOD_NOREPEAT has no LL-hook equivalent — the hook
+                            // delivers every OS key-repeat WM_KEYDOWN, so `pressed` is this
+                            // backend's own no-repeat edge, or a held key would spam the action.
+                            // `consuming` remembers the press was taken so its repeats and key-up
+                            // are consumed too.
+                            rh.consuming = true;
+                            consumed     = true;
+                            fire.push_back(rh.id);
+                        }
                     }
                 }
             }
         } else {
             for (auto& rh : bindings_) {
-                if (rh.via_ll_hook && rh.binding.vk == vk) rh.pressed = false;
+                if (!rh.via_ll_hook || rh.binding.vk != vk) continue;
+                if (rh.consuming) {
+                    rh.consuming = false;
+                    consumed     = true;
+                }
+                rh.pressed = false;
             }
         }
     }
@@ -256,6 +278,7 @@ void HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
                                     : PostThreadMessageW(pump_thread_, WM_HOTKEY, id, 0);
         if (!posted) Log::Error("hotkey id %d: could not reach the pump thread (err=%lu)", id, GetLastError());
     }
+    return consumed;
 }
 
 bool HotkeyManager::EnsurePollingStarted() {
