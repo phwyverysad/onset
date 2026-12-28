@@ -130,11 +130,22 @@ std::vector<WindowCandidate> SnapshotTargetWindows() {
             w.minimized  = IsIconic(hwnd) != FALSE;
             w.foreground = hwnd == c->foreground;
             RECT rc{};
-            if (!w.minimized && GetWindowRect(hwnd, &rc)) {
-                w.area = static_cast<int64_t>(rc.right - rc.left) * (rc.bottom - rc.top);
+            // A minimized window's rect is its taskbar icon -- the normal position is its real size
+            // (the picker's tile previews it at its true aspect).
+            if (w.minimized) {
+                WINDOWPLACEMENT wp{sizeof(wp)};
+                if (GetWindowPlacement(hwnd, &wp)) rc = wp.rcNormalPosition;
+            } else if (GetWindowRect(hwnd, &rc)) {
+                // rc set below
+            }
+            if ((rc.right > rc.left && rc.bottom > rc.top)) {
+                w.width  = rc.right - rc.left;
+                w.height = rc.bottom - rc.top;
+                w.area   = static_cast<int64_t>(w.width) * w.height;
+                // covers_monitor stays false while minimized (ChooseTargetWindow's hand-off rule).
                 MONITORINFO mi{};
                 mi.cbSize = sizeof(mi);
-                if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+                if (!w.minimized && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
                     w.covers_monitor = rc.left <= mi.rcMonitor.left && rc.top <= mi.rcMonitor.top &&
                                        rc.right >= mi.rcMonitor.right && rc.bottom >= mi.rcMonitor.bottom;
                 }

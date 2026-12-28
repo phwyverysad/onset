@@ -163,11 +163,11 @@ JsonValue ErrorReply(const std::string& type, const char* code, const std::strin
 
 // Why an add-on may not send API request `type` with the scopes the user approved, or null when it
 // may. A list of what add-ons may do, so a command added to the API stays closed to them until it
-// is given a scope here. Acting commands stay Ombra's command line's (engine_pipe.cpp) until
+// is given a scope here. Acting commands stay Onset's command line's (engine_pipe.cpp) until
 // consent and scopes for them exist.
 const char* AddonRefusal(const std::string& type, AddonScopes scopes) {
     if (type == "status" || type == "subscribe")
-        return HasScope(scopes, AddonScope::kObserve) ? nullptr : "this add-on wasn't allowed to observe Ombra";
+        return HasScope(scopes, AddonScope::kObserve) ? nullptr : "this add-on wasn't allowed to observe Onset";
     if (type == "clip_read")
         return HasScope(scopes, AddonScope::kClipRead) ? nullptr : "this add-on wasn't allowed to read the clip";
     if (type == "clip_write" || type == "clip_write_finish")
@@ -240,15 +240,18 @@ bool IsSiblingImage(const std::wstring& exe, const wchar_t* name) {
 }
 
 bool IsCommandLineClient(DWORD pid, const std::wstring& exe) {
-    return pid == GetCurrentProcessId() || IsSiblingImage(exe, L"ombra.com") ||
-           IsSiblingImage(exe, L"ombra.exe");
+    return pid == GetCurrentProcessId() || IsSiblingImage(exe, L"" OMBRA_CLI_EXE) ||
+           IsSiblingImage(exe, L"" OMBRA_ENGINE_EXE);
 }
 
 PipeServer::PipeServer(Handler internal, ApiHandler api, InternalGate gate, EventHub* events)
     : handler_(std::move(internal)),
       api_handler_(std::move(api)),
       internal_gate_(gate ? std::move(gate) : InternalGate([](DWORD pid, const std::wstring& exe) {
-          return pid == GetCurrentProcessId() || IsSiblingOverlay(exe);
+          // This process (the merged UI's own pipe client), the legacy sibling UI exe, or a
+          // sibling onset.exe running --ui against this engine: same install folder, same trust.
+          return pid == GetCurrentProcessId() || IsSiblingOverlay(exe) ||
+                 IsSiblingImage(exe, L"" OMBRA_ENGINE_EXE);
       })),
       events_(events),
       stop_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
@@ -431,7 +434,7 @@ std::optional<PipeSurface> PipeServer::Hello(const JsonValue& req, HANDLE pipe, 
     if (req.Find("api")) {
         const int api = version_of("api");
         if (api < kApiVersionMin || api > kApiVersionMax) {
-            refuse("unsupported_version", "this Ombra speaks API versions " +
+            refuse("unsupported_version", "this Onset speaks API versions " +
                                               std::to_string(kApiVersionMin) + " to " +
                                               std::to_string(kApiVersionMax));
             resp.Set("min", JsonValue::MakeNum(kApiVersionMin));
@@ -464,7 +467,7 @@ std::optional<PipeSurface> PipeServer::Hello(const JsonValue& req, HANDLE pipe, 
             count.fetch_sub(1);
             Log::Warn("pipe: refused app \"%s\": %d %s connections already open", caller.app.c_str(), cap,
                       caller.command_line ? "command line" : "app");
-            return refuse("too_many_connections", "too many apps are connected to Ombra");
+            return refuse("too_many_connections", "too many apps are connected to Onset");
         }
         Log::Info("pipe: app \"%s\" connected (pid %lu, %ls%ls)", caller.app.c_str(), caller.pid,
                   caller.exe.empty() ? L"image unknown" : caller.exe.c_str(),
@@ -476,11 +479,11 @@ std::optional<PipeSurface> PipeServer::Hello(const JsonValue& req, HANDLE pipe, 
     }
 
     if (req.Find("v")) {
-        if (addon) return refuse("not_allowed", "the internal protocol is only for ombra-ui; add-ons say hello with \"api\"");
+        if (addon) return refuse("not_allowed", "the internal protocol is only for onset-ui; add-ons say hello with \"api\"");
         if (!internal_gate_(caller.pid, caller.exe)) {
             Log::Warn("pipe: refused the internal protocol to pid %lu (%ls)", caller.pid,
                       caller.exe.empty() ? L"image unknown" : caller.exe.c_str());
-            return refuse("not_allowed", "the internal protocol is only for ombra-ui; apps say hello with \"api\"");
+            return refuse("not_allowed", "the internal protocol is only for onset-ui; apps say hello with \"api\"");
         }
         if (version_of("v") != kProtocolVersion)
             return refuse("unsupported_version",
@@ -506,7 +509,7 @@ JsonValue PipeServer::Subscribe(const JsonValue& req, bool privileged,
     } else {
         names.assign(std::begin(kEventNames), std::end(kEventNames));
     }
-    // The paths of the user's clips are Ombra's own (command line, overlay) to see until consent exists.
+    // The paths of the user's clips are Onset's own (command line, overlay) to see until consent exists.
     if (!subscription) subscription = std::make_unique<Subscription>(*events_, privileged);
     JsonValue taken = JsonValue::MakeArray();
     for (std::string& name : subscription->Set(names)) taken.arr.push_back(JsonValue::MakeStr(std::move(name)));
@@ -586,7 +589,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
         }
 
         if (*surface == PipeSurface::kInternal) {
-            // The overlay hears events as apps do, paths included: it is Ombra's own.
+            // The overlay hears events as apps do, paths included: it is Onset's own.
             if (!reply(type == "subscribe" && events_ ? Subscribe(request, true, subscription) : handler_(request)))
                 break;
             continue;
@@ -614,7 +617,7 @@ void PipeServer::ServeClient(HANDLE pipe, const PipeCaller* addon) {
         if (!reply(api_handler_(request, caller))) break;
     }
     subscription.reset();  // before the pipe closes: the hub stops queueing for it
-    // Add-ons take no app place: Ombra starts them, so the add-on host bounds how many there are.
+    // Add-ons take no app place: Onset starts them, so the add-on host bounds how many there are.
     if (surface == PipeSurface::kApi && !addon)
         (caller.command_line ? command_line_clients_ : api_clients_).fetch_sub(1);
 

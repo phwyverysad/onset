@@ -81,6 +81,7 @@ const std::vector<Language> kLanguages = {
     {"sk", L"Slovenčina", 3, PluralCzech},
     {"sl", L"Slovenščina", 4, PluralSlovenian},
     {"sv", L"Svenska", 2, PluralNotOne},
+    {"th", L"ภาษาไทย", 1, PluralOne},
     {"tr", L"Türkçe", 2, PluralNotOne},
     {"uk", L"Українська", 3, PluralEastSlavic},
     {"vi", L"Tiếng Việt", 1, PluralOne},
@@ -170,9 +171,10 @@ std::wstring EnvW(const wchar_t* name) {
     return n > 0 && n < MAX_PATH ? std::wstring(buf, n) : std::wstring();
 }
 
-// The module the "PO" resources live in: ombra-ui.exe, which is this process or sits beside it
-// (the engine, the tests). Mapped as data only while a caller reads it: a resident engine holding
-// the image would lock ombra-ui.exe against an update or a rebuild.
+// The module the "PO" resources live in. Since the merge the UI is inside onset.exe, so the
+// engine's own module carries them; a legacy sibling onset-ui.exe (pre-merge installs) still
+// works for the engine/tests beside it, mapped as data only while a caller reads it: a resident
+// engine holding the image would lock that file against an update or a rebuild.
 class TranslationsModule {
 public:
     TranslationsModule() {
@@ -181,7 +183,8 @@ public:
         if (n == 0 || n >= MAX_PATH) return;
         std::wstring path(exe, n);
         const size_t slash = path.find_last_of(L"\\/") + 1;
-        if (_wcsicmp(path.c_str() + slash, L"" OMBRA_UI_EXE) == 0) {
+        if (_wcsicmp(path.c_str() + slash, L"" OMBRA_UI_EXE) == 0 ||
+            _wcsicmp(path.c_str() + slash, L"" OMBRA_ENGINE_EXE) == 0) {
             module_ = GetModuleHandleW(nullptr);
             return;
         }
@@ -190,6 +193,7 @@ public:
         module_ = LoadLibraryExW(path.c_str(), nullptr,
                                  LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
         owned_ = module_ != nullptr;
+        if (!module_) module_ = GetModuleHandleW(nullptr);  // tests embed lang.rc in their own image
     }
     ~TranslationsModule() { if (owned_) FreeLibrary(module_); }
     TranslationsModule(const TranslationsModule&) = delete;

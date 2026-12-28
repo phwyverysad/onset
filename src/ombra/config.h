@@ -118,13 +118,17 @@ struct SettingMeta {
     X(ui_toast_time_bar, "ui.toast_time_bar", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Time bar", "A thin bar along the popup's foot that runs down until it leaves.", "") \
-    /* On by default: a popup seen in streams, screen shares and later clips shows what Ombra did.
+    /* On by default: a popup seen in streams, screen shares and later clips shows what Onset did.
        A buffer save never holds its own popup (it saves what came before); a recording's start
        and a clip still recording (--after) do. The overlay stays hidden. */ \
     X(ui_toast_in_captures, "ui.toast_in_captures", true, Tier::Common, "Notifications", \
       "", "", ApplyTier::Free, true, \
       "Show in recordings and streams", "Screen capture sees popups: OBS, Discord, and " OMBRA_PRODUCT_NAME "'s own recordings.", \
       "A saved clip never shows its own popup; a recording shows its start. A recorded game window shows none.") \
+    X(ui_overlay_in_captures, "ui.overlay_in_captures", true, Tier::Advanced, "System", \
+      "", "", ApplyTier::Free, true, \
+      "Show overlay in recordings", "Screen capture sees the overlay window: " OMBRA_PRODUCT_NAME "'s own recordings, OBS and Discord.", \
+      "Off keeps the overlay visible on screen but out of every capture, replay buffers included.") \
     X(ui_screen_frame, "ui.screen_frame", false, Tier::Common, "Appearance", \
       "", "", ApplyTier::Free, true, \
       "Screen frame", "Round off the screen's corners while the overlay is open, so it reads as one " \
@@ -336,10 +340,11 @@ struct SettingMeta {
       "") \
     X(hotkeys_backend, "hotkeys.backend", "auto", "auto|register_hotkey|ll_hook|poll", Tier::Advanced, \
       "Hotkeys", "auto|register_hotkey|ll_hook|poll", "", ApplyTier::Free, true, \
-      "Hotkey method", "auto uses RegisterHotKey and falls back to polling for a shortcut another " \
-      "app already holds. poll reads key state directly (GetAsyncKeyState) instead of registering " \
-      "anything; an app sharing the shortcut still reacts to it. ll_hook installs a low-level " \
-      "keyboard hook.", "") \
+      "Hotkey method", "auto (the default) installs a low-level keyboard hook, so a shortcut fires " \
+      "whatever is in front (a fullscreen game included), and falls back to registering with " \
+      "Windows, then to polling, if the hook can't install. poll reads key state directly " \
+      "(GetAsyncKeyState, same approach OBS uses) instead of registering or hooking anything, " \
+      "so it works in games that block the others; an app sharing the shortcut still reacts to it.", "") \
     X(ui_theme, "ui.theme", "dark", "dark|light|black|slate|ember|forest|mocha|latte|nord|dracula|gruvbox|rosepine|system|user<n>", \
       Tier::Common, "Appearance", "dark|light|black|slate|ember|forest|mocha|latte|nord|dracula|gruvbox|rosepine|system", \
       "", ApplyTier::Free, true, \
@@ -383,12 +388,12 @@ struct SettingMeta {
       "Share with the developer", "Crash and error reports, and optionally performance, settings and the games you play.", "") \
     X(ui_font, "ui.font", "inter", "inter|system|geist", Tier::Common, "Appearance", \
       "inter|system|geist", "", ApplyTier::Free, true, \
-      "Font", "The typeface of every label. Inter and Geist ship with Ombra; System is Windows' own.", "") \
+      "Font", "The typeface of every label. Inter and Geist ship with Onset; System is Windows' own.", "") \
     /* Every language in i18n.cpp's kLanguages; the picker lists only those with a translation. */ \
-    X(ui_language, "ui.language", "auto", \
-      "auto|en|bg|ca|cs|da|de|el|es|et|fi|fr|hr|hu|id|it|lt|lv|nb|nl|pl|pt-BR|pt-PT|ro|ru|sk|sl|sv|tr|uk|vi|zh-CN", \
+    X(ui_language, "ui.language", "th", \
+      "auto|en|bg|ca|cs|da|de|el|es|et|fi|fr|hr|hu|id|it|lt|lv|nb|nl|pl|pt-BR|pt-PT|ro|ru|sk|sl|sv|th|tr|uk|vi|zh-CN", \
       Tier::Common, "Appearance", \
-      "auto|en|bg|ca|cs|da|de|el|es|et|fi|fr|hr|hu|id|it|lt|lv|nb|nl|pl|pt-BR|pt-PT|ro|ru|sk|sl|sv|tr|uk|vi|zh-CN", \
+      "auto|en|bg|ca|cs|da|de|el|es|et|fi|fr|hr|hu|id|it|lt|lv|nb|nl|pl|pt-BR|pt-PT|ro|ru|sk|sl|sv|th|tr|uk|vi|zh-CN", \
       "", ApplyTier::Free, true, \
       "Language", "The overlay, notifications and tray menu. Auto follows Windows' display language.", "") \
     X(ui_density, "ui.density", "default","compact|default|comfortable", Tier::Common, "Appearance", \

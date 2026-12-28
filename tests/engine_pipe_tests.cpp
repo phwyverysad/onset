@@ -24,6 +24,8 @@
 #include "ombra/util.h"
 #include "support/test_env.h"
 
+#include <winrt/base.h>  // winrt::com_ptr (ScreenshotToasts' staging texture)
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -103,7 +105,9 @@ TEST_CASE("ScreenshotPathsFor: the fallback keeps the name and the game folder")
 
 namespace {
 
-// One job through the real worker; returns the toasts it asked for.
+// One job through the real worker; returns the toasts it asked for. `bgra` rides in as a
+// staged 2x2 texture on a WARP device (the worker maps it; empty bgra stays a null texture --
+// the GPU-refused-readback case). WARP keeps this suite GPU-free as it always was.
 std::vector<std::wstring> ScreenshotToasts(const std::wstring& path, const std::wstring& fallback,
                                            std::vector<uint8_t> bgra, const std::wstring& name = {},
                                            const std::vector<std::wstring>& last_resorts = {},
@@ -336,7 +340,7 @@ std::string ErrorOf(const JsonValue& resp) {
 
 }  // namespace
 
-TEST_CASE("engine pipe api: clip answers only Ombra's command line until consent exists") {
+TEST_CASE("engine pipe api: clip answers only Onset's command line until consent exists") {
     HandlerRig rig;
     CHECK(ErrorOf(rig.ApiRequest("clip")) == "not_allowed");  // no caller
     PipeCaller app;
@@ -650,7 +654,7 @@ TEST_CASE("engine pipe: set_config stores each add-on's settings on their own") 
     std::filesystem::remove_all(dir.parent_path());
 }
 
-// Turning replay off discards the user's buffer: only Ombra's command line may, and every change
+// Turning replay off discards the user's buffer: only Onset's command line may, and every change
 // shows a toast naming who did it (an unchanged switch shows none).
 TEST_CASE("engine pipe api: replay switches Instant Replay for the command line only, with a toast") {
     HandlerRig rig;

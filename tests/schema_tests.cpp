@@ -253,7 +253,7 @@ TEST_CASE("schema: FormatFilename replaces {game}/{date}/{time} tokens") {
 }
 
 TEST_CASE("schema: ExpandPathString expands %USERPROFILE%") {
-    std::wstring ep = ExpandPathString("%USERPROFILE%\\Videos\\Ombra");
+    std::wstring ep = ExpandPathString("%USERPROFILE%\\Videos\\Onset");
     CHECK(!ep.empty());
     CHECK(ep.find(L"%USERPROFILE%") == std::wstring::npos);
 }
@@ -261,8 +261,8 @@ TEST_CASE("schema: ExpandPathString expands %USERPROFILE%") {
 // A user who moved Videos: the default follows it, a folder they chose stays, and with no known
 // folder the literal default still works.
 TEST_CASE("schema: the default output root follows a moved Videos folder") {
-    const std::wstring def = L"C:\\Users\\A\\Videos\\Ombra";
-    const std::wstring moved = L"D:\\Media\\Videos\\Ombra";
+    const std::wstring def = L"C:\\Users\\A\\Videos\\Onset";
+    const std::wstring moved = L"D:\\Media\\Videos\\Onset";
     CHECK(RedirectDefaultRoot(def, def, moved) == moved);
     CHECK(RedirectDefaultRoot(L"c:\\users\\a\\videos\\OMBRA", def, moved) == moved);
     CHECK(RedirectDefaultRoot(L"E:\\Clips", def, moved) == L"E:\\Clips");

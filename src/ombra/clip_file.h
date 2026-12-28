@@ -34,6 +34,10 @@ struct ClipInfo {
 // doesn't handle.
 bool ReadClipInfo(const std::wstring& path, ClipInfo& out, std::string* error = nullptr);
 
+// A clip's poster PNG, beside the clip: "<stem>.poster.png" (engine.cpp's poster worker writes
+// it at save time; the Clips screen reads it before any decode). One naming rule for both sides.
+std::wstring PosterPathForClip(const std::wstring& clip_path);
+
 struct TrimResult {
     bool        ok = false;
     double      start_s = 0.0;  // where the output really starts: a keyframe at or before the request

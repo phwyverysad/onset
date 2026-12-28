@@ -104,6 +104,8 @@ public:
     enum class Glyph { More, Remove, Add, Reset, Icon };
     Glyph glyph = Glyph::More;
     IconType icon = IconType::None;
+    float icon_size = 0.0f;  // DIP override for the glyph (0 = the theme's icon size); the clips
+                             // annotation tools draw theirs larger than the chrome default
     std::function<void()> on_click;
     D2D1_SIZE_F Measure(const LayoutConstraints& c, const LayoutContext& ctx) override;
     void Draw(ID2D1DeviceContext* dc, const Theme& theme, float s) override;
@@ -688,6 +690,8 @@ public:
     bool outside_commits = true;  // a click outside keeps a good answer; false: only Enter does
     std::function<std::wstring(const std::wstring&)> validate;  // what's wrong, or empty
     std::function<void(const std::wstring&)> on_commit;
+    std::function<void(const std::wstring&)> on_change;  // every edit (live preview hooks)
+    std::function<void()> on_cancel;                     // Esc, before the close
     void SetText(const std::wstring& text);
     TextFieldControl& Field() { return field_; }
     void Place(const D2D1_RECT_F& anchor, const D2D1_RECT_F& view, const Theme& theme, float s) override;
@@ -709,12 +713,12 @@ private:
 // Dragging previews (on_preview) and letting go
 // commits (on_commit), so a drag stages once; a typed hex previews once it parses and commits on
 // Enter; Esc puts back what was there when it opened (on_cancel); a click outside keeps the colour
-// and closes. The foot says which colour Ombra uses when contrast moved it (DeriveAccent).
+// and closes. The foot says which colour Onset uses when contrast moved it (DeriveAccent).
 class ColorEditorPopup : public Popup {
 public:
     std::function<void(uint32_t)> on_preview, on_commit;
     std::function<void()> on_cancel;
-    // The foot: which colour Ombra uses when contrast moved it, for the accent; off for colours
+    // The foot: which colour Onset uses when contrast moved it, for the accent; off for colours
     // used as they are (Custom theme).
     bool accent_foot = true;
 

@@ -213,7 +213,7 @@ TEST_CASE("zip reader: links, encryption, other methods and ZIP64 are refused") 
     CHECK(Read(Build({secret})) == "encrypted zips aren't supported");
     Item bzip   = Stored("b.txt", "x");
     bzip.method = 12;
-    CHECK(Read(Build({bzip})) == "the zip uses a compression method Ombra can't read");
+    CHECK(Read(Build({bzip})) == "the zip uses a compression method Onset can't read");
     Item huge = Stored("h.txt", "x");
     huge.size = 0xFFFFFFFF;
     CHECK(Read(Build({huge})) == "ZIP64 archives aren't supported");

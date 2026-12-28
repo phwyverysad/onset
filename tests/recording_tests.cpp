@@ -585,7 +585,7 @@ TEST_CASE("recording group: every monitor in one folder; the hold goes before th
     CHECK(r.monitors[0].paths[0] != r.monitors[1].paths[0]);
     CHECK(DirOf(r.monitors[0].paths[0]) == DirOf(r.monitors[1].paths[0]));  // the group folder
 
-    // Started and stopped name the app and the id; only Ombra's own client hears the paths.
+    // Started and stopped name the app and the id; only Onset's own client hears the paths.
     std::vector<std::string> lines, own_lines;
     REQUIRE(heard.Take(lines));
     REQUIRE(own.Take(own_lines));

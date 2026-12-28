@@ -1,6 +1,7 @@
 // RunEngine: startup, mode dispatch, the resident engine's wiring and its message loop.
 
 #include "ombra/engine.h"
+#include "ombra-ui/toast_window.h"  // the in-process toast threads
 #include "ombra/brand.h"
 #include "ombra/engine_pipe.h"
 
@@ -8,6 +9,7 @@
 #include "ombra/capture.h"
 #include "ombra/capturebench.h"
 #include "ombra/cli.h"
+#include "ombra/clip_file.h"  // PosterPathForClip
 #include "ombra/clip_ops.h"
 #include "ombra/clip_reencode.h"
 #include "ombra/frame_pass.h"
@@ -17,6 +19,7 @@
 #include "ombra/crash_upload.h"
 #include "ombra/diagnostics.h"
 #include "ombra/die.h"
+#include "ombra/dxgi_capture.h"  // AutoCaptureFactory
 #include "ombra/version.h"
 #include "ombra/addon_catalog.h"
 #include "ombra/addon_host.h"
@@ -52,6 +55,8 @@
 #include "ombra/util.h"
 #include "ombra/telemetry.h"
 #include "ombra/update.h"
+
+#include <roapi.h>
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
@@ -131,7 +136,7 @@ void PruneThumbs() {
 
 // GetVersionEx lies (app-manifest-gated compatibility shims) on anything past Win8; the registry
 // value is what Settings > About shows and isn't subject to that. Missing outright only on
-// pre-Win10 systems Ombra doesn't support anyway, so a fallback of 0 there is fine — it will show
+// pre-Win10 systems Onset doesn't support anyway, so a fallback of 0 there is fine — it will show
 // up as an obviously-wrong build number in a bug report, not a crash.
 std::wstring OsBuildString() {
     HKEY key = nullptr;
@@ -152,8 +157,13 @@ std::wstring OsBuildString() {
 // loaded; adapters with their drivers, encoder, capture target and audio endpoints follow from their
 // own Open/probe calls.
 void LogStartupHeader() {
-    Log::Info("ombra %s (%s) starting, pid %lu, OS build %s", AppVersion(), BuildCommit(),
-              GetCurrentProcessId(), NarrowUtf8(OsBuildString()).c_str());
+    const int build = OsBuildNumber();
+    Log::Info("ombra %s (%s) starting, pid %lu, %s (build %s)", AppVersion(), BuildCommit(),
+              GetCurrentProcessId(), WindowsProductName(build), NarrowUtf8(OsBuildString()).c_str());
+    if (build != 0 && build < kMinWindowsBuild)
+        Log::Warn("this Windows build (%d) is below Onset's minimum (%d, Windows 10 version 2004): "
+                  "capture needs the monitor/window capture APIs of 1903+ and will not work",
+                  build, kMinWindowsBuild);
 }
 
 // Not a crash: another engine owns the single-instance lock (a UI spawn racing a starting engine
@@ -195,7 +205,7 @@ void WaitForSelfRestartPredecessor() {
 // now, because Shell_NotifyIconW's callback and a tray context menu's WM_COMMAND
 // both route to an HWND, so the tray shares this window rather than creating a second one. Never shown (no WS_VISIBLE) — this process has
 // no UI surface of its own until ombra-ui connects over the pipe.
-constexpr wchar_t kEngineWindowClassName[] = L"OmbraEngineWindow";
+constexpr wchar_t kEngineWindowClassName[] = L"OnsetEngineWindow";
 
 // The tray is constructed after the window (it needs the HWND to attach
 // Shell_NotifyIconW to), so EngineWndProc reaches it through a global rather than GWLP_USERDATA —
@@ -273,7 +283,7 @@ LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-// Another Ombra process besides this engine: the overlay or a toast (ombra-ui), or an ombra.exe
+// Another Onset process besides this engine: the overlay or a toast (ombra-ui), or an ombra.exe
 // child such as a trim export. An update waits for them, since setup would close them.
 bool OtherOmbraProcessRunning() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -334,72 +344,62 @@ BOOL WINAPI EngineConsoleCtrlHandler(DWORD ctrl_type) {
     }
 }
 
-// Toast notifications: a short-lived `ombra-ui.exe --toast <event>` process, spawned
-// fresh per event rather than a resident process, so a disabled setting costs literally nothing.
+// Toast notifications: a short-lived thread of this process per event (the UI is merged into
+// onset.exe), so a disabled setting costs literally nothing and no second process appears.
 //
-// Single-slot, newest-wins: a rapid run of hotkey presses would otherwise spawn overlapping toast
-// processes (each standing up its own D3D11/DComp device), and a superseded toast could linger on
-// screen showing stale state. Guarded by a mutex because this is called from two different threads
-// — the buffer-toggle hotkey's pump thread and a detached save-completion thread.
+// Single-slot, newest-wins: a rapid run of hotkey presses would otherwise stack toast threads
+// (each standing up its own D3D11/DComp device), and a superseded toast could linger on screen
+// showing stale state -- a new popup closes the previous toast window first. Guarded by a mutex
+// because this is called from two different threads -- the buffer-toggle hotkey's pump thread
+// and a detached save-completion thread.
 std::mutex g_toast_mutex;
-HANDLE     g_last_toast_process = nullptr;
 
-// `inherit` handles (already inheritable) pass to the toast and nothing else does: the explicit
-// handle list keeps every other inheritable handle in the engine out of the child.
-// A sound-only toast (`popup` false) has no window to replace: it neither kills the popup on
+// `waits`/`info` are duplicated for the thread: in-process, the caller's handle and the
+// thread's would be one and the same, closed under it when the caller lets go.
+// A sound-only toast (`popup` false) has no window to replace: it neither closes the popup on
 // screen nor takes its slot, so the next popup doesn't cut its sound short.
-void SpawnToastProcess(const std::wstring& args, const std::vector<HANDLE>& inherit, bool popup = true) {
-    // An isolated instance (OMBRA_HOME: tests, ombra-ui --drive) puts nothing on the user's screen.
+void SpawnToastThread(const std::wstring& event, const std::vector<HANDLE>& waits, HANDLE info,
+                      bool sound_only, bool popup) {
+    // An isolated instance (OMBRA_HOME: tests, --drive) puts nothing on the user's screen.
     if (Instance().isolated) return;
-    const std::wstring ui_path = ResolveOmbraUiExePath();
-    if (ui_path.empty()) return;
 
-    std::wstring cmdline = L"\"" + ui_path + L"\" --toast " + args;
+    auto dup_handle = [](HANDLE h) {
+        HANDLE d = nullptr;
+        if (h && !DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &d, 0, FALSE,
+                                  DUPLICATE_SAME_ACCESS))
+            return HANDLE{};
+        return d;
+    };
+    std::vector<HANDLE> my_waits;
+    my_waits.reserve(waits.size());
+    for (HANDLE h : waits)
+        if (HANDLE d = dup_handle(h)) my_waits.push_back(d);
+    const HANDLE my_info = dup_handle(info);
 
-    std::lock_guard<std::mutex> lock(g_toast_mutex);
-    if (popup && g_last_toast_process) {
-        if (WaitForSingleObject(g_last_toast_process, 0) == WAIT_TIMEOUT) {
-            // Still showing a previous toast — best-effort kill so it doesn't linger with stale
-            // state once this newer one replaces it. Ignore failure: it may have just exited on
-            // its own between the wait above and this call.
-            TerminateProcess(g_last_toast_process, 0);
+    {
+        std::lock_guard<std::mutex> lock(g_toast_mutex);
+        if (popup) {
+            // Still showing a previous toast: close it so it doesn't linger with stale state
+            // once this newer one replaces it (its thread exits on the close).
+            if (HWND prev = FindWindowW(L"OnsetToastWindow", nullptr)) PostMessageW(prev, WM_CLOSE, 0, 0);
         }
-        CloseHandle(g_last_toast_process);
-        g_last_toast_process = nullptr;
     }
-
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    // No "app starting" cursor while the toast process starts: it never takes input.
-    si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
-    std::vector<uint8_t> attr_storage;
-    DWORD flags = 0;
-    if (!inherit.empty()) {
-        SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-        attr_storage.resize(size);
-        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_storage.data());
-        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
-            !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                       const_cast<HANDLE*>(inherit.data()),
-                                       inherit.size() * sizeof(HANDLE), nullptr, nullptr)) {
-            Log::Warn("SpawnToast: handle list setup failed (err=%lu)", GetLastError());
-            return;
-        }
-        flags = EXTENDED_STARTUPINFO_PRESENT;
+    try {
+        std::thread([event, waits = std::move(my_waits), info = my_info, sound_only]() mutable {
+            ComInit com;
+            Log::SetThreadName("toast");
+            ombra::SetUiLanguage(ombra::LoadConfig().config.ui_language);
+            ombra_ui::RunToast(event, waits, info, sound_only);
+            for (HANDLE h : waits)
+                if (h) CloseHandle(h);
+            if (info) CloseHandle(info);
+        }).detach();
+    } catch (const std::system_error& e) {
+        Log::Warn("SpawnToast: thread start failed (%s)", e.what());
+        for (HANDLE h : my_waits)
+            if (h) CloseHandle(h);
+        if (my_info) CloseHandle(my_info);
     }
-    PROCESS_INFORMATION pi{};
-    const BOOL created = CreateProcessW(ui_path.c_str(), cmdline.data(), nullptr, nullptr,
-                                        inherit.empty() ? FALSE : TRUE, flags, nullptr, nullptr,
-                                        &si.StartupInfo, &pi);
-    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
-    if (!created) {
-        Log::Warn("SpawnToast: CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
-        return;
-    }
-    CloseHandle(pi.hThread);
-    if (popup) g_last_toast_process = pi.hProcess;
-    else CloseHandle(pi.hProcess);
 }
 
 // A Problems-row event goes into the Notifications panel's Earlier list (notice_log.h) before any
@@ -411,11 +411,11 @@ void NoteIfProblem(const wchar_t* event, const NoticeParams& params = {}) {
     RecordNotice(event, params, static_cast<int64_t>(std::time(nullptr)));
 }
 
-// kSoundOnly: a windowless toast process that plays the event's sound and exits.
+// kSoundOnly: a windowless toast thread that plays the event's sound and exits.
 void SpawnToast(const wchar_t* event, ToastShow show = ToastShow::kPopup) {
     if (show == ToastShow::kNothing) return;
     const bool popup = show == ToastShow::kPopup;
-    SpawnToastProcess(popup ? std::wstring(event) : std::wstring(event) + L" --sound-only", {}, popup);
+    SpawnToastThread(event, {}, nullptr, /*sound_only=*/!popup, popup);
 }
 
 // The last-resort folder an action's files went to, over its monitors; an empty one: none needed it.
@@ -497,14 +497,11 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::wstring& app, int64_t
         return nullptr;
     }
     if (!app.empty() || end_qpc) sig->Extend(end_qpc, app);  // before the spawn: every state shows it
-    // The toast's argv: the five result handles (in WaitForMultipleObjects order), the change
-    // event, then the info.
-    const std::vector<HANDLE> handles = {sig->ok,        sig->nothing_new, sig->failed, sig->engine,
-                                         sig->elsewhere, sig->changed,     sig->info};
-    std::wstring args = L"save --wait";
-    for (HANDLE h : handles)
-        args += L" " + std::to_wstring(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-    SpawnToastProcess(args, handles);
+    // The toast's waits: the five result handles (in WaitForMultipleObjects order) and the
+    // change event; the info mapping rides along separately.
+    SpawnToastThread(L"save",
+                     {sig->ok, sig->nothing_new, sig->failed, sig->engine, sig->elsewhere, sig->changed},
+                     sig->info, /*sound_only=*/false, /*popup=*/true);
     return sig;
 }
 
@@ -530,10 +527,8 @@ void SpawnAppToast(const wchar_t* event, const std::wstring& app, double seconds
         SetToastLastResort(*static_cast<SaveToastInfo*>(view), last_resort);
         UnmapViewOfFile(view);
     }
-    SpawnToastProcess(std::wstring(event) + L" --info " +
-                          std::to_wstring(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(info))),
-                      {info});
-    CloseHandle(info);  // the toast holds its own inherited handle
+    SpawnToastThread(event, {}, info, /*sound_only=*/false, /*popup=*/true);
+    CloseHandle(info);  // the toast thread holds its own duplicated handle
 }
 
 // The event a save ended in, as the pending toast resolves it (toast_events.h rows); none for a
@@ -720,6 +715,63 @@ int RunExport(const Config& cfg, int argc, wchar_t** argv) {
     return 0;
 }
 
+// A saved clip's poster: "<stem>.poster.png" beside the clip (clip_file.h), grabbed from the
+// primary pipeline's live frame on the next pacer tick after the save lands and written by a
+// worker, so the Clips grid can preview the clip without decoding it. That matters where
+// Windows has no decoder for the clip's codec at all (no AV1/HEVC Video Extension): the shell
+// thumbnail and the in-app player both fail there, and the poster is the only preview. Silent
+// by design -- a poster that fails (readback refused, disk full) only leaves the placeholder,
+// never a toast or a failed save. The frame is whatever is on screen when the tick comes: for
+// a replay save, the moment the user pressed the key, give or take a tick.
+struct PosterContext {
+    std::mutex     request_mutex;
+    std::wstring   pending_path;  // the poster's own path (PosterPathForClip of the clip's)
+    std::atomic<bool> requested{false};
+
+    std::mutex              job_mutex;
+    std::condition_variable job_cv;
+    bool                     job_ready = false;
+    std::wstring             job_path;
+    // The staged frame (Capture::CopySlotToStagingTexture): the pacer submits the GPU copy
+    // and hands the texture over; the worker maps it. Null: the copy itself failed.
+    winrt::com_ptr<ID3D11Texture2D> job_tex;
+
+    std::atomic<bool> running{true};
+    bool              worker_started = false;  // under job_mutex; the thread starts on first job
+    std::thread        worker;
+};
+
+void PosterWorkerLoop(PosterContext* ctx) {
+    ComInit com;
+    for (;;) {
+        std::unique_lock<std::mutex> lock(ctx->job_mutex);
+        ctx->job_cv.wait(lock, [&] { return ctx->job_ready || !ctx->running.load(std::memory_order_acquire); });
+        if (!ctx->job_ready) break;
+        const std::wstring     path = std::move(ctx->job_path);
+        winrt::com_ptr<ID3D11Texture2D> tex = std::move(ctx->job_tex);
+        ctx->job_ready = false;
+        lock.unlock();
+        std::vector<uint8_t> bgra;
+        uint32_t             width = 0, height = 0, row_pitch = 0;
+        if (!tex || !ReadStagingTextureBgra(tex.get(), width, height, row_pitch, bgra)) {
+            Log::Warn("poster: the GPU refused the readback (device reset?) for \"%ls\" -- no poster", path.c_str());
+            continue;
+        }
+        if (!WritePosterPng(path, width, height, row_pitch, bgra))
+            Log::Warn("poster: could not write \"%ls\"", path.c_str());
+        else
+            Log::Info("poster: wrote \"%ls\"", path.c_str());
+    }
+}
+
+void RequestPoster(PosterContext* ctx, const std::wstring& clip_path) {
+    {
+        std::lock_guard<std::mutex> lock(ctx->request_mutex);
+        ctx->pending_path = PosterPathForClip(clip_path);
+    }
+    ctx->requested.store(true, std::memory_order_release);
+}
+
 }  // namespace
 
 int RunEngine(int argc, wchar_t** argv) {
@@ -748,7 +800,7 @@ int RunEngine(int argc, wchar_t** argv) {
     Log::SetThreadName("main");
     const std::wstring log_path = Log::Init();
     LogStartupHeader();
-    crash::Install("ombra");
+    crash::Install("onset");
     if (!log_path.empty()) std::wprintf(L"  log            %s\n", log_path.c_str());
 
     // Loaded once here regardless of mode (ringtest etc. don't read it) so every invocation logs
@@ -832,7 +884,7 @@ int RunEngine(int argc, wchar_t** argv) {
     bool last_run_clean = !crash_upload::RunMarkerPresent();
 
     Telemetry::SetEnabled(cfg.engine_telemetry && (resident || timedtest));
-    if (const auto prev = crash::TakePreviousCrash("ombra")) {
+    if (const auto prev = crash::TakePreviousCrash("onset")) {
         last_run_clean = false;
         // Also the log line (Telemetry::Event logs every event); the crash itself was the ERROR.
         Telemetry::Event("previous_crash", "dump=%s reason=\"%s\"",
@@ -939,22 +991,33 @@ int RunEngine(int argc, wchar_t** argv) {
         };
         return feedback;
     };
+    // Clip/record posters (PosterContext above): declared here so the recording feedback below
+    // can request one; the worker thread itself starts beside the screenshot worker's.
+    PosterContext poster_ctx;
+    const auto request_first_poster = [&poster_ctx](const RecordingResults& r) {
+        for (const auto& m : r.monitors)
+            if (!m.paths.empty()) {
+                RequestPoster(&poster_ctx, m.paths.front());
+                break;
+            }
+    };
     // A tool's recording is never silent, as its clip isn't: these follow no toast setting.
-    pipe_api.record_feedback = [](const std::string& app) {
+    pipe_api.record_feedback = [&poster_ctx, &request_first_poster](const std::string& app) {
         RecordFeedback feedback;
         feedback.started = [name = WideFromUtf8(app)] { SpawnAppToast(L"record_started", name); };
-        feedback.ended   = [name = WideFromUtf8(app)](const RecordingResults& r) {
+        feedback.ended   = [name = WideFromUtf8(app), &request_first_poster](const RecordingResults& r) {
             NoticeParams p;
             p.app         = name;
             p.seconds     = r.Seconds();
             p.last_resort = LastResortOf(r.monitors);
             NoteIfProblem(RecordEndToast(r), p);
             SpawnAppToast(RecordEndToast(r), name, r.Seconds(), 0, {}, p.last_resort);
+            request_first_poster(r);
         };
         return feedback;
     };
     // The user's own recording follows its toast rows (toast_events.h), as the user's saves do.
-    pipe_api.user_record_feedback = [&cfg] {
+    pipe_api.user_record_feedback = [&cfg, &request_first_poster] {
         const auto toast = [&cfg](const wchar_t* event, double seconds, const LastResort& last_resort = {}) {
             NoticeParams p;
             p.seconds     = seconds;
@@ -966,8 +1029,9 @@ int RunEngine(int argc, wchar_t** argv) {
         };
         RecordFeedback feedback;
         feedback.started = [toast] { toast(L"record_started", 0); };
-        feedback.ended   = [toast](const RecordingResults& r) {
+        feedback.ended   = [toast, &request_first_poster](const RecordingResults& r) {
             toast(RecordEndToast(r), r.Seconds(), LastResortOf(r.monitors));
+            request_first_poster(r);
         };
         return feedback;
     };
@@ -1017,8 +1081,22 @@ int RunEngine(int argc, wchar_t** argv) {
     std::unique_ptr<PipeServer> pipe_server;
     LogRssStage("process start");
 
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    // RoInitialize, not winrt::init_apartment: the GPU/MFT enumeration above (UMD drivers and
+    // MFStartup inside it) COM-initializes and releases on this thread, which can leave it in
+    // the neutral apartment, where RoInitialize answers RPC_E_CHANGED_MODE. The thread is
+    // apartment-initialized then and the WinRT capture below works in it, so only a thread
+    // with no apartment at all is fatal.
+    if (const HRESULT ro_hr = RoInitialize(RO_INIT_MULTITHREADED); FAILED(ro_hr)) {
+        APTTYPE          apt  = APTTYPE_NA;
+        APTTYPEQUALIFIER qual = APTTYPEQUALIFIER_NONE;
+        if (ro_hr == RPC_E_CHANGED_MODE && SUCCEEDED(CoGetApartmentType(&apt, &qual))) {
+            Log::Warn("RoInitialize: main thread already in apartment type %d, continuing", static_cast<int>(apt));
+        } else {
+            die_hr("RoInitialize(RO_INIT_MULTITHREADED)", ro_hr);
+        }
+    }
     LogRssStage("after init_apartment");
+    ApplyPowerSaving();  // resident between key presses: background QoS, lifted by Windows under load
 
     // Budget in bytes, not seconds, since bitrate is variable (ComputeRingSizing: seconds *
     // max_bitrate * 1.3, plus pin-time overshoot). Shared with PreviewConfig so the projected and
@@ -1244,6 +1322,7 @@ int RunEngine(int argc, wchar_t** argv) {
             cfg.capture_capture_cursor, capture_target);
         mp.supervisor->SetGameLibrary(&games);
         mp.supervisor->SetCaptureResolution(cfg.capture_resolution);
+        mp.supervisor->SetCaptureFactory(AutoCaptureFactory(cfg.capture_target));
 
         mp.save_ctx.ring             = &mp.ring;
         mp.save_ctx.audio            = &audio_hub;
@@ -1306,33 +1385,71 @@ int RunEngine(int argc, wchar_t** argv) {
         if (show == ToastShow::kPopup && !last_resort.folder.empty()) SpawnAppToast(event, {}, 0, 0, {}, last_resort);
         else SpawnToast(event, show);
     };
-    screenshot_ctx.worker = std::thread([&screenshot_ctx] {
-        Log::SetThreadName("screenshot");
-        ScreenshotWorkerLoop(&screenshot_ctx);
-    });
+    // The screenshot/poster workers start lazily on their first job (the pre-encode callback
+    // below): an engine that never screenshots or saves carries two fewer idle threads.
+    // Primary pipeline only (see PosterContext): its saves and recordings ask for a poster of
+    // the clip they just wrote; other monitors' clips get shell/MF thumbnails in the grid.
+    save_ctx.on_saved = [&poster_ctx](const std::wstring& clip_path) { RequestPoster(&poster_ctx, clip_path); };
     AutotuneContext autotune_ctx;
     supervisor.SetPreEncodeCallback([&](ICaptureSource& capture, uint32_t slot, const Tick&) {
-        if (!screenshot_ctx.requested.exchange(false, std::memory_order_acq_rel)) return;
+        const bool shot   = screenshot_ctx.requested.exchange(false, std::memory_order_acq_rel);
+        const bool poster = poster_ctx.requested.exchange(false, std::memory_order_acq_rel);
+        if (!shot && !poster) return;
         ScreenshotPaths paths;
-        {
+        if (shot) {
             std::lock_guard<std::mutex> lock(screenshot_ctx.request_mutex);
             paths = screenshot_ctx.pending_paths;
         }
-        std::vector<uint8_t> bgra;
-        uint32_t              pitch = 0;
-        capture.ReadSlotRegionBGRA(slot, 0, 0, capture.Width(), capture.Height(), bgra, pitch);
-        capture.ReleaseReadbackStaging();
-        // An empty readback goes on to the worker, which reports it: this is the pacer's thread.
-        {
-            std::lock_guard<std::mutex> lock(screenshot_ctx.job_mutex);
-            screenshot_ctx.job_paths     = std::move(paths);
-            screenshot_ctx.job_width     = capture.Width();
-            screenshot_ctx.job_height    = capture.Height();
-            screenshot_ctx.job_row_pitch = pitch;
-            screenshot_ctx.job_bgra      = std::move(bgra);
-            screenshot_ctx.job_ready     = true;
+        std::wstring poster_path;
+        if (poster) {
+            std::lock_guard<std::mutex> lock(poster_ctx.request_mutex);
+            poster_path = poster_ctx.pending_path;
         }
-        screenshot_ctx.job_cv.notify_one();
+        if (shot) {
+            // Upstream's screenshot path: read the BGRA on the pacer thread and hand the pixels
+            // to the worker (the worker only writes the PNG and picks the folder).
+            std::vector<uint8_t> bgra;
+            uint32_t             pitch = 0;
+            capture.ReadSlotRegionBGRA(slot, 0, 0, capture.Width(), capture.Height(), bgra, pitch);
+            capture.ReleaseReadbackStaging();
+            {
+                std::lock_guard<std::mutex> lock(screenshot_ctx.job_mutex);
+                if (!screenshot_ctx.worker_started) {
+                    screenshot_ctx.worker_started = true;
+                    screenshot_ctx.worker = std::thread([&screenshot_ctx] {
+                        Log::SetThreadName("screenshot");
+                        ScreenshotWorkerLoop(&screenshot_ctx);
+                    });
+                }
+                screenshot_ctx.job_paths     = std::move(paths);
+                screenshot_ctx.job_width     = capture.Width();
+                screenshot_ctx.job_height    = capture.Height();
+                screenshot_ctx.job_row_pitch = pitch;
+                screenshot_ctx.job_bgra      = std::move(bgra);
+                screenshot_ctx.job_ready     = true;
+            }
+            screenshot_ctx.job_cv.notify_one();
+        }
+        if (poster) {
+            // The poster's frame: a GPU copy on the pacer thread (returns at once); the Map --
+            // the GPU wait -- happens on the poster worker (PosterWorkerLoop).
+            winrt::com_ptr<ID3D11Texture2D> tex;
+            capture.CopySlotToStagingTexture(slot, tex);
+            {
+                std::lock_guard<std::mutex> lock(poster_ctx.job_mutex);
+                if (!poster_ctx.worker_started) {
+                    poster_ctx.worker_started = true;
+                    poster_ctx.worker = std::thread([&poster_ctx] {
+                        Log::SetThreadName("poster");
+                        PosterWorkerLoop(&poster_ctx);
+                    });
+                }
+                poster_ctx.job_path  = std::move(poster_path);
+                poster_ctx.job_tex   = tex;
+                poster_ctx.job_ready = true;
+            }
+            poster_ctx.job_cv.notify_one();
+        }
     });
 
     // "game" boots the pipeline disarmed (arms once a fullscreen game is in the foreground);
@@ -1437,7 +1554,7 @@ int RunEngine(int argc, wchar_t** argv) {
         for (const auto& mp : pipelines) n += mp->save_ctx.save_count.load();
         return n;
     };
-    // Ombra's game start and end markers, from the same changes. Before the controller, likewise.
+    // Onset's game start and end markers, from the same changes. Before the controller, likewise.
     GameMarkers game_markers(markers, QpcFrequency());
     std::string event_game;  // the game game_start last named; the controller's worker only
     std::vector<SaveContext*> marker_ctxs;
@@ -1790,7 +1907,7 @@ int RunEngine(int argc, wchar_t** argv) {
         addon_catalog   = std::make_unique<AddonCatalogService>(*addon_host);
         pipe_api.addon_catalog = addon_catalog.get();
         // A failed Start() here means another ombra.exe instance already owns the pipe's single-
-        // instance mutex (pipe.cpp) — i.e. this IS the "Ombra is already running" case, not merely
+        // instance mutex (pipe.cpp) — i.e. this IS the "Onset is already running" case, not merely
         // "no pipe available". The message says so explicitly rather than the more generic wording
         // a first read might expect.
         if (!pipe_server->Start(instance_lock)) {
@@ -2162,7 +2279,13 @@ int RunEngine(int argc, wchar_t** argv) {
         screenshot_ctx.running.store(false, std::memory_order_release);
     }
     screenshot_ctx.job_cv.notify_one();
-    screenshot_ctx.worker.join();
+    if (screenshot_ctx.worker.joinable()) screenshot_ctx.worker.join();  // lazy: may never have run
+    {
+        std::lock_guard<std::mutex> lock(poster_ctx.job_mutex);
+        poster_ctx.running.store(false, std::memory_order_release);
+    }
+    poster_ctx.job_cv.notify_one();
+    if (poster_ctx.worker.joinable()) poster_ctx.worker.join();
 
     // WaitForAutotuneCompletion runs detached (AutotuneContext's own comment: it only touches
     // autotune_ctx and a HANDLE it exclusively owns, so letting the OS reclaim it at process exit

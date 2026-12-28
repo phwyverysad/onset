@@ -4,7 +4,7 @@
 // (ReadClipInfo) and renamed to "<source> (<label>).mp4" beside it; until then the Clips screen
 // never lists it (not an .mp4), and anything that ends early deletes it.
 //
-// Ombra holds the temporary file open with delete access from start to end, so it is deleted
+// Onset holds the temporary file open with delete access from start to end, so it is deleted
 // even if the writer still holds it when the run ends (the delete happens on its last close).
 // The writer gets its own handle (or opens the path, unconfined) and must close it before Finish:
 // Finish refuses a file someone still writes, so nothing changes it between the check and the
@@ -45,7 +45,7 @@ public:
 
     // Makes the written file a clip beside its source: refused (and kept, so the writer may close
     // its handle and ask again) while anyone still has it open for writing; deleted when it isn't a
-    // clip Ombra can read. True with `path` set to the new clip.
+    // clip Onset can read. True with `path` set to the new clip.
     enum class Result { kDone, kStillOpen, kNotAClip, kFailed };
     Result Finish(std::wstring& path, std::string& error);
 

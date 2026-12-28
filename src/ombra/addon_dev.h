@@ -26,7 +26,7 @@ inline constexpr size_t   kAddonDevLinksMax     = 32;
 // Why nothing links or runs with the switch off. The switch has no control until the Add-ons page
 // draws it, so this names the config key.
 inline constexpr const char* kAddonDevOffError =
-    "add-on development is off: set \"developer.addons\": true in %APPDATA%\\Ombra\\config.json, then restart Ombra";
+    "add-on development is off: set \"developer.addons\": true in %APPDATA%\\Ombra\\config.json, then restart Onset";
 
 struct AddonDevLink {
     std::string  id;      // the manifest's id when it was linked

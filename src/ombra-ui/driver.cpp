@@ -528,16 +528,16 @@ private:
                 using T = ombra::MarkerType;
                 struct M { double f; T t; const char* label; const char* app; bool important; };
                 static const M kMatch[] = {
-                    {0.03, T::kGameStart, "VALORANT", "Ombra", false}, {0.14, T::kRoundStart, "", "Tracker", false},
+                    {0.03, T::kGameStart, "VALORANT", "Onset", false}, {0.14, T::kRoundStart, "", "Tracker", false},
                     {0.26, T::kKill, "", "Tracker", false},           {0.275, T::kKill, "", "Tracker", false},
                     {0.29, T::kKill, "Triple kill", "Tracker", true}, {0.41, T::kDeath, "", "Tracker", false},
                     {0.52, T::kObjective, "Spike planted", "Tracker", false}, {0.60, T::kAssist, "", "Tracker", false},
                     {0.71, T::kRoundEnd, "", "Tracker", false},       {0.715, T::kWin, "Round won", "Tracker", true},
-                    {0.80, T::kHighlight, "Clutch", "Tracker", false}, {0.88, T::kClipSaved, "", "Ombra", false},
-                    {0.96, T::kGameEnd, "VALORANT", "Ombra", false},
+                    {0.80, T::kHighlight, "Clutch", "Tracker", false}, {0.88, T::kClipSaved, "", "Onset", false},
+                    {0.96, T::kGameEnd, "VALORANT", "Onset", false},
                 };
                 static const M kFew[] = {
-                    {0.35, T::kKill, "", "Tracker", false}, {0.88, T::kClipSaved, "", "Ombra", false},
+                    {0.35, T::kKill, "", "Tracker", false}, {0.88, T::kClipSaved, "", "Onset", false},
                 };
                 const bool few = arg(2) == "few";
                 std::vector<ombra::FileMarker> out;
@@ -1290,7 +1290,7 @@ private:
             "{\"event_id\":\"00000000feedface00000000feedface\",\"timestamp\":1794200000,\"platform\":\"native\",\"level\":\"fatal\","
             "\"release\":\"ombra@0.1.0+abc1234\",\"tags\":{\"process\":\"ombra\",\"crash_kind\":\"unhandled exception\"},"
             "\"extra\":{\"reason\":\"access violation (0xC0000005) at 00007FF700001000, writing 0000000000000000\",\"thread\":\"main\","
-            "\"system\":\"Ombra 0.1.0\\nWindows build 26200\\nGPU 0: NVIDIA GeForce RTX 4070\"}}";
+            "\"system\":\"Onset 0.1.0\\nWindows build 26200\\nGPU 0: NVIDIA GeForce RTX 4070\"}}";
         const auto error_event = [](const char* message) {
             return std::string("{\"event_id\":\"0a1b2c3d\",\"level\":\"error\",\"message\":\"") + message +
                    "\",\"release\":\"ombra@0.1.0+abc1234\",\"tags\":{\"process\":\"ombra\"}}";
@@ -1356,12 +1356,12 @@ private:
         v.latest = "0.2.9";
         v.page_url = "https://github.com/Zyrecx/ombra/releases/tag/v0.2.9";
         v.notes.push_back({"0.2.9",
-                           "### Added\n\n- Ombra tells you on Home when a newer version is out, with what changed since yours.\n\n"
+                           "### Added\n\n- Onset tells you on Home when a newer version is out, with what changed since yours.\n\n"
                            "### Fixed\n\n- A window target records only its client area, not the title bar\n  and borders.\n"
                            "- Held-back frames keep the audio in step with the video."});
         v.notes.push_back({"0.2.8",
                            "### Changed\n\n- `ombra help` lists every command with one line on what it does.\n\n"
-                           "### Fixed\n\n- Saving no longer fails when the save folder was deleted while Ombra ran."});
+                           "### Fixed\n\n- Saving no longer fails when the save folder was deleted while Onset ran."});
         if (long_notes) {
             for (int minor = 6; minor >= 2; --minor)
                 v.notes.push_back({"0.2." + std::to_string(minor),

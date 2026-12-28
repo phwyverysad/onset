@@ -225,7 +225,7 @@ struct Theme {
     void ApplyAccent(AccentId id);
     // A ui.accent value: a preset name or "#rrggbb". Anything else leaves the accent alone.
     void ApplyAccentKey(const std::string& key);
-    // Ombra's own Dark or Light palette (what the setup screen previews).
+    // Onset's own Dark or Light palette (what the setup screen previews).
     void ApplyMode(ThemeMode m);
     // A ui.theme value (ombra/ui_palette.h): a palette, "system" (Dark or Light by Windows' app
     // mode, ThemeModeFromKey) or a user theme's id (user_themes). Unknown keys are Dark.

@@ -20,16 +20,10 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ombra {
-
-// Resolves the full path to ombra-ui.exe, assumed to sit next to the running process's own module
-// (GetModuleFileNameW's directory). Shared by Tray::HandleOpenSettings (spawning the overlay) and
-// main.cpp's toast spawn helper (spawning a short-lived `--toast` instance) -- previously inlined
-// only in tray.cpp, factored out so a second caller doesn't have to duplicate it. Returns an empty
-// string on failure (GetModuleFileNameW truncation/error), same as the original inline check.
-std::wstring ResolveOmbraUiExePath();
 
 // What the context menu shows, read on the pump thread each time it opens.
 // ui.themes as loaded or as set_config last wrote it, for a ui.theme naming one (the menu's light or
@@ -82,7 +76,7 @@ public:
 
     // Re-renders the tray icon's ring/halo in the given accent (ui.accent; "theme" takes theme_key's
     // palette accent, ui_palette.h — tray.cpp keeps its own small RGB table for the presets since the
-    // engine doesn't link Direct2D/theme.cpp) and pushes it to Explorer via NIM_MODIFY. Ombra-ui's
+    // engine doesn't link Direct2D/theme.cpp) and pushes it to Explorer via NIM_MODIFY. Onset-ui's
     // AccentSwatchRow calls set_config{"ui.accent":...}, which also repaints the tray. Safe to
     // call with the icon's current accent (e.g. at every Free-tier apply) — it always re-renders,
     // no dirty-check, since this only runs on an explicit settings change, not a hot path.
@@ -102,11 +96,9 @@ public:
     bool HandleWindowMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
     // hotkeys.overlay ("Alt+Z" by default, main.cpp): open the overlay if it isn't on screen,
-    // close it if it is. Process-agnostic on purpose — unlike HandleOpenSettings's ui_process_
-    // bookkeeping (which only tracks a spawn this Tray instance made), this probes for the live
-    // overlay window by class name (ombra::kOverlayWindowClassW) so a manually-launched or
-    // already-open ombra-ui.exe is found too. Getting this wrong under repeated Alt+Z presses
-    // means stacked WS_EX_TOPMOST overlay windows, all talking to the same pipe.
+    // close it if it is. Probes for the live overlay window by class name
+    // (ombra::kOverlayWindowClassW); repeated Alt+Z presses must never stack WS_EX_TOPMOST
+    // overlay windows in this process.
     void ToggleOverlay();
     // Opens it if it isn't on screen; never closes it.
     void OpenOverlay();
@@ -117,11 +109,8 @@ public:
 private:
     void AddIcon();
     void ShowContextMenu(HWND hwnd);
-    // Spawns ombra-ui.exe (found next to this process's own module), or — if a previous spawn's
-    // process handle is still alive — brings its (best-effort found, by pid) top-level window to
-    // the foreground instead of launching a second instance. This only guards against the tray
-    // itself double-launching; a manually-started second ombra-ui.exe is a known gap that needs the pipe
-    // to close properly.
+    // Runs the overlay UI on a thread of this process, or — if it is already up — restores its
+    // window to the foreground instead of starting a second one.
     void HandleOpenSettings();
     // "Get logs": writes the diagnostics bundle (diagnostics.h) to Downloads on a worker thread,
     // selects it in Explorer, then reports back to the pump thread (balloon).
@@ -143,8 +132,10 @@ private:
     // call it more than once) rather than recomputed per message.
     UINT                   taskbar_created_msg_;
 
-    HANDLE                 ui_process_ = nullptr;
-    DWORD                  ui_pid_     = 0;
+    // The overlay UI runs on a thread of this process (the UI is merged into onset.exe), on
+    // demand: joinable while open, joined before the next open reuses it.
+    std::thread            ui_thread_;
+    std::atomic<bool>      ui_running_{false};
 
     // The procedurally-rendered brand-mark icon (tray.cpp's RenderEclipseIcon), owned here and
     // destroyed in ~Tray -- unlike the stock IDI_APPLICATION icon it replaces, this one is a real

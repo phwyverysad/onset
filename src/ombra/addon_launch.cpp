@@ -20,7 +20,7 @@ namespace ombra {
 
 namespace {
 
-constexpr wchar_t kContainerPrefix[] = L"Ombra.Addon.";
+constexpr wchar_t kContainerPrefix[] = L"Onset.Addon.";
 constexpr DWORD   kPipeBufferBytes   = 64 * 1024;
 
 // FNV-1a over the instance's pipe name, which already differs per OMBRA_HOME folder.

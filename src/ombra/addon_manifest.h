@@ -1,13 +1,13 @@
 // Add-on manifests (addon.json) and the installed add-ons folder.
 //
 // An add-on is a folder, `<data_dir>\addons\<id>\<version>\`, holding addon.json and its files.
-// Ombra reads every manifest at start and nothing else: an installed add-on costs nothing until one
+// Onset reads every manifest at start and nothing else: an installed add-on costs nothing until one
 // of its triggers fires. Everything a manifest declares (name, access, what it adds) can be shown
 // without starting the add-on.
 //
 // Parsing is strict where a field decides what runs or what is allowed (id, entry, scopes,
 // triggers, access): an unknown value refuses the whole manifest rather than guessing. Fields this
-// Ombra doesn't know are ignored, so a newer manifest still loads where it asks for nothing new.
+// Onset doesn't know are ignored, so a newer manifest still loads where it asks for nothing new.
 #pragma once
 
 #include "ombra/json.h"
@@ -50,7 +50,7 @@ enum class AddonScope : uint32_t {
     kControl    = 1u << 3,  // Instant Replay on/off
     kClipRead   = 1u << 4,  // read the clip it was started for
     kClipWrite  = 1u << 5,  // write a clip derived from it
-    kProgress   = 1u << 6,  // report progress on a toast Ombra owns
+    kProgress   = 1u << 6,  // report progress on a toast Onset owns
 };
 using AddonScopes = uint32_t;  // AddonScope bits
 const char* AddonScopeName(AddonScope scope);
@@ -75,7 +75,7 @@ struct AddonClipAction {
     std::string title;  // what the clip's menu shows
 };
 
-// A setting the add-on declares; Ombra draws it from this, stores its value under `addons.<id>` in
+// A setting the add-on declares; Onset draws it from this, stores its value under `addons.<id>` in
 // config.json and hands the values to the add-on (hello reply, `settings` event).
 enum class AddonSettingKind {
     kCheckbox,  // true/false
@@ -100,7 +100,7 @@ struct AddonSetting {
     bool                            required = false;            // kText: blocks a run while empty
 };
 
-// One language's text for what Ombra shows from a manifest; an empty or missing string keeps the
+// One language's text for what Onset shows from a manifest; an empty or missing string keeps the
 // manifest's own.
 struct AddonSettingText {
     std::string                        title, description;
@@ -118,7 +118,7 @@ struct AddonManifest {
     AddonVersion                 version;
     std::string                  author;
     std::string                  description;
-    int                          api = 0;      // lowest Ombra API version it needs
+    int                          api = 0;      // lowest Onset API version it needs
     std::string                  entry;        // the exe, relative to its folder, '\' separated
     AddonScopes                  scopes = 0;
     AddonAccess                  access = AddonAccess::kConfined;
@@ -132,7 +132,7 @@ struct AddonManifest {
     std::vector<std::string>     warnings;
 };
 
-// `m` with its shown text in `language` (an Ombra language code): the l10n entry of that exact
+// `m` with its shown text in `language` (an Onset language code): the l10n entry of that exact
 // code, else one of its base language ("pt" for "pt-BR"), else the manifest's own text.
 AddonManifest LocalizedAddonManifest(const AddonManifest& m, const std::string& language);
 

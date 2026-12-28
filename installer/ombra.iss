@@ -1,20 +1,20 @@
 ; Ombra's installer (Inno Setup 6). Built by scripts\package.ps1, which fetches a pinned Inno Setup and
 ; passes BuildDir and OutputDir; run directly, it reads ..\build\Release and writes ..\out\installer.
 ;
-; Per-user only: %LOCALAPPDATA%\Programs\Ombra, no elevation. The updater (src\ombra\update.h) treats a
-; folder with unins000.exe beside ombra.exe as an installer copy, so AppId never changes (a different
+; Per-user only: %LOCALAPPDATA%\Programs\Onset, no elevation. The updater (src\ombra\update.h) treats a
+; folder with unins000.exe beside onset.exe as an installer copy, so AppId never changes (a different
 ; AppId in the same folder would make Inno name the uninstaller unins001.exe).
 ;
 ; The updater runs this setup as
 ;   Ombra-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE /ENGINEPID=<pid> /LOG="..."
-; after which the engine exits on its own. /UPDATE waits for that pid, installs, and starts ombra.exe
+; after which the engine exits on its own. /UPDATE waits for that pid, installs, and starts onset.exe
 ; again whether or not the install succeeded (DeinitializeSetup); the engine skips re-applying the
 ; same version for 24 h, so a setup that keeps failing can't loop. Without /UPDATE (an interactive
 ; install over a running copy, or winget's silent upgrade) setup closes the engine itself and starts
 ; it again afterwards.
 ;
 ; Everything that is stopped is matched by its exe path under {app}, never by window class alone:
-; isolated engines (OMBRA_HOME: tests, ombra-ui --drive) create the same windows from other folders.
+; isolated engines (OMBRA_HOME: tests, onset-ui --drive) create the same windows from other folders.
 
 #ifndef BuildDir
   #define BuildDir AddBackslash(SourcePath) + "..\build\Release"
@@ -22,9 +22,9 @@
 #ifndef OutputDir
   #define OutputDir AddBackslash(SourcePath) + "..\out\installer"
 #endif
-#define EngineExe BuildDir + "\ombra.exe"
+#define EngineExe BuildDir + "\onset.exe"
 #if !FileExists(EngineExe)
-  #error ombra.exe not found: build first (build.ps1)
+  #error onset.exe not found: build first (build.ps1)
 #endif
 ; One source for the name, version and publisher: the exe's VERSIONINFO (brand.h, CMake's project
 ; VERSION and OMBRA_PUBLISHER).
@@ -50,13 +50,14 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 11 (build 22000) and later.
-MinVersion=10.0.22000
-UninstallDisplayIcon={app}\ombra.exe
+; Windows 10 version 2004 (build 19041) and later, Windows 11 included: same floor as
+; util.h's kMinWindowsBuild and install.ps1's check.
+MinVersion=10.0.19041
+UninstallDisplayIcon={app}\onset.exe
 UninstallDisplayName={#AppName}
 SetupIconFile={#BuildDir}\generated\ombra\ombra.ico
 OutputDir={#OutputDir}
-OutputBaseFilename=Ombra-Setup
+OutputBaseFilename=Onset-Setup
 Compression=lzma2/max
 SolidCompression=yes
 ; Light or dark with Windows. The side panel (Welcome and Finished pages) is our own art
@@ -70,34 +71,52 @@ WizardSmallImageFile=
 WizardSmallImageFileDynamicDark=
 SetupLogging=yes
 ; [Code] closes Ombra's own processes first; Restart Manager is the fallback for anything still
-; holding a file (an `ombra.exe export` child, say). ombra-ui doesn't handle WM_ENDSESSION, so a
+; holding a file (an `onset.exe export` child, say). onset-ui doesn't handle WM_ENDSESSION, so a
 ; graceful close would only time out: force it. Nothing is restarted by Restart Manager; the engine
 ; is started by DeinitializeSetup or the finished page.
 CloseApplications=force
 RestartApplications=no
-; {app} joins the user's PATH (CurStepChanged), so terminals opened afterwards find `ombra`.
+; {app} joins the user's PATH (CurStepChanged), so terminals opened afterwards find `onset`.
 ChangesEnvironment=yes
+
+[Languages]
+; Thai (`compiler:Languages\Thai.isl`) is listed first so this Thai build's setup opens in
+; Thai, with English one click away. The [CustomMessages] below are this script's own strings.
+Name: "th"; MessagesFile: "compiler:Languages\Thai.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+th.StillRunning=Onset ยังทำงานอยู่ โปรดสิ้นสุด onset.exe ในตัวจัดการงาน แล้วลองอีกครั้ง
+en.StillRunning=Onset is still running. End onset.exe in Task Manager, then try again.
+th.StillRunningUninstall=Onset ยังทำงานอยู่ โปรดสิ้นสุด onset.exe ในตัวจัดการงาน แล้วรันตัวถอนการติดตั้งอีกครั้ง
+en.StillRunningUninstall=Onset is still running. End onset.exe in Task Manager, then run the uninstaller again.
+th.RemoveSettings=ลบการตั้งค่า ล็อก และการวินิจฉัยของ Onset ด้วยไหม คลิปของคุณจะถูกเก็บไว้ไม่ว่าอย่างไร
+en.RemoveSettings=Also remove Onset's settings, logs and diagnostics? Your clips are kept either way.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; The UI merged into onset.exe: drop the separate overlay executable an older install left.
+Type: files; Name: "{app}\onset-ui.exe"
+
 [Files]
-Source: "{#BuildDir}\ombra.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\ombra-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
-; The command line (cli.h): `ombra` in a terminal, with {app} on the user's PATH (CurStepChanged).
-Source: "{#BuildDir}\ombra.com"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\onset.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+; The command line (cli.h): `onset` in a terminal, with {app} on the user's PATH (CurStepChanged).
+Source: "{#BuildDir}\onset.com"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-; ombra-ui opens the overlay, starting the engine first if it isn't running.
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ombra-ui.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ombra-ui.exe"; Tasks: desktopicon
+; onset --ui opens the overlay (the merged UI), starting the engine first if it isn't running.
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\onset.exe"; Parameters: "--ui"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\onset.exe"; Parameters: "--ui"; Tasks: desktopicon
 
 [Run]
 ; A fresh interactive install: start the engine, which opens the first-run setup. When an engine
 ; was running before, DeinitializeSetup starts it again instead.
-Filename: "{app}\ombra.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: postinstall nowait skipifsilent; Check: not EngineWasRunning
+Filename: "{app}\onset.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: postinstall nowait skipifsilent; Check: not EngineWasRunning
 
 [Code]
 const
@@ -107,12 +126,12 @@ const
   PROCESS_QUERY_LIMITED_INFORMATION = $1000;
   WAIT_OBJECT_0 = 0;
   // brand.h OMBRA_INSTALL_ID: the folder under %APPDATA% / %LOCALAPPDATA% and the Run-key value.
-  InstallId = 'Ombra';
+  InstallId = 'Onset';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   // Window classes: engine.cpp, protocol.h (overlay), toast_window.cpp.
-  EngineWindowClass = 'OmbraEngineWindow';
-  OverlayWindowClass = 'OmbraOverlayWindowClass';
-  ToastWindowClass = 'OmbraToastWindow';
+  EngineWindowClass = 'OnsetEngineWindow';
+  OverlayWindowClass = 'OnsetOverlayWindowClass';
+  ToastWindowClass = 'OnsetToastWindow';
 
 type
   TPidList = array of DWORD;
@@ -243,7 +262,7 @@ function EngineRunningAt(AppDir: String): Boolean;
 var
   Pids: TPidList;
 begin
-  Result := FindOwners(EngineWindowClass, AddBackslash(AppDir) + 'ombra.exe', False, Pids);
+  Result := FindOwners(EngineWindowClass, AddBackslash(AppDir) + 'onset.exe', False, Pids);
 end;
 
 // Closes the overlay and toasts first (an open overlay would start the engine again), then the
@@ -253,14 +272,14 @@ var
   Pids: TPidList;
   Engine, Ui: String;
 begin
-  Engine := AddBackslash(AppDir) + 'ombra.exe';
-  Ui := AddBackslash(AppDir) + 'ombra-ui.exe';
+  Engine := AddBackslash(AppDir) + 'onset.exe';
+  Ui := AddBackslash(AppDir) + 'onset.exe';  // merged UI: overlay/toast windows live in the engine process
   SetArrayLength(Pids, 0);
   FindOwners(OverlayWindowClass, Ui, True, Pids);
   FindOwners(ToastWindowClass, Ui, True, Pids);
   if GetArrayLength(Pids) > 0 then
   begin
-    Log(Format('Closing %d ombra-ui process(es)', [GetArrayLength(Pids)]));
+    Log(Format('Closing %d overlay/toast owner process(es)', [GetArrayLength(Pids)]));
     WaitPids(Pids, 5000, True);
   end;
   SetArrayLength(Pids, 0);
@@ -290,7 +309,7 @@ begin
   if UpdateMode then
   begin
     Pid := StrToIntDef(ExpandConstant('{param:ENGINEPID|0}'), 0);
-    if (Pid <> 0) and SamePath(ImagePath(Pid), AddBackslash(AppDirSeen) + 'ombra.exe') then
+    if (Pid <> 0) and SamePath(ImagePath(Pid), AddBackslash(AppDirSeen) + 'onset.exe') then
     begin
       Log(Format('Waiting for engine pid %d to exit', [Pid]));
       SetArrayLength(Pids, 1);
@@ -301,7 +320,7 @@ begin
     end;
   end;
   if not StopOmbra(AppDirSeen) then
-    Result := 'Ombra is still running. Exit it from its tray icon, then try again.';
+    Result := ExpandConstant('{cm:StillRunning}');
 end;
 
 // Where the engine to start again lives: {app}, or the registered install when setup failed with a
@@ -309,7 +328,7 @@ end;
 function InstalledDir: String;
 begin
   Result := AppDirSeen;
-  if (Result = '') or not FileExists(AddBackslash(Result) + 'ombra.exe') then
+  if (Result = '') or not FileExists(AddBackslash(Result) + 'onset.exe') then
     if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1',
       'InstallLocation', Result) then Result := '';
   Result := RemoveBackslashUnlessRoot(Result);
@@ -391,7 +410,7 @@ begin
   Dir := InstalledDir;
   Log('Engine to start again: ' + Dir);
   if Dir = '' then Exit;
-  Engine := AddBackslash(Dir) + 'ombra.exe';
+  Engine := AddBackslash(Dir) + 'onset.exe';
   if FileExists(Engine) and not EngineRunningAt(Dir) then
   begin
     Log('Starting the engine again');
@@ -405,7 +424,7 @@ function InitializeUninstall: Boolean;
 begin
   Result := StopOmbra(ExpandConstant('{app}'));
   if not Result then
-    SuppressibleMsgBox('Ombra is still running. Exit it from its tray icon, then run the uninstaller again.',
+    SuppressibleMsgBox(ExpandConstant('{cm:StillRunningUninstall}'),
       mbError, MB_OK, IDOK);
 end;
 
@@ -457,7 +476,7 @@ begin
   // Settings, logs and diagnostics stay unless the user asks (a reinstall keeps them). Clips are
   // never touched.
   if not UninstallSilent and
-     (MsgBox('Also remove Ombra''s settings, logs and diagnostics? Your clips are kept either way.',
+     (MsgBox(ExpandConstant('{cm:RemoveSettings}'),
        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
   begin
     DelTree(ConfigDir, True, True, True);

@@ -85,7 +85,7 @@ TEST_CASE("addon catalog: refuses what isn't a catalog") {
     CHECK_FALSE(Parse("[]", &error));
     CHECK(error == "it isn't a catalog");
     CHECK_FALSE(Parse("{\"catalog\":2,\"addons\":[]}", &error));
-    CHECK(error == "it needs a newer Ombra");
+    CHECK(error == "it needs a newer Onset");
     CHECK_FALSE(Parse("{\"catalog\":1}", &error));
     CHECK(Parse(Catalog("")));
 }

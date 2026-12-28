@@ -46,6 +46,15 @@ enum class IconType {
     Trash,
     Copy,
     Film,
+    Library,  // Home's Library tile (clips + screenshots; lucide "library")
+    // Image annotation tools (the Library's screenshot view; lucide names in icons_svg.h).
+    // (Pencil already exists above for its settings row; the annotation pen reuses it.)
+    Square,
+    CircleShape,
+    ArrowUpRight,
+    Highlighter,
+    Type,
+    Undo2,
     VolumeOff,
     Scissors,
     Power,     // Setup: Start with Windows
@@ -64,6 +73,8 @@ enum class IconType {
     GameStart,
     GameEnd,
     Bookmark,  // the user's bookmark hotkey: its Notifications row
+    Minus,     // image view: zoom out (clips annotation toolbar)
+    Frame,     // image view: fit the whole image (maximize corners)
     Pencil,    // Clips: rename
     Puzzle,    // Clips: the tile menu's Add-ons row
 };
@@ -111,7 +122,7 @@ struct LiveElapsed {
 
 // What the pointer should look like over a spot: a hand over anything a click acts on, a move
 // cursor over something you drag. The overlay asks after every mouse move (OverlayHost::UpdateCursor).
-enum class CursorKind { Arrow, Hand, Move, IBeam };
+enum class CursorKind { Arrow, Hand, Move, IBeam, ResizeEW, ResizeNS, ResizeNWSE, ResizeNESW };
 
 // What an audio source is doing right now (the engine's audio_status, AudioSourceState). None: no
 // report for this card (engine down, a source not saved yet, a live-only session) -- no tag drawn.

@@ -26,7 +26,7 @@ for y in range(H):
     draw.line([(0, y), (W, y)], fill=tuple(round(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
 art.alpha_composite(mark, (-250, 250))
 font = ImageFont.truetype(FONT, 40)
-draw.text(((W - draw.textlength("Ombra", font=font)) / 2, 70), "Ombra", font=font, fill=(230, 232, 238))
+draw.text(((W - draw.textlength("Onset", font=font)) / 2, 70), "Onset", font=font, fill=(230, 232, 238))
 
 art = art.convert("RGB")
 art.save(os.path.join(ROOT, "installer", "wizard-328.png"), optimize=True)

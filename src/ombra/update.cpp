@@ -581,31 +581,42 @@ HANDLE g_updater_stop_event = nullptr;  // owned by the one Updater, ends a runn
 void CleanupStaleInstallers(const std::wstring& dir, const std::string& current_version) {
     const auto current = ParseSemVer(current_version);
     if (dir.empty() || !current) return;
-    WIN32_FIND_DATAW entry{};
-    const HANDLE search = FindFirstFileW((dir + L"\\Ombra-Setup-*.exe").c_str(), &entry);
-    if (search == INVALID_HANDLE_VALUE) return;
-    do {
-        if (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-        const std::wstring name = entry.cFileName;
-        const std::wstring prefix = L"Ombra-Setup-", suffix = L".exe";
-        if (!name.starts_with(prefix) || !name.ends_with(suffix)) continue;
-        const auto version = ParseSemVer(NarrowUtf8(name.substr(prefix.size(), name.size() - prefix.size() - suffix.size())));
-        if (!version || CompareSemVer(*version, *current) > 0) continue;
+    // Current and previous product names: stale setups from either era get swept.
+    for (const wchar_t* pattern : {L"\\Onset-Setup-*.exe", L"\\Ombra-Setup-*.exe"}) {
+        WIN32_FIND_DATAW entry{};
+        const HANDLE search = FindFirstFileW((dir + pattern).c_str(), &entry);
+        if (search == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring name = entry.cFileName;
+            const std::wstring suffix = L".exe";
+            size_t prefix_len = 0;
+            if (name.starts_with(L"Onset-Setup-"))
+                prefix_len = 12;  // both eras' prefixes are this long
+            else if (name.starts_with(L"Ombra-Setup-"))
+                prefix_len = 12;
+            else
+                continue;
+            if (!name.ends_with(suffix)) continue;
+            const auto version =
+                ParseSemVer(NarrowUtf8(name.substr(prefix_len, name.size() - prefix_len - suffix.size())));
+            if (!version || CompareSemVer(*version, *current) > 0) continue;
 
-        // An exclusive handle refuses a setup that is open/running. Delete by that same handle,
-        // so no other process can open it for a handoff between the check and the deletion.
-        const HANDLE file = CreateFileW((dir + L"\\" + name).c_str(), DELETE | FILE_READ_ATTRIBUTES, 0,
-                                        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (file == INVALID_HANDLE_VALUE) continue;
-        BY_HANDLE_FILE_INFORMATION info{};
-        if (GetFileInformationByHandle(file, &info) &&
-            !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
-            FILE_DISPOSITION_INFO disposition{TRUE};
-            SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
-        }
-        CloseHandle(file);
-    } while (FindNextFileW(search, &entry));
-    FindClose(search);
+            // An exclusive handle refuses a setup that is open/running. Delete by that same handle,
+            // so no other process can open it for a handoff between the check and the deletion.
+            const HANDLE file = CreateFileW((dir + L"\\" + name).c_str(), DELETE | FILE_READ_ATTRIBUTES, 0,
+                                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (file == INVALID_HANDLE_VALUE) continue;
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (GetFileInformationByHandle(file, &info) &&
+                !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+                FILE_DISPOSITION_INFO disposition{TRUE};
+                SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+            }
+            CloseHandle(file);
+        } while (FindNextFileW(search, &entry));
+        FindClose(search);
+    }
 }
 
 Updater::Updater(Hooks hooks) : hooks_(std::move(hooks)) {
@@ -666,7 +677,7 @@ bool Updater::RequestInstall(std::string* error) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (status_.state != "ready") {
             if (error) *error = kind_ == InstallKind::Installer ? "no update is ready to install"
-                                                                 : "this copy is updated outside Ombra";
+                                                                 : "this copy is updated outside Onset";
             return false;
         }
         install_requested_ = true;
@@ -767,7 +778,7 @@ bool Updater::Apply(std::string* error) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     {
-        // If setup fails and Ombra comes back on the old version, the same update isn't
+        // If setup fails and Onset comes back on the old version, the same update isn't
         // auto-applied again for a day (Install now still can), so a broken setup can't loop.
         PersistedState st    = ReadState();
         st.attempted_version = GetStatus().latest;

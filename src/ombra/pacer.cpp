@@ -99,6 +99,21 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
 
     uint64_t   last_frame = 0;  // SlotClaim::frame of the previous claim; 0 = nothing published
     uint64_t   tick_index = 0;
+    // The previous duplicate tick's AU, encoded from the same picture this tick claims again.
+    // Re-submitting an identical picture only re-produces that skip AU (zero residual against the
+    // same reference), so later duplicate ticks hand the ring the cached bytes instead of paying
+    // a scaler/encoder round-trip per tick at the output frame rate. Cleared by any fresh frame
+    // and never holds a keyframe (re-emitting an IDR per duplicate tick would bloat the ring).
+    std::vector<uint8_t> dup_au;
+    bool                 have_dup_au = false;
+    // Duplicate runs batch their sleeps: instead of waking every period to re-emit the cached
+    // AU, sleep through a few periods at once (capped ~100 ms so Stop and fault detection stay
+    // prompt) and emit the owed duplicates in one burst on the same tick grid.
+    const int batch_periods =
+        static_cast<int>((std::clamp)(int64_t{100'000'000} / period.count(), int64_t{1}, int64_t{32}));
+    LARGE_INTEGER qpf{};
+    QueryPerformanceFrequency(&qpf);
+    const int64_t period_qpc = (std::max)(int64_t{1}, qpf.QuadPart / static_cast<int64_t>(fps));
     clock::time_point next_tick = clock::now();
     const clock::time_point first_frame_deadline = next_tick + kFirstFrameWait;
     bool       waiting_for_first_frame = true;
@@ -189,11 +204,32 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
         if (pre_encode_cb) pre_encode_cb(*capture, slot, tick);
         const auto encode_start = clock::now();
         IVideoEncoder::AccessUnit au;
-        if (scaler) {
-            scaler->Scale(slot);
+        const bool                reused_au = repeated && have_dup_au;
+        if (reused_au) {
+            au.data       = dup_au.data();
+            au.size       = dup_au.size();
+            au.is_keyframe = false;
+            au.ok         = true;
+        } else if (scaler) {
+            // A duplicate tick claims the same frame again: the scaler's output still holds that
+            // exact picture from the tick that produced it, so re-scaling would only re-draw the
+            // same fullscreen triangle into the same texture. Skip it; the encode below reads the
+            // same output texture either way.
+            if (!repeated) scaler->Scale(slot);
             au = encoder->EncodeSlot(0, scaler->Width(), scaler->Height(), tick_index);
         } else {
             au = encoder->EncodeSlot(slot, capture->Width(), capture->Height(), tick_index);
+        }
+        if (!reused_au && au.ok) {
+            // Cache only an AU produced from an already-repeated picture: its input equals the
+            // encoder's reference, so it is the all-skip frame later duplicates re-emit. A fresh
+            // frame's AU carries real deltas and must never be replayed.
+            if (repeated && !au.is_keyframe) {
+                dup_au.assign(au.data, au.data + au.size);
+                have_dup_au = true;
+            } else {
+                have_dup_au = false;
+            }
         }
         const double encode_ms = std::chrono::duration<double, std::milli>(clock::now() - encode_start).count();
         encode_ms_.Record(encode_ms);
@@ -216,9 +252,9 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
             break;
         }
         cb(au, tick);
-        encoder->UnlockLast();
+        if (!reused_au) encoder->UnlockLast();  // nothing was locked for a reused AU
         capture->ReleaseEncodingSlot();
-        if (encoder->Faulted()) {
+        if (!reused_au && encoder->Faulted()) {
             // UnlockLast() failed after a successful EncodeSlot — this tick's AU was still valid
             // and already handed to `cb` (already appended to the ring), so finish the loop body
             // normally and stop only *after* counting this tick, rather than discarding a tick
@@ -232,6 +268,34 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
         ++ticks_submitted_;
         ++tick_index;
         next_tick += period;
+
+        // A reused-AU tick means the picture has stopped changing: sleep through the next
+        // batch_periods ticks in one wait, then emit their duplicates in a burst on the same
+        // grid (indices consecutive, qpc evenly spaced). The ring timeline is unchanged; the
+        // thread just stops waking at the output frame rate to say so. A fresh frame arriving
+        // during the sleep is picked up by the next ordinary tick.
+        if (reused_au && batch_periods > 1 && running_.load(std::memory_order_relaxed)) {
+            WaitUntilNextTick(next_tick + period * (batch_periods - 1));
+            if (running_.load(std::memory_order_relaxed)) {
+                const IVideoEncoder::AccessUnit burst_au{dup_au.data(), dup_au.size(), false, true};
+                const int64_t base_qpc = QpcNow() - static_cast<int64_t>(batch_periods - 1) * period_qpc;
+                for (int i = 0; i < batch_periods && running_.load(std::memory_order_relaxed); ++i) {
+                    const Tick bt{tick_index, base_qpc + static_cast<int64_t>(i) * period_qpc, true};
+                    if (recorder_) {
+                        FlightRecord br;
+                        br.flags   |= FlightRecord::kDuplicate;
+                        br.qpc      = bt.qpc;
+                        br.au_bytes = static_cast<uint32_t>((std::min)(dup_au.size(), size_t{UINT32_MAX}));
+                        recorder_->Push(br);
+                    }
+                    cb(burst_au, bt);
+                    ++duplicate_ticks_;
+                    ++ticks_submitted_;
+                    ++tick_index;
+                }
+                next_tick += period * batch_periods;
+            }
+        }
     }
 
     // Off the tick path: the loop has ended.

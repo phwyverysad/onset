@@ -1,5 +1,6 @@
 #include "ombra/reconfig.h"
 #include "ombra/brand.h"
+#include "ombra/dxgi_capture.h"  // AutoCaptureFactory
 #include "ombra/audio.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
@@ -236,6 +237,10 @@ LiveApplyResult ApplyLiveConfig(Config& live_cfg, const JsonValue& patch_json,
             req.ring_file_backed = file_backed;
             req.ring_file_path   = file_backed ? ResolveRingFilePath(working, p.suffix) : std::wstring{};
         }
+
+        // The capture backend follows the target (dxgi_capture.h): a switch to or from
+        // "monitor" on Windows 10 swaps WGC/DXGI from the next generation this builds.
+        p.supervisor.SetCaptureFactory(AutoCaptureFactory(working.capture_target));
 
         const bool reconfigured = p.supervisor.RequestReconfigure(req);
 

@@ -56,7 +56,7 @@ std::wstring LogsDir() {
 
 std::wstring FileNameFor(const SYSTEMTIME& st) {
     wchar_t buf[32];
-    swprintf_s(buf, L"ombra-%04u%02u%02u.log", st.wYear, st.wMonth, st.wDay);
+    swprintf_s(buf, L"onset-%04u%02u%02u.log", st.wYear, st.wMonth, st.wDay);
     return buf;
 }
 

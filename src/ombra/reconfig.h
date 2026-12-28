@@ -11,7 +11,7 @@
 #include "ombra/tray.h"
 #include <atomic>
 #include <cstdint>
-#include <functional>
+#include <functional>  // SaveContext::on_saved
 #include <mutex>
 #include <optional>
 #include <string>
@@ -108,6 +108,12 @@ struct SaveContext {
     std::mutex           last_save_mutex;
     std::wstring         last_save_path;
     int64_t              last_save_qpc = -1;
+
+    // Called on a save thread right after this pipeline's clip was written (kSaved only), with
+    // the clip's path. The engine sets it on the primary pipeline to request a poster frame
+    // (engine.cpp); empty elsewhere and in tests. A poster failure must never fail the save --
+    // the callback's own failures are logged by whoever sets it.
+    std::function<void(const std::wstring&)> on_saved;
 };
 
 struct LiveApplyResult {

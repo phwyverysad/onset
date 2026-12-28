@@ -10,6 +10,7 @@
 #include "ombra/diagnostics.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
+#include "ombra/util.h"
 #include "ombra/zip_writer.h"
 
 #include <windows.h>
@@ -99,10 +100,10 @@ TEST_CASE("scrub: the engine's wide log calls write « » as UTF-8") {
 
 TEST_CASE("scrub: an absolute path keeps only its last part") {
     const ScrubContext none;
-    ExpectScrub(R"(save: "C:\Users\X\Videos\Ombra\Valorant 2026-11-06 12-00-00.mp4" written)", none, R"(save: "<path>\Valorant 2026-11-06 12-00-00.mp4" written)");
+    ExpectScrub(R"(save: "C:\Users\X\Videos\Onset\Valorant 2026-11-06 12-00-00.mp4" written)", none, R"(save: "<path>\Valorant 2026-11-06 12-00-00.mp4" written)");
     // Unquoted: ends at two spaces (log columns) or at the next key=value pair.
     ExpectScrub(R"(output           D:\Clips\Game (1)\a.mp4  done)", none, R"(output           <path>\a.mp4  done)");
-    ExpectScrub(R"(dir=C:\Program Files\Ombra\ombra.exe pid=4)", none, R"(dir=<path>\ombra.exe pid=4)");
+    ExpectScrub(R"(dir=C:\Program Files\Onset\ombra.exe pid=4)", none, R"(dir=<path>\ombra.exe pid=4)");
     ExpectScrub(R"(moved C:\a\one.mp4 C:\b\two.mp4)", none, R"(moved <path>\one.mp4 <path>\two.mp4)");
     ExpectScrub(R"(written to C:\x\y\clip.mp4.)", none, R"(written to <path>\clip.mp4.)");
     ExpectScrub(R"(share \\nas\clips\a.mp4)", none, R"(share <path>\a.mp4)");
@@ -115,13 +116,13 @@ TEST_CASE("scrub: an absolute path keeps only its last part") {
 
 TEST_CASE("scrub: JSON-escaped paths stay valid JSON") {
     const ScrubContext none;
-    ExpectScrub(R"({"output.folder": "C:\\Users\\X\\Videos\\Ombra"})", none, R"({"output.folder": "<path>\\Ombra"})");
+    ExpectScrub(R"({"output.folder": "C:\\Users\\X\\Videos\\Onset"})", none, R"({"output.folder": "<path>\\Onset"})");
     ExpectScrub(R"(settings: output.folder="E:\\Clips" buffer.seconds=120)", none, R"(settings: output.folder="<path>\\Clips" buffer.seconds=120)");
     ExpectScrub(R"({"output.folder": "\\\\nas\\share\\Clips"})", none, R"({"output.folder": "<path>\\Clips"})");
     // An environment-relative folder (the default output.folder) names nothing private.
-    ExpectScrub(R"({"output.folder": "%USERPROFILE%\\Videos\\Ombra"})", none,
-                R"({"output.folder": "%USERPROFILE%\\Videos\\Ombra"})");
-    ExpectScrub(R"(dir %USERPROFILE%\Videos\Ombra)", none, R"(dir %USERPROFILE%\Videos\Ombra)");
+    ExpectScrub(R"({"output.folder": "%USERPROFILE%\\Videos\\Onset"})", none,
+                R"({"output.folder": "%USERPROFILE%\\Videos\\Onset"})");
+    ExpectScrub(R"(dir %USERPROFILE%\Videos\Onset)", none, R"(dir %USERPROFILE%\Videos\Onset)");
 }
 
 TEST_CASE("scrub: user and computer names, case-insensitive, longest first, none under 3 chars") {
@@ -234,7 +235,7 @@ TEST_CASE("bundle: an isolated instance's default path is a new .zip in its own 
     const std::wstring path = DefaultBundlePath();
     REQUIRE(!path.empty());
     CHECK(path.rfind(TestRoot(), 0) == 0);
-    CHECK(path.find(L"\\Ombra logs ") != std::wstring::npos);
+    CHECK(path.find(L"\\Onset logs ") != std::wstring::npos);
     CHECK(path.size() > 4);
     CHECK(path.substr(path.size() - 4) == L".zip");
     CHECK(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES);
@@ -246,12 +247,12 @@ TEST_CASE("bundle: a zip path whose folder is missing fails with an error, not a
     CHECK(!r.error.empty());
 }
 
-TEST_CASE("system info: the machine part leaves out Ombra's own version") {
+TEST_CASE("system info: the machine part leaves out Onset's own version") {
     const std::string machine = MachineInfo();
     CHECK(machine.rfind("Windows build ", 0) == 0);
-    CHECK(machine.find("Ombra ") == std::string::npos);
+    CHECK(machine.find("Onset ") == std::string::npos);
     const std::string system = SystemInfo();
-    CHECK(system.rfind("Ombra ", 0) == 0);
+    CHECK(system.rfind("Onset ", 0) == 0);
     CHECK(system.substr(system.find('\n') + 1) == machine);
 }
 
@@ -271,6 +272,22 @@ TEST_CASE("bug report link: version, Windows and real GPUs filled in, encoded, r
     CHECK(BugReportUrl(machine, "0123abcd").find("&logs=Sent%20from%20Settings%2C%20reference%200123abcd") !=
           std::string::npos);
     CHECK(BugReportUrl("", "").find("&gpu=") == std::string::npos);
+}
+
+TEST_CASE("bug report link: the Windows name follows the build train, 10 below 22000") {
+    // Both trains report OS version 10.0; only the build number tells Windows 10 from 11.
+    CHECK(BugReportUrl("Windows build 19041.1\n", "").find("&windows=Windows%2010%20%28build%2019041.1%29") !=
+          std::string::npos);
+    CHECK(BugReportUrl("Windows build 19045.6036\n", "").find("&windows=Windows%2010%20%28build%2019045.6036%29") !=
+          std::string::npos);
+    CHECK(BugReportUrl("Windows build 21999.0\n", "").find("&windows=Windows%2010%20%28build%2021999.0%29") !=
+          std::string::npos);
+    CHECK(BugReportUrl("Windows build 22000.0\n", "").find("&windows=Windows%2011%20%28build%2022000.0%29") !=
+          std::string::npos);
+    CHECK(std::string(WindowsProductName(10240)) == "Windows 10");
+    CHECK(std::string(WindowsProductName(10239)) == "Windows");
+    CHECK(std::string(WindowsProductName(0)) == "Windows");
+    CHECK(OsBuildNumber() > 0);  // the registry read every supported Windows has
 }
 
 }  // TEST_SUITE

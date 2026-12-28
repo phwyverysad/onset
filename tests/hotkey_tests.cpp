@@ -360,7 +360,7 @@ void RunMenuOnOwnDesktop(MenuRun* run, bool* registered) {
         WNDCLASSW wc{};
         wc.lpfnWndProc   = MenuTestWndProc;
         wc.hInstance     = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"OmbraTestsMenuOwner";
+        wc.lpszClassName = L"OnsetTestsMenuOwner";
         RegisterClassW(&wc);
         HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr,
                                     wc.hInstance, nullptr);
@@ -471,8 +471,8 @@ TEST_CASE("hotkey manager: a polled press runs on the pump thread, once per pres
     HotkeyManager::SetKeyStateForTest(nullptr);
 }
 
-// ShadowPlay holding Alt+F10 is the common case: under auto the binding must still work, by polling.
-TEST_CASE("hotkey manager: under auto a combo another registration holds falls back to polling") {
+// ShadowPlay holding Alt+F10 is the common case: under auto the binding must still work, by the LL hook.
+TEST_CASE("hotkey manager: under auto a combo another registration holds falls back to the LL hook") {
     MSG unused;
     PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
     const UINT mods = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
@@ -481,8 +481,8 @@ TEST_CASE("hotkey manager: under auto a combo another registration holds falls b
         HotkeyManager manager(HotkeyPolicy::kAuto);
         const auto result = manager.Register(7, HotkeyBinding{"test", mods, VK_F21, [] {}});
         CHECK(result.ok);
-        CHECK(result.via_polling);
-        CHECK_FALSE(result.via_ll_hook);
+        CHECK(result.via_ll_hook);
+        CHECK_FALSE(result.via_polling);
         manager.UnregisterAll();
 
         HotkeyManager strict(HotkeyPolicy::kRegisterHotKey);
@@ -538,65 +538,24 @@ TEST_CASE("press pairing: one press fires once whichever report comes first or a
     }
 }
 
-// League of Legends lets RegisterHotKey succeed and keeps WM_HOTKEY away while it has the focus.
-TEST_CASE("hotkey manager: under auto a registered binding is polled only while a game is focused") {
+// This fork's auto policy is the LL hook first (hotkeys.h), so a binding under auto is live
+// through WH_KEYBOARD_LL and no poll thread runs for it: the shadow-polling path is only reached
+// when the hook could not be installed at all.
+TEST_CASE("hotkey manager: under auto a binding is live through the LL hook and nothing polls") {
     MSG unused;
     PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);
     HotkeyManager::SetKeyStateForTest(&FakeKeyState);
     g_fake_combo_down = false;
     {
-        int fired = 0;
         HotkeyManager manager(HotkeyPolicy::kAuto);
-        const auto result = manager.Register(11, HotkeyBinding{"test", MOD_ALT, VK_F20, [&] { ++fired; }});
+        const auto result = manager.Register(11, HotkeyBinding{"test", MOD_ALT, VK_F20, [] {}});
         REQUIRE(result.ok);
-        REQUIRE_FALSE(result.via_polling);  // registered: nobody else holds Alt+F20
-        const auto pump = [&](DWORD ms) {
-            PumpUntil(manager, [end = GetTickCount64() + ms] { return GetTickCount64() >= end; });
-        };
-        const auto deliver = [&] {  // what Windows posts for a delivered press
-            REQUIRE(PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, 11, MAKELPARAM(MOD_ALT, VK_F20)));
-        };
-
-        // No game: the poll thread sleeps, so a press it would see goes unseen.
+        CHECK(result.via_ll_hook);
+        CHECK_FALSE(result.via_polling);
         const int polls_before = g_fake_combo_polls.load();
         g_fake_combo_down = true;
-        pump(100);
-        CHECK(fired == 0);
-        CHECK(g_fake_combo_polls.load() == polls_before);
-
-        // The game takes the focus with the combo held: not a press.
-        manager.SetForegroundGame(L"Test Game");
-        PumpPolls(manager, 3);
-        CHECK(fired == 0);
-
-        // A press the game kept from WM_HOTKEY fires by polling, once.
-        g_fake_combo_down = false;
-        PumpPolls(manager, 2);
-        g_fake_combo_down = true;
-        PumpUntil(manager, [&] { return fired == 1; });
-        CHECK(fired == 1);
-        deliver();  // ...and its WM_HOTKEY, had it come late, adds nothing
-        pump(50);
-        CHECK(fired == 1);
-
-        // A delivered press fires at once; the poll seeing it adds nothing.
-        g_fake_combo_down = false;
-        PumpPolls(manager, 2);
-        deliver();
-        g_fake_combo_down = true;
-        PumpPolls(manager, 3);
-        CHECK(fired == 2);
-
-        // The focus leaves the game: polling stops again.
-        g_fake_combo_down = false;
-        PumpPolls(manager, 2);
-        manager.SetForegroundGame(L"");
-        pump(50);
-        const int polls_after = g_fake_combo_polls.load();
-        g_fake_combo_down = true;
-        pump(100);
-        CHECK(fired == 2);
-        CHECK(g_fake_combo_polls.load() == polls_after);
+        PumpUntil(manager, [end = GetTickCount64() + 100] { return GetTickCount64() >= end; });
+        CHECK(g_fake_combo_polls.load() == polls_before);  // the hook backend never polls
         manager.UnregisterAll();
     }
     g_fake_combo_down = false;
@@ -611,6 +570,54 @@ TEST_CASE("hotkey registry: an unknown method falls back to the default, auto") 
     CHECK(known);
     CHECK(ParseHotkeyPolicy("poll", &known) == HotkeyPolicy::kPolling);
     CHECK(known);
+}
+
+// The LL hook sees the raw keystroke stream before any window claims it, so a combo pressed
+// while some other app is in front still fires — and, like every backend, the action runs on
+// the pump thread (the hook only posts WM_HOTKEY), once per press (no key-repeat spam).
+TEST_CASE("hotkey manager: an LL-hook press fires on the pump thread, once per press") {
+    MSG unused;
+    PeekMessageW(&unused, nullptr, 0, 0, PM_NOREMOVE);  // this thread gets its message queue
+    auto send = [](WORD vk, bool down) {
+        INPUT in{};
+        in.type       = INPUT_KEYBOARD;
+        in.ki.wVk     = vk;
+        in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+    };
+    int   fired = 0;
+    DWORD fired_on = 0;
+    HotkeyManager manager(HotkeyPolicy::kLowLevelHook);
+    REQUIRE(manager.Register(9, HotkeyBinding{"test", MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F19, [&] {
+        ++fired;
+        fired_on = GetCurrentThreadId();
+    }}).via_ll_hook);
+
+    send(VK_CONTROL, true);
+    send(VK_MENU, true);
+    send(VK_SHIFT, true);
+    send(VK_F19, true);
+    PumpUntil(manager, [&] { return fired == 1; });
+    CHECK(fired == 1);
+    CHECK(fired_on == GetCurrentThreadId());
+    send(VK_F19, true);  // a held key's repeat: the hook's own no-repeat edge must swallow it
+    PumpUntil(manager, [&] { return fired >= 2; });
+    CHECK(fired == 1);
+    send(VK_F19, false);
+    send(VK_SHIFT, false);
+    send(VK_MENU, false);
+    send(VK_CONTROL, false);
+    send(VK_CONTROL, true);
+    send(VK_MENU, true);
+    send(VK_SHIFT, true);
+    send(VK_F19, true);
+    PumpUntil(manager, [&] { return fired == 2; });
+    CHECK(fired == 2);
+    send(VK_F19, false);
+    send(VK_SHIFT, false);
+    send(VK_MENU, false);
+    send(VK_CONTROL, false);
+    manager.UnregisterAll();
 }
 
 TEST_CASE("hotkey registry: a suspend lapses on its own") {

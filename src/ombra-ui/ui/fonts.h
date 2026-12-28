@@ -1,6 +1,6 @@
 // The UI's font choice (ui.font): Inter (default) and Geist are embedded in the exe
 // (third_party/fonts, src/ombra-ui/fonts.rc) and loaded in memory; System is Windows 11's
-// Segoe UI Variable.
+// Segoe UI Variable (DirectWrite substitutes Segoe UI for it where it doesn't exist: Windows 10).
 #pragma once
 
 // RCDATA ids, shared with fonts.rc (rc.exe reads only the #defines).

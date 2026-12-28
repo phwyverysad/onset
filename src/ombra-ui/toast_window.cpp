@@ -57,7 +57,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr wchar_t kToastWindowClass[] = L"OmbraToastWindow";
+constexpr wchar_t kToastWindowClass[] = L"OnsetToastWindow";
 
 // Window placement (DIPs, scaled by the toast monitor's own DPI at creation time) and fade timing.
 // The card's own size is ToastCard::Width/Height.

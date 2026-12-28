@@ -21,7 +21,10 @@
 // active members have delivered, so a late packet is waited for, not overwritten with silence. A
 // member that has delivered nothing for kIdleSeconds stops holding the track back; a track whose
 // members are all idle drains and closes its encoder until one comes back (a per-app target that
-// isn't running costs nothing). A save fills that span with a canned silent frame.
+// isn't running costs nothing). A save fills that span with a canned silent frame. The same
+// applies to digital silence a member keeps delivering: with nothing audible ahead in a pass,
+// the span is filled without feeding the encoder at all (and the encoder closes), because
+// encoding silence frame after frame — what a silent desktop loopback produces — is pure waste.
 //
 // Threads: capture threads call Append; a background thread (Start) calls EncodeThrough every
 // 20 ms; saves call Collect. Tests drive EncodeThrough/Collect directly on a synthetic timeline.

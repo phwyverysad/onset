@@ -157,6 +157,39 @@ TEST_CASE("audio hub: loss counters stay zero when paced, and count overrun and 
     }
 }
 
+TEST_CASE("audio hub: a silently delivering source keeps its (silent) track, and sound after the silence lands") {
+    constexpr int64_t kFreq   = 10'000'000;
+    constexpr int64_t kOrigin = 1'000'000;
+    constexpr size_t  kPacket = 480;
+    auto qpc_at = [](int64_t frame) { return kOrigin + frame * kFreq / kRate; };
+    const std::vector<int16_t> silence(kPacket * 2, 0);
+    const std::vector<int16_t> tone(kPacket * 2, 4000);
+    AudioTrackHub hub(kOrigin, kFreq, 192, AudioTrackHub::SizeFor(10.0, 192, 0));
+    hub.SetSources({{"A", "a"}}, false);
+    auto clip = hub.BeginClip(qpc_at(0));
+    const auto silent = clip.silent;
+    REQUIRE(!silent.empty());
+
+    for (int64_t f = 0; f < 2 * kRate; f += kPacket) {  // a silent desktop loopback, paced
+        hub.Append(0, silence.data(), silence.size(), qpc_at(f));
+        hub.EncodeThrough(qpc_at(f + kPacket));
+    }
+    for (int64_t f = 2 * kRate; f < 3 * kRate; f += kPacket) {
+        hub.Append(0, tone.data(), tone.size(), qpc_at(f));
+        hub.EncodeThrough(qpc_at(f + kPacket));
+    }
+    const auto tracks = hub.FinishClip(clip, qpc_at(3 * kRate));
+    REQUIRE(tracks.size() == 1);  // the silent span didn't cost the clip its track
+    const double seconds = static_cast<double>(tracks[0].frames.size()) * 1024.0 / kRate;
+    CHECK(seconds > 2.8);
+    CHECK(seconds < 3.1);
+    CHECK(tracks[0].frames[10].data == silent);                    // the silent span, filled
+    CHECK(tracks[0].frames[2 * kRate / 1024 + 10].data != silent);  // the tone, really encoded
+    CHECK(hub.GetLosses().late_frames == 0);
+    CHECK(hub.GetLosses().failed_frames == 0);
+    CHECK(hub.GetLosses().encoder_errors == 0);
+}
+
 TEST_CASE("audio hub: suspended, it drops its encoded audio and memory; resumed, it encodes from now on") {
     constexpr int64_t kFreq   = 10'000'000;
     constexpr int64_t kOrigin = 1'000'000;
@@ -293,7 +326,7 @@ TEST_CASE("audio hub: a whole loopback buffer arriving at once after a silence l
 // device clock running fast for days) used to stay ahead of its own stamps for good: packets behind
 // the write position were concatenated, so every one after the burst landed seconds in the future.
 // Once that lead passed the staging reach, the encoder found nothing for "now" and every clip and
-// recording was silent until Ombra restarted. The stamps win once a packet is that far behind.
+// recording was silent until Onset restarted. The stamps win once a packet is that far behind.
 TEST_CASE("audio hub: a source that ran ahead of its stamps comes back in place") {
     constexpr int64_t kFreq   = 10'000'000;
     constexpr int64_t kOrigin = 1'000'000;

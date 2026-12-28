@@ -511,7 +511,7 @@ TEST_CASE("clip: an app's request during its own open clip extends it; another a
     CHECK(marks(a.monitors.at(0).path) == "tool");
     CHECK(marks(b.monitors.at(0).path) == "other");
 
-    // One clip_saved per file, naming its app and id; only Ombra's own client hears the path.
+    // One clip_saved per file, naming its app and id; only Onset's own client hears the path.
     std::vector<std::string> lines, own_lines;
     REQUIRE(heard.Take(lines));
     REQUIRE(own.Take(own_lines));

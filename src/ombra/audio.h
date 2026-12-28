@@ -57,7 +57,7 @@ struct ProcessLoopbackTarget {
 };
 
 // Per-app source targeting, re-evaluated continuously by the engine's audio target watcher
-// (main.cpp) so a target that starts, exits or relaunches after Ombra is picked up. Pure functions,
+// (main.cpp) so a target that starts, exits or relaunches after Onset is picked up. Pure functions,
 // covered by schematest.
 struct ProcessEntry {
     DWORD        pid        = 0;

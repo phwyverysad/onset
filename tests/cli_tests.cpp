@@ -29,7 +29,12 @@ ProcessResult RunCli(const wchar_t* binary, const std::wstring& args) {
     wchar_t saved[MAX_PATH] = {};
     GetEnvironmentVariableW(L"OMBRA_HOME", saved, MAX_PATH);
     SetEnvironmentVariableW(L"OMBRA_HOME", home.c_str());
+    // The help text follows ui.language; pin English so the checks below hold on any Windows.
+    wchar_t saved_lang[MAX_PATH] = {};
+    GetEnvironmentVariableW(L"OMBRA_UI_LANG", saved_lang, MAX_PATH);
+    SetEnvironmentVariableW(L"OMBRA_UI_LANG", L"en");
     const ProcessResult r = RunProcess(Quote(BuildDir() + binary) + L" " + args, 30000);
+    SetEnvironmentVariableW(L"OMBRA_UI_LANG", saved_lang[0] ? saved_lang : nullptr);
     SetEnvironmentVariableW(L"OMBRA_HOME", saved);
     REQUIRE(r.launched);
     REQUIRE_FALSE(r.timed_out);

@@ -15,6 +15,13 @@ std::wstring WideFromUtf8(const std::string& s);
 int64_t QpcNow();
 int64_t QpcFrequency();
 
+// Asks Windows to treat this process as background work (power throttling / EcoQoS execution
+// speed): the scheduler may run it at lower speed/power when it is not on the critical path,
+// which is exactly the resident recorder between key presses. Windows lifts the throttle on its
+// own when the work demands it, so capture pacing is unaffected. Logged once; a refusal (an old
+// API on some SKU) never stops the caller.
+void ApplyPowerSaving();
+
 // Creates every missing directory in `path`'s parent chain. Returns false (and logs) instead of
 // dying: a save target that can't be created is a failed save, never a dead engine.
 // `error` (nullable) gets the GetLastError of the directory that failed, 0 on success;
@@ -46,6 +53,23 @@ int DisplayRefreshHz(const std::string& device);
 // Windows' "Choose your app mode" (Settings > Personalisation > Colours): true for Light, and when
 // the value can't be read (Windows' own default).
 bool WindowsAppsUseLightTheme();
+
+// The oldest Windows Onset runs on: Windows 10, version 2004 (build 19041) -- the first release
+// with the cursor-capture toggle (GraphicsCaptureSession.IsCursorCaptureEnabled) and
+// WDA_EXCLUDEFROMCAPTURE, past the 1903 floor of the capture interop's monitor target and the
+// high-resolution waitable timer. The installer enforces the same floor (ombra.iss MinVersion,
+// install.ps1). Windows 11-only extras (borderless capture, per-app audio, the compositor-clock
+// wait) are detected at runtime and degrade; they never gate the build.
+inline constexpr int kMinWindowsBuild = 19041;
+
+// HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber (19045 = Windows 10 22H2,
+// 22000 = Windows 11 21H2, 26100 = 24H2): read from the registry, not the version APIs, which
+// compatibility shims cap at Windows 8 for apps without a supportedOS manifest entry. 0 when the
+// value can't be read.
+int OsBuildNumber();
+
+// "Windows 11" from build 22000, "Windows 10" from build 10240, plain "Windows" below or unknown.
+const char* WindowsProductName(int build);
 
 struct ComInit {
     ComInit() { CoInitializeEx(nullptr, COINIT_MULTITHREADED); }

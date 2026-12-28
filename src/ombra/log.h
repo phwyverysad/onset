@@ -1,6 +1,6 @@
 // Logging for the engine, the overlay and the toasts.
 //
-// File: <data_dir>\logs\ombra-YYYYMMDD.log, one per local day, shared by every Ombra process. Each
+// File: <data_dir>\logs\ombra-YYYYMMDD.log, one per local day, shared by every Onset process. Each
 // line is one WriteFile on a FILE_APPEND_DATA handle, so lines from different processes interleave
 // whole, never torn. Line format (scripts/telemetry.py parses it):
 //   [HH:MM:SS.mmm] [LEVEL] [P pid thread] message

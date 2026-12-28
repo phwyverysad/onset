@@ -49,7 +49,7 @@ ChildRun RunThisExe(const std::wstring& args, HANDLE stop, DWORD timeout_ms, DWO
     CloseHandle(write_end);
     if (!created) {
         CloseHandle(read_end);
-        run.error = "couldn't start ombra.exe " + NarrowUtf8(args.substr(0, args.find(L' ')));
+        run.error = "couldn't start onset.exe " + NarrowUtf8(args.substr(0, args.find(L' ')));
         return run;
     }
     // Read while the child runs: its output can pass the pipe's buffer, and a child blocked on a

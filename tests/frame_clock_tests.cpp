@@ -97,3 +97,22 @@ TEST_CASE("ui: the frame clock queues one tick until it's handled, and none once
     SetEvent(g_step);  // let the worker out
     CHECK_FALSE(Entered(100));
 }
+
+TEST_CASE("ui: the frame clock's own wait (compositor clock, DwmFlush on Windows 10) delivers ticks") {
+    // No injected wait: on Windows 11 this is DCompositionWaitForCompositorClock resolved at
+    // runtime, on Windows 10 the DwmFlush fallback -- the path an ordinary build takes on
+    // either OS, and the one that used to stop the exe loading on Windows 10 at all.
+    MessageWindow w;
+    REQUIRE(w.hwnd);
+    FrameClock clock(kTick);
+    clock.Start(w.hwnd);
+    int ticks = 0;
+    for (int i = 0; i < 200 && ticks == 0; ++i) {
+        Sleep(10);
+        ticks = w.TakeTicks();
+    }
+    CHECK(ticks == 1);  // coalesced: one queued until handled, however many frames passed
+    clock.TickHandled();
+    clock.Stop();
+    CHECK(w.TakeTicks() == 0);
+}

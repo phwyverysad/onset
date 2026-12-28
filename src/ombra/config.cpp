@@ -931,7 +931,16 @@ std::wstring ResolveOutputRoot(const std::string& output_root) {
 
 std::wstring RedirectDefaultRoot(const std::wstring& root, const std::wstring& default_root,
                                  const std::wstring& replacement) {
-    return !replacement.empty() && _wcsicmp(root.c_str(), default_root.c_str()) == 0 ? replacement : root;
+    if (replacement.empty()) return root;
+    if (_wcsicmp(root.c_str(), default_root.c_str()) == 0) return replacement;
+    // The previous product name's default folder (Videos\Ombra) is still the default
+    // root a carried-over config holds; redirect it too instead of honoring it literally.
+    const size_t slash = default_root.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+        const std::wstring legacy = default_root.substr(0, slash + 1) + L"Ombra";
+        if (_wcsicmp(root.c_str(), legacy.c_str()) == 0) return replacement;
+    }
+    return root;
 }
 
 std::vector<AudioSourceSpec> ResolveAudioSources(const JsonValue& raw) {

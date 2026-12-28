@@ -70,6 +70,21 @@ public:
     // when the AUDCLNT_BUFFERFLAGS_SILENT flag is set (buffer contents are undefined in that case
     // per WASAPI docs; the caller passes nullptr rather than risk reading garbage).
     void Convert(const uint8_t* data, uint32_t frame_count, std::vector<int16_t>& out) {
+        if (out.empty())
+            out.reserve(needs_resample_ ? static_cast<size_t>(frame_count) * 2 + frame_count / 4 + 64
+                                        : static_cast<size_t>(frame_count) * 2);
+        // Digital silence (a SILENT packet, or zero bytes from an idle loopback) converts to
+        // zeros whatever the format — no per-sample reads, no resampling of zeros. With
+        // resampling the first interval still decays from prev_frame_, so that path stays.
+        if (!needs_resample_) {
+            const size_t bytes = static_cast<size_t>(frame_count) * channels_ * (bits_ / 8);
+            const bool   zeros = !data || std::all_of(data, data + bytes, [](uint8_t b) { return b == 0; });
+            if (zeros) {
+                out.resize(out.size() + static_cast<size_t>(frame_count) * 2, 0);
+                prev_frame_.assign(AudioCapture::kChannels, 0);
+                return;
+            }
+        }
         for (uint32_t i = 0; i < frame_count; ++i) {
             int16_t stereo[2];
             ReadStereoFrame(data, i, stereo);

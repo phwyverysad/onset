@@ -1,37 +1,32 @@
 // Hotkey backends.
 //
-// RegisterHotKey is preferred: it costs nothing until a key is pressed, never misses a short tap,
-// and a delivered WM_HOTKEY counts as this process's input, so the engine may hand the foreground
-// to the overlay (tray.cpp's AllowSetForegroundWindow). A posted WM_HOTKEY from the poll thread
-// carries no such right, and the overlay then has to borrow the foreground, which a fullscreen
-// game minimizing mid-borrow can leave with no window at all. What fails loudly is a combo another
-// process already holds: Alt+F10 is ShadowPlay's save hotkey, Alt+Z the NVIDIA overlay's, and two
-// processes can't RegisterHotKey the same combo.
+// WH_KEYBOARD_LL sees the raw keystroke stream before any single window claims it, so it fires
+// whatever is in front — a fullscreen game included — and regardless of who else registered the
+// combo (the ShadowPlay case: Alt+F10 is ShadowPlay's own default save hotkey too, and two
+// processes can't RegisterHotKey the same combo). RegisterHotKey's own failure mode is worse:
+// a game holding exclusive input via certain DirectInput modes can prevent WM_HOTKEY from ever
+// being delivered while the registration itself succeeds — silent, so nothing to fall back from.
+// Polling GetAsyncKeyState claims no combo and installs nothing, so that class of interference
+// can't intercept it either; it costs a dedicated thread (at most ~0.4% of one core, measured)
+// and a tap shorter than a poll interval can be missed.
 //
 // config's hotkeys.backend picks the policy:
-//   auto            - the default. RegisterHotKey first; a registration failure (including
-//                      ERROR_HOTKEY_ALREADY_REGISTERED) falls that one binding back to polling,
-//                      not the whole process to a fatal exit. Not to the LL hook: that puts this
-//                      process's pump thread in the path of every keystroke the game receives.
-//                      A registered binding is also polled while a game is focused
-//                      (SetForegroundGame): a game can let RegisterHotKey succeed and still keep
-//                      WM_HOTKEY from arriving while it has the focus (League of Legends does;
-//                      raw input's RIDEV_NOHOTKEYS has that effect), and nothing reports it. One
-//                      press then yields a WM_HOTKEY, a polled one or both; PressPairing fires
-//                      it once. Polling only while a game is focused keeps the thread idle
-//                      elsewhere; polling for the whole time it is, rather than until the first
-//                      delivered press, still covers a game that blocks only in some states.
+//   auto            - the default. Per binding, in order: the LL hook, then RegisterHotKey,
+//                      then polling — each step only when the step before it couldn't be
+//                      installed at all, which is the part that can actually be detected.
+//                      A RegisterHotKey binding reached that way is also polled while a game is
+//                      focused (SetForegroundGame): a game can let RegisterHotKey succeed and
+//                      still keep WM_HOTKEY from arriving while it has the focus (League of
+//                      Legends does; raw input's RIDEV_NOHOTKEYS has that effect). One press
+//                      then yields a WM_HOTKEY, a polled one or both; PressPairing fires it
+//                      once. Polling only while a game is focused keeps the thread idle
+//                      elsewhere.
 //   register_hotkey - RegisterHotKey only; a failure is reported to the caller, not silently
 //                      downgraded. Explicit user choice, fail loudly.
 //   ll_hook         - the LL hook only, skipping RegisterHotKey entirely.
-//   poll            - neither of the above: a dedicated thread polls GetAsyncKeyState for each
-//                      bound key (same mechanism OBS uses — libobs/obs-windows.c's vk_down(),
-//                      polled by a generic hotkey thread — rather than RegisterHotKey's
-//                      window-message delivery or WH_KEYBOARD_LL's hook callback). A plain state
-//                      query claims no combo and installs no hook/message registration, so a game
-//                      that keeps WM_HOTKEY from arriving can't intercept it. It costs a dedicated thread (at
-//                      most ~0.4% of one core, measured), a tap shorter than a poll interval can be
-//                      missed, and the overlay key loses the foreground right (above).
+//   poll            - a dedicated thread polls GetAsyncKeyState for each bound key (same
+//                      mechanism OBS uses — libobs/obs-windows.c's vk_down(), polled by a
+//                      generic hotkey thread).
 //
 // Every binding's outcome is logged once at Register() time ("the log must say which
 // path is live").
@@ -46,10 +41,11 @@
 // HOOK PROC DISCIPLINE, same as controller.h's OnForegroundChanged: Windows silently unhooks a
 // WH_KEYBOARD_LL callback that runs long enough to exceed LowLevelHooksTimeout, and a silently
 // unhooked callback is indistinguishable from an idle one — the hook proc only latches modifier
-// state and calls the bound action, and every action registered here must itself return quickly
-// (spawn a thread for real work, as OnHotkey already does for saves). CallNextHookEx is always
-// called, never swallowed: a recorder eating keystrokes out from under a game is worse than a
-// hotkey firing in both this process and whatever else is also bound to it.
+// state and posts WM_HOTKEY to the pump thread (no action ever runs inside the hook), and every
+// action registered here must itself return quickly (spawn a thread for real work, as OnHotkey
+// already does for saves). CallNextHookEx is always called, never swallowed: a recorder eating
+// keystrokes out from under a game is worse than a hotkey firing in both this process and
+// whatever else is also bound to it.
 #pragma once
 
 #include <windows.h>

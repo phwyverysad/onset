@@ -1,7 +1,7 @@
 // Instance isolation (paths.h) and the pipe transport (pipe.h), no GPU and no engine.
 //
 // The harness runs under its own OMBRA_HOME (test_env.cpp), so the pipe tests behave the same
-// whether or not the real Ombra is running on this machine. Several of them exist to prove that.
+// whether or not the real Onset is running on this machine. Several of them exist to prove that.
 
 #include <doctest/doctest.h>
 
@@ -34,8 +34,8 @@ namespace ombra::test {
 
 namespace {
 
-constexpr wchar_t kInstalledPipe[]  = LR"(\\.\pipe\OmbraEngine)";
-constexpr wchar_t kInstalledMutex[] = L"Local\\OmbraEnginePipeInstance";
+constexpr wchar_t kInstalledPipe[]  = LR"(\\.\pipe\OnsetEngine)";
+constexpr wchar_t kInstalledMutex[] = L"Local\\OnsetEnginePipeInstance";
 
 std::wstring Expand(const wchar_t* s) {
     wchar_t buf[MAX_PATH];
@@ -261,8 +261,8 @@ TEST_CASE("instance: without OMBRA_HOME, the installed names and folders") {
     // engine and UI must keep finding each other.
     CHECK(p.pipe_name == kInstalledPipe);
     CHECK(p.instance_mutex == kInstalledMutex);
-    CHECK(p.config_dir == Expand(L"%APPDATA%\\Ombra"));
-    CHECK(p.data_dir == Expand(L"%LOCALAPPDATA%\\Ombra"));
+    CHECK(p.config_dir == Expand(L"%APPDATA%\\Onset"));
+    CHECK(p.data_dir == Expand(L"%LOCALAPPDATA%\\Onset"));
 }
 
 TEST_CASE("instance: OMBRA_HOME moves every folder and renames the pipe and mutex") {
@@ -293,14 +293,14 @@ TEST_CASE("instance: one folder is one instance however it's spelled; two folder
 }
 
 TEST_CASE("instance: the test harness itself runs isolated") {
-    // If this fails, every other test in this binary is talking to the real Ombra instance.
+    // If this fails, every other test in this binary is talking to the real Onset instance.
     REQUIRE(Instance().isolated);
     CHECK(Instance().config_dir == TestRoot());
     CHECK(Instance().pipe_name != kInstalledPipe);
 }
 
 TEST_CASE("pipe: an installed engine holding its instance lock doesn't stop an isolated server") {
-    // What a resident engine holds. If the real Ombra is running this opens its existing mutex,
+    // What a resident engine holds. If the real Onset is running this opens its existing mutex,
     // which is the same situation; nothing is created on the real pipe name.
     HANDLE installed_lock = CreateMutexW(nullptr, FALSE, kInstalledMutex);
     REQUIRE(installed_lock != nullptr);
@@ -490,7 +490,7 @@ TEST_CASE("pipe api: hello, then requests reach the API handler with type and id
     CHECK(StrOf(resp, "app") == "Test App");
     const JsonValue* self = resp.Find("self");
     CHECK((self && self->type == JsonValue::Type::Bool && self->b));
-    const JsonValue* command_line = resp.Find("command_line");  // this process counts as Ombra's own
+    const JsonValue* command_line = resp.Find("command_line");  // this process counts as Onset's own
     CHECK((command_line && command_line->type == JsonValue::Type::Bool && command_line->b));
     CHECK(s.internal.load() == 0);
 }
@@ -625,29 +625,45 @@ TEST_CASE("pipe: the internal surface is refused to a client the gate doesn't pa
     CHECK(s.internal.load() == 0);
 }
 
-TEST_CASE("pipe: the internal gate's default passes only ombra-ui.exe beside this image") {
+TEST_CASE("pipe: the internal gate's default passes only onset-ui.exe beside this image") {
     wchar_t self[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
     REQUIRE(n > 0);
     std::wstring dir(self, n);
     dir.erase(dir.find_last_of(L'\\') + 1);
-    CHECK(IsSiblingOverlay(dir + L"ombra-ui.exe"));
-    CHECK(IsSiblingOverlay(dir + L"OMBRA-UI.EXE"));
-    CHECK_FALSE(IsSiblingOverlay(dir + L"ombra-ui.exe.bak"));
-    CHECK_FALSE(IsSiblingOverlay(dir + L"sub\\ombra-ui.exe"));
-    CHECK_FALSE(IsSiblingOverlay(L"C:\\Elsewhere\\ombra-ui.exe"));
+    // The merged build ships no onset-ui.exe beside the tests; the sibling check compares by
+    // file identity, so stand in a dummy for it (removed again below).
+    const std::wstring dummy = dir + L"onset-ui.exe";
+    bool made_dummy = false;
+    if (GetFileAttributesW(dummy.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (HANDLE h = CreateFileW(dummy.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr)) {
+            made_dummy = h != INVALID_HANDLE_VALUE;
+            if (made_dummy) CloseHandle(h);
+        }
+    }
+    struct DummyGuard {
+        std::wstring path;
+        bool         made;
+        ~DummyGuard() { if (made) DeleteFileW(path.c_str()); }
+    } guard{dummy, made_dummy};
+    CHECK(IsSiblingOverlay(dir + L"onset-ui.exe"));
+    CHECK(IsSiblingImage(dir + L"onset.exe", L"onset.exe"));  // a sibling --ui against this engine
+    CHECK(IsSiblingOverlay(dir + L"ONSET-UI.EXE"));
+    CHECK_FALSE(IsSiblingOverlay(dir + L"onset-ui.exe.bak"));
+    CHECK_FALSE(IsSiblingOverlay(dir + L"sub\\onset-ui.exe"));
+    CHECK_FALSE(IsSiblingOverlay(L"C:\\Elsewhere\\onset-ui.exe"));
     CHECK_FALSE(IsSiblingOverlay(L""));
     CHECK_FALSE(IsSiblingOverlay(std::wstring(self, n)));  // a real file, but not the overlay
     // The same file under another spelling still passes: identity, not path text.
     wchar_t short_path[MAX_PATH * 2];
-    const DWORD s = GetShortPathNameW((dir + L"ombra-ui.exe").c_str(), short_path, MAX_PATH * 2);
+    const DWORD s = GetShortPathNameW((dir + L"onset-ui.exe").c_str(), short_path, MAX_PATH * 2);
     if (s > 0 && s < MAX_PATH * 2) CHECK(IsSiblingOverlay(std::wstring(short_path, s)));
-    CHECK(IsSiblingOverlay(L"\\\\?\\" + dir + L"ombra-ui.exe"));
+    CHECK(IsSiblingOverlay(L"\\\\?\\" + dir + L"onset-ui.exe"));
 }
 
 TEST_CASE("pipe api: app connections are capped; a closed one frees its place") {
     TwoSurfaceServer s;
-    std::atomic<bool> as_command_line{false};  // this process is otherwise Ombra's own command line
+    std::atomic<bool> as_command_line{false};  // this process is otherwise Onset's own command line
     s.server_.SetCommandLineGate([&](DWORD, const std::wstring&) { return as_command_line.load(); });
     REQUIRE(s.server_.Start());
     std::vector<std::unique_ptr<RawPipeClient>> apps;
@@ -666,7 +682,7 @@ TEST_CASE("pipe api: app connections are capped; a closed one frees its place") 
         CHECK(StrOf(resp, "error") == "too_many_connections");
         CHECK(extra.ServerClosed());
     }
-    // Ombra's command line is never locked out by apps holding every place.
+    // Onset's command line is never locked out by apps holding every place.
     {
         as_command_line = true;
         RawPipeClient cli;
@@ -936,7 +952,7 @@ public:
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = DefWindowProcW;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"OmbraTestEventSink";
+        wc.lpszClassName = L"OnsetTestEventSink";
         RegisterClassExW(&wc);
         hwnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     }
@@ -1013,7 +1029,7 @@ struct HandedOver {
     HANDLE client = INVALID_HANDLE_VALUE;
     HandedOver() {
         static int         seq  = 0;
-        const std::wstring name = L"\\\\.\\pipe\\OmbraHandedOverTest-" + std::to_wstring(GetCurrentProcessId()) +
+        const std::wstring name = L"\\\\.\\pipe\\OnsetHandedOverTest-" + std::to_wstring(GetCurrentProcessId()) +
                                   L"-" + std::to_wstring(++seq);
         server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                   PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
@@ -1066,7 +1082,7 @@ TEST_CASE("pipe addons: a handed-over connection is the add-on its launch record
 
     // The kernel sees this process as the client, which the command-line gate admits: the record
     // wins, and the hello's "app" is ignored.
-    REQUIRE(client.Send(ApiHello(kApiVersionMax, "Ombra Command Line")));
+    REQUIRE(client.Send(ApiHello(kApiVersionMax, "Onset Command Line")));
     REQUIRE(OkIs(client.Receive(), true));
     REQUIRE(client.Send(Request("status", 2)));
     const JsonValue status = client.Receive();

@@ -34,6 +34,8 @@ struct WindowCandidate {
     bool         foreground     = false;
     bool         covers_monitor = false;  // fills its monitor (borderless or exclusive fullscreen)
     int64_t      area = 0;                // window rect, px
+    int32_t      width = 0;               // window rect, px (the normal position when minimized)
+    int32_t      height = 0;
 };
 
 bool WindowMatchesTarget(const WindowTarget& target, const WindowCandidate& w);
@@ -70,7 +72,7 @@ WindowSwitchAction StepWindowSwitch(WindowSwitchState& state, uint64_t want, uin
                                     bool current_exists, int64_t now_ms, int64_t settle_ms);
 
 // Visible, unowned, non-tool, non-cloaked top-level windows in z-order, excluding the shell and
-// Ombra's own processes: the same filter an alt-tab list uses.
+// Onset's own processes: the same filter an alt-tab list uses.
 std::vector<WindowCandidate> SnapshotTargetWindows();
 
 // L"E:/Games/Example/Game/" -> L"e:\games\example\game".

@@ -129,7 +129,7 @@ struct MarkerReach {
 };
 MarkerReach MarkerReachAt(const std::vector<SaveContext*>& contexts, int64_t qpc);
 
-// Ombra's "clip saved" marker at `qpc` (the moment saved), labelled with the app that asked for the
+// Onset's "clip saved" marker at `qpc` (the moment saved), labelled with the app that asked for the
 // clip (empty: the user). Called once per action, after its files collected their markers: a clip
 // doesn't carry its own.
 void PlaceClipSavedMarker(const std::vector<SaveContext*>& contexts, int64_t qpc, const std::string& app);

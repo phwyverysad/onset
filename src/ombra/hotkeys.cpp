@@ -62,12 +62,29 @@ HotkeyManager::RegisterResult HotkeyManager::RegisterPolled(int id, HotkeyBindin
 }
 
 HotkeyManager::RegisterResult HotkeyManager::Register(int id, HotkeyBinding binding) {
-    RegisterResult result;
     const std::string name = binding.name;
 
-    if (policy_ == HotkeyPolicy::kPolling) return RegisterPolled(id, std::move(binding));
+    auto try_hook = [&]() -> RegisterResult {
+        RegisterResult result;
+        if (!EnsureHookInstalled()) return result;
+        Log::Info("hotkey %s -> WH_KEYBOARD_LL", name.c_str());
+        RegisteredHotkey rh;
+        rh.id          = id;
+        rh.binding     = binding;
+        rh.via_ll_hook = true;
+        rh.pressed     = HeldNow(rh.binding);
+        {
+            std::lock_guard<std::mutex> lock(bindings_mutex_);
+            bindings_.push_back(std::move(rh));
+        }
+        result.ok          = true;
+        result.via_ll_hook = true;
+        return result;
+    };
 
-    if (policy_ != HotkeyPolicy::kLowLevelHook) {
+    DWORD rhk_err = 0;
+    auto  try_register = [&]() -> RegisterResult {
+        RegisterResult result;
         if (RegisterHotKey(target_, id, binding.mods | MOD_NOREPEAT, binding.vk)) {
             // auto also polls it while a game is focused (the header comment).
             const bool shadowed = policy_ == HotkeyPolicy::kAuto && EnsurePollingStarted();
@@ -75,7 +92,7 @@ HotkeyManager::RegisterResult HotkeyManager::Register(int id, HotkeyBinding bind
                       shadowed ? ", polled too while a game is focused" : "");
             RegisteredHotkey rh;
             rh.id          = id;
-            rh.binding     = std::move(binding);
+            rh.binding     = binding;
             rh.via_ll_hook = false;
             rh.shadowed    = shadowed;
             {
@@ -91,44 +108,48 @@ HotkeyManager::RegisterResult HotkeyManager::Register(int id, HotkeyBinding bind
             result.via_ll_hook = false;
             return result;
         }
-        const DWORD err = GetLastError();
-        if (policy_ == HotkeyPolicy::kRegisterHotKey) {
-            // Explicit user choice: fail loudly, no fallback.
-            Log::Error("hotkey %s: RegisterHotKey failed (err=%lu), backend=register_hotkey — no "
-                       "fallback", name.c_str(), err);
-            result.ok = false;
+        rhk_err = GetLastError();
+        return result;
+    };
+
+    switch (policy_) {
+        case HotkeyPolicy::kPolling:
+            return RegisterPolled(id, std::move(binding));
+        case HotkeyPolicy::kLowLevelHook: {
+            RegisterResult result = try_hook();
+            if (!result.ok) Log::Error("hotkey %s: could not install WH_KEYBOARD_LL", name.c_str());
             return result;
         }
-        // auto: including ERROR_HOTKEY_ALREADY_REGISTERED (ShadowPlay holds Alt+F10, the NVIDIA
-        // overlay Alt+Z). Polling still sees the keys whoever registered the combo, and unlike the
-        // LL hook it puts nothing in the path of every keystroke the game receives.
-        Log::Warn("hotkey %s: RegisterHotKey failed (err=%lu) — falling back to polling",
-                  name.c_str(), err);
-        return RegisterPolled(id, std::move(binding));
+        case HotkeyPolicy::kRegisterHotKey: {
+            RegisterResult result = try_register();
+            if (!result.ok) {
+                // Explicit user choice: fail loudly, no fallback.
+                Log::Error("hotkey %s: RegisterHotKey failed (err=%lu), backend=register_hotkey — no "
+                           "fallback", name.c_str(), rhk_err);
+            }
+            return result;
+        }
+        case HotkeyPolicy::kAuto: {
+            // Hardware level first: the LL hook sees the raw keystroke stream before any single
+            // window claims it, so it fires under a fullscreen game and regardless of who else
+            // registered the combo (the ShadowPlay case). RegisterHotKey next (some titles'
+            // anti-cheat silences its delivery while its registration succeeds, which is why it
+            // is not first), polling last — it always works by state query.
+            RegisterResult result = try_hook();
+            if (result.ok) return result;
+            Log::Warn("hotkey %s: WH_KEYBOARD_LL unavailable — falling back to RegisterHotKey", name.c_str());
+            result = try_register();
+            if (result.ok) return result;
+            Log::Warn("hotkey %s: RegisterHotKey failed (err=%lu) — falling back to polling", name.c_str(), rhk_err);
+            return RegisterPolled(id, std::move(binding));
+        }
     }
-
-    if (!EnsureHookInstalled()) {
-        Log::Error("hotkey %s: could not install WH_KEYBOARD_LL", name.c_str());
-        result.ok = false;
-        return result;
-    }
-    Log::Info("hotkey %s -> WH_KEYBOARD_LL", name.c_str());
-    RegisteredHotkey rh;
-    rh.id          = id;
-    rh.binding     = std::move(binding);
-    rh.via_ll_hook = true;
-    rh.pressed     = HeldNow(rh.binding);
-    {
-        std::lock_guard<std::mutex> lock(bindings_mutex_);
-        bindings_.push_back(std::move(rh));
-    }
-    result.ok          = true;
-    result.via_ll_hook = true;
-    return result;
+    return {};
 }
 
 bool HotkeyManager::EnsureHookInstalled() {
     if (ll_hook_) return true;
+    pump_thread_       = GetCurrentThreadId();  // a hook-only manager still needs somewhere to post
     s_active_for_hook_ = this;
     ll_hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, &HotkeyManager::LowLevelKeyboardProc,
                                   GetModuleHandleW(nullptr), 0);
@@ -146,7 +167,12 @@ void HotkeyManager::DispatchWmHotkey(WPARAM id, LPARAM lparam, DWORD time) {
     {
         std::lock_guard<std::mutex> lock(bindings_mutex_);
         for (auto& rh : bindings_) {
-            if (rh.via_ll_hook || rh.id != static_cast<int>(id)) continue;
+            if (rh.id != static_cast<int>(id)) continue;
+            if (rh.via_ll_hook) {
+                // The LL hook posts its press here (lParam 0); it is never polled, so no pairing.
+                action = rh.binding.action;
+                break;
+            }
             if (rh.shadowed) {
                 const bool polled = lparam == 0;
                 if (!(polled ? rh.pairing.Polled(time) : rh.pairing.Delivered(time))) break;
@@ -181,7 +207,7 @@ LRESULT CALLBACK HotkeyManager::LowLevelKeyboardProc(int code, WPARAM wparam, LP
     // Latch-and-return: this must stay fast enough that Windows never decides to silently unhook
     // it (LowLevelHooksTimeout) — see the header's discipline comment. All it does is read the vk
     // out of the OS-owned struct and hand off; OnLowLevelKeyEvent does the (still cheap) matching
-    // and calls into whatever action was registered, which is itself required to return quickly.
+    // and posts the press to the pump thread, so no action ever runs inside the hook.
     if (code == HC_ACTION && s_active_for_hook_) {
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         if (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) {
@@ -198,9 +224,10 @@ LRESULT CALLBACK HotkeyManager::LowLevelKeyboardProc(int code, WPARAM wparam, LP
 
 void HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
     // Uncontended-lock cost here is nanoseconds, far under LowLevelHooksTimeout — see the header's
-    // hook-proc discipline comment for the budget this must still fit inside.
-    // Actions run after the lock is dropped: one that rebinds would take this mutex again.
-    std::vector<std::function<void()>> fire;
+    // hook-proc discipline comment for the budget this must still fit inside. A press is posted,
+    // not run: the action belongs on the pump thread, like every other backend's, and the hook
+    // proc itself must return at once or Windows silently unhooks it.
+    std::vector<int> fire;
     {
         std::lock_guard<std::mutex> lock(bindings_mutex_);
         if (down) {
@@ -214,7 +241,7 @@ void HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
                         // RegisterHotKey's MOD_NOREPEAT has no LL-hook equivalent — the hook delivers
                         // every OS key-repeat WM_KEYDOWN, so `pressed` is this backend's own
                         // no-repeat edge, or a held key would spam the action.
-                        if (rh.binding.action) fire.push_back(rh.binding.action);
+                        fire.push_back(rh.id);
                     }
                 }
             }
@@ -224,7 +251,11 @@ void HotkeyManager::OnLowLevelKeyEvent(UINT vk, bool down) {
             }
         }
     }
-    for (auto& action : fire) action();
+    for (const int id : fire) {
+        const BOOL posted = target_ ? PostMessageW(target_, WM_HOTKEY, id, 0)
+                                    : PostThreadMessageW(pump_thread_, WM_HOTKEY, id, 0);
+        if (!posted) Log::Error("hotkey id %d: could not reach the pump thread (err=%lu)", id, GetLastError());
+    }
 }
 
 bool HotkeyManager::EnsurePollingStarted() {

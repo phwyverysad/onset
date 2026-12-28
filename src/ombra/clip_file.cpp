@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>  // PosterPathForClip
 #include <cstring>
 #include <functional>
 #include <numeric>
@@ -570,6 +571,11 @@ bool ReadClipAudio(const std::wstring& src, double start_s, double end_s, const 
     if (!f.Open()) { error = "could not open the file"; return false; }
     if (!ReadMovie(f, m, error)) return false;
     return CutAudio(f, m, start_s, end_s, keep_audio, out, error);
+}
+
+std::wstring PosterPathForClip(const std::wstring& clip_path) {
+    std::filesystem::path p(clip_path);
+    return (p.parent_path() / (p.stem().wstring() + L".poster.png")).wstring();
 }
 
 bool ReadClipInfo(const std::wstring& path, ClipInfo& out, std::string* error) {

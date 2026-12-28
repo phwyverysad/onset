@@ -726,7 +726,7 @@ TEST_CASE("ui: Capture > Video is a Recording card, then the Displays card; When
     REQUIRE(what);
     CHECK(what->options.front() == L"Displays");
     CHECK(displays->title == L"Displays");
-    CHECK(displays->help.find(L"restarts Ombra") != std::wstring::npos);
+    CHECK(displays->help.find(L"restarts Onset") != std::wstring::npos);
     CHECK(CardScreens(displays).size() == 2);
 
     auto when_to_record_shown = [&] {
@@ -2055,8 +2055,7 @@ TEST_CASE("ui: Home's Record tile starts from now or seconds back, and shows the
     status.Set("enabled", JsonValue::MakeBool(true));
     status.Set("armed", JsonValue::MakeBool(true));
     screen.UpdateState(&status, &config);
-    REQUIRE(host.sent.size() == 1);
-    CHECK(host.sent[0].Find("type")->str == "update_status");  // Home's look for a newer release
+    CHECK(host.sent.empty());  // Home no longer asks update_status
     host.sent.clear();
 
     RecordTileControl& tile = screen.RecordTileForTest();
@@ -2152,9 +2151,8 @@ TEST_CASE("ui: Home's Record tile opens on the last pick, and a config older tha
     screen.UpdateState(&status, &on);
     CHECK(screen.RecordTileForTest().from.selected == 1);
     CHECK(screen.RecordTileForTest().from.options[1] == L"30 s ago");
-    // Reading the pick writes nothing (Home only asks update_status).
-    REQUIRE(host.sent.size() == 1);
-    CHECK(host.sent[0].Find("type")->str == "update_status");
+    // Reading the pick writes nothing (and Home no longer asks update_status).
+    CHECK(host.sent.empty());
     host.sent.clear();
 
     // Picked Now; a config fetched before that write was answered still says 30 s ago.
@@ -2706,7 +2704,7 @@ TEST_CASE("ui: Home offers an update only once there is one to take") {
     CHECK(v.notes_more);
 }
 
-TEST_CASE("ui: Home's update plate opens the notes, which scroll and answer like a modal") {
+TEST_CASE("ui: Home no longer shows an update plate, and asks no update_status") {
     HeadlessDraw h(1280, 800);
     REQUIRE(h.ok);
     struct SentHost : FakeScreenHost {
@@ -2726,12 +2724,24 @@ TEST_CASE("ui: Home's update plate opens the notes, which scroll and answer like
     v.kind = "installer";
     v.current = "0.2.7";
     v.latest = "0.2.9";
-    std::string long_body;
-    for (int i = 0; i < 40; ++i) long_body += "- A change worth a line of its own, number " + std::to_string(i) + ".\n";
-    v.notes = {{"0.2.9", long_body}, {"0.2.8", "### Fixed\n- One fix."}};
+    v.notes = {{"0.2.9", "- A change worth a line of its own."}};
     screen.SeedUpdateForSnapshot(v);
-    CHECK(screen.Measure(1280, 800, 1.0f).height > plain);  // the plate's room under the tiles
+    CHECK(screen.Measure(1280, 800, 1.0f).height == doctest::Approx(plain));  // no plate added
+
+    // A real status refresh doesn't ask the engine about updates from Home either.
+    JsonValue status = JsonValue::MakeObject();
+    status.Set("armed", JsonValue::MakeBool(true));
+    status.Set("enabled", JsonValue::MakeBool(true));
+    status.Set("target", JsonValue::MakeStr("monitor"));
+    host.sent.clear();
+    screen.UpdateState(&status, nullptr);
     screen.Layout(D2D1::RectF(0, 0, 1280, 800), 1.0f);
+    bool asked_update = false;
+    for (const auto& r : host.sent) {
+        const auto* t = r.Find("type");
+        if (t && t->type == JsonValue::Type::String && t->str == "update_status") asked_update = true;
+    }
+    CHECK_FALSE(asked_update);
 
     DrawProbe probe(h.theme.dwrite.Get());
     g_draw_probe = &probe;
@@ -2739,46 +2749,12 @@ TEST_CASE("ui: Home's update plate opens the notes, which scroll and answer like
     screen.Draw(h.dc.Get(), host.GetTheme(), 1.0f);
     REQUIRE(SUCCEEDED(h.dc->EndDraw()));
     g_draw_probe = nullptr;
-    const DrawnText* head = nullptr;
-    const DrawnText* update_now = nullptr;
     for (const auto& t : probe.texts) {
-        if (t.text == L"Ombra 0.2.9 is ready") head = &t;
-        if (t.text == L"Update now") update_now = &t;
+        CHECK(t.text != L"Onset 0.2.9 is ready");
+        CHECK(t.text != L"Update now");
+        CHECK(t.text != L"Download");
+        CHECK(t.text != L"What's new");
     }
-    REQUIRE(head);
-    REQUIRE(update_now);
-    CHECK(head->rect.top > screen.HintBarBoundsForTest().bottom);  // under the hint's plate
-
-    // Update now opens the notes first; nothing reaches the engine until the sheet's own button.
-    const D2D1_POINT_2F at{(update_now->rect.left + update_now->rect.right) / 2, (update_now->rect.top + update_now->rect.bottom) / 2};
-    host.sent.clear();
-    screen.OnMouseDown(at);
-    screen.OnMouseUp(at);
-    REQUIRE(host.sheet);
-    CHECK(host.sent.empty());
-    auto* sheet = dynamic_cast<NotesSheet*>(host.sheet.get());
-    REQUIRE(sheet);
-    CHECK(sheet->subtitle == L"You have 0.2.7. 2 releases since.");
-    REQUIRE(sheet->sections.size() == 2);
-    CHECK(sheet->sections[0].heading == L"Ombra 0.2.9");
-    CHECK(sheet->sections[0].blocks.size() == 40);
-
-    // Taller than the window: the notes scroll inside a card that fits it.
-    sheet->visible = true;
-    sheet->bounds = D2D1::RectF(0, 0, 1280, 800);
-    h.Draw(*sheet);
-    CHECK(sheet->MaxScroll() > 0);
-    CHECK(sheet->ViewForTest().bottom < 800);
-    CHECK(sheet->OnWheel({}, -3.0f));
-    CHECK(sheet->Scroll() == doctest::Approx(120.0f));
-    CHECK(sheet->OnWheel({}, 30.0f));  // back to the top, no further
-    CHECK(sheet->Scroll() == 0.0f);
-    CHECK_FALSE(sheet->OnWheel({}, 1.0f));
-    CHECK(sheet->OnKeyDown(VK_END));
-    CHECK(sheet->Scroll() == doctest::Approx(sheet->MaxScroll()));
-    CHECK(sheet->last_result == ModalDialog::Result::None);
-    CHECK(sheet->OnKeyDown(VK_ESCAPE));
-    CHECK(sheet->last_result == ModalDialog::Result::Cancel);
 }
 
 TEST_CASE("ui: Home says a game in exclusive fullscreen can't be recorded, and offers the fix") {
@@ -2908,11 +2884,13 @@ TEST_CASE("ui: Home says a game in exclusive fullscreen can't be recorded, and o
         for (const auto& block : section.blocks) CHECK(block.text.find(L"paused") == std::wstring::npos);
     }
 
-    // Switched off: nothing to fix, and the update has its plate back.
+    // Switched off: nothing to fix, and no update plate either (Home's update plate was removed).
     status("game", false, false, "user", false);
     texts = draw();
     CHECK_FALSE(find(texts, kHeadline));
-    CHECK(find(texts, L"Ombra 0.2.9 is ready"));
+    CHECK_FALSE(find(texts, L"Onset 0.2.9 is ready"));
+    CHECK_FALSE(find(texts, L"Ombra 0.2.9 is ready"));
+    CHECK_FALSE(find(texts, L"What's new"));
 }
 
 bool Near(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
@@ -5660,7 +5638,7 @@ TEST_CASE("clips: an isolated instance lists its own clips folder, grouped by ga
 
     FakeScreenHost host;
     ClipsScreen clips(&host);
-    clips.Open(L"C:\\Users\\Owner\\Videos\\Ombra");  // never listed: this is an isolated instance
+    clips.Open(L"C:\\Users\\Owner\\Videos\\Onset");  // never listed: this is an isolated instance
     CHECK(clips.Root() == sandbox);
     REQUIRE(clips.ClipCount() == 2);
 
@@ -5679,6 +5657,160 @@ TEST_CASE("clips: an isolated instance lists its own clips folder, grouped by ga
     clips.ApplyListForTest({1});  // its new index 0 left, so the other file remains
     CHECK_FALSE(clips.PlayerOpen());
     CHECK(clips.ClipCount() == 1);
+}
+
+// Screenshots (the screenshot hotkey's PNGs) share the clips folder and now share this grid:
+// listed beside the mp4s, their .poster.png sidecars never listed on their own, and opening one
+// shows the still image with no player or trim behind it (transport keys are inert).
+TEST_CASE("clips: a screenshot PNG lists beside the clips and opens as a still image") {
+    const std::wstring sandbox = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(sandbox.c_str(), nullptr);
+    const size_t before = [&] {
+        FakeScreenHost host;
+        ClipsScreen clips(&host);
+        clips.Open(L"");
+        return clips.ClipCount();
+    }();
+
+    const std::vector<uint8_t> pixels(64 * 36 * 4, 0x80);
+    const std::wstring shot = sandbox + L"\\Desktop 2026-10-19 12-00-00.png";
+    REQUIRE(ombra::WriteBgraPng(shot, 64, 36, 64 * 4, pixels));
+    REQUIRE(ombra::WriteBgraPng(sandbox + L"\\Desktop 2026-10-19 12-00-00.poster.png", 64, 36, 64 * 4, pixels));
+
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    CHECK(clips.ClipCount() == before + 1);  // the screenshot joined; its poster did not
+    const auto names = clips.GridNamesForTest(0);
+    CHECK(std::find(names.begin(), names.end(), L"Desktop 2026-10-19 12-00-00.png") != names.end());
+    CHECK(std::find_if(names.begin(), names.end(), [](const std::wstring& n) {
+              return n.find(L".poster.") != std::wstring::npos;
+          }) == names.end());
+
+    int shot_index = -1;
+    for (size_t i = 0; i < clips.ClipCount(); ++i)
+        if (clips.ClipPathForTest(static_cast<int>(i)) == shot) shot_index = static_cast<int>(i);
+    REQUIRE(shot_index >= 0);
+    clips.OpenClipForTest(shot_index);
+    CHECK(clips.PlayerOpen());
+    clips.OnKeyDown(VK_SPACE);  // inert on a still: no crash, still open
+    CHECK(clips.PlayerOpen());
+    CHECK(clips.OnKeyDown(VK_ESCAPE));
+    CHECK_FALSE(clips.PlayerOpen());
+}
+
+TEST_CASE("clips: a capture landing while the library is open appears on the next tick") {
+    const std::wstring sandbox = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(sandbox.c_str(), nullptr);
+
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    const size_t before = clips.ClipCount();
+    clips.OnStatusTick();  // learns the folder signature (Open already listed it)
+    CHECK(clips.ClipCount() == before);
+
+    // A screenshot taken elsewhere (the engine) while this page stays open.
+    const std::wstring name = L"Desktop 2099-01-01 00-00-" + std::to_wstring(GetTickCount64()) + L".png";
+    const std::wstring shot = sandbox + L"\\" + name;
+    const std::vector<uint8_t> pixels(64 * 36 * 4, 0x40);
+    REQUIRE(ombra::WriteBgraPng(shot, 64, 36, 64 * 4, pixels));
+
+    clips.OnStatusTick();
+    CHECK(clips.ClipCount() == before + 1);
+    bool listed = false;
+    for (size_t i = 0; i < clips.ClipCount(); ++i)
+        if (clips.ClipPathForTest(static_cast<int>(i)) == shot) listed = true;
+    CHECK(listed);
+
+    clips.OnStatusTick();  // nothing new: no reload, count holds
+    CHECK(clips.ClipCount() == before + 1);
+    DeleteFileW(shot.c_str());  // keep the shared sandbox as it was
+}
+
+TEST_CASE("clips: alt+drag pans a zoomed screenshot instead of annotating") {
+    ombra::ComInit com;  // WIC writes need COM on this thread when run standalone
+    const std::wstring sandbox = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(sandbox.c_str(), nullptr);
+    const std::wstring name = L"Desktop 2099-01-01 01-00-" + std::to_wstring(GetTickCount64()) + L".png";
+    const std::wstring shot = sandbox + L"\\" + name;
+    const std::vector<uint8_t> pixels(400 * 200 * 4, 0x80);
+    REQUIRE(ombra::WriteBgraPng(shot, 400, 200, 400 * 4, pixels));
+
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    int idx = -1;
+    for (size_t i = 0; i < clips.ClipCount(); ++i)
+        if (clips.ClipPathForTest(static_cast<int>(i)) == shot) idx = static_cast<int>(i);
+    REQUIRE(idx >= 0);
+    clips.OpenClipForTest(idx);
+    clips.Layout(D2D1::RectF(0, 0, 1200, 800), 1.0f);
+    clips.SetAnnotToolForTest(1);  // Rectangle armed: a plain press in the picture would draw
+
+    auto send_key = [](UINT vk, bool down) {
+        INPUT in{};
+        in.type       = INPUT_KEYBOARD;
+        in.ki.wVk     = static_cast<WORD>(vk);
+        in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+    };
+    send_key(VK_CONTROL, true);
+    clips.OnMouseWheel(3.0f);  // ctrl+wheel zooms (to the pointer)
+    send_key(VK_CONTROL, false);
+    REQUIRE(clips.AnnotZoomForTest() > 1.2f);
+
+    const D2D1_RECT_F before = clips.AnnotDstForTest();
+    const D2D1_POINT_2F centre{(before.left + before.right) * 0.5f, (before.top + before.bottom) * 0.5f};
+    send_key(VK_MENU, true);  // Alt held, as a hand on the keyboard
+    CHECK(clips.OnMouseDown(centre));
+    CHECK(clips.OnMouseMove(D2D1::Point2F(centre.x + 40.0f, centre.y + 25.0f)));
+    CHECK(clips.OnMouseUp(D2D1::Point2F(centre.x + 40.0f, centre.y + 25.0f)));
+    send_key(VK_MENU, false);
+    const D2D1_RECT_F after = clips.AnnotDstForTest();
+    CHECK(after.left != before.left);      // the picture followed the drag...
+    CHECK(clips.AnnotCountForTest() == 0);  // ...and nothing was drawn
+    DeleteFileW(shot.c_str());
+}
+
+TEST_CASE("clips: ctrl+click and ctrl+a build a grid selection, esc clears it") {
+    ombra::ComInit com;  // WIC writes need COM on this thread when run standalone
+    const std::wstring sandbox = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(sandbox.c_str(), nullptr);
+    const std::wstring name = L"Desktop 2099-01-01 02-00-" + std::to_wstring(GetTickCount64()) + L".png";
+    const std::wstring shot = sandbox + L"\\" + name;
+    const std::vector<uint8_t> pixels(64 * 36 * 4, 0x60);
+    REQUIRE(ombra::WriteBgraPng(shot, 64, 36, 64 * 4, pixels));
+
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    clips.Layout(D2D1::RectF(0, 0, 1200, 800), 1.0f);
+    REQUIRE(clips.ClipCount() >= 1);
+
+    auto send_key = [](UINT vk, bool down) {
+        INPUT in{};
+        in.type       = INPUT_KEYBOARD;
+        in.ki.wVk     = static_cast<WORD>(vk);
+        in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+    };
+    const D2D1_POINT_2F tc = clips.TileCenterForTest(0);  // newest first: the file just written
+    send_key(VK_CONTROL, true);
+    CHECK(clips.OnMouseDown(tc));
+    send_key(VK_CONTROL, false);
+    CHECK(clips.GridPathSelectedForTest(shot));
+    CHECK(clips.GridSelectedCountForTest() == 1);
+    CHECK(clips.SelectedForTest() == -1);  // ctrl+click selects, never opens
+
+    send_key(VK_CONTROL, true);
+    CHECK(clips.OnKeyDown('A'));
+    send_key(VK_CONTROL, false);
+    CHECK(clips.GridSelectedCountForTest() == static_cast<int>(clips.ClipCount()));
+
+    CHECK(clips.OnKeyDown(VK_ESCAPE));
+    CHECK(clips.GridSelectedCountForTest() == 0);
+    DeleteFileW(shot.c_str());
 }
 
 TEST_CASE("clips: frame steps count frames, never round onto the same one") {
@@ -5717,6 +5849,51 @@ TEST_CASE("clips: a marker jump always moves, compared as frames") {
 TEST_CASE("clips: the shortcut table has one action per key") {
     std::set<UINT> keys;
     for (size_t i = 0; i < kClipShortcutCount; ++i) CHECK(keys.insert(kClipShortcuts[i].vk).second);
+}
+
+// Ctrl+Z steps the trim selection back through every change (I/O keys, handle drags); a bare
+// Z does nothing, and undoing past the first change is a no-op.
+TEST_CASE("clips: ctrl+z undoes the last trim change") {
+    const std::wstring sandbox = ombra::Instance().data_dir + L"\\clips";
+    CreateDirectoryW(sandbox.c_str(), nullptr);
+    const ombra::test::H264Fixture& fx = ombra::test::StandardFixture();
+    std::vector<ombra::MuxAu> aus;
+    for (size_t i = 0; i < fx.aus.size(); ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i});
+    const std::wstring path = sandbox + L"\\Undo 2026-10-19 10-00-00.mp4";
+    REQUIRE(ombra::MuxWriteMp4(path, fx.sps_pps, fx.width, fx.height, fx.fps, aus));
+
+    FakeScreenHost host;
+    ClipsScreen clips(&host);
+    clips.Open(L"");
+    REQUIRE(clips.ClipCount() >= 1);
+    clips.OpenClipForTest(0);
+    const auto full = clips.TrimForTest();
+    REQUIRE(full.first == 0.0);
+    REQUIRE(full.second > 1.0);
+
+    clips.SetTrimForTest(0.5, full.second);
+    clips.SetTrimForTest(0.5, full.second - 0.5);
+    CHECK(clips.TrimForTest() == std::pair(0.5, full.second - 0.5));
+
+    CHECK_FALSE(clips.OnKeyDown('Z'));  // bare Z is not the shortcut
+    CHECK(clips.TrimForTest() == std::pair(0.5, full.second - 0.5));
+
+    auto send_ctrl = [](bool down) {
+        INPUT in{};
+        in.type       = INPUT_KEYBOARD;
+        in.ki.wVk     = VK_CONTROL;
+        in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+    };
+    send_ctrl(true);
+    CHECK(clips.OnKeyDown('Z'));
+    CHECK(clips.TrimForTest() == std::pair(0.5, full.second));
+    CHECK(clips.OnKeyDown('Z'));
+    CHECK(clips.TrimForTest() == full);
+    CHECK(clips.OnKeyDown('Z'));  // nothing left to undo: stays put, still handled
+    CHECK(clips.TrimForTest() == full);
+    send_ctrl(false);
+    DeleteFileW(path.c_str());
 }
 
 // Replace: the trim takes the original's name and times; the original goes (here, in the sandbox,
@@ -6465,7 +6642,7 @@ TEST_CASE("ui: a sent record says whether it left the PC, and why not in plain w
     namespace sr = ombra::sent_records;
     sr::Record r;
     r.kind = sr::Kind::Crash;
-    r.summary = "Ombra crashed: access violation";
+    r.summary = "Onset crashed: access violation";
     r.status = sr::Status::Sent;
     r.result = "HTTP 200";
     SentList::Item it = SentItem(r);
@@ -6521,11 +6698,11 @@ TEST_CASE("ui: Now words the engine's frame conditions, in their tone") {
 
     auto items = NowItemsFromStatus(status_with({condition("frames_dropped", "warning", 120, 1.583)}));
     REQUIRE(items.size() == 1);
-    CHECK(items[0].title == L"Last 2 min: Ombra dropped 2% of frames, so clips may stutter");
+    CHECK(items[0].title == L"Last 2 min: Onset dropped 2% of frames, so clips may stutter");
     CHECK(items[0].tone == ToastCard::Tone::Warning);
     items = NowItemsFromStatus(status_with({condition("frames_dropped", "danger", 25, 9.1)}));
     REQUIRE(items.size() == 1);
-    CHECK(items[0].title == L"Last 25 s: Ombra dropped 9% of frames, so clips may stutter");
+    CHECK(items[0].title == L"Last 25 s: Onset dropped 9% of frames, so clips may stutter");
     CHECK(items[0].tone == ToastCard::Tone::Danger);
 
     JsonValue slow = condition("source_fps", "warning", 120, 0);
@@ -6533,7 +6710,7 @@ TEST_CASE("ui: Now words the engine's frame conditions, in their tone") {
     slow.Set("fps", JsonValue::MakeNum(60));
     items = NowItemsFromStatus(status_with({slow}));
     REQUIRE(items.size() == 1);
-    CHECK(items[0].title == L"Last 2 min: the game sent 47 of 60 fps; Ombra dropped none");
+    CHECK(items[0].title == L"Last 2 min: the game sent 47 of 60 fps; Onset dropped none");
     // A few drops under the warning's 1% aren't "none".
     slow.Set("dropped_pct", JsonValue::MakeNum(0.4));
     slow.Set("seconds", JsonValue::MakeNum(45));

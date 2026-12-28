@@ -117,6 +117,7 @@ add_library(ombra_core STATIC
     src/ombra/config.cpp
     src/ombra/setup_plan.cpp
     src/ombra/capture.cpp
+    src/ombra/dxgi_capture.cpp
     src/ombra/window_target.cpp
     src/ombra/games.cpp
     src/ombra/game_library.cpp
@@ -190,7 +191,7 @@ target_link_libraries(ombra_core PUBLIC
     puff
     vpl
     d3d11 dxgi windowsapp user32 ole32 mfplat mfuuid mfreadwrite shell32 pdh winmm version windowscodecs
-    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv)
+    advapi32 gdi32 dwmapi mmdevapi shcore winhttp bcrypt userenv d3dcompiler)
 
 # The executables' icon, rendered at build time from the brand mark (src/ombra/brand_mark.h) so it
 # can't drift from the tray and overlay. Both .rc files embed it through OBJECT_DEPENDS, which also
@@ -204,7 +205,7 @@ add_custom_command(
     DEPENDS ombra-icongen
     COMMENT "Rendering ombra.ico from the brand mark")
 set_source_files_properties(src/ombra/ombra.rc src/ombra/ombra-cli.rc src/ombra-ui/ombra-ui.rc PROPERTIES
-    OBJECT_DEPENDS "${OMBRA_ICON};${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/versioninfo.rc2")
+    OBJECT_DEPENDS "${OMBRA_ICON};${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/versioninfo.rc2;${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/app.manifest")
 
 # Dev tool: the engine's encoders on raw frames from stdin, for calibrating the quality presets
 # (scripts/encbench.py). Not shipped.
@@ -216,6 +217,11 @@ add_executable(ombra WIN32
     src/ombra/engine.cpp
     src/ombra/ombra.rc)
 target_link_libraries(ombra PRIVATE ombra_core delayimp)
+# supportedOS (Windows 10 19041+ and 11) for all three shipped exes -- see app.manifest. Via the
+# linker, not an .rc RT_MANIFEST: with the default /MANIFEST embedding the linker-generated
+# manifest would silently replace a resource one.
+set_target_properties(ombra PROPERTIES OUTPUT_NAME onset)
+target_link_options(ombra PRIVATE "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/app.manifest")
 # Only the `update-check` child calls WinHTTP (update.h); delay-loaded so the resident engine never maps it.
 # userenv: only starting an add-on calls it (addon_launch.cpp), so an engine without add-ons never maps it.
 target_link_options(ombra PRIVATE /DELAYLOAD:winhttp.dll /DELAYLOAD:userenv.dll)
@@ -227,11 +233,15 @@ add_executable(ombra-cli
     src/ombra/cli.cpp
     src/ombra/json.cpp
     src/ombra/paths.cpp
+    src/ombra/i18n.cpp
+    src/ombra/log.cpp
+    src/ombra/util.cpp
     src/ombra/ombra-cli.rc)
 target_link_libraries(ombra-cli PRIVATE ombra_common shell32 ole32)
 target_include_directories(ombra-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # PDB_NAME: the default (OUTPUT_NAME) would overwrite the engine's ombra.pdb.
-set_target_properties(ombra-cli PROPERTIES OUTPUT_NAME ombra SUFFIX .com PDB_NAME ombra-cli)
+set_target_properties(ombra-cli PROPERTIES OUTPUT_NAME onset SUFFIX .com PDB_NAME ombra-cli)
+target_link_options(ombra-cli PRIVATE "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/ombra/app.manifest")
 
 # --- ui core: screens/widgets/pipe client, shared by ombra-ui and ombra-tests's headless UI tests -
 # Split out so tests/ui_tests.cpp can link screens.cpp + widget.cpp + a fake PipeClient without
@@ -264,10 +274,19 @@ add_library(ombra_ui_core STATIC
     src/ombra-ui/ui/flex.cpp
     src/ombra-ui/ui/disk_location.cpp
     src/ombra-ui/ui/file_icon.cpp
-    src/ombra-ui/ui/widget.cpp)
+    src/ombra-ui/ui/widget.cpp
+    src/ombra-ui/main.cpp
+    src/ombra-ui/driver.cpp)
+# The UI's main.cpp carries RunUiEntry (in-process overlay/toasts) since the merge; its
+# wWinMain is dropped -- onset.exe's entry dispatches --ui to it.
+target_compile_definitions(ombra_ui_core PRIVATE OMBRA_UI_NO_ENTRY)
 target_link_libraries(ombra_ui_core PUBLIC
     ombra_common
-    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi mfplat mfuuid winmm)
+    user32 shell32 d2d1 dxguid dwrite dcomp dxgi d3d11 windowscodecs ole32 shlwapi mfplat mfuuid mfreadwrite winmm dwmapi)
+# mfreadwrite: clips_screen.cpp's first-frame decode fallback (MFCreateSourceReaderFromURL).
+# dwmapi: frame_clock.cpp's DwmFlush fallback -- the Windows 10 stand-in for the Windows 11-only
+# compositor-clock wait, resolved at runtime there precisely so no Win11-only dcomp ordinal is
+# ever linked (an exe importing dcomp ordinal 1104 refuses to load on Windows 10).
 # winmm: PlaySoundW, the toast's sound (toast_window.cpp).
 # d2d1/dwrite/dcomp/dxgi/d3d11/windowscodecs: overlay_window.cpp + ui/*.cpp --
 # the D3D11/DComp/Direct2D overlay and its offscreen-PNG test/snapshot path.
@@ -275,6 +294,18 @@ target_link_libraries(ombra_ui_core PUBLIC
 # shlwapi: SHCreateMemStream, wrapping an in-memory SVG icon's XML bytes as an IStream for
 # ID2D1DeviceContext5::CreateSvgDocument (widget.cpp's DrawIcon).
 # settings_window.{h,cpp} is deleted -- gdi32/comctl32 dropped with it.
+
+# The overlay UI lives in the engine process now (one Onset process): onset.exe links
+# ombra_ui_core (which carries the UI's main/driver since the merge) plus its embedded fonts,
+# sounds and translations as resources. OMBRA_UI_NO_ENTRY (set on ombra_ui_core below) drops
+# the UI's own wWinMain -- the engine's dispatches `--ui` to ombra_ui::RunUiEntry, and the
+# tray/toasts run it on in-process threads. Everything the old onset-ui.exe compiled from
+# src/ombra/* already arrives through ombra_core.
+target_sources(ombra PRIVATE
+    src/ombra-ui/fonts.rc
+    src/ombra-ui/sounds.rc
+    src/ombra-ui/lang.rc)
+target_link_libraries(ombra PRIVATE ombra_ui_core)
 
 # --- behavior tests: console exe, doctest, never touches the real install -------------------------
 # Headless tests run by default. GPU tests are opt-in (--gpu or OMBRA_TEST_GPU).
@@ -351,7 +382,8 @@ add_executable(ombra-tests
     tests/controls_tests.cpp
     tests/motion_tests.cpp
     tests/frame_clock_tests.cpp
-    src/ombra-ui/fonts.rc)  # the UI tests render with the embedded fonts, as ombra-ui does
+    src/ombra-ui/fonts.rc
+    src/ombra-ui/lang.rc)  # the UI tests render with the embedded fonts and translations, as the merged UI does
 # The UI fonts (third_party/fonts): rc.exe finds RCDATA files on the include path, so the repo root
 # goes on fonts.rc's, and the .ttf files are its dependencies.
 set_source_files_properties(src/ombra-ui/fonts.rc PROPERTIES
@@ -389,42 +421,6 @@ add_dependencies(ombra-tests ombra-addon-stub)
 # gdi32 supplies CreateDIBSection/CreateIconIndirect: tray.cpp renders the brand mark in the
 # accent colour into the tray HICON.
 
-# --- ui: spawned on demand, exits on close -----------------------------------------------------
-# WIN32 (not console-subsystem): ombra-ui has a real top-level window, and a
-# console-subsystem exe flashes a console momentarily on every launch (Explorer double-click, the
-# tray's "Open Settings"). Entry point is wWinMain (main.cpp); --selftest still works from an
-# interactive terminal (main.cpp's RunUi() comment explains why).
-add_executable(ombra-ui WIN32
-    src/ombra-ui/main.cpp
-    src/ombra-ui/driver.cpp
-    src/ombra/paths.cpp
-    src/ombra/last_resort.cpp
-    src/ombra/notice_log.cpp
-    src/ombra/log.cpp
-    src/ombra/crash.cpp
-    src/ombra/flight_recorder.cpp
-    src/ombra/diagnostics.cpp
-    src/ombra/sent_records.cpp
-    src/ombra/zip_writer.cpp
-    src/ombra/util.cpp
-    src/ombra/i18n.cpp
-    src/ombra/version.cpp
-    src/ombra/json.cpp
-    src/ombra/config.cpp
-    src/ombra/setup_plan.cpp
-    src/ombra/hotkey_spec.cpp
-    src/ombra/window_target.cpp
-    src/ombra/games.cpp
-    src/ombra/clip_ops.cpp
-    src/ombra/clip_file.cpp
-    src/ombra/marker.cpp
-    src/ombra/mux.cpp
-    src/ombra/av1.cpp
-    src/ombra/hevc.cpp
-    src/ombra-ui/ombra-ui.rc
-    src/ombra-ui/fonts.rc
-    src/ombra-ui/sounds.rc
-    src/ombra-ui/lang.rc)
 # The translations (lang/*.po, ombra/i18n.h): found from the repo root like fonts.rc's fonts.
 file(GLOB OMBRA_PO_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lang/*.po")
 set_source_files_properties(src/ombra-ui/lang.rc PROPERTIES
@@ -434,19 +430,3 @@ set_source_files_properties(src/ombra-ui/lang.rc PROPERTIES
 set_source_files_properties(src/ombra-ui/sounds.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/ombra-ui/toast_sounds.h;${CMAKE_CURRENT_SOURCE_DIR}/src/ombra-ui/sounds/toast-success.wav;${CMAKE_CURRENT_SOURCE_DIR}/src/ombra-ui/sounds/toast-problem.wav;${CMAKE_CURRENT_SOURCE_DIR}/src/ombra-ui/sounds/toast-neutral.wav")
-target_link_libraries(ombra-ui PRIVATE ombra_ui_core dwmapi)
-add_dependencies(ombra-ui ombra_build_info)
-# The generated icon (ombra/ombra.ico) for ombra-ui.rc; ombra gets this dir from ombra_core.
-target_include_directories(ombra-ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-# dwmapi: window_target.cpp's snapshot skips cloaked windows (DwmGetWindowAttribute).
-# log.cpp: ombra-ui/main.cpp and pipe_client.cpp both call into Log:: directly.
-# json.cpp is shared with ombra: the pipe protocol speaks the same JSON DOM
-# config.json already uses, so ombra-ui's pipe client links the same module rather than a second
-# hand-rolled parser.
-# config.cpp: step 6's first-run flow needs ConfigDirW() (the first-run marker lives alongside
-# config.json) and AllSettings() (--selftest's get_schema/get_config ground truth). Its only
-# external dependency is SHGetKnownFolderPath, already covered by shell32 above.
-# clip_file.cpp + mux.cpp + av1.cpp + hevc.cpp: the Clips screen's keyframe trim writes through the same muxer
-# a save does.
-# paths.cpp: the instance's pipe/mutex names and folders (OMBRA_HOME). Deliberately NOT linking
-# src/ombra/pipe.cpp: ombra-ui is a pipe client, never a PipeServer.

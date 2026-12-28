@@ -47,7 +47,7 @@ inline constexpr size_t    kAddonFailTextMaxBytes = 120;
 // How long clip_write_finish waits for a frame pass's export to exit.
 inline constexpr DWORD     kFramePassFinishWaitMs = 15000;
 
-// The `log` request: longer lines are cut; past the per-run count, Ombra's log takes no more (a
+// The `log` request: longer lines are cut; past the per-run count, Onset's log takes no more (a
 // developer's add-on's own record still does, up to kAddonDevLogLines).
 inline constexpr size_t kAddonLogLineMaxBytes = 1000;
 inline constexpr size_t kAddonLogLinesPerRun  = 500;
@@ -299,7 +299,7 @@ public:
     // clip with the add-on changing its frames (frame_pass.h); the reply's handle is the add-on's
     // end of the pipe to it. clip_write_finish then waits for the export to end.
     JsonValue FramePass(uint64_t run_id, const JsonValue& req);
-    // log {"text"}: lines into Ombra's log, named after the add-on (AddonLogLines), and a
+    // log {"text"}: lines into Onset's log, named after the add-on (AddonLogLines), and a
     // developer's add-on's record.
     JsonValue LogText(uint64_t run_id, const JsonValue& req);
     // fail {"text"}: the one sentence the user reads (the failure toast) if the add-on then exits
@@ -320,7 +320,7 @@ public:
     void SettingsSaved(const std::string& id, const JsonValue& values);
     // The manifest add-on `id` has now (a developer's add-on: its folder's), if installed or linked.
     std::optional<AddonManifest> ManifestOf(const std::string& id) const;
-    // The language Ombra shows ("en", "pt-BR"...), sent as the hello's "language".
+    // The language Onset shows ("en", "pt-BR"...), sent as the hello's "language".
     void SetLanguage(std::function<std::string()> language) { language_ = std::move(language); }
     // Where SettingsSaved raises the event (the pipe server's hub); none, no event.
     void SetEvents(EventHub* events) { events_ = events; }

@@ -136,7 +136,7 @@ bool DriveIsHdd(wchar_t letter) {
 }
 
 // Where a disk replay should live without asking: a hard drive with room, else the drive with the
-// most free space, in an Ombra folder at its root (the engine creates it). `why` says which.
+// most free space, in an Onset folder at its root (the engine creates it). `why` says which.
 std::wstring SuggestRingFile(int64_t needed, std::wstring* why) {
     wchar_t best = 0, best_hdd = 0;
     ULONGLONG best_free = 0, best_hdd_free = 0;
@@ -288,7 +288,7 @@ void SetupScreen::Open(const JsonValue* status, const JsonValue* config) {
     step_ = 0;
     open_row_ = -1;
 
-    // The monitor Ombra records first: the primary. preview_config would answer only for a built
+    // The monitor Onset records first: the primary. preview_config would answer only for a built
     // pipeline, and this is the display the recommendation is about.
     DEVMODEW mode{};
     mode.dmSize = sizeof(mode);

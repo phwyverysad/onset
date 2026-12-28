@@ -140,7 +140,7 @@ public:
     // a driver update fixes it, so the UI says so. The text is the Sentry issue's: keep it stable.
     static constexpr const char* kFaultDriverTooOld = "driver older than the vendored nvEncodeAPI.h";
     // FaultCode() when nvEncodeAPI64.dll won't load: no NVIDIA driver, or a GPU without NVENC (Fermi
-    // and older, whose last driver doesn't ship it). Nothing to fix in Ombra: the CPU fallback it
+    // and older, whose last driver doesn't ship it). Nothing to fix in Onset: the CPU fallback it
     // leads to isn't sent as an error report.
     static constexpr const char* kFaultNoNvencLibrary =
         "nvEncodeAPI64.dll not found (no NVIDIA driver, or a GPU without NVENC)";

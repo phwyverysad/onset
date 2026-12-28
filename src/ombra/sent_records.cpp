@@ -60,7 +60,8 @@ std::string CrashSummary(std::string_view text) {
     std::string reason = Str(e, "extra", "reason");
     // "access violation (0xC0000005) at 00007FF7..., writing 0000..." -> the part before the address.
     if (const size_t at = reason.find(" at 0"); at != std::string::npos) reason.resize(at);
-    const std::string who = Str(e, "tags", "process") == "ombra-ui" ? "The overlay crashed" : "Ombra crashed";
+    const std::string proc = Str(e, "tags", "process");
+    const std::string who  = (proc == "onset-ui" || proc == "ombra-ui") ? "The overlay crashed" : "Onset crashed";
     return reason.empty() ? who : who + ": " + reason;
 }
 
@@ -74,7 +75,7 @@ std::string SessionSummary(std::string_view text) {
             if (key == "abnormal") return "Closed unexpectedly";
             if (key == "crashed") return "Crashed";
         }
-    return "Whether Ombra ran and crashed";
+    return "Whether Onset ran and crashed";
 }
 
 std::string GamesSummary(std::string_view text) {

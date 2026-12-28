@@ -37,9 +37,9 @@ std::string ScrubText(std::string_view text, const ScrubContext& ctx);
 // Returns how many it masked.
 size_t MaskNamesInDump(std::string& dump, const ScrubContext& ctx);
 
-// Ombra's version, the Windows build and each GPU with its driver.
+// Onset's version, the Windows build and each GPU with its driver.
 std::string SystemInfo();
-// SystemInfo without Ombra's version: a crash report names the crashed build in its release, and
+// SystemInfo without Onset's version: a crash report names the crashed build in its release, and
 // the process sending it may be a newer one.
 std::string MachineInfo();
 

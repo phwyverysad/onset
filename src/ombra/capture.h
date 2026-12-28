@@ -65,6 +65,8 @@ struct WindowInfo {
     bool        foreground     = false;
     bool        covers_monitor = false;
     int64_t     area           = 0;
+    int32_t     width          = 0;  // window rect, px (the picker's tile keeps its aspect)
+    int32_t     height         = 0;
     // A same-session key for "which window do I screenshot right now" only -- never persisted.
     uint64_t hwnd = 0;
 };
@@ -221,6 +223,16 @@ public:
     // pre-encode hook, under the same guarantee EncodeSlot relies on).
     void ReadSlotRegionBGRA(uint32_t slot, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                             std::vector<uint8_t>& out_bgra, uint32_t& out_row_pitch);
+
+    // Copies `slot`'s whole texture into a fresh CPU-readable staging texture and hands that
+    // texture out (its own refcount keeps the device alive after this Capture is gone). The
+    // copy itself is submitted under `context_mutex_` and returns at once -- no Map, no GPU
+    // sync -- so the pacer thread can call it from PreEncodeCallback without ever blocking on
+    // the GPU (a Map there wedges against the WGC thread holding the context lock chain: the
+    // pacer held context_mutex_ into Unmap's device lock while FrameArrived waited on the
+    // mutex holding D3D locks of its own). The caller maps the staging texture on its own
+    // thread (ReadStagingTextureBgra, screenshot.h). False: no such slot or the copy failed.
+    bool CopySlotToStagingTexture(uint32_t slot, winrt::com_ptr<ID3D11Texture2D>& out_tex) override;
 
     // Releases ReadSlotRegionBGRA's staging texture. capturebench calls this rarely enough (once
     // per bench run, small fixed region) that leaving it resident never mattered; a full-frame

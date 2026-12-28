@@ -1,9 +1,9 @@
-// Ombra's command line: `ombra clip`, `ombra marker`... A thin client of the public pipe API
+// Onset's command line: `ombra clip`, `ombra marker`... A thin client of the public pipe API
 // (protocol.h), the same commands any app can send, built into two binaries: the console twin
 // ombra.com (what a bare `ombra` runs from a shell) and ombra.exe (for callers that find only
 // .exe, such as Python's subprocess without a shell).
 //
-// Exit codes are a public contract: 0 ok, 1 error, 2 usage, 3 Ombra isn't running, 4 not allowed,
+// Exit codes are a public contract: 0 ok, 1 error, 2 usage, 3 Onset isn't running, 4 not allowed,
 // 5 Instant Replay off, 6 nothing new to save.
 #pragma once
 

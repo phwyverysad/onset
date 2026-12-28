@@ -47,7 +47,7 @@ public:
     // Sends a request object (type + any other fields the caller already set) with a fresh "id",
     // and returns the parsed response, or std::nullopt on a transport/timeout/parse failure.
     //
-    // Ombra's engine restarts itself for a capture.monitors change (EngineSelfRestart, main.cpp)
+    // Onset's engine restarts itself for a capture.monitors change (EngineSelfRestart, main.cpp)
     // and that used to strand every ombra-ui session holding this
     // client: the write against the now-dead pipe instance fails immediately, Request() returned
     // nullopt, and every caller's failure path (ApplySettingChange/CommitAudioSourcesNoRealloc,

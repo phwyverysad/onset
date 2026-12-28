@@ -558,10 +558,11 @@ HomeScreen::HomeScreen(ScreenHost* host) : host_(host) {
     };
     RefreshRecordTile();
 
-    // Clips: the library, preview and trim (ClipsScreen). Its own "Open folder" reaches Explorer.
-    clips_card_.title = ombra::Tr(L"Clips");
+    // Library: clips and screenshots, preview and trim (ClipsScreen). Its own "Open folder"
+    // reaches Explorer.
+    clips_card_.title = ombra::Tr(L"Library");
     clips_card_.detail = FormatShortPath(output_folder_str_);
-    clips_card_.icon = IconType::Film;
+    clips_card_.icon = IconType::Library;
     clips_card_.reserve_foot = true;
     clips_card_.on_click = [this]() {
         if (host_) host_->SwitchScreen(ActiveScreen::Clips);
@@ -752,7 +753,8 @@ void HomeScreen::MarkEngineUnavailable() {
 void HomeScreen::UpdateState(const ombra::JsonValue* status_resp, const ombra::JsonValue* config_resp) {
     if (status_resp) {
         engine_unavailable_ = false;
-        RequestUpdateStatus();  // throttled: at most every 30 s
+        // Home no longer shows an update plate, so it doesn't ask update_status either; the
+        // Updates card in Settings still does.
         const auto* armed   = status_resp->Find("armed");
         const auto* enabled = status_resp->Find("enabled");
         const bool  have_armed = armed && armed->type == ombra::JsonValue::Type::Bool;
@@ -955,22 +957,16 @@ void HomeScreen::ApplyUpdate(UpdateView v) {
 }
 
 void HomeScreen::RefreshOfferButtons() {
-    if (!exclusive_.game.empty()) {
+    // The update plate was removed from Home: only the exclusive-fullscreen notice offers a fix.
+    if (exclusive_.game.empty()) {
         update_notes_btn_.visible = false;
-        update_action_btn_.visible = !exclusive_.fixed;  // a restart is all that's left
-        update_action_btn_.label = ombra::Tr(L"How to fix");
-        update_action_btn_.kind = ButtonControl::Kind::Primary;
+        update_action_btn_.visible = false;
         return;
     }
-    const UpdateOffer offer = HomeUpdateOffer(update_);
-    const bool scoop = offer == UpdateOffer::Scoop;
-    update_notes_btn_.visible = offer != UpdateOffer::None && !scoop;
-    update_action_btn_.visible = offer != UpdateOffer::None;
-    // Scoop's only button is the notes: Scoop itself installs, from the command beside it.
-    update_action_btn_.label = ombra::Tr(offer == UpdateOffer::Install    ? L"Update now"
-                                         : offer == UpdateOffer::Download ? L"Download"
-                                                                          : L"What's new");
-    update_action_btn_.kind = scoop ? ButtonControl::Kind::Secondary : ButtonControl::Kind::Primary;
+    update_notes_btn_.visible = false;
+    update_action_btn_.visible = !exclusive_.fixed;  // a restart is all that's left
+    update_action_btn_.label = ombra::Tr(L"How to fix");
+    update_action_btn_.kind = ButtonControl::Kind::Primary;
 }
 
 void HomeScreen::RequestUpdateStatus() {
@@ -1392,7 +1388,18 @@ SettingsScreen::SettingsScreen(ScreenHost* host) : host_(host) {
 
 void SettingsScreen::ShowPage(int rail, int subtab) {
     if (rail < 0 || rail >= kRailCount) return;
-    const auto& tabs = kSettingsPages[rail].tabs;
+    const auto& tabs   = kSettingsPages[rail].tabs;
+    const int   wanted = tabs.empty() ? 0 : std::clamp(subtab, 0, static_cast<int>(tabs.size()) - 1);
+    if ((rail != shown_rail_ || wanted != shown_sub_) && HasPendingChanges()) {
+        // Locked to the page being edited until Save/Discard: refuse the switch (the rail/tab
+        // widgets already moved their selection marks -- put them back) and shake the window.
+        nav_shake_ms_   = motion::NowMs();
+        nav_refused_    = true;
+        rail_.selected  = shown_rail_;
+        tabs_.selected  = shown_sub_;
+        if (host_) host_->RequestRepaint();
+        return;
+    }
     if (rail != rail_.selected || subtab != subtab_[static_cast<size_t>(rail)]) theme_gallery_open_ = false;
     const bool left_rail = rail != rail_.selected;
     if (left_rail || (rail == kRailAddons && subtab != subtab_[static_cast<size_t>(rail)])) {
@@ -1419,6 +1426,8 @@ void SettingsScreen::ShowPage(int rail, int subtab) {
     scroll_area_.scroll_y = 0.0f;
     sent_loaded_ = false;  // Diagnostics reads what was sent again
     RebuildGroupRows(current_dpi_scale_);  // Layout() rebuilds again if the sub-tab row came or went
+    shown_rail_ = rail;
+    shown_sub_  = subtab_[static_cast<size_t>(rail)];
 }
 
 void SettingsScreen::ApplyPreviewReplies(const ombra::JsonValue* resp, const ombra::JsonValue* status_resp) {
@@ -1724,6 +1733,7 @@ void SettingsScreen::InitSchema(const std::vector<FieldSpec>& specs, const ombra
     window_thumb_cache_.clear();
     window_thumb_pending_.clear();
     window_thumb_fresh_.clear();
+    window_icons_pending_ = false;
     windows_show_all_ = false;
     audio_sessions_fetched_ = false;
     audio_sessions_pending_ = false;  // same close/reopen reset as monitor_list_pending_ above
@@ -2587,7 +2597,7 @@ void SettingsScreen::BuildAppearanceLookPage() {
     }
     if (auto sel = MakeLanguageSelect())
         AddRow(*card, AppearanceRow(L"Language", L"Auto follows Windows. Applies the next time the overlay opens.", sel));
-    AddRow(*card, AppearanceRow(L"Font", L"Inter and Geist ship with Ombra; System is Windows' own.", seg("ui.font")));
+    AddRow(*card, AppearanceRow(L"Font", L"Inter and Geist ship with Onset; System is Windows' own.", seg("ui.font")));
     AddRow(*card, AppearanceRow(L"Corners", L"How round every card, button and menu is.", seg("ui.corners")));
     AddRow(*card, AppearanceRow(L"Density", L"How much space rows and controls get.", seg("ui.density")));
     if (const FieldSpec* s = FindSpec("ui.card_borders"))
@@ -4137,7 +4147,7 @@ void SettingsScreen::ConfirmAutotune(const FieldSpec& spec) {
     });
 }
 
-// Advanced -> Diagnostics: what Ombra records about itself, and where to find it.
+// Advanced -> Diagnostics: what Onset records about itself, and where to find it.
 void SettingsScreen::BuildAdvancedSystemPage() {
     GroupSection sec;
     sec.name = L"Diagnostics";
@@ -4165,6 +4175,17 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         card->rows.push_back(row_of(L"Start with Windows",
                                     L"" OMBRA_PRODUCT_NAME " starts in the background when you sign in, so the replay buffer is ready before your first game.",
                                     {switch_for(*spec, false)}));
+        sec.AddRow(card);
+    }
+
+    // Overlay visibility in captures: one switch, right at the top of Advanced.
+    if (const FieldSpec* spec = FindSpecIn(specs_, "ui.overlay_in_captures"); spec && spec->implemented) {
+        auto card = std::make_shared<CardContainer>();
+        card->title = ombra::Tr(L"Overlay");
+        card->rows.push_back(row_of(L"Show overlay in recordings",
+                                    L"Screen capture sees the overlay window: " OMBRA_PRODUCT_NAME
+                                    "'s own recordings, OBS and Discord.",
+                                    {switch_for(*spec, true)}));
         sec.AddRow(card);
     }
 
@@ -4214,7 +4235,7 @@ void SettingsScreen::BuildAdvancedSystemPage() {
                                         L"Looks for a new release on GitHub twice a day.",
                                         {switch_for(*spec, true)}));
         }
-        // Scoop and portable copies are updated outside Ombra, so there is nothing to install.
+        // Scoop and portable copies are updated outside Onset, so there is nothing to install.
         if (const FieldSpec* spec = FindSpecIn(specs_, "updates.auto_install");
             spec && (update_.kind.empty() || update_.kind == "installer")) {
             card->rows.push_back(row_of(L"Install automatically",
@@ -4953,9 +4974,10 @@ void SettingsScreen::BuildShortcutsPage() {
 
     auto trouble = std::make_shared<CardContainer>();
     trouble->title = ombra::Tr(L"Troubleshooting");
-    trouble->help = ombra::Tr(L"Automatic, the default, registers each shortcut with Windows and falls back to polling when "
-                              L"another app already holds it. Polling reads the keys itself; an app sharing a shortcut still "
-                              L"reacts to it.");
+    trouble->help = ombra::Tr(L"Automatic installs a low-level keyboard hook first, so a shortcut fires whatever is in front "
+                              L"(a fullscreen game included), then registers with Windows, then polls as a last resort. Polling "
+                              L"reads the keys itself, so it works in games that block the other methods; an app sharing a "
+                              L"shortcut still reacts to it.");
     auto method = std::make_shared<SettingRow>();
     method->title = ombra::Tr(L"Hotkey method");
     if (const FieldSpec* spec = FindSpecIn(specs_, "hotkeys.backend")) {
@@ -5464,6 +5486,38 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
         }
     }
 
+    // App icons for tiles whose thumbnail grab failed (or has not landed): the picture shows the
+    // program's icon instead of an empty box. One async fetch for the lot, in the Games page's cache.
+    if (host_ && !window_icons_pending_) {
+        std::vector<std::wstring> missing;
+        for (size_t k = 0; k < shown; ++k) {
+            const WindowEntry& w = window_list_[order[k]];
+            if (w.image_path.empty()) continue;
+            const auto it = window_thumb_cache_.find(w.hwnd);
+            if (it != window_thumb_cache_.end() && it->second.w > 0) continue;
+            if (!game_icons_.count(w.image_path) &&
+                std::find(missing.begin(), missing.end(), w.image_path) == missing.end())
+                missing.push_back(w.image_path);
+        }
+        if (!missing.empty()) {
+            window_icons_pending_ = true;
+            const UINT px = static_cast<UINT>(Sizes{}.control_sm() * 2 * current_dpi_scale_ + 0.5f);
+            host_->RequestFileIconsAsync(std::move(missing), px, [this](std::vector<FileIcon> icons) {
+                window_icons_pending_ = false;
+                bool any = false;
+                for (auto& icon : icons) {
+                    any = any || !icon.bgra.empty();
+                    std::wstring key = icon.path;
+                    game_icons_[std::move(key)] = std::make_shared<const FileIcon>(std::move(icon));
+                }
+                if (any) {
+                    RebuildGroupRows(current_dpi_scale_);
+                    if (host_) host_->RequestRepaint();
+                }
+            });
+        }
+    }
+
     // The user's own decisions, staged ones included; detected games come from list_windows' flags.
     const auto staged_games = StagedGameDecisions();
     for (size_t k = 0; k < shown; ++k) {
@@ -5488,10 +5542,20 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
             entry.source = ombra::GameSource::User;
             tile->on_action = [this, entry]() { StageGameDecision(entry, true); };
         }
-        if (auto it = window_thumb_cache_.find(w.hwnd); it != window_thumb_cache_.end()) {
+        tile->picture_aspect =
+            (w.width > 0 && w.height > 0) ? static_cast<float>(w.width) / static_cast<float>(w.height) : 0.0f;
+        if (auto it = window_thumb_cache_.find(w.hwnd);
+            it != window_thumb_cache_.end() && it->second.w > 0 && it->second.h > 0) {
             tile->thumb_bgra = it->second.bgra;
             tile->thumb_w = it->second.w;
             tile->thumb_h = it->second.h;
+        } else {
+            // No preview (yet, or the grab refused this window): the program's icon stands in.
+            tile->picture_glyph = IconType::Camera;
+            if (!w.image_path.empty()) {
+                if (auto iit = game_icons_.find(w.image_path); iit != game_icons_.end())
+                    tile->picture_icon = iit->second;
+            }
         }
         // Saves the process name, not the title: a title changes with every tab or document
         // ("YouTube - Google Chrome"), and the engine then stops finding the window. The engine
@@ -5510,10 +5574,10 @@ std::shared_ptr<CardContainer> SettingsScreen::BuildWindowCard() {
 void SettingsScreen::SeedWindowsForSnapshot(int count, const char* saved) {
     static const char* const kApps[][2] = {
         {"LeagueofLegends.exe", "League of Legends (TM) Client"},
-        {"Discord.exe", "#general | Ombra - Discord"},
+        {"Discord.exe", "#general | Onset - Discord"},
         {"chrome.exe", "YouTube - Google Chrome"},
         {"Spotify.exe", "Spotify Premium"},
-        {"Code.exe", "screens.cpp - Ombra - Visual Studio Code"},
+        {"Code.exe", "screens.cpp - Onset - Visual Studio Code"},
         {"explorer.exe", "Videos"},
         {"obs64.exe", "OBS 30.2.3 - Profile: Untitled"},
         {"steamwebhelper.exe", "Steam"},
@@ -5532,10 +5596,12 @@ void SettingsScreen::SeedWindowsForSnapshot(int count, const char* saved) {
         w.not_game = i == 1 || i == 5;
         window_list_.push_back(w);
 
-        // Portrait for one tile, so the aspect-fit letterboxing shows up in the snapshot.
+        // Portrait for one tile, so the aspect-following picture box shows up in the snapshot.
         MonitorThumbCache t;
         t.w = (i == 3) ? 180 : 320;
         t.h = (i == 3) ? 320 : 200;
+        w.width = static_cast<int>(t.w);
+        w.height = static_cast<int>(t.h);
         t.bgra.resize(static_cast<size_t>(t.w) * t.h * 4);
         for (UINT y = 0; y < t.h; ++y) {
             for (UINT x = 0; x < t.w; ++x) {
@@ -5833,6 +5899,7 @@ std::wstring UpdateStatusLine(const UpdateView& u, bool auto_install, int64_t no
 }
 
 void SettingsScreen::OnStatusTick() {
+    if ((nav_refused_ || nav_shake_ms_ > 0) && host_) host_->RequestRepaint();  // pulse/shake keep moving
     if (system_page_built_ && (update_.state == "checking" || update_.state == "downloading" ||
                                update_.state == "installing"))
         RequestUpdateStatus();
@@ -6651,6 +6718,11 @@ void SettingsScreen::SaveAll() {
                     for (size_t i = 0; i < staged.size(); ++i) {
                         if (set_config_seq_by_key_[staged[i].first] == my_seqs[i]) {
                             current_config_.Set(staged[i].first, staged[i].second);
+                            // The overlay's capture exclusion lands with the save that chose it,
+                            // not at some later refresh: the switch the user just flipped is live.
+                            if (host_ && staged[i].first == "ui.overlay_in_captures" &&
+                                staged[i].second.type == ombra::JsonValue::Type::Bool)
+                                host_->ApplyOverlayInCaptures(staged[i].second.b);
                             // Controls stay live during the round trip: an edit made since Save is
                             // the user's next change and stays staged.
                             const auto now = pending_changes_.find(staged[i].first);
@@ -6834,6 +6906,23 @@ void SettingsScreen::Layout(const D2D1_RECT_F& bounds, float dpi_scale) {
 }
 
 void SettingsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
+    // Locked-page shake: decaying sine offset for the whole surface while it rattles.
+    D2D1_MATRIX_3X2_F nav_old_xf{};
+    bool nav_shifted = false;
+    if (nav_shake_ms_ > 0) {
+        const double elapsed = motion::NowMs() - nav_shake_ms_;
+        if (elapsed < 650.0) {
+            const float dx = 5.0f * dpi_scale *
+                             static_cast<float>(std::exp(-elapsed / 190.0) * std::sin(elapsed * 0.05));
+            if (dx != 0.0f) {
+                dc->GetTransform(&nav_old_xf);
+                dc->SetTransform(D2D1::Matrix3x2F::Translation(dx, 0.0f) * nav_old_xf);
+                nav_shifted = true;
+            }
+        } else {
+            nav_shake_ms_ = 0;
+        }
+    }
     {
         const paint::Paint p{dc, theme, dpi_scale};
         const float r = theme.size.radius_panel() * dpi_scale;
@@ -6849,7 +6938,50 @@ void SettingsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_
     rail_.Draw(dc, theme, dpi_scale);
     if (!tabs_.tabs.empty()) tabs_.Draw(dc, theme, dpi_scale);
     scroll_area_.Draw(dc, theme, dpi_scale);
+    // Unsaved-changes warning: quiet while editing here; a refused switch (ShowPage's lock)
+    // shakes the window and only then does the bar wear its pulsing red frame.
+    if (HasPendingChanges() && pending_rail_ < 0) {
+        pending_rail_ = rail_.selected;
+        pending_sub_  = ActiveSubTab();
+    }
+    if (!HasPendingChanges()) {
+        pending_rail_    = -1;
+        dirty_away_was_  = false;
+        dirty_shake_ms_  = 0;
+        nav_refused_     = false;
+    }
+    const bool dirty_away = HasPendingChanges() && pending_rail_ >= 0 &&
+                            (rail_.selected != pending_rail_ || ActiveSubTab() != pending_sub_);
+    if (dirty_away && !dirty_away_was_) dirty_shake_ms_ = motion::NowMs();
+    dirty_away_was_ = dirty_away;
+    float shake_dx = 0.0f;
+    if (dirty_shake_ms_ > 0) {
+        const double elapsed = motion::NowMs() - dirty_shake_ms_;
+        if (elapsed < 650.0)
+            shake_dx = 6.5f * dpi_scale * static_cast<float>(std::exp(-elapsed / 170.0) *
+                                                            std::sin(elapsed * 0.045));
+        else
+            dirty_shake_ms_ = 0;
+    }
+    D2D1_MATRIX_3X2_F old_xf{};
+    const bool shifted = shake_dx != 0.0f;
+    if (shifted) {
+        dc->GetTransform(&old_xf);
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(shake_dx, 0.0f) * old_xf);
+    }
     save_bar_.Draw(dc, theme, dpi_scale);  // draws nothing while hidden
+    if (save_bar_.visible && nav_refused_) {
+        const float phase = static_cast<float>(std::fmod(motion::NowMs(), 1200.0) / 1200.0);
+        const float alpha = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(phase * 6.2831853f));
+        const paint::Paint p{dc, theme, dpi_scale};
+        const float grow  = 4.0f * dpi_scale;
+        const D2D1_RECT_F b = D2D1::RectF(save_bar_.bounds.left - grow, save_bar_.bounds.top - grow,
+                                         save_bar_.bounds.right + grow, save_bar_.bounds.bottom + grow);
+        const float rad = theme.size.radius_card() * dpi_scale;
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(b, rad, rad),
+                                 p.B(D2D1::ColorF(0.93f, 0.25f, 0.25f, alpha)).Get(), 2.5f * dpi_scale);
+    }
+    if (shifted) dc->SetTransform(old_xf);
 
     // The audio row being dragged, raised under the pointer, above the page and its clip.
     if (dragging_audio_ && drag_audio_ghost_) {
@@ -6866,6 +6998,7 @@ void SettingsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_
         drag_audio_ghost_->Arrange(box, ctx);
         drag_audio_ghost_->Draw(dc, theme, dpi_scale);
     }
+    if (nav_shifted) dc->SetTransform(nav_old_xf);
 }
 
 bool SettingsScreen::OnMouseMove(D2D1_POINT_2F pt) {

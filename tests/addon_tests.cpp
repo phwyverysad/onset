@@ -44,7 +44,7 @@ namespace fs = std::filesystem;
 std::string ManifestWith(const std::string& id = "motion-blur", const std::string& version = "1.2.3",
                          const std::string& rest = "") {
     return R"({"id":")" + id + R"(","name":"Motion blur","version":")" + version +
-           R"(","author":"Ombra","api":1,"entry":"bin/blur.exe","scopes":["clip_read","clip_write","progress"],)"
+           R"(","author":"Onset","api":1,"entry":"bin/blur.exe","scopes":["clip_read","clip_write","progress"],)"
            R"("triggers":["clip_action"],"clip_actions":[{"id":"blur","title":"Motion blur..."}])" +
            rest + "}";
 }
@@ -70,7 +70,7 @@ TEST_CASE("addons: a full manifest parses") {
     CHECK(m->id == "motion-blur");
     CHECK(m->name == "Motion blur");
     CHECK(m->version == AddonVersion{1, 2, 3});
-    CHECK(m->author == "Ombra");
+    CHECK(m->author == "Onset");
     CHECK(m->api == 1);
     CHECK(m->entry == "bin\\blur.exe");
     CHECK(HasScope(m->scopes, AddonScope::kClipRead));
@@ -322,7 +322,7 @@ InstalledAddon InstallStub(const std::string& id, const std::string& instruction
 }  // namespace
 
 // sdk/ombra.h's JSON, checked inside the stub that is built on it (addon_stub.cpp JsonSelfTest).
-TEST_CASE("addons: the SDK's JSON parses and writes what Ombra's messages need") {
+TEST_CASE("addons: the SDK's JSON parses and writes what Onset's messages need") {
     wchar_t self[MAX_PATH]{};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const std::wstring exe = (fs::path(self).parent_path() / L"ombra-addon-stub.exe").wstring();
@@ -367,12 +367,12 @@ std::string ReadLineFrom(HANDLE pipe, DWORD timeout_ms) {
     return nl == std::string::npos ? std::string() : text.substr(0, nl);
 }
 
-// A stand-in for Ombra's pipe: one listening instance with the same owner-only DACL.
+// A stand-in for Onset's pipe: one listening instance with the same owner-only DACL.
 struct OwnerOnlyPipe {
     std::wstring name;
     HANDLE       h = INVALID_HANDLE_VALUE;
     OwnerOnlyPipe() {
-        name = L"\\\\.\\pipe\\OmbraAddonTest-" + std::to_wstring(GetCurrentProcessId());
+        name = L"\\\\.\\pipe\\OnsetAddonTest-" + std::to_wstring(GetCurrentProcessId());
         PSECURITY_DESCRIPTOR sd = nullptr;
         ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;OW)(A;;GA;;;SY)", SDDL_REVISION_1, &sd, nullptr);
         SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
@@ -390,10 +390,10 @@ struct ContainerCleanup {
 
 }  // namespace
 
-TEST_CASE("addons: an isolated instance's containers never share the installed Ombra's") {
+TEST_CASE("addons: an isolated instance's containers never share the installed Onset's") {
     const std::wstring name = AddonContainerName("abcdefghijabcdefghijabcdefghijabcdefghij");
-    CHECK(name.rfind(L"Ombra.Addon.abcdefghij", 0) == 0);
-    CHECK(name != L"Ombra.Addon.abcdefghijabcdefghijabcdefghijabcdefghij");
+    CHECK(name.rfind(L"Onset.Addon.abcdefghij", 0) == 0);
+    CHECK(name != L"Onset.Addon.abcdefghijabcdefghijabcdefghijabcdefghij");
     CHECK(name.size() <= 64);
 }
 
@@ -584,7 +584,7 @@ TEST_CASE("addons host: an allowed clip action starts confined and hears its cli
     CHECK(error == "that add-on isn't installed");
 }
 
-// A running add-on hears its settings and Ombra's language in the hello, and new values when they
+// A running add-on hears its settings and Onset's language in the hello, and new values when they
 // are saved; a required setting left empty stops the run before it starts.
 TEST_CASE("addons host: settings reach the hello, and a save reaches a running add-on") {
     const ContainerCleanup cleanup{"stub-settings"};
@@ -749,7 +749,7 @@ TEST_CASE("addons host: one run per add-on, and Stop ends a running one without 
         CHECK(rig.ends.empty());
     }
     CHECK_FALSE(rig.host.RunClipAction("stub-long", "blur", clip, error));
-    CHECK(error == "Ombra is closing");
+    CHECK(error == "Onset is closing");
 }
 
 TEST_CASE("addons host: installed add-ons cost no thread and no handle until one runs") {
@@ -807,18 +807,18 @@ TEST_CASE("addons host: a clip action runs only on a clip inside the clips folde
     rig.root = TestOutputPath(L"addons-clips");  // a prefix of the sibling's folder, not its parent
     fs::create_directories(rig.root);
     CHECK_FALSE(rig.host.RunClipAction("stub-where", "blur", sibling, error));
-    CHECK(error == "that file isn't in Ombra's clips folder");
+    CHECK(error == "that file isn't in Onset's clips folder");
 
     rig.root = TestRoot();
     const std::wstring text = TestOutputPath(L"addons-not-a-clip.mp4");
     WriteText(text, "not really a clip");
     CHECK_FALSE(rig.host.RunClipAction("stub-where", "blur", text, error));
-    CHECK(error == "that file isn't a clip Ombra can read");
+    CHECK(error == "that file isn't a clip Onset can read");
     CHECK_MESSAGE(rig.host.RunClipAction("stub-where", "blur", sibling, error), error);
     REQUIRE(rig.End(0));
 }
 
-TEST_CASE("addons host: a confined add-on reads its clip through the handle Ombra gives it") {
+TEST_CASE("addons host: a confined add-on reads its clip through the handle Onset gives it") {
     const ContainerCleanup cleanup{"stub-read"};
     const InstalledAddon   addon = InstallStub("stub-read", "read\n", false, kClipTools);
     HostRig rig;

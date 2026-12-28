@@ -938,7 +938,7 @@ JsonValue PipeRequest::OnSetConfig() {
 
 namespace {
 
-// The one app every script using Ombra's command line is to the clip and recording registries
+// The one app every script using Onset's command line is to the clip and recording registries
 // and the marker cap: "--as" only names its toasts.
 constexpr const char* kCommandLineApp = "command line";
 
@@ -980,7 +980,7 @@ JsonValue PipeRequest::OnApiStatus() {
             JsonValue entry = JsonValue::MakeObject();
             entry.Set("recording", JsonValue::MakeNum(static_cast<double>(r.id)));
             entry.Set("seconds", JsonValue::MakeNum(std::round(r.seconds * 100) / 100));
-            // Ombra's command line sees paths, as in its events (protocol.h "subscribe").
+            // Onset's command line sees paths, as in its events (protocol.h "subscribe").
             JsonValue paths = JsonValue::MakeArray();
             for (const std::wstring& p : r.paths) paths.arr.push_back(JsonValue::MakeStr(NarrowUtf8(p)));
             entry.Set("paths", std::move(paths));
@@ -1011,12 +1011,12 @@ std::optional<double> SecondsField(const JsonValue& req, const char* key, double
 
 }  // namespace
 
-// The public API's clip (protocol.h, clip.h): only Ombra's command line until consent exists.
+// The public API's clip (protocol.h, clip.h): only Onset's command line until consent exists.
 JsonValue PipeRequest::OnApiClip() {
     const int64_t event_qpc = QpcNow();  // the moment asked for: before anything below takes time
     if (!caller || !caller->command_line)
-        return ApiError("not_allowed", "apps need the user's approval to save clips, which this Ombra "
-                                       "can't ask for yet; only Ombra's command line can");
+        return ApiError("not_allowed", "apps need the user's approval to save clips, which this Onset "
+                                       "can't ask for yet; only Onset's command line can");
     const double buffer_seconds = ReadLiveConfig(cfg, [](const Config& c) { return c.buffer_seconds; });
     const std::optional<double> before = SecondsField(req, "before", buffer_seconds);
     const std::optional<double> after  = SecondsField(req, "after", 0);
@@ -1042,7 +1042,7 @@ JsonValue PipeRequest::OnApiClip() {
     // A tool's clip is never silent: its toast doesn't follow the user's save-toast setting. Every
     // script using the command line is one app ("--as" only names it), so they share one open clip.
     const auto started = api->clips->Request(kCommandLineApp, contexts, request, api->clip_feedback);
-    if (!started) return ApiError("failed", "Ombra is exiting");
+    if (!started) return ApiError("failed", "Onset is exiting");
 
     JsonValue resp = JsonValue::MakeObject();
     resp.Set("clip", JsonValue::MakeNum(static_cast<double>(started->id)));
@@ -1079,7 +1079,7 @@ JsonValue PipeRequest::OnApiClip() {
         resp.Set("ok", JsonValue::MakeBool(false));
         resp.Set("error", JsonValue::MakeStr(SaveOutcomeName(outcome)));
         resp.Set("message", JsonValue::MakeStr(
-            outcome == SaveOutcome::kNothingNew ? "no footage in reach: Ombra isn't recording right now"
+            outcome == SaveOutcome::kNothingNew ? "no footage in reach: Onset isn't recording right now"
             : outcome == SaveOutcome::kBusy     ? "the buffer is being resized; try again in a moment"
                                                 : "one or more monitors couldn't write the clip; see the log"));
     }
@@ -1123,14 +1123,14 @@ Recordings::Started StartHeldRecording(Recordings& recordings, BufferController&
     return recordings.Start(key, contexts, std::move(request), arm, std::move(feedback), exe);
 }
 
-// The public API's recording (protocol.h, recording.h): only Ombra's command line until consent
+// The public API's recording (protocol.h, recording.h): only Onset's command line until consent
 // exists. Answers once the first file opens, or with why none did (at most kRecordStartSeconds).
 // It runs with Instant Replay off too: then it starts now, and the ring keeps only its tail.
 JsonValue PipeRequest::OnApiRecordStart() {
     const int64_t start_qpc = QpcNow();
     if (!caller || !caller->command_line)
-        return ApiError("not_allowed", "apps need the user's approval to record, which this Ombra "
-                                       "can't ask for yet; only Ombra's command line can");
+        return ApiError("not_allowed", "apps need the user's approval to record, which this Onset "
+                                       "can't ask for yet; only Onset's command line can");
     const std::optional<double> before = SecondsField(req, "before", 0);
     if (!before) return ApiError("bad_request", "\"before\" is seconds: a number, 0 or more");
     const JsonValue* title_v = req.Find("title");
@@ -1149,7 +1149,7 @@ JsonValue PipeRequest::OnApiRecordStart() {
     const Recordings::Started started = StartHeldRecording(
         *api->recordings, controller, Contexts(), kCommandLineApp, std::move(request),
         api->record_feedback ? api->record_feedback(caller->app) : RecordFeedback{});
-    if (started.refusal == Recordings::Refusal::kClosed) return ApiError("failed", "Ombra is exiting");
+    if (started.refusal == Recordings::Refusal::kClosed) return ApiError("failed", "Onset is exiting");
     if (started.refusal == Recordings::Refusal::kAlreadyRecording) {
         JsonValue resp = ApiError("already_recording", "this app is recording already; stop that one first");
         resp.Set("recording", JsonValue::MakeNum(static_cast<double>(started.id)));
@@ -1171,8 +1171,8 @@ JsonValue PipeRequest::OnApiRecordStart() {
 // Stops the app's recording and answers once every file is finished.
 JsonValue PipeRequest::OnApiRecordStop() {
     if (!caller || !caller->command_line)
-        return ApiError("not_allowed", "apps need the user's approval to record, which this Ombra "
-                                       "can't ask for yet; only Ombra's command line can");
+        return ApiError("not_allowed", "apps need the user's approval to record, which this Onset "
+                                       "can't ask for yet; only Onset's command line can");
     uint64_t id = 0;
     if (const JsonValue* id_v = req.Find("recording")) {
         if (id_v->type != JsonValue::Type::Number || !std::isfinite(id_v->num) || id_v->num < 1 ||
@@ -1215,12 +1215,12 @@ JsonValue PipeRequest::OnApiRecordStop() {
     return resp;
 }
 
-// The public API's marker (protocol.h, marker.h): only Ombra's command line until consent exists.
+// The public API's marker (protocol.h, marker.h): only Onset's command line until consent exists.
 JsonValue PipeRequest::OnApiMarker() {
     const int64_t now = QpcNow();  // "at" counts back from the moment asked, as clip's event does
     if (!caller || !caller->command_line)
-        return ApiError("not_allowed", "apps need the user's approval to place markers, which this Ombra "
-                                       "can't ask for yet; only Ombra's command line can");
+        return ApiError("not_allowed", "apps need the user's approval to place markers, which this Onset "
+                                       "can't ask for yet; only Onset's command line can");
     const double buffer_seconds = ReadLiveConfig(cfg, [](const Config& c) { return c.buffer_seconds; });
     std::string label;
     if (const JsonValue* label_v = req.Find("label")) {
@@ -1262,7 +1262,7 @@ JsonValue PipeRequest::OnApiMarker() {
     // Footage must cover the moment, or no file could ever show the marker. A disarmed ring keeps
     // stale footage until it's freed; that covers only its own past.
     const MarkerReach reach = MarkerReachAt(contexts, qpc);
-    if (!reach.covered) return ApiError("replay_off", "no footage covers that moment: Ombra isn't recording");
+    if (!reach.covered) return ApiError("replay_off", "no footage covers that moment: Onset isn't recording");
 
     Marker marker;
     marker.qpc       = qpc;
@@ -1277,19 +1277,19 @@ JsonValue PipeRequest::OnApiMarker() {
                         (added == MarkerTimeline::AddResult::kAppFull
                              ? "this app has " + std::to_string(kMarkersPerApp) + " markers"
                              : "apps have " + std::to_string(kMarkersTotal) + " markers") +
-                            " in the footage Ombra holds; older ones free up as the buffer moves on");
+                            " in the footage Onset holds; older ones free up as the buffer moves on");
     JsonValue resp = JsonValue::MakeObject();
     resp.Set("marker", JsonValue::MakeNum(static_cast<double>(marker.id)));
     return resp;
 }
 
-// The public API's Instant Replay switch (protocol.h): only Ombra's command line until consent
+// The public API's Instant Replay switch (protocol.h): only Onset's command line until consent
 // exists. The same switch as the overlay's tile and the hotkey; a change always toasts, naming the
 // app, whatever the user's toast settings (a tool's action is never silent).
 JsonValue PipeRequest::OnApiReplay() {
     if (!caller || !caller->command_line)
         return ApiError("not_allowed", "apps need the user's approval to switch Instant Replay, which "
-                                       "this Ombra can't ask for yet; only Ombra's command line can");
+                                       "this Onset can't ask for yet; only Onset's command line can");
     const JsonValue* replay_v = req.Find("replay");
     if (!replay_v || replay_v->type != JsonValue::Type::Bool)
         return ApiError("bad_request", "\"replay\" must be true or false");
@@ -1304,11 +1304,11 @@ JsonValue PipeRequest::OnApiReplay() {
     return resp;
 }
 
-// The public API's Exit (protocol.h): the internal shutdown, for Ombra's own command line only.
+// The public API's Exit (protocol.h): the internal shutdown, for Onset's own command line only.
 JsonValue PipeRequest::OnApiExit() {
     if (!caller || !caller->command_line)
-        return ApiError("not_allowed", "only Ombra's command line can close Ombra");
-    if (!QuitMessageLoop()) return ApiError("failed", "Ombra's message loop isn't running (starting or exiting)");
+        return ApiError("not_allowed", "only Onset's command line can close Onset");
+    if (!QuitMessageLoop()) return ApiError("failed", "Onset's message loop isn't running (starting or exiting)");
     return JsonValue::MakeObject();
 }
 
@@ -1418,7 +1418,7 @@ JsonValue PipeRequest::OnGetStatus() {
     resp.Set("rss_ws_mb", JsonValue::MakeNum(ws_mb));
     resp.Set("rss_private_mb", JsonValue::MakeNum(private_mb));
     {
-        // Device RAM, so the memory card can say what share of the machine Ombra holds.
+        // Device RAM, so the memory card can say what share of the machine Onset holds.
         MEMORYSTATUSEX mem{};
         mem.dwLength = sizeof(mem);
         if (GlobalMemoryStatusEx(&mem)) {
@@ -1694,7 +1694,7 @@ JsonValue PipeRequest::OnMyRecordStart() {
     const Recordings::Started started =
         StartHeldRecording(*api->recordings, controller, Contexts(), kUserRecordingApp, std::move(request),
                            api->user_record_feedback ? api->user_record_feedback() : RecordFeedback{});
-    if (started.refusal == Recordings::Refusal::kClosed) return InternalResult(false, "Ombra is exiting");
+    if (started.refusal == Recordings::Refusal::kClosed) return InternalResult(false, "Onset is exiting");
     JsonValue resp = InternalResult(true);
     // Already recording: the one running, which a double click must not stop.
     resp.Set("recording", JsonValue::MakeNum(static_cast<double>(started.id)));
@@ -2156,11 +2156,11 @@ JsonValue PipeRequest::OnApiFail() {
     return api->addons->FailText(caller->addon_run_id, req);
 }
 
-// A developer's add-on (addon_dev.h), through `ombra addon dev|run`: only Ombra's command line,
+// A developer's add-on (addon_dev.h), through `ombra addon dev|run`: only Onset's command line,
 // and only with the Developer switch on (the host checks it).
 namespace {
 const char* NotCommandLine(const PipeCaller* caller) {
-    return caller && caller->command_line ? nullptr : "only Ombra's command line can link and run a developer's add-on";
+    return caller && caller->command_line ? nullptr : "only Onset's command line can link and run a developer's add-on";
 }
 }  // namespace
 
@@ -2217,7 +2217,7 @@ JsonValue PipeRequest::OnApiAddonDevStatus() {
         return ApiError("bad_request", "expected {\"addon\", \"from\"?}");
     const std::optional<AddonDevRecord> rec =
         api->addons->DevRecord(addon->str, from ? static_cast<uint64_t>(from->num) : 0);
-    if (!rec) return ApiError("not_found", "that add-on hasn't run since Ombra started");
+    if (!rec) return ApiError("not_found", "that add-on hasn't run since Onset started");
     JsonValue resp = JsonValue::MakeObject();
     resp.Set("running", JsonValue::MakeBool(rec->running));
     resp.Set("ended", JsonValue::MakeBool(rec->ended));
@@ -2339,6 +2339,8 @@ JsonValue PipeRequest::OnListWindows() {
         entry.Set("foreground", JsonValue::MakeBool(w.foreground));
         entry.Set("covers_monitor", JsonValue::MakeBool(w.covers_monitor));
         entry.Set("area", JsonValue::MakeNum(static_cast<double>(w.area)));
+        entry.Set("w", JsonValue::MakeNum(static_cast<double>(w.width)));
+        entry.Set("h", JsonValue::MakeNum(static_cast<double>(w.height)));
         // The picker's controller icon and "Mark as game": what the Games list says about it.
         if (const GameLibrary* games = g_games_for_engine.load(std::memory_order_acquire)) {
             const GameVerdict v = games->Classify(WideFromUtf8(w.image_path));
@@ -2649,7 +2651,7 @@ constexpr PipeCommand kApiCommands[] = {
     {"progress",          false, &PipeRequest::OnApiProgress},
     {"log",               false, &PipeRequest::OnApiLog},
     {"fail",              false, &PipeRequest::OnApiFail},
-    // A developer's add-on, Ombra's command line only: a link reads a manifest, a run copies a folder.
+    // A developer's add-on, Onset's command line only: a link reads a manifest, a run copies a folder.
     {"addon_dev",         false, &PipeRequest::OnApiAddonDev},
     {"addon_dev_run",     false, &PipeRequest::OnApiAddonDevRun},
     {"addon_dev_status",  false, &PipeRequest::OnApiAddonDevStatus},

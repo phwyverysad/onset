@@ -44,6 +44,10 @@ public:
     void Pause();
     bool Playing() const;
     void Seek(double seconds);  // exact: lands on the frame showing at `seconds`, not a nearby keyframe
+    // Approximate (keyframe) seek: a single I-frame decode, cheap enough to drive a timeline drag
+    // at a steady rate without queueing exact seeks behind each other. The picture lands on the
+    // nearest keyframe at or before `seconds`; call Seek() for the exact frame when the drag ends.
+    void SeekApprox(double seconds);
     double Position() const;
     double Duration() const;
     void SetMuted(bool muted);
@@ -61,7 +65,10 @@ public:
     void SetLoop(double start, double end) { loop_start_ = start; loop_end_ = end; }
 
     // Frame timer: polls the engine's events and, when a new frame is due, copies it into a
-    // texture sized to fit `max_w` x `max_h` (aspect kept). True when anything visible changed.
+    // texture at the video's native size (max_w/max_h are accepted for call compatibility and
+    // no longer cap it: MF scaling to the panel and then D2D scaling again double-filtered the
+    // picture soft; one native transfer + one high-quality-cubic draw stays sharp). True when
+    // anything visible changed.
     bool Tick(UINT max_w, UINT max_h);
     ID3D11Texture2D* Frame() const { return frame_.Get(); }
     // Bumped whenever Frame() is replaced by a new texture (a cached D2D bitmap must be rebuilt).

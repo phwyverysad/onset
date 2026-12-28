@@ -19,6 +19,7 @@
 #include "ombra/tray.h"
 
 #include <windows.h>
+#include <winrt/base.h>  // winrt::com_ptr (ScreenshotContext::job_tex)
 
 #include <atomic>
 #include <condition_variable>
@@ -102,6 +103,7 @@ struct ScreenshotContext {
     std::vector<uint8_t>       job_bgra;
 
     std::atomic<bool> running{true};
+    bool              worker_started = false;  // under job_mutex; the thread starts on first job
     std::thread        worker;
 };
 

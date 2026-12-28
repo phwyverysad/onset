@@ -3,4 +3,5 @@
 // CMake puts the repo root on this file's include path, which rc.exe also searches for the files.
 PT-BR PO "lang/pt-BR.po"
 RU PO "lang/ru.po"
+TH PO "lang/th.po"
 ZH-CN PO "lang/zh-CN.po"

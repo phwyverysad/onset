@@ -32,7 +32,7 @@ class EventHub;
 // One connection's subscription. Lives on the connection's thread; the hub only queues into it.
 class Subscription {
 public:
-    // `privileged`: sees the fields only Ombra's own command line may (a clip's paths). `addon`:
+    // `privileged`: sees the fields only Onset's own command line may (a clip's paths). `addon`:
     // the add-on on this connection (PipeCaller::addon), which hears its own events
     // (EventHub::PublishToAddon) whatever it subscribed to.
     Subscription(EventHub& hub, bool privileged, std::string addon = {});

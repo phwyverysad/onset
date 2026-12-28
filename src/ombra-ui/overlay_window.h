@@ -98,6 +98,7 @@ public:
     HWND OwnerWindow() const override { return hwnd_; }
     void SwitchScreen(ActiveScreen screen) override;
     void RefreshStatusNow() override;
+    void ApplyOverlayInCaptures(bool in_captures) override;
     void ShowModal(const std::wstring& title, const std::wstring& msg,
                    bool is_danger, std::function<void()> on_confirm,
                    std::function<void()> on_cancel = nullptr,

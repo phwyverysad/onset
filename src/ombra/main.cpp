@@ -1,4 +1,4 @@
-// Ombra engine.
+// Onset engine.
 //
 // Build: powershell -ExecutionPolicy Bypass -File build.ps1
 // Run:   build\Release\ombra.exe                                    (the real default: resident
@@ -23,11 +23,14 @@
 // Tests live in ombra-tests.exe (tests/).
 
 #include "ombra/engine.h"
+#include "ombra-ui/ui_entry.h"
 
 #include <windows.h>
 #include <shellapi.h>
 
 #include <cstdio>
+#include <string>
+#include <vector>
 
 // ombra.exe is WIN32-subsystem so the resident engine (Run-key autostart, ombra-ui's
 // CREATE_NO_WINDOW spawn) never flashes or holds open a console window — the thing this change
@@ -47,7 +50,17 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         freopen_s(&fp, "CONOUT$", "w", stdout);
         freopen_s(&fp, "CONOUT$", "w", stderr);
     }
-    const int rc      = RunEngine(argc, argv);
+    // The merged UI: `onset --ui ...` is the old onset-ui.exe's entry (overlay, --toast,
+    // --selftest, --snapshots, --drive). The resident engine itself never takes this path --
+    // its overlay/toasts run on in-process threads.
+    if (argc > 1 && std::wstring(argv[1]) == L"--ui") {
+        std::vector<std::wstring> args;
+        for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+        const int rc = ombra_ui::RunUiEntry(args, /*in_engine_thread=*/false);
+        if (argv) LocalFree(argv);
+        return rc;
+    }
+    const int rc = RunEngine(argc, argv);
     if (argv) LocalFree(argv);
     return rc;
 }

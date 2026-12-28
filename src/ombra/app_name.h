@@ -82,7 +82,7 @@ constexpr bool Next(std::string_view s, size_t& i, char32_t& out) {
 }  // namespace app_name_detail
 
 // 1-`max_bytes` bytes of UTF-8, none of it refused, at least one character visible, no space at
-// either end: text another program gives Ombra to show (an app's name, an add-on's progress).
+// either end: text another program gives Onset to show (an app's name, an add-on's progress).
 constexpr bool ValidShownText(std::string_view name, size_t max_bytes) {
     using namespace app_name_detail;
     if (name.empty() || name.size() > max_bytes) return false;

@@ -1,4 +1,4 @@
-"""Digest of usage data: %LOCALAPPDATA%\\Ombra\\telemetry + logs.
+"""Digest of usage data: %LOCALAPPDATA%\\Onset\\telemetry + logs.
 
     py scripts/telemetry.py              # last 3 days
     py scripts/telemetry.py --days 7
@@ -19,7 +19,7 @@ import os
 import re
 import statistics
 
-ROOT = os.path.join(os.environ.get("OMBRA_HOME") or os.path.join(os.environ["LOCALAPPDATA"], "Ombra"))
+ROOT = os.path.join(os.environ.get("OMBRA_HOME") or os.path.join(os.environ["LOCALAPPDATA"], "Onset"))
 TEL = os.path.join(ROOT, "telemetry")
 LOGS = os.path.join(ROOT, "logs")
 
@@ -32,7 +32,7 @@ def f(row, key, default=0.0):
 
 
 def buffer_seconds():
-    path = os.path.join(os.environ.get("OMBRA_HOME") or os.environ["APPDATA"], "Ombra", "config.json")
+    path = os.path.join(os.environ.get("OMBRA_HOME") or os.environ["APPDATA"], "Onset", "config.json")
     try:
         text = open(path, encoding="utf-8").read()
     except OSError:
@@ -155,7 +155,7 @@ def events(day):
 
 
 def log_problems(day):
-    path = os.path.join(LOGS, f"ombra-{day}.log")
+    path = os.path.join(LOGS, f"onset-{day}.log")
     if not os.path.exists(path):
         return []
     errors, warns = collections.Counter(), collections.Counter()
@@ -192,7 +192,7 @@ def main():
         days = [(today - dt.timedelta(days=i)).strftime("%Y%m%d") for i in range(a.days - 1, -1, -1)]
 
     warm_s = buffer_seconds() + 60
-    print(f"Ombra telemetry digest  ({ROOT}; warm-up {warm_s}s from buffer.seconds)")
+    print(f"Onset telemetry digest  ({ROOT}; warm-up {warm_s}s from buffer.seconds)")
     for day in days:
         rows = load_samples(day)
         ev, logs = events(day), log_problems(day)

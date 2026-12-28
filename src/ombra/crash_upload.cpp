@@ -181,7 +181,7 @@ struct WinHttpHandle {
 
 PostResult PostEnvelope(const Dsn& dsn, const std::string& body) {
     PostResult         r;
-    const std::wstring agent = L"Ombra/" + WideFromUtf8(AppVersion());
+    const std::wstring agent = L"Onset/" + WideFromUtf8(AppVersion());
     WinHttpHandle      session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                            WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.h) {
@@ -1466,7 +1466,7 @@ void BeginRun() {
         TickSessionsLocked();
     }
     if (!exit_code.empty())
-        ReportError(ErrorKind::Exit, exit_code, "", "Ombra stopped without exiting", PreviousRunLog(pid));
+        ReportError(ErrorKind::Exit, exit_code, "", "Onset stopped without exiting", PreviousRunLog(pid));
 }
 
 void EndRun() { DeleteFileW(RunningPath().c_str()); }

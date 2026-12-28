@@ -202,7 +202,7 @@ public:
     enum class Recovery {
         kRecovered,     // made plain, up to its last whole fragment
         kAlreadyPlain,  // a finished file: nothing to do
-        kNoVideo,       // Ombra's, without one whole video fragment: deleted, as Finish would
+        kNoVideo,       // Onset's, without one whole video fragment: deleted, as Finish would
         kNotOurs,       // not the layout this writer leaves: untouched
         kInUse,         // another program has it open: untouched, try again later
         kMissing,       // no file there

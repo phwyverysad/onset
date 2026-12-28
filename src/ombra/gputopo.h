@@ -90,7 +90,7 @@ bool ParseEngineInstanceLuid(const std::wstring& instance, LUID* luid);
 
 // Read-only lookup of HKCU\...\UserGpuPreferences for one exe's full path.
 // 0 = let Windows decide, 1 = power saving (iGPU), 2 = high performance (dGPU). Returns false if
-// no preference is set for that path — Ombra never writes this key.
+// no preference is set for that path — Onset never writes this key.
 bool ReadUserGpuPreference(const std::wstring& exe_path, int& pref_out);
 
 enum class Topology { T1, T2, T3, T4, T5, T6, Unknown };

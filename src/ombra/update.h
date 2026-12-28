@@ -17,7 +17,7 @@
 //
 // When an installer update applies without being asked (updates.auto_install): restarting the
 // engine drops the replay buffer, so "no game running" isn't enough. SafeToApplyNow also wants the
-// user away from the PC for a while, nothing fullscreen, no save in flight, and no other Ombra
+// user away from the PC for a while, nothing fullscreen, no save in flight, and no other Onset
 // process (the overlay, a trim export, a toast). Until then the verified installer waits on disk.
 //
 // No update traffic from an isolated instance (OMBRA_HOME: tests, --drive) or before the first-run
@@ -126,7 +126,7 @@ UpdateCheckResult ParseUpdateCheckOutput(const std::string& text);
 
 // The asset the installer path downloads, uploaded unversioned by every release so
 // releases/latest/download/<name> keeps working (the README's download button).
-inline constexpr const char* kInstallerAssetName = "Ombra-Setup.exe";
+inline constexpr const char* kInstallerAssetName = "Onset-Setup.exe";
 // Override with OMBRA_UPDATE_FEED (a manual test against another repo's releases). The list rather
 // than releases/latest: the notes of every release since this one come with it.
 inline constexpr size_t kFeedPageSize = 20;

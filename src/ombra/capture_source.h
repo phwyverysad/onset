@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
+#include <winrt/base.h>  // winrt::com_ptr (CopySlotToStagingTexture)
 
 #include "ombra/window_target.h"
 
@@ -172,6 +173,11 @@ public:
     virtual void ReadSlotRegionBGRA(uint32_t slot, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                     std::vector<uint8_t>& out_bgra, uint32_t& out_row_pitch) = 0;
     virtual void ReleaseReadbackStaging() = 0;
+
+    // Copies `slot`'s whole texture into a fresh staging texture for a worker thread to map
+    // (screenshot/poster grabs; see Capture::CopySlotToStagingTexture for why the Map must not
+    // happen on the pacer). Default false: sources without a GPU texture to stage (test fakes).
+    virtual bool CopySlotToStagingTexture(uint32_t, winrt::com_ptr<ID3D11Texture2D>&) { return false; }
 
     // Fault and size-change simulation for tests (pipeline_gpu_tests.cpp).
     virtual void TestInjectItemClosed()                       = 0;

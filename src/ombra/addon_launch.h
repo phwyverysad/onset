@@ -1,6 +1,6 @@
 // Starting an add-on's process (spec-addons "Lifecycle", "Permission levels").
 //
-// Only Ombra ever starts an add-on, and it hands the add-on an already-open connection to itself
+// Only Onset ever starts an add-on, and it hands the add-on an already-open connection to itself
 // instead of a pipe name: a private named-pipe instance whose client end the child inherits as
 // its only inherited handle. The child finds it on its command line, `--ombra-pipe=<handle>`
 // (decimal), as a synchronous byte-mode handle it reads and writes with ReadFile/WriteFile, and
@@ -8,17 +8,17 @@
 // instance, the connection itself says which add-on is talking.
 //
 // A confined add-on (the default) runs in its own AppContainer, named after its id, with no
-// capabilities: it can't open Ombra's pipe by name, read the user's files, reach loopback, or open
+// capabilities: it can't open Onset's pipe by name, read the user's files, reach loopback, or open
 // other processes. The container gets read+execute on the add-on's own folder, which it needs to
 // load its DLLs. A full-access add-on runs as a normal process with the user's rights.
 //
-// Either way it runs in a job object that kills it when Ombra closes the job (engine exit, or
+// Either way it runs in a job object that kills it when Onset closes the job (engine exit, or
 // AddonProcess going away) and that ends it instead of showing a crash dialog; at below-normal
 // priority; and never with a console window or focus.
 //
-// AppContainer profiles belong to the user, not to an Ombra instance: an isolated instance
+// AppContainer profiles belong to the user, not to an Onset instance: an isolated instance
 // (OMBRA_HOME, tests) names its containers with a suffix of its own, so it never shares one with
-// the installed Ombra.
+// the installed Onset.
 #pragma once
 
 #include "ombra/addon_manifest.h"

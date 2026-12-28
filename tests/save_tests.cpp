@@ -872,7 +872,7 @@ TEST_CASE("save: an earlier clip's save is a chapter in a later file covering it
     CHECK(info.chapters[1].start_s == doctest::Approx(1.0).epsilon(0.002));
     CHECK(info.chapters[2].title == "Clip saved");
     const std::string& tag = info.format_tags.at("markers");
-    CHECK(tag.find(R"("kind":"clip_saved","label":"Tool","app":"Ombra")") != std::string::npos);
+    CHECK(tag.find(R"("kind":"clip_saved","label":"Tool","app":"Onset")") != std::string::npos);
 }
 
 TEST_CASE("save: a bookmark is a chapter in the clip that covers it, and needs footage to land") {
@@ -987,8 +987,8 @@ void FeedRecent(SaveRig& rig) {
 }  // namespace
 
 TEST_CASE("EnsureParentDir: a network share's root is never created, what's under it is") {
-    CHECK(FirstCreatableDirOffset(L"C:\\Videos\\Ombra") == 2);
-    CHECK(FirstCreatableDirOffset(L"Videos\\Ombra") == 0);
+    CHECK(FirstCreatableDirOffset(L"C:\\Videos\\Onset") == 2);
+    CHECK(FirstCreatableDirOffset(L"Videos\\Onset") == 0);
     CHECK(FirstCreatableDirOffset(L"\\\\nas\\clips") == std::wstring::npos);
     CHECK(FirstCreatableDirOffset(L"\\\\nas") == std::wstring::npos);
     CHECK(FirstCreatableDirOffset(L"\\\\nas\\clips\\Game") == 11);

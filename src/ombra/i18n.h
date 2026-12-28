@@ -36,7 +36,7 @@
 
 namespace ombra {
 
-// One language Ombra knows how to pluralize. A .po for a code not listed here is refused.
+// One language Onset knows how to pluralize. A .po for a code not listed here is refused.
 struct Language {
     const char*    code;         // BCP 47 as Windows writes it: "ru", "pt-BR"
     const wchar_t* native_name;  // in its own language: "Русский"; never translated

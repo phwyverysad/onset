@@ -1,6 +1,6 @@
 // Release notes in a modal ("What's new" on Home): every release newer than this copy, newest
 // first, scrolling when they don't fit, with the update's own buttons at the bottom. The notes are
-// the Markdown GitHub keeps for each release; only what Ombra's notes use is drawn as such.
+// the Markdown GitHub keeps for each release; only what Onset's notes use is drawn as such.
 #pragma once
 
 #include "ombra-ui/ui/containers.h"
@@ -24,7 +24,7 @@ std::vector<NoteBlock> ParseReleaseNotes(const std::string& markdown);
 class NotesSheet : public ModalDialog {
 public:
     struct Section {
-        std::wstring           heading;  // "Ombra 0.2.9"
+        std::wstring           heading;  // "Onset 0.2.9"
         std::vector<NoteBlock> blocks;
     };
     std::wstring         subtitle;  // under the title: what this copy is

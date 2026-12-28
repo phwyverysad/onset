@@ -1,8 +1,8 @@
 #pragma once
 
-// FlexWidget: the one container. Mirrors the parts of Noctalia's ui/controls/flex.h (MIT) that Ombra
+// FlexWidget: the one container. Mirrors the parts of Noctalia's ui/controls/flex.h (MIT) that Onset
 // needs -- direction, wrap, gap, cross-axis align, main-axis justify, padding, per-item basis/grow --
-// plus two things Noctalia's flex doesn't have but every Ombra page wants: an equal-columns mode
+// plus two things Noctalia's flex doesn't have but every Onset page wants: an equal-columns mode
 // (Monitors) and per-item main-axis margins (section spacing).
 //
 // Scope, stated so nobody assumes more:

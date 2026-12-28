@@ -211,6 +211,14 @@ void CheckCleanH264(const std::wstring& file, uint32_t width, uint32_t height) {
     CheckCleanVideo(file, width, height, "h264");
 }
 
+// Whether this machine has the NVIDIA adapter the NVENC cases below are written against. An
+// AMD-only box has none (and no NVENC session path to exercise), so those cases skip there
+// instead of failing -- see the guards at their tops.
+bool HasNvidiaAdapter() {
+    const auto nvidia = PickEncodeAdapter(EnumerateAdapters(nullptr), "nvidia", {});
+    return nvidia && nvidia->backend == EncoderBackend::Nvenc;
+}
+
 // The ring, the save and the mux on real encoder output: a 3 s window of `requested` asked of
 // `adapter` (with encode.amf_av1_unaligned = `unaligned`) saves as a clean constant-rate clip in
 // `codec` at `size`, starting on a key frame, whose image is `picture` (the clap; 0: all of `size`).
@@ -262,7 +270,13 @@ TEST_CASE("gpu: NVENC AV1 through the real pipeline saves a clean av01 clip" * d
 
 // HEVC has no size grid on either vendor: 320x180 records as is, and AMF's 180 isn't padded.
 TEST_CASE("gpu: HEVC through the real pipeline saves a clean hvc1 clip" * doctest::test_suite("gpu")) {
-    SUBCASE("nvenc") { SaveThrough("nvidia", L"hevc-nvenc", VideoCodec::HEVC, "pad", VideoCodec::HEVC); }
+    SUBCASE("nvenc") {
+        if (!HasNvidiaAdapter()) {
+            MESSAGE("no NVIDIA adapter: skipped");
+            return;
+        }
+        SaveThrough("nvidia", L"hevc-nvenc", VideoCodec::HEVC, "pad", VideoCodec::HEVC);
+    }
     SUBCASE("amf") {
         bool any_amd = false;
         for (const auto& a : EnumerateAdapters(nullptr)) any_amd |= a.vendor_id == kVendorAmd && !a.software;
@@ -289,7 +303,13 @@ TEST_CASE("gpu: AMF AV1 through the real pipeline, per encode.amf_av1_unaligned 
     const auto amd = ResolveEncodeAdapter("amd");
     REQUIRE(amd);
     MESSAGE("AV1 alignment " << amd->av1_align_w << "x" << amd->av1_align_h);
-    REQUIRE((180 % amd->av1_align_h) != 0);
+    if ((180 % amd->av1_align_h) == 0) {
+        // 180 is already on this GPU's grid (e.g. an 8-line grid): the three modes coincide and
+        // there is nothing off-grid to tell apart here.
+        MESSAGE("180 is on this GPU's AV1 alignment grid: skipped");
+        SetAmfAdapterCaps({});
+        return;
+    }
     SUBCASE("h264") { SaveAv1Through("amd", L"av1-amf-h264", "h264", VideoCodec::H264, {320, 180}); }
     SUBCASE("pad") {
         SaveAv1Through("amd", L"av1-amf-pad", "pad", VideoCodec::AV1,
@@ -320,12 +340,20 @@ TEST_CASE("gpu: an AV1 pipeline on a GPU without AV1 saves H.264" * doctest::tes
 
 // A driver that stops at NVENC API 11.x records through the 11.1 copy: AV1 asked for, H.264 saved.
 TEST_CASE("gpu: NVENC through API 11.1 in the real pipeline saves a clean H.264 clip" * doctest::test_suite("gpu")) {
+    if (!HasNvidiaAdapter()) {
+        MESSAGE("no NVIDIA adapter: skipped");
+        return;
+    }
     NvencApiCapForTest cap(kNvencApi11_1);
     SaveAv1Through("nvidia", L"nvenc-api11", "h264", VideoCodec::H264);
 }
 
 // Below 11.1 the pipeline records on the CPU, and the fallback names the driver for the notice.
 TEST_CASE("gpu: an NVIDIA driver below API 11.1 falls back to x264 and names the driver" * doctest::test_suite("gpu")) {
+    if (!HasNvidiaAdapter()) {
+        MESSAGE("no NVIDIA adapter: skipped");
+        return;
+    }
     NvencApiCapForTest cap(0xB0);
     EncoderOptions opts;
     opts.adapter = "nvidia";
@@ -365,6 +393,10 @@ TEST_CASE("gpu: the capture source is told the output framerate on every build" 
 // Switching to the NVIDIA GPU in Settings with a driver below 11.1: straight to the CPU, without
 // the backoff through builds that can't open (1 + 2 s with nothing recording).
 TEST_CASE("gpu: picking an NVIDIA GPU whose driver is too old records on the CPU at once" * doctest::test_suite("gpu")) {
+    if (!HasNvidiaAdapter()) {
+        MESSAGE("no NVIDIA adapter: skipped");
+        return;
+    }
     NvencApiCapForTest cap(0xB0);
     EncoderOptions     opts;
     opts.adapter = "cpu";
@@ -628,6 +660,9 @@ private:
 // kHwOpenFailuresBeforeCpu failed builds -- and the engine is told once, not on every rebuild.
 TEST_CASE("gpu: a hardware encoder that won't open falls back to x264, once per fallback" *
           doctest::test_suite("gpu")) {
+    // Seeded AMF caps so "auto" picks a hardware encoder on an AMD-only box too (unseeded, it
+    // goes straight to x264 and the injected open failure -- the thing under test -- never runs).
+    SeedAmfCapsInProcess();
     PipelineRig rig(L"x264-fallback");
     std::atomic<int> fallbacks{0};
     rig.supervisor.SetEncoderFactory([](EncoderBackend b) -> std::unique_ptr<IVideoEncoder> {
@@ -655,11 +690,15 @@ TEST_CASE("gpu: a hardware encoder that won't open falls back to x264, once per 
     std::this_thread::sleep_for(2500ms);
     REQUIRE(rig.Save(QpcNow()) == SaveOutcome::kSaved);
     CheckCleanH264(rig.SavedPath(), 320, 180);
+    SetAmfAdapterCaps({});
 }
 
 // A GPU whose driver refuses it a session has no encoder: the notice says so, and a rebuild goes
 // straight back to the CPU instead of retrying through the backoff.
 TEST_CASE("gpu: a GPU without an encoder falls back to x264 at once and says why" * doctest::test_suite("gpu")) {
+    // As in the won't-open case above: seeded caps, so a named adapter that isn't there (an
+    // AMD-only box asked for "nvidia") still lands on the hardware encoder the seam refuses.
+    SeedAmfCapsInProcess();
     EncoderOptions opts;
     opts.adapter = "nvidia";
     PipelineRig      rig(L"x264-no-encoder", opts);
@@ -685,6 +724,7 @@ TEST_CASE("gpu: a GPU without an encoder falls back to x264 at once and says why
     CHECK(std::chrono::steady_clock::now() - t0 < 2500ms);  // one build, not 1 + 2 + 4 s of backoff
     CHECK(rig.supervisor.CurrentEncodeAdapter().backend == EncoderBackend::X264);
     CHECK(fallbacks.load() == 1);
+    SetAmfAdapterCaps({});
 }
 
 namespace {
@@ -1007,6 +1047,10 @@ TEST_CASE("gpu: a fallback that changes the codec opens at that codec's preset b
 // the 11.1 copy opens at that bitrate, not AV1's smaller share.
 TEST_CASE("gpu: NVENC through API 11.1 opens at H.264's preset bitrate when AV1 is asked for" *
           doctest::test_suite("gpu")) {
+    if (!HasNvidiaAdapter()) {
+        MESSAGE("no NVIDIA adapter: skipped");
+        return;
+    }
     NvencApiCapForTest cap(kNvencApi11_1);
     EncoderOptions     opts;
     opts.adapter              = "nvidia";

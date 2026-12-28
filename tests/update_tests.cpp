@@ -29,11 +29,11 @@ constexpr const char* kFeed = R"({
   "draft": false,
   "prerelease": false,
   "assets": [
-    {"name": "Ombra-Setup.exe", "size": 5242880,
+    {"name": "Onset-Setup.exe", "size": 5242880,
      "digest": "sha256:F47FD8DFB1A1DFA938FC0B573DA44088034296A2769943D84FCFB375CF3B32CC",
-     "browser_download_url": "https://github.com/Zyrecx/ombra/releases/download/v0.2.0/Ombra-Setup.exe"},
-    {"name": "Ombra-Portable.zip", "size": 100, "digest": null,
-     "browser_download_url": "https://github.com/Zyrecx/ombra/releases/download/v0.2.0/Ombra-Portable.zip"},
+     "browser_download_url": "https://github.com/Zyrecx/ombra/releases/download/v0.2.0/Onset-Setup.exe"},
+    {"name": "Onset-Portable.zip", "size": 100, "digest": null,
+     "browser_download_url": "https://github.com/Zyrecx/ombra/releases/download/v0.2.0/Onset-Portable.zip"},
     {"name": "evil.exe", "browser_download_url": "http://example.com/evil.exe"}
   ]
 })";
@@ -75,7 +75,7 @@ TEST_CASE("update: release feed") {
     REQUIRE(setup);
     CHECK(setup->sha256 == "f47fd8dfb1a1dfa938fc0b573da44088034296a2769943d84fcfb375cf3b32cc");
     CHECK(setup->size == 5242880);
-    CHECK(r->FindAsset("Ombra-Portable.zip")->sha256.empty());
+    CHECK(r->FindAsset("Onset-Portable.zip")->sha256.empty());
 
     CHECK_FALSE(ParseReleaseJson("not json", &error));
     CHECK_FALSE(ParseReleaseJson(R"({"message":"Not Found"})", &error));
@@ -85,10 +85,10 @@ TEST_CASE("update: release feed") {
 }
 
 TEST_CASE("update: install kind") {
-    CHECK(DetectInstallKind(L"C:\\Users\\a\\AppData\\Local\\Programs\\Ombra", true, true) == InstallKind::Installer);
+    CHECK(DetectInstallKind(L"C:\\Users\\a\\AppData\\Local\\Programs\\Onset", true, true) == InstallKind::Installer);
     // An all-users install this user can't write to updates like a portable copy: it only notifies.
-    CHECK(DetectInstallKind(L"C:\\Program Files\\Ombra", true, false) == InstallKind::Portable);
-    CHECK(DetectInstallKind(L"D:\\Tools\\Ombra", false, true) == InstallKind::Portable);
+    CHECK(DetectInstallKind(L"C:\\Program Files\\Onset", true, false) == InstallKind::Portable);
+    CHECK(DetectInstallKind(L"D:\\Tools\\Onset", false, true) == InstallKind::Portable);
     CHECK(DetectInstallKind(L"C:\\Users\\a\\Scoop\\apps\\ombra\\0.1.0", false, true) == InstallKind::Scoop);
     CHECK(DetectInstallKind(L"C:\\Users\\a\\scoop\\apps\\ombra\\current", true, true) == InstallKind::Scoop);
 }
@@ -98,8 +98,8 @@ TEST_CASE("update: Scoop stable path") {
           L"C:\\Users\\a\\Scoop\\apps\\ombra\\current\\ombra.exe");
     CHECK(ScoopStablePath(L"C:\\Users\\a\\scoop\\apps\\ombra\\current\\ombra.exe") ==
           L"C:\\Users\\a\\scoop\\apps\\ombra\\current\\ombra.exe");
-    CHECK(ScoopStablePath(L"C:\\Users\\a\\AppData\\Local\\Programs\\Ombra\\ombra.exe") ==
-          L"C:\\Users\\a\\AppData\\Local\\Programs\\Ombra\\ombra.exe");
+    CHECK(ScoopStablePath(L"C:\\Users\\a\\AppData\\Local\\Programs\\Onset\\ombra.exe") ==
+          L"C:\\Users\\a\\AppData\\Local\\Programs\\Onset\\ombra.exe");
     CHECK(ScoopStablePath(L"C:\\scoop\\apps\\ombra") == L"C:\\scoop\\apps\\ombra");
 }
 
@@ -123,12 +123,12 @@ TEST_CASE("update: apply gate") {
 TEST_CASE("update: child report") {
     const auto r = ParseUpdateCheckOutput(
         "noise from somewhere\r\nok=1\r\nlatest=0.2.0\npage=https://x/y\nnewer=1\n"
-        "installer=C:\\Users\\a\\AppData\\Local\\Ombra\\updates\\Ombra-Setup-0.2.0.exe\ninstaller_sha256=ab\n");
+        "installer=C:\\Users\\a\\AppData\\Local\\Onset\\updates\\Onset-Setup-0.2.0.exe\ninstaller_sha256=ab\n");
     CHECK(r.ok);
     CHECK(r.newer);
     CHECK(r.latest == "0.2.0");
     CHECK(r.page_url == "https://x/y");
-    CHECK(r.installer_path == "C:\\Users\\a\\AppData\\Local\\Ombra\\updates\\Ombra-Setup-0.2.0.exe");
+    CHECK(r.installer_path == "C:\\Users\\a\\AppData\\Local\\Onset\\updates\\Onset-Setup-0.2.0.exe");
     CHECK(r.installer_sha256 == "ab");
 
     const auto failed = ParseUpdateCheckOutput("ok=0\nerror=feed: HTTP 404\n");
@@ -235,15 +235,15 @@ TEST_CASE("update: startup removes applied installers but preserves newer and bu
     const std::wstring dir = TestOutputPath(L"update-cleanup");
     REQUIRE(CreateDirectoryW(dir.c_str(), nullptr));
     const auto path = [&](const wchar_t* name) { return dir + L"\\" + name; };
-    const wchar_t* names[] = {L"Ombra-Setup-0.1.0.exe", L"Ombra-Setup-0.2.0.exe",
-        L"Ombra-Setup-0.3.0.exe", L"Ombra-Setup-0.1.1.exe", L"Ombra-Setup-unknown.exe",
-        L"Ombra-Setup-0.1.0.exe.part", L"other.exe", L"state.json"};
+    const wchar_t* names[] = {L"Onset-Setup-0.1.0.exe", L"Onset-Setup-0.2.0.exe",
+        L"Onset-Setup-0.3.0.exe", L"Onset-Setup-0.1.1.exe", L"Onset-Setup-unknown.exe",
+        L"Onset-Setup-0.1.0.exe.part", L"other.exe", L"state.json"};
     for (const auto* name : names) {
         std::ofstream out(path(name), std::ios::binary);
         REQUIRE(out.good());
         out << "download";
     }
-    REQUIRE(CreateDirectoryW(path(L"Ombra-Setup-0.0.1.exe").c_str(), nullptr));
+    REQUIRE(CreateDirectoryW(path(L"Onset-Setup-0.0.1.exe").c_str(), nullptr));
     const HANDLE busy = CreateFileW(path(names[3]).c_str(), GENERIC_READ, FILE_SHARE_READ,
                                     nullptr, OPEN_EXISTING, 0, nullptr);
     REQUIRE(busy != INVALID_HANDLE_VALUE);
@@ -253,7 +253,7 @@ TEST_CASE("update: startup removes applied installers but preserves newer and bu
     CHECK_FALSE(std::filesystem::exists(path(names[0])));
     CHECK_FALSE(std::filesystem::exists(path(names[1])));
     for (size_t i = 2; i < std::size(names); ++i) CHECK(std::filesystem::exists(path(names[i])));
-    CHECK(std::filesystem::is_directory(path(L"Ombra-Setup-0.0.1.exe")));
+    CHECK(std::filesystem::is_directory(path(L"Onset-Setup-0.0.1.exe")));
     CloseHandle(busy);
     CleanupStaleInstallers(dir, "0.2.0");
     CHECK_FALSE(std::filesystem::exists(path(names[3])));

@@ -487,7 +487,7 @@ std::optional<AddonCatalog> ParseAddonCatalog(const std::string& text, std::stri
         return std::nullopt;
     }
     if (*format != 1) {
-        error = "it needs a newer Ombra";
+        error = "it needs a newer Onset";
         return std::nullopt;
     }
     const JsonValue* list = Member(root, "addons", JsonValue::Type::Array);
@@ -714,7 +714,7 @@ AddonCatalogService::Listing AddonCatalogService::List(bool refresh) {
     out.fetch.ok = true;
     if (refresh) {
         if (!AddonCatalogAllowed()) {
-            out.fetch = {false, false, "this Ombra doesn't fetch add-ons until its setup is done", {}};
+            out.fetch = {false, false, "this Onset doesn't fetch add-ons until its setup is done", {}};
         } else if (HANDLE stop = Begin()) {
             {
                 std::lock_guard<std::mutex> lock(refresh_mutex_);
@@ -760,11 +760,11 @@ std::optional<AddonInstallOffer> AddonCatalogService::Offer(const std::string& i
         return std::nullopt;
     }
     if (entry->api > kApiVersionMax) {
-        error = "it needs a newer Ombra";
+        error = "it needs a newer Onset";
         return std::nullopt;
     }
     if (!AddonCatalogAllowed()) {
-        error = "this Ombra doesn't fetch add-ons until its setup is done";
+        error = "this Onset doesn't fetch add-ons until its setup is done";
         return std::nullopt;
     }
     // Not downloaded to be refused: OfferInstall checks again on the copy.
@@ -923,7 +923,7 @@ void AddonCatalogService::RefreshLists(HANDLE stop) {
 std::optional<AddonCatalogService::LinkResult> AddonCatalogService::Link(const std::string& link, const std::string& update,
                                                                          std::string& error) {
     if (!AddonCatalogAllowed()) {
-        error = "this Ombra doesn't fetch add-ons until its setup is done";
+        error = "this Onset doesn't fetch add-ons until its setup is done";
         return std::nullopt;
     }
     if (IsAddonListLink(link)) {

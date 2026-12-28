@@ -58,7 +58,7 @@ private:
     int                 depth_ = 0;
 
     // Recursion is bounded: a stack overflow can't be caught, and one would end the engine from a
-    // pipe message or, at every start, from config.json. Nothing Ombra reads nests near this.
+    // pipe message or, at every start, from config.json. Nothing Onset reads nests near this.
     static constexpr int kMaxDepth = 64;
     struct DepthGuard {
         JsonParser& p;

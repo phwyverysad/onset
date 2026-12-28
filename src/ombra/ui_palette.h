@@ -1,4 +1,4 @@
-// ui.theme's palettes: Ombra's own and a few well-known community ones, plus the user's own (ui.themes).
+// ui.theme's palettes: Onset's own and a few well-known community ones, plus the user's own (ui.themes).
 // The one table both processes read: the overlay derives its colour roles from it (ui/theme.cpp),
 // the engine only asks whether a theme is light (the tray menu, which follows light/dark).
 //
@@ -8,7 +8,7 @@
 // Rosé Pine (github.com/rose-pine/rose-pine-theme). Where a project's own muted tone reads below
 // 4.5:1 on its card colour, the muted slot uses a lighter tone of the same hue. Each one's accent is
 // the hue the project itself leads with: Catppuccin mauve, Nord frost (nord8), Dracula purple,
-// Gruvbox bright yellow, Rosé Pine rose. Ombra's own and these all take dark text on the fill.
+// Gruvbox bright yellow, Rosé Pine rose. Onset's own and these all take dark text on the fill.
 #pragma once
 
 #include <cmath>
@@ -37,7 +37,7 @@ struct UiPalette {
     uint32_t accent;      // ui.accent "theme" picks it; 0: the mono accent
 };
 
-// Settings shows them in this order, then System, then the user's themes. "dark" and "light" are Ombra's
+// Settings shows them in this order, then System, then the user's themes. "dark" and "light" are Onset's
 // hand-tuned palettes; their other roles are tuned too rather than derived (theme.cpp).
 inline constexpr UiPalette kUiPalettes[] = {
     {"dark",     L"Dark",       false, {0x050506, 0x0E0E11, 0x18181D, 0x232329, 0xF2F4F8, 0x7D8492}, 0},

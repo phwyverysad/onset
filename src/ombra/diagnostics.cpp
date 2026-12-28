@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>  // atoi (BugReportUrl's build parse)
 #include <sstream>
 
 namespace ombra {
@@ -171,13 +172,13 @@ std::string OsBuild() {
 }
 
 constexpr const char* kReadme =
-    "Ombra diagnostics bundle\r\n"
+    "Onset diagnostics bundle\r\n"
     "\r\n"
     "logs/, telemetry/, crashes/*.txt, config.json and system.txt are scrubbed: folders in paths,\r\n"
     "window titles, device names and your user and computer names are replaced. Exe, clip and GPU\r\n"
     "names are kept.\r\n"
     "\r\n"
-    "crashes/*.dmp are memory snapshots of a crashed Ombra process. Your user and computer names are\r\n"
+    "crashes/*.dmp are memory snapshots of a crashed Onset process. Your user and computer names are\r\n"
     "masked in them where they're found (in folder paths, for one), but the rest can't be scrubbed:\r\n"
     "they may hold other folder names or window titles. Delete them before sharing if that matters to you.\r\n";
 
@@ -306,7 +307,7 @@ size_t MaskNamesInDump(std::string& dump, const ScrubContext& ctx) {
     return masked;
 }
 
-std::string SystemInfo() { return std::string("Ombra ") + AppVersion() + " (" + BuildCommit() + ")\n" + MachineInfo(); }
+std::string SystemInfo() { return std::string("Onset ") + AppVersion() + " (" + BuildCommit() + ")\n" + MachineInfo(); }
 
 std::string MachineInfo() {
     std::string s = "Windows build " + OsBuild() + "\n";
@@ -351,7 +352,11 @@ std::string BugReportUrl(const std::string& machine_info, const std::string& ref
     std::istringstream in(machine_info);
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.rfind("Windows build ", 0) == 0) windows = "Windows 11 (build " + line.substr(14) + ")";
+        if (line.rfind("Windows build ", 0) == 0) {
+            // Both trains share version 10.0: build < 22000 is Windows 10 (19041..19045 shown here).
+            const int build = std::atoi(line.c_str() + 14);  // "19045.6036" -> 19045; junk -> 0 -> "Windows"
+            windows         = std::string(WindowsProductName(build)) + " (build " + line.substr(14) + ")";
+        }
         if (line.rfind("GPU ", 0) != 0) continue;
         const size_t colon = line.find(": "), end = line.find("  vendor 0x");
         if (colon == std::string::npos || end == std::string::npos || end <= colon) continue;

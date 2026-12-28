@@ -128,7 +128,7 @@ bool ReadZip(std::string_view zip, const ZipLimits& limits,
         at = next;
 
         if (c.flags & (kFlagEncrypted | kFlagStrongEncryption)) return fail("encrypted zips aren't supported");
-        if (c.method != kStored && c.method != kDeflated) return fail("the zip uses a compression method Ombra can't read");
+        if (c.method != kStored && c.method != kDeflated) return fail("the zip uses a compression method Onset can't read");
         if (c.packed == 0xFFFFFFFF || size == 0xFFFFFFFF) return fail("ZIP64 archives aren't supported");
         // A link: Unix mode S_IFLNK in the high half (host 3), or a reparse point from Windows.
         const bool link = (host == 3 && ((attributes >> 16) & 0170000) == 0120000) ||

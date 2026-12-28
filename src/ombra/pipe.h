@@ -19,6 +19,7 @@
 // general local service open to every account on the machine.
 #pragma once
 
+#include "ombra/brand.h"
 #include "ombra/events.h"
 #include "ombra/json.h"
 #include "ombra/paths.h"
@@ -59,10 +60,10 @@ struct PipeCaller {
     std::string  app;
     DWORD        pid = 0;
     std::wstring exe;  // full image path, empty when it couldn't be read
-    // Ombra's own command line (IsCommandLineClient): the one app allowed to act until consent
+    // Onset's own command line (IsCommandLineClient): the one app allowed to act until consent
     // exists. Decided by the image, never by the "app" name, which any caller can claim.
     bool command_line = false;
-    // An add-on Ombra started: its id and the scopes the user approved (AddonScope bits). Set only
+    // An add-on Onset started: its id and the scopes the user approved (AddonScope bits). Set only
     // from the launch record on a handed-over connection (PipeServer::ServeAddon), never from
     // anything the client says.
     std::string addon;
@@ -70,7 +71,7 @@ struct PipeCaller {
     // A developer's add-on (addon_dev.h): it may sit at a breakpoint before its hello, so it has
     // no hello deadline.
     bool        addon_dev = false;
-    // What Ombra started it for (addon_host.h), sent as the hello reply's "run"; Null sends none.
+    // What Onset started it for (addon_host.h), sent as the hello reply's "run"; Null sends none.
     JsonValue addon_run;
     // The run its requests act on (AddonHost::ClipRead...); 0 for an app.
     uint64_t  addon_run_id = 0;
@@ -78,9 +79,9 @@ struct PipeCaller {
 
 // True when `exe` is the file `name` beside this process's own image (compared by file identity).
 bool IsSiblingImage(const std::wstring& exe, const wchar_t* name);
-// True when `exe` is the ombra-ui.exe beside this process's own image: the internal gate.
-inline bool IsSiblingOverlay(const std::wstring& exe) { return IsSiblingImage(exe, L"ombra-ui.exe"); }
-// Ombra's command line: ombra.com or ombra.exe beside the engine, or this process (tests).
+// True when `exe` is the onset-ui.exe beside this process's own image: the internal gate.
+inline bool IsSiblingOverlay(const std::wstring& exe) { return IsSiblingImage(exe, L"" OMBRA_UI_EXE); }
+// Onset's command line: onset.com or onset.exe beside the engine, or this process (tests).
 bool IsCommandLineClient(DWORD pid, const std::wstring& exe);
 
 class PipeServer {
@@ -116,7 +117,7 @@ public:
     // Log::Error already named the reason.
     bool Start(HANDLE external_lock = nullptr);
 
-    // Before Start: who counts as Ombra's own command line (default IsCommandLineClient). Tests
+    // Before Start: who counts as Onset's own command line (default IsCommandLineClient). Tests
     // run in this process, which the default counts.
     void SetCommandLineGate(InternalGate gate) { command_line_gate_ = std::move(gate); }
     // Before Start: adds an add-on's own fields to its hello reply (its settings, the language),
@@ -128,7 +129,7 @@ public:
     // from any thread except a client worker thread itself (a Handler must never call Stop()).
     void Stop();
 
-    // Serves a connection Ombra handed to an add-on it started (addon_launch.h), on a client
+    // Serves a connection Onset handed to an add-on it started (addon_launch.h), on a client
     // thread of its own, as the public API. `caller` is the launch record (`addon`, its scopes,
     // pid, exe, and its name as `app`): the hello's "app" is ignored, the internal surface is
     // refused, and no gate applies, because the kernel sees this process as the pipe's client,
@@ -146,7 +147,7 @@ private:
     // (refused: the connection closes after `resp`).
     std::optional<PipeSurface> Hello(const JsonValue& req, HANDLE pipe, PipeCaller& caller, JsonValue& resp);
     // Answers `subscribe`, making the connection's subscription on the first. `privileged`: it
-    // hears the paths only Ombra's own may (Subscription).
+    // hears the paths only Onset's own may (Subscription).
     JsonValue Subscribe(const JsonValue& req, bool privileged, std::unique_ptr<Subscription>& subscription);
 
     Handler                  handler_;
@@ -157,7 +158,7 @@ private:
     EventHub*                events_ = nullptr;
     std::atomic<bool>        running_{false};
     std::atomic<int>         api_clients_{0};  // live API connections, capped at kMaxApiClients
-    std::atomic<int>         command_line_clients_{0};  // Ombra's own command line's, kMaxCommandLineClients
+    std::atomic<int>         command_line_clients_{0};  // Onset's own command line's, kMaxCommandLineClients
     HANDLE                   instance_mutex_ = nullptr;  // single-instance guard, see pipe.cpp
     HANDLE                   stop_event_ = nullptr;      // manual-reset; every pipe wait includes it
     std::thread              accept_thread_;

@@ -1,5 +1,5 @@
-# Release packages from build\Release: out\installer\Ombra-Setup.exe (installer\ombra.iss),
-# out\installer\Ombra-Portable.zip and out\installer\install.ps1 (installer\install.ps1, filled in).
+# Release packages from build\Release: out\installer\Onset-Setup.exe (installer\ombra.iss),
+# out\installer\Onset-Portable.zip and out\installer\install.ps1 (installer\install.ps1, filled in).
 # Build first (build.ps1). Inno Setup is pinned and hash-checked like build.ps1's nasm, and unpacked
 # portably under build\tools (no install, no registry).
 $ErrorActionPreference = 'Stop'
@@ -24,7 +24,7 @@ if (-not (Test-Path $iscc)) {
     Remove-Item $setup
 }
 
-foreach ($f in 'ombra.exe', 'ombra-ui.exe', 'ombra.com') {
+foreach ($f in 'onset.exe', 'onset.com') {
     if (-not (Test-Path (Join-Path $build $f))) { throw "$f missing: run build.ps1 first" }
 }
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -37,9 +37,9 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 $stage = Join-Path $out 'portable'
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item (Join-Path $build 'ombra.exe'), (Join-Path $build 'ombra-ui.exe'), (Join-Path $build 'ombra.com'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $stage
+Copy-Item (Join-Path $build 'onset.exe'), (Join-Path $build 'onset.com'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
-$zip = Join-Path $out 'Ombra-Portable.zip'
+$zip = Join-Path $out 'Onset-Portable.zip'
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive (Join-Path $stage '*') $zip
 Remove-Item -Recurse -Force $stage
@@ -48,7 +48,7 @@ Remove-Item -Recurse -Force $stage
 $cmake = Get-Content -Raw (Join-Path $root 'CMakeLists.txt')
 if ($cmake -notmatch '(?m)^project\(ombra VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)') { throw 'No project VERSION in CMakeLists.txt' }
 $version = $Matches[1]
-$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $out 'Ombra-Setup.exe')).Hash.ToLowerInvariant()
+$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $out 'Onset-Setup.exe')).Hash.ToLowerInvariant()
 $template = [IO.File]::ReadAllBytes((Join-Path $root 'installer\install.ps1'))
 if ($template | Where-Object { $_ -gt 0x7E -or ($_ -lt 0x20 -and $_ -ne 0x0A -and $_ -ne 0x0D -and $_ -ne 0x09) }) {
     throw 'installer\install.ps1 must be plain ASCII: GitHub serves it without a charset'

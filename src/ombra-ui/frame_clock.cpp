@@ -2,12 +2,49 @@
 
 #include "ombra/log.h"
 
-#include <dcomp.h>
+#include <dwmapi.h>  // DwmFlush: the Windows 10 fallback pacing below
 
 #include <atomic>
 #include <thread>
 
 namespace ombra_ui {
+
+namespace {
+
+// DCompositionWaitForCompositorClock is a Windows 11 dcomp export. dcomp.lib binds it by
+// ordinal (1104), and that ordinal's slot is empty on Windows 10 -- an exe importing it the
+// ordinary way refuses to load there at all (STATUS_ENTRYPOINT_NOT_FOUND, before main). So
+// the function is resolved at runtime, never linked: by name where the export carries one,
+// by its Windows 11 ordinal where it doesn't. Both miss on Windows 10.
+using CompositorWaitFn = DWORD(WINAPI*)(UINT count, const HANDLE* handles, DWORD timeout_ms);
+
+CompositorWaitFn ResolveCompositorWait() {
+    static const CompositorWaitFn fn = [] {
+        const HMODULE dcomp = LoadLibraryW(L"dcomp.dll");
+        if (!dcomp) return CompositorWaitFn{nullptr};
+        if (auto by_name = reinterpret_cast<CompositorWaitFn>(GetProcAddress(dcomp, "DCompositionWaitForCompositorClock")))
+            return by_name;
+        return reinterpret_cast<CompositorWaitFn>(GetProcAddress(dcomp, MAKEINTRESOURCEA(1104)));
+    }();
+    return fn;
+}
+
+// The Windows 10 stand-in, same contract: handles[i] signalled within timeout_ms ->
+// WAIT_OBJECT_0 + i, expiry -> WAIT_TIMEOUT, error -> WAIT_FAILED. DwmFlush blocks until the
+// next compositor frame, the pacing the compositor clock gives a generation earlier; when
+// DWM isn't presenting it fails at once, so the wait sleeps a slice and lets the deadline
+// end it instead of spinning. Like the real wait it may not return while the display is off
+// (Modern Standby) -- FrameClock's worker is detached and never joined, so that is fine.
+DWORD DwmFlushWait(UINT count, const HANDLE* handles, DWORD timeout_ms) {
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    for (;;) {
+        if (const DWORD r = WaitForMultipleObjects(count, handles, FALSE, 0); r != WAIT_TIMEOUT) return r;
+        if (FAILED(DwmFlush())) Sleep(5);
+        if (GetTickCount64() >= deadline) return WAIT_TIMEOUT;
+    }
+}
+
+}  // namespace
 
 struct FrameClock::State {
     HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);    // set once: the owner is gone
@@ -25,7 +62,8 @@ struct FrameClock::State {
 
 FrameClock::FrameClock(UINT msg, WaitFn wait) : state_(std::make_shared<State>()) {
     state_->msg = msg;
-    state_->wait = wait ? wait : &DCompositionWaitForCompositorClock;
+    state_->wait = wait ? wait : ResolveCompositorWait();
+    if (!state_->wait) state_->wait = &DwmFlushWait;  // Windows 10: no compositor-clock wait exists
 }
 
 FrameClock::~FrameClock() {

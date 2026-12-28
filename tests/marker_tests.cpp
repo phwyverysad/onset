@@ -34,7 +34,7 @@ TEST_CASE("marker: types round-trip by wire name, unknown names refuse") {
         CHECK(ParseMarkerType(MarkerTypeName(t)) == t);
     CHECK(!ParseMarkerType("Kill"));
     CHECK(!ParseMarkerType(""));
-    // Ombra's own have wire names (the file's tag) but no app may pick them.
+    // Onset's own have wire names (the file's tag) but no app may pick them.
     for (MarkerType t : {MarkerType::kClipSaved, MarkerType::kGameStart, MarkerType::kGameEnd}) {
         CHECK(IsOmbraMarkerType(t));
         CHECK(!ParseMarkerType(MarkerTypeName(t)));
@@ -64,7 +64,7 @@ TEST_CASE("marker: chapter title names the label or the type, then the app") {
     Marker anonymous = At(0, MarkerType::kRoundStart);
     anonymous.owner.clear();
     CHECK(MarkerChapterTitle(anonymous) == "Round start");
-    // Ombra's own: the type, then the detail (the game, the asking app), never the owner.
+    // Onset's own: the type, then the detail (the game, the asking app), never the owner.
     Marker game = At(0, MarkerType::kGameStart, "VALORANT");
     game.owner = kOmbraMarkerOwner;
     CHECK(MarkerChapterTitle(game) == "Game start \xC2\xB7 VALORANT");

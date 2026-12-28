@@ -3,6 +3,7 @@
 #include "ombra/app_name.h"
 #include "ombra/brand.h"
 #include "ombra/events.h"
+#include "ombra/i18n.h"
 #include "ombra/json.h"
 #include "ombra/paths.h"
 #include "ombra/protocol.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -111,6 +113,23 @@ int ExitCodeFor(const std::string& error) {
 std::string StrField(const JsonValue& v, const char* key) {
     const JsonValue* f = v.Find(key);
     return f && f->type == JsonValue::Type::String ? f->str : std::string{};
+}
+
+// The configured ui.language, read straight from config.json so this console twin (which links
+// no config.cpp) shows its help in the app's language; "auto" when there is none. OMBRA_UI_LANG
+// still wins inside SetUiLanguage.
+std::string CliConfiguredLanguage() {
+    const InstancePaths& paths = Instance();
+    if (paths.config_dir.empty()) return "auto";
+    std::ifstream f(paths.config_dir + L"\\config.json", std::ios::binary);
+    if (!f) return "auto";
+    const std::string text{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    try {
+        const std::string language = StrField(ParseJson(text), "ui.language");
+        return language.empty() ? "auto" : language;
+    } catch (...) {
+        return "auto";
+    }
 }
 
 // ---- the pipe ------------------------------------------------------------------------------------
@@ -955,47 +974,52 @@ bool IsCliCommand(const wchar_t* arg) {
 }
 
 int PrintCliUsage(bool error) {
+    // Only the help text needs the language: loading the catalog maps ombra-ui.exe and parses
+    // its .po, which every other command would pay for and never use.
+    SetUiLanguage(CliConfiguredLanguage());
+    // Each block is one Tr() literal: the command syntax stays as written (scripts type it),
+    // the descriptions around it translate.
     const std::wstring text =
-        L"Usage: " OMBRA_CLI_NAME " <command> [options]\n"
-        L"\n"
-        L"Commands:\n"
-        L"  clip [--before S] [--after S] [--title T] [--no-wait]\n"
-        L"        Save a clip from S seconds back (default: the whole buffer) to S seconds ahead\n"
-        L"        (default 0) and print each file's path. --no-wait prints the clip's id at once.\n"
-        L"  marker [LABEL] [--at -S] [--kind K] [--important]\n"
-        L"        Mark this moment, or S seconds ago, in every clip that covers it. K is one of\n"
-        L"        generic, kill, death, assist, win, loss, objective, highlight, round_start, round_end.\n"
-        L"  record start [--before S] [--title T]\n"
-        L"        Record until \"record stop\", starting S seconds back (default 0), and print the\n"
-        L"        recording's id. One recording at a time.\n"
-        L"  record stop [ID]\n"
-        L"        Stop the recording (default: the latest) and print each file's path.\n"
-        L"  status\n"
-        L"        Whether Instant Replay is on and recording, the game, the buffer length.\n"
-        L"  replay on|off\n"
-        L"        Turn Instant Replay on or off.\n"
-        L"  watch [EVENT...]\n"
-        L"        Print what happens as it happens until " OMBRA_PRODUCT_NAME " exits: replay, buffering,\n"
-        L"        game_start, game_end, clip_saved, recording_started, recording_stopped,\n"
-        L"        recording_recovered, exiting (default: all of them).\n"
-        L"  start\n"
-        L"        Start " OMBRA_PRODUCT_NAME " in the background if it isn't running.\n"
-        L"  stop\n"
-        L"        Close " OMBRA_PRODUCT_NAME " as its tray Exit does and wait until it has.\n"
-        L"  addon dev FOLDER\n"
-        L"        Link the add-on you are making in FOLDER and allow what its addon.json asks for.\n"
-        L"        Needs \"developer.addons\": true in " OMBRA_PRODUCT_NAME "'s config.json.\n"
-        L"  addon run ID CLIP [--action A]\n"
-        L"        Run a linked add-on's clip action (default: its first) on CLIP from a fresh copy\n"
-        L"        of its folder, print its log lines as they come and the clip it made. Ctrl+C\n"
-        L"        cancels it.\n"
-        L"\n"
-        L"Every command but start and stop also takes:\n"
-        L"  --json      Print " OMBRA_PRODUCT_NAME "'s answer as one line of JSON.\n"
-        L"  --as NAME   The name " OMBRA_PRODUCT_NAME "'s notifications show (default \"Command line\").\n"
-        L"\n"
-        L"Exit codes: 0 ok, 1 error, 2 usage, 3 " OMBRA_PRODUCT_NAME " isn't running, 4 not allowed,\n"
-        L"5 Instant Replay is off, 6 nothing new to save.\n";
+        std::wstring(Tr(L"Usage: " OMBRA_CLI_NAME " <command> [options]\n"
+           L"\n"
+           L"Commands:\n")) +
+        Tr(L"  clip [--before S] [--after S] [--title T] [--no-wait]\n"
+           L"        Save a clip from S seconds back (default: the whole buffer) to S seconds ahead\n"
+           L"        (default 0) and print each file's path. --no-wait prints the clip's id at once.\n") +
+        Tr(L"  marker [LABEL] [--at -S] [--kind K] [--important]\n"
+           L"        Mark this moment, or S seconds ago, in every clip that covers it. K is one of\n"
+           L"        generic, kill, death, assist, win, loss, objective, highlight, round_start, round_end.\n") +
+        Tr(L"  record start [--before S] [--title T]\n"
+           L"        Record until \"record stop\", starting S seconds back (default 0), and print the\n"
+           L"        recording's id. One recording at a time.\n") +
+        Tr(L"  record stop [ID]\n"
+           L"        Stop the recording (default: the latest) and print each file's path.\n") +
+        Tr(L"  status\n"
+           L"        Whether Instant Replay is on and recording, the game, the buffer length.\n") +
+        Tr(L"  replay on|off\n"
+           L"        Turn Instant Replay on or off.\n") +
+        Tr(L"  watch [EVENT...]\n"
+           L"        Print what happens as it happens until " OMBRA_PRODUCT_NAME " exits: replay, buffering,\n"
+           L"        game_start, game_end, clip_saved, recording_started, recording_stopped,\n"
+           L"        recording_recovered, exiting (default: all of them).\n") +
+        Tr(L"  start\n"
+           L"        Start " OMBRA_PRODUCT_NAME " in the background if it isn't running.\n") +
+        Tr(L"  stop\n"
+           L"        Close " OMBRA_PRODUCT_NAME " as its tray Exit does and wait until it has.\n") +
+        Tr(L"  addon dev FOLDER\n"
+           L"        Link the add-on you are making in FOLDER and allow what its addon.json asks for.\n"
+           L"        Needs \"developer.addons\": true in " OMBRA_PRODUCT_NAME "'s config.json.\n") +
+        Tr(L"  addon run ID CLIP [--action A]\n"
+           L"        Run a linked add-on's clip action (default: its first) on CLIP from a fresh copy\n"
+           L"        of its folder, print its log lines as they come and the clip it made. Ctrl+C\n"
+           L"        cancels it.\n") +
+        Tr(L"\n"
+           L"Every command but start and stop also takes:\n"
+           L"  --json      Print " OMBRA_PRODUCT_NAME "'s answer as one line of JSON.\n"
+           L"  --as NAME   The name " OMBRA_PRODUCT_NAME "'s notifications show (default \"Command line\").\n"
+           L"\n"
+           L"Exit codes: 0 ok, 1 error, 2 usage, 3 " OMBRA_PRODUCT_NAME " isn't running, 4 not allowed,\n"
+           L"5 Instant Replay is off, 6 nothing new to save.\n");
     Emit(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE, text);
     return error ? kExitUsage : kExitOk;
 }

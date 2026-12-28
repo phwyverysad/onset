@@ -264,7 +264,7 @@ TEST_CASE("a pass sends, records first, scrubs, and doesn't send twice") {
     CHECK(parsed.kind == sent_records::Kind::Crash);
     CHECK(parsed.status == sent_records::Status::Sent);
     CHECK(parsed.result == "HTTP 200");
-    CHECK(parsed.summary.rfind("Ombra crashed: boom", 0) == 0);
+    CHECK(parsed.summary.rfind("Onset crashed: boom", 0) == 0);
 
     CHECK(RunUploadChild() == 0);
     CHECK(server.requests.size() == 1);

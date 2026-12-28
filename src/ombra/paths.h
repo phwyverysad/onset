@@ -1,4 +1,4 @@
-// Where one Ombra instance keeps its files, and the names other processes reach it by.
+// Where one Onset instance keeps its files, and the names other processes reach it by.
 //
 // OMBRA_HOME unset: the installed layout. Config under %APPDATA%\Ombra; logs, telemetry, thumbs,
 // autotune_result.json and the default ring.dat under %LOCALAPPDATA%\Ombra; pipe

@@ -131,7 +131,7 @@ TEST_CASE("setup: an existing app track and the Desktop's own id survive") {
 TEST_CASE("setup: the patch is accepted by the engine's own config parser") {
     SetupPlan plan = RecommendSetup(ThisLaptop());
     plan.storage = "file";
-    plan.file_path = "E:\\Ombra\\ring.dat";
+    plan.file_path = "E:\\Onset\\ring.dat";
     plan.output_root = "D:\\Clips";
     const JsonValue patch = SetupPatch(plan, nullptr);
     const JsonValue current = SerializeConfigFlat(Config{});

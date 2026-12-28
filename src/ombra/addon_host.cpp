@@ -280,7 +280,7 @@ struct AddonHost::RunState {
     double                      fraction = -1;
     std::string                 text;
     std::string                 reason;      // its last `fail`
-    size_t                      logged = 0;  // `log` lines this run put in Ombra's log (kAddonLogLinesPerRun)
+    size_t                      logged = 0;  // `log` lines this run put in Onset's log (kAddonLogLinesPerRun)
     std::shared_ptr<DevLog>     dev;         // a developer's add-on's record; null for an installed one
 };
 
@@ -393,7 +393,7 @@ bool AddonHost::LinkDev(const std::wstring& folder, AddonManifest& manifest, std
         return false;
     }
     if (m->api > kApiVersionMax) {
-        error = "it needs API " + std::to_string(m->api) + "; this Ombra speaks up to " + std::to_string(kApiVersionMax);
+        error = "it needs API " + std::to_string(m->api) + "; this Onset speaks up to " + std::to_string(kApiVersionMax);
         return false;
     }
     if (GetFileAttributesW((dir + L"\\" + WideFromUtf8(m->entry)).c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -579,7 +579,7 @@ std::vector<AddonListing> AddonHost::List() const {
         std::string                  error;
         std::optional<AddonManifest> m = ReadAddonManifest(link.folder, error);
         if (m && m->api > kApiVersionMax) {
-            error = "it needs a newer Ombra";
+            error = "it needs a newer Onset";
             m.reset();
         }
         if (m && std::any_of(out.begin(), out.begin() + installed, [&](const AddonListing& e) { return e.manifest.id == m->id; })) {
@@ -716,7 +716,7 @@ std::optional<AddonInstallOffer> AddonHost::OfferInstall(const std::wstring& fol
         return fail();
     }
     if (m->api > kApiVersionMax) {
-        error = "it needs a newer Ombra";
+        error = "it needs a newer Onset";
         return fail();
     }
     for (const std::string& w : m->warnings) Log::Warn("addons: install: %s: %s", m->id.c_str(), w.c_str());
@@ -1105,7 +1105,7 @@ JsonValue AddonHost::LogText(uint64_t run_id, const JsonValue& req) {
         for (const std::string& line : lines) {
             if (state->logged < kAddonLogLinesPerRun) Log::Info("addon %s: %s", state->id.c_str(), line.c_str());
             else if (state->logged == kAddonLogLinesPerRun)
-                Log::Info("addon %s: (more lines than Ombra's log keeps for one run)", state->id.c_str());
+                Log::Info("addon %s: (more lines than Onset's log keeps for one run)", state->id.c_str());
             ++state->logged;
         }
     }
@@ -1235,7 +1235,7 @@ bool AddonHost::RunClipAction(const std::string& id, const std::string& asked_ac
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) {
-            error = "Ombra is closing";
+            error = "Onset is closing";
             return false;
         }
         for (const InstalledAddon& a : installed_)
@@ -1295,7 +1295,7 @@ bool AddonHost::RunClipAction(const std::string& id, const std::string& asked_ac
         if (!manifest) return refuse("addon.json: " + error);
         if (manifest->id != id) return refuse("its addon.json now says it is \"" + manifest->id + "\": link the folder again");
         if (manifest->api > kApiVersionMax)
-            return refuse("it needs API " + std::to_string(manifest->api) + "; this Ombra speaks up to " +
+            return refuse("it needs API " + std::to_string(manifest->api) + "; this Onset speaks up to " +
                           std::to_string(kApiVersionMax));
         if (action.empty() && !manifest->clip_actions.empty()) action = manifest->clip_actions.front().id;
         if (!ClipActionOf(*manifest, action)) return refuse("that add-on has no such clip action");
@@ -1329,12 +1329,12 @@ bool AddonHost::RunClipAction(const std::string& id, const std::string& asked_ac
     state->clip = ClipInsideRoot(clip, clips_root_ ? clips_root_() : std::wstring());
     state->asked = clip;
     if (state->clip.empty()) {
-        error = "that file isn't in Ombra's clips folder";
+        error = "that file isn't in Onset's clips folder";
         return failed();
     }
     if (std::string why; !ReadClipInfo(state->clip, state->info, &why)) {
         Log::Info("addons: %ls isn't a clip (%s)", state->clip.c_str(), why.c_str());
-        error = "that file isn't a clip Ombra can read";
+        error = "that file isn't a clip Onset can read";
         return failed();
     }
     // Checked and claimed in one step: two add-ons started at once can't both have it.
@@ -1409,7 +1409,7 @@ bool AddonHost::RunClipAction(const std::string& id, const std::string& asked_ac
         states_[run->run_id] = state;
     }
     if (!serve_(run->process.TakePipe(), std::move(caller))) {
-        error = "Ombra couldn't talk to the add-on";
+        error = "Onset couldn't talk to the add-on";
         CloseThreadpoolWait(run->wait);
         {
             std::lock_guard<std::mutex> lock(mutex_);

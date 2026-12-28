@@ -379,11 +379,14 @@ public:
     bool multi = false;
     uint32_t thumb_from = 0, thumb_to = 0;  // 0xRRGGBB gradient standing in for a capture
                                             // thumbnail (the gallery)
-    // The capture itself (a display, a window): BGRA, aspect-fit into the 16:9 box. The bitmap is
-    // built on the first Draw and the bytes dropped, so a tile holds one or the other.
+    // The capture itself (a display, a window): BGRA, aspect-fit into the pictured thing's own
+    // box (PictureSize). The bitmap is built on the first Draw and the bytes dropped, so a tile
+    // holds one or the other.
     std::vector<uint8_t> thumb_bgra;
     uint32_t thumb_w = 0, thumb_h = 0;
-    bool picture = false;  // a 16:9 box even before its thumbnail arrives (a camera glyph waits there)
+    bool picture = false;  // a box even before its thumbnail arrives (a camera glyph waits there)
+    float picture_aspect = 0.0f;  // w/h of the thing pictured (a window's rect); 0 = 16:9 -- the
+                                  // box follows it, so a portrait window previews portrait
     // Something that isn't a capture, centred in the picture (a running game): `picture_icon` when
     // it has pixels, else this glyph. Needs `picture`.
     IconType picture_glyph = IconType::None;
@@ -411,6 +414,8 @@ protected:
     void Press(D2D1_POINT_2F pt) override;
 private:
     bool HasPicture() const { return picture || thumb_from || thumb_to || !thumb_bgra.empty() || bitmap_; }
+    float PictureAspect() const;                 // the thumbnail's own when it has one, else the hint
+    D2D1_SIZE_F PictureSize(float avail_w) const;  // the box for that aspect, clamped sane
     static float ChipHeight(const Sizes& z, float s);
     float ExtrasHeight(const Sizes& z, float s) const;  // pixels: chips and note, 0 without them
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap_, icon_bitmap_;

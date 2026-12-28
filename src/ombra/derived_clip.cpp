@@ -135,7 +135,7 @@ bool DerivedClip::Begin(const std::wstring& src, const std::wstring& label, HAND
         return false;
     }
     // Its own open (not `created`'s), without write access: Finish's check that nobody writes the
-    // file any more must not trip over Ombra's own handle.
+    // file any more must not trip over Onset's own handle.
     keeper_ = ReOpenFile(created, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, kShareAll, 0);
     // Data only: no attributes (it stays hidden), extended attributes, delete or permissions.
     constexpr DWORD kWriterAccess = FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_READ_ATTRIBUTES |
@@ -188,7 +188,7 @@ DerivedClip::Result DerivedClip::Finish(std::wstring& path, std::string& error) 
     std::string why;
     if (!ReadClipInfo(temp_, info, &why)) {
         Log::Info("derived clip: %ls isn't a clip (%s)", temp_.c_str(), why.c_str());
-        error = "the file isn't a clip Ombra can read: " + why;
+        error = "the file isn't a clip Onset can read: " + why;
         Abandon();
         return Result::kNotAClip;
     }

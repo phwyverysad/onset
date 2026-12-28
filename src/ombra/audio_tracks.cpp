@@ -57,6 +57,10 @@ struct AudioTrackHub::Track {
     int64_t                     cursor     = 0;  // timeline frame encoded up to
     int64_t                     next_frame = 0;  // grid index of the next frame out of the encoder
     Ring                        ring;
+    // EncodeTrackLocked scratch, reused pass to pass instead of allocating per call.
+    std::vector<int32_t>           mix_accum;
+    std::vector<int16_t>           mix_pcm;
+    std::vector<AacEncoder::Frame> enc_out;
 };
 
 AudioTrackHub::AudioTrackHub(int64_t origin_qpc, int64_t qpc_freq, uint32_t bitrate_kbps, Sizing sizing)
@@ -347,7 +351,7 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
         }
         frames.clear();
     };
-    std::vector<AacEncoder::Frame> out;
+    auto& out = t.enc_out;  // reused across passes; append() clears it
 
     if (!active) {
         // Everyone idle: flush what the encoder holds and stop until someone comes back.
@@ -363,6 +367,43 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
 
     const int64_t end = FloorToFrame(allow);
     if (end <= t.cursor) return;
+
+    // Fills [from, to) with the canned silent frame, one grid slot per AAC frame. A silent
+    // span needs no encoder work: a silent desktop loopback still delivers packets, and
+    // encoding digital silence frame after frame was pure waste (measured ~3% of a core).
+    auto append_silent = [&](int64_t from, int64_t to) {
+        for (int64_t f = from; f < to; f += kFrameSamples) {
+            t.ring.Append(silent_frame_.data(), silent_frame_.size(), QpcAt(t.next_frame * kFrameSamples),
+                          static_cast<uint64_t>(t.next_frame), /*is_keyframe=*/true);
+            ++t.next_frame;
+        }
+    };
+
+    // Nothing audible anywhere ahead (every member silent since before the cursor): fill the
+    // span with silent frames and close the encoder, as the idle path above does for a source
+    // that stopped delivering. The track keeps its frames, so a save still carries it.
+    bool audible_ahead = false;
+    {
+        std::lock_guard<std::mutex> lock(sources_mutex_);
+        const int64_t tolerance = qpc_freq_ * 30 / 1000;
+        for (size_t m : t.members) {
+            const int64_t la = sources_[m]->last_audible_qpc;
+            if (la > 0 && la + tolerance >= QpcAt(t.cursor)) {
+                audible_ahead = true;
+                break;
+            }
+        }
+    }
+    if (!audible_ahead) {
+        if (t.encoder) {
+            if (t.encoder->Drain(out)) append(out);
+            t.encoder.reset();
+        }
+        append_silent(t.cursor, end);
+        t.cursor = end;
+        return;
+    }
+
     if (!t.encoder) {
         // Staging only reaches back kStageFrames; nothing older can be mixed.
         if (const int64_t reach = FloorToFrame(end - kStageFrames + kFrameSamples); reach > t.cursor) {
@@ -381,8 +422,8 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
         t.next_frame = t.cursor / kFrameSamples;
     }
 
-    std::vector<int32_t> accum;
-    std::vector<int16_t> pcm;
+    auto& accum = t.mix_accum;
+    auto& pcm   = t.mix_pcm;
     for (int64_t a = t.cursor; a < end; a += kMixChunkFrames) {
         const int64_t b = (std::min)(end, a + kMixChunkFrames);
         const size_t  n = static_cast<size_t>(b - a);
@@ -408,7 +449,15 @@ void AudioTrackHub::EncodeTrackLocked(Track& t, int64_t target, bool hold_idle_c
             }
         }
         pcm.resize(n * 2);
-        for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = static_cast<int16_t>(std::clamp<int32_t>(accum[i], -32768, 32767));
+        bool any_nonzero = false;
+        for (size_t i = 0; i < pcm.size(); ++i) {
+            pcm[i]        = static_cast<int16_t>(std::clamp<int32_t>(accum[i], -32768, 32767));
+            any_nonzero  |= pcm[i] != 0;
+        }
+        if (!any_nonzero) {
+            append_silent(a, b);
+            continue;
+        }
         if (!t.encoder->Encode(pcm.data(), n, out)) {
             failed_frames_.fetch_add(static_cast<uint64_t>(end - a), std::memory_order_relaxed);
             encoder_errors_.fetch_add(1, std::memory_order_relaxed);

@@ -28,11 +28,11 @@ $dir    = Join-Path $PSScriptRoot "build\$config"
 $extra  = if ($config -eq 'Asan') { '-DOMBRA_ASAN=ON' } else { '-DOMBRA_ASAN=OFF' }
 $type   = if ($config -eq 'Asan') { 'Release' } else { $config }
 
-# A running engine locks its ombra.exe and the link fails (LNK1104). Stop the one that runs from
+# A running engine locks its onset.exe and the link fails (LNK1104). Stop the one that runs from
 # this build (cleanly, so it logs no unclean exit) and start it again afterwards, even on failure.
-$exe = Join-Path $dir 'ombra.exe'
+$exe = Join-Path $dir 'onset.exe'
 $restart = $false
-if (Get-Process ombra -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+if (Get-Process onset -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'scripts\stop-engine.ps1') -Path $exe
     if ($LASTEXITCODE -eq 0) { $restart = $true; Write-Host "stopped the engine running from $exe; it restarts after the build" }
     elseif ($LASTEXITCODE -ne 2) { throw "could not stop the engine: $out" }
@@ -40,7 +40,11 @@ if (Get-Process ombra -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq
 try {
     cmake -G Ninja -S $PSScriptRoot -B $dir "-DCMAKE_BUILD_TYPE=$type" $extra "-DOMBRA_SENTRY_DSN=$env:OMBRA_SENTRY_DSN"
     if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
-    cmake --build $dir
+    # Optional cap on parallel compile jobs (OMBRA_BUILD_JOBS=4): without it ninja uses every
+    # core and the C/C++ compiler processes peg the CPU for the whole build. Unset: as before.
+    $jobs = @()
+    if ($env:OMBRA_BUILD_JOBS -match '^[1-9][0-9]*$') { $jobs = @('--parallel', $env:OMBRA_BUILD_JOBS) }
+    cmake --build $dir @jobs
     if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
     Write-Host "`nbuilt $dir"
 } finally {

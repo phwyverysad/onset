@@ -1,5 +1,6 @@
 #include "ombra/tray.h"
 
+#include "ombra-ui/ui_entry.h"
 #include "ombra/brand.h"
 #include "ombra/brand_mark.h"
 #include "ombra/config.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>  // wcscmp (MakeGlyphFont's face check)
 #include <memory>
 #include <shellscalingapi.h>
 #include <shlobj.h>
@@ -133,6 +135,35 @@ const UxDarkMode& DarkModeApi() {
     return api;
 }
 
+// The tray menu's glyph font at `size`. Segoe Fluent Icons ships with Windows 11; Windows 10's
+// Segoe MDL2 Assets carries the same private-use glyphs (U+E700 and friends) under the older name,
+// so it is the fallback there -- CreateFontW with the Fluent name on Windows 10 silently
+// substitutes a text font and the menu icons come out as boxes. GetTextFaceW names the face GDI
+// actually selected, which is how a substitution is told from a hit.
+HFONT MakeGlyphFont(int size) {
+    static const wchar_t* kFaces[] = {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"};
+    HDC                    probe    = GetDC(nullptr);
+    for (const wchar_t* face : kFaces) {
+        HFONT font = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                 DEFAULT_PITCH, face);
+        if (!font) continue;
+        wchar_t actual[LF_FACESIZE]{};
+        const HGDIOBJ old = SelectObject(probe, font);
+        const int     got = GetTextFaceW(probe, LF_FACESIZE, actual);
+        SelectObject(probe, old);
+        if (got > 0 && wcscmp(actual, face) == 0) {
+            ReleaseDC(nullptr, probe);
+            return font;
+        }
+        DeleteObject(font);
+    }
+    ReleaseDC(nullptr, probe);
+    return CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH,
+                       L"Segoe UI Symbol");
+}
+
 // A Segoe Fluent Icons glyph as a premultiplied 32bpp bitmap, the form a menu item's hbmpItem
 // alpha-blends. Drawn white on black in grayscale antialiasing, so any channel is the coverage.
 HBITMAP RenderGlyphBitmap(wchar_t glyph, int size, COLORREF rgb) {
@@ -148,9 +179,7 @@ HBITMAP RenderGlyphBitmap(wchar_t glyph, int size, COLORREF rgb) {
     if (!bmp || !bits) return nullptr;
     HDC dc = CreateCompatibleDC(nullptr);
     HGDIOBJ old_bmp = SelectObject(dc, bmp);
-    HFONT font = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                             DEFAULT_PITCH, L"Segoe Fluent Icons");
+    HFONT font = MakeGlyphFont(size);
     HGDIOBJ old_font = SelectObject(dc, font);
     RECT rc{0, 0, size, size};
     FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
@@ -206,21 +235,6 @@ std::wstring FormatBufferLength(double seconds) {
     return buf;
 }
 
-struct FindWindowByPidCtx {
-    DWORD pid;
-    HWND  result = nullptr;
-};
-
-BOOL CALLBACK FindWindowByPidProc(HWND hwnd, LPARAM lparam) {
-    auto* ctx = reinterpret_cast<FindWindowByPidCtx*>(lparam);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == ctx->pid && IsWindowVisible(hwnd)) {
-        ctx->result = hwnd;
-        return FALSE;  // stop enumerating
-    }
-    return TRUE;
-}
 }  // namespace
 
 Tray::Tray(HWND hwnd, UINT callback_msg, std::function<void()> on_exit,
@@ -241,19 +255,21 @@ Tray::Tray(HWND hwnd, UINT callback_msg, std::function<void()> on_exit,
 }
 
 void Tray::AddIcon() {
-    // An isolated instance (OMBRA_HOME: tests, ombra-ui --drive) keeps the Tray object, which the
-    // pipe handler reads as "this is the resident engine", but shows nothing on the user's taskbar.
-    if (Instance().isolated) return;
-    std::lock_guard<std::mutex> lock(nid_mutex_);
-    added_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
-    if (!added_) {
-        Log::Error("Shell_NotifyIconW(NIM_ADD) failed (err=%lu)", GetLastError());
-    }
+    // No tray presence by design: the engine runs invisibly (its hotkeys and the overlay hotkey
+    // are the way in; ending ombra.exe is the way out). The Tray object stays -- the pipe handler
+    // reads it as "this is the resident engine" and the hotkey paths call through it -- but
+    // Explorer never gets an icon to show. With added_ staying false, the tooltip/accent/balloon
+    // updates below are already no-ops, so nothing else needs gating.
 }
 
 Tray::~Tray() {
     if (added_) Shell_NotifyIconW(NIM_DELETE, &nid_);
-    if (ui_process_) CloseHandle(ui_process_);
+    // The overlay runs on this process's own thread: close its window and join before the
+    // Tray (and the pump thread that owns it) goes away.
+    if (ui_thread_.joinable()) {
+        if (HWND overlay = FindWindowW(kOverlayWindowClassW, nullptr)) PostMessageW(overlay, WM_CLOSE, 0, 0);
+        ui_thread_.join();
+    }
     if (icon_) DestroyIcon(icon_);
 }
 
@@ -421,7 +437,7 @@ void Tray::ShowContextMenu(HWND hwnd) {
     UINT dpi = 96, dpi_y = 96;
     GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpi, &dpi_y);
     const TrayMenuState s = menu_actions_.state ? menu_actions_.state() : TrayMenuState{};
-    // The menu follows whether Ombra's theme (ui.theme) is light, like the overlay; "system" is
+    // The menu follows whether Onset's theme (ui.theme) is light, like the overlay; "system" is
     // Windows' app mode.
     const bool dark = !UiThemeIsLight(s.theme, s.theme == "system" && WindowsAppsUseLightTheme(), TrayUserThemes());
     const UxDarkMode& ux = DarkModeApi();
@@ -529,60 +545,23 @@ void Tray::ToggleOverlay() {
     HandleOpenSettings();
 }
 
-std::wstring ResolveOmbraUiExePath() {
-    wchar_t exe_path[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) {
-        Log::Error("GetModuleFileNameW failed, can't locate ombra-ui.exe next to it (err=%lu)",
-                   GetLastError());
-        return L"";
-    }
-    std::wstring dir(exe_path, n);
-    const size_t slash = dir.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) dir.resize(slash + 1);
-    return dir + L"" OMBRA_UI_EXE;
-}
-
 void Tray::HandleOpenSettings() {
-    if (ui_process_) {
-        if (WaitForSingleObject(ui_process_, 0) == WAIT_TIMEOUT) {
-            // Still running — focus it instead of spawning a duplicate. Best-effort.
-            FindWindowByPidCtx ctx{ui_pid_};
-            EnumWindows(FindWindowByPidProc, reinterpret_cast<LPARAM>(&ctx));
-            if (ctx.result) {
-                ShowWindow(ctx.result, SW_RESTORE);
-                SetForegroundWindow(ctx.result);
-            }
-            return;
+    if (ui_running_.load()) {
+        // Still up — focus it instead of starting a duplicate. Same process, so the
+        // foreground right this thread holds from the hotkey delivery applies directly.
+        if (HWND existing = FindWindowW(kOverlayWindowClassW, nullptr)) {
+            ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
         }
-        CloseHandle(ui_process_);
-        ui_process_ = nullptr;
-        ui_pid_     = 0;
-    }
-
-    const std::wstring ui_path = ResolveOmbraUiExePath();
-    if (ui_path.empty()) return;
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::wstring cmdline = L"\"" + ui_path + L"\"";
-    if (!CreateProcessW(ui_path.c_str(), cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                         nullptr, &si, &pi)) {
-        Log::Error("CreateProcessW failed for %ls (err=%lu)", ui_path.c_str(), GetLastError());
         return;
     }
-    // This call is what's actually reaching HandleOpenSettings right now: the overlay hotkey's
-    // WM_HOTKEY delivery, which Windows treats as a legitimate foreground-change trigger — but
-    // that permission doesn't carry over to a freshly spawned child process on its own.  Without
-    // this, ombra-ui.exe's own OverlayHost::Show() -> SetForegroundWindow() gets silently denied:
-    // the topmost window still draws on top (so it *looks* focused), but doesn't actually own
-    // keyboard focus until the user clicks it — reported as "esc runs through to the
-    // game unless I click the overlay first" while testing the new poll hotkey backend.
-    AllowSetForegroundWindow(pi.dwProcessId);
-    CloseHandle(pi.hThread);
-    ui_process_ = pi.hProcess;
-    ui_pid_     = pi.dwProcessId;
+    if (ui_thread_.joinable()) ui_thread_.join();  // a finished run nobody collected yet
+
+    ui_running_.store(true);
+    ui_thread_ = std::thread([this] {
+        ombra_ui::RunUiEntry({}, /*in_engine_thread=*/true);
+        ui_running_.store(false);
+    });
 }
 
 }  // namespace ombra

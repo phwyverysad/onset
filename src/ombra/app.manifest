@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Windows compatibility for every Ombra executable (merged into its manifest at link time
+     with /MANIFESTINPUT; the linker's own trustInfo block rides along).
+     supportedOS declares Windows 10 (build 19041 and later) and Windows 11, so the OS versions
+     this app by its real build instead of a pre-Windows-8 compatibility shim (some APIs and
+     third-party libraries ask). longPathAware opts into paths past 260 characters where the OS
+     allows it (Windows 10 1607+ with the system policy on; harmless where it isn't).
+     No dpiAwareness element: ombra-ui sets PER_MONITOR_AWARE_V2 itself at startup, and the
+     engine sets it per thread where it matters. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+    <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+        <application>
+            <!-- Windows 10 -->
+            <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+            <!-- Windows 11 -->
+            <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+        </application>
+    </compatibility>
+    <application xmlns="urn:schemas-microsoft-com:asm.v3">
+        <windowsSettings>
+            <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+        </windowsSettings>
+    </application>
+</assembly>

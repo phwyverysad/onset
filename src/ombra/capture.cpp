@@ -159,6 +159,8 @@ std::vector<WindowInfo> EnumerateCapturableWindows() {
         info.foreground     = w.foreground;
         info.covers_monitor = w.covers_monitor;
         info.area           = w.area;
+        info.width          = w.width;
+        info.height         = w.height;
         info.hwnd           = w.id;
         out.push_back(std::move(info));
     }
@@ -378,6 +380,113 @@ static bool CreateThumbnailDevice(winrt::com_ptr<ID3D11Device>& device,
     return true;
 }
 
+// The GDI fallback for windows WGC will not hand a frame to (Task Manager, some UWP hosts): ask
+// the window to paint itself into a DIB with PrintWindow. GPU/DComp content often comes back
+// blank there, so a uniformly black result counts as no preview, not as a black one.
+static ThumbnailResult PrintWindowThumbnailToPng(HWND hwnd, uint32_t max_dim,
+                                                 const std::wstring& out_path) {
+    ThumbnailResult result;
+    RECT rc{};
+    if (IsIconic(hwnd)) {
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (!GetWindowPlacement(hwnd, &wp)) {
+            result.error = "window placement unavailable";
+            return result;
+        }
+        rc = wp.rcNormalPosition;
+    } else if (!GetWindowRect(hwnd, &rc)) {
+        result.error = "window rect unavailable";
+        return result;
+    }
+    const uint32_t w = static_cast<uint32_t>(rc.right - rc.left);
+    const uint32_t h = static_cast<uint32_t>(rc.bottom - rc.top);
+    if (w < 2 || h < 2 || w > 8192 || h > 8192) {
+        result.error = "window size unusable for a preview";
+        return result;
+    }
+
+    HDC screen = GetDC(nullptr);
+    HDC mem    = CreateCompatibleDC(screen);
+    if (!mem) {
+        if (screen) ReleaseDC(nullptr, screen);
+        result.error = "CreateCompatibleDC failed";
+        return result;
+    }
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize     = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth    = static_cast<LONG>(w);
+    bi.bmiHeader.biHeight   = -static_cast<LONG>(h);  // top-down rows
+    bi.bmiHeader.biPlanes   = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib || !bits) {
+        if (dib) DeleteObject(dib);
+        DeleteDC(mem);
+        if (screen) ReleaseDC(nullptr, screen);
+        result.error = "CreateDIBSection failed";
+        return result;
+    }
+    HGDIOBJ prev = SelectObject(mem, dib);
+    BOOL    printed = PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT);
+    if (!printed) printed = PrintWindow(hwnd, mem, PW_CLIENTONLY);
+    if (!printed) {
+        // Last resort: the WM_PRINT the window would answer to a screenshot request.
+        printed = static_cast<BOOL>(SendMessageW(hwnd, WM_PRINT, reinterpret_cast<WPARAM>(mem),
+                                                 PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN));
+    }
+    std::vector<uint8_t> bgra;
+    if (printed) {
+        bgra.assign(static_cast<const uint8_t*>(bits), static_cast<const uint8_t*>(bits) +
+                                                           static_cast<size_t>(w) * h * 4);
+        // PrintWindow leaves alpha unreliable; sampled rows decide blank vs content.
+        const size_t stride = (std::max)(size_t{1}, bgra.size() / (4096 * 4));
+        bool any = false;
+        for (size_t i = 0; i + 2 < bgra.size(); i += stride * 4) {
+            if ((bgra[i] | bgra[i + 1] | bgra[i + 2]) > 8) { any = true; break; }
+        }
+        if (!any) printed = FALSE;
+    }
+    SelectObject(mem, prev);
+    DeleteObject(dib);
+    DeleteDC(mem);
+    if (screen) ReleaseDC(nullptr, screen);
+    if (!printed) {
+        result.error = "PrintWindow returned no content";
+        return result;
+    }
+    for (size_t i = 3; i < bgra.size(); i += 4) bgra[i] = 255;
+
+    uint32_t out_w = w, out_h = h;
+    if (max_dim > 0 && (w > max_dim || h > max_dim)) {
+        if (w >= h) {
+            out_w = max_dim;
+            out_h = (std::max)(1u, h * max_dim / w);
+        } else {
+            out_h = max_dim;
+            out_w = (std::max)(1u, w * max_dim / h);
+        }
+    }
+    std::vector<uint8_t> scaled(static_cast<size_t>(out_w) * out_h * 4);
+    for (uint32_t y = 0; y < out_h; ++y) {
+        const uint32_t sy   = (std::min)(h - 1, y * h / out_h);
+        const uint8_t* srcr = bgra.data() + static_cast<size_t>(sy) * w * 4;
+        uint8_t*       dstr = scaled.data() + static_cast<size_t>(y) * out_w * 4;
+        for (uint32_t x = 0; x < out_w; ++x) {
+            const uint32_t sx_ = (std::min)(w - 1, x * w / out_w);
+            std::memcpy(dstr + x * 4, srcr + sx_ * 4, 4);
+        }
+    }
+    if (!WriteBgraPng(out_path, out_w, out_h, out_w * 4, scaled)) {
+        result.error = "PNG encode failed";
+        return result;
+    }
+    result.ok     = true;
+    result.width  = out_w;
+    result.height = out_h;
+    return result;
+}
+
 ThumbnailResult CaptureWindowThumbnailToPng(HWND hwnd, uint32_t max_dim, const std::wstring& out_path) {
     ThumbnailResult result;
     if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd)) {
@@ -390,21 +499,30 @@ ThumbnailResult CaptureWindowThumbnailToPng(HWND hwnd, uint32_t max_dim, const s
     if (!CreateThumbnailDevice(device, context, result.error)) return result;
 
     wgc::GraphicsCaptureItem item{nullptr};
+    bool item_ok = false;
     try {
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem>()
                            .as<IGraphicsCaptureItemInterop>();
         HRESULT hr = interop->CreateForWindow(hwnd, winrt::guid_of<wgc::GraphicsCaptureItem>(),
                                               winrt::put_abi(item));
-        if (FAILED(hr) || !item) {
+        if (SUCCEEDED(hr) && item) {
+            item_ok = true;
+        } else {
             result.error = "CreateForWindow failed -- window may have closed";
-            return result;
         }
     } catch (winrt::hresult_error const&) {
         result.error = "CreateForWindow threw";
-        return result;
     }
 
-    return GrabItemThumbnail(device.get(), context.get(), item, hwnd, max_dim, out_path);
+    if (item_ok) {
+        result = GrabItemThumbnail(device.get(), context.get(), item, hwnd, max_dim, out_path);
+        if (result.ok) return result;
+    }
+    // Windows WGC declines (protected processes, some hosts) still paint for PrintWindow.
+    ThumbnailResult fallback = PrintWindowThumbnailToPng(hwnd, max_dim, out_path);
+    if (fallback.ok) return fallback;
+    if (!fallback.error.empty()) result.error = fallback.error;
+    return result;
 }
 
 ThumbnailResult CaptureMonitorThumbnailToPng(const std::string& device_str, uint32_t max_dim,
@@ -1022,6 +1140,21 @@ void Capture::ReadSlotRegionBGRA(uint32_t slot, uint32_t x, uint32_t y, uint32_t
     std::memcpy(out_bgra.data(), mapped.pData, out_bgra.size());
     out_row_pitch = mapped.RowPitch;
     context_->Unmap(readback_staging_.get(), 0);
+}
+
+bool Capture::CopySlotToStagingTexture(uint32_t slot, winrt::com_ptr<ID3D11Texture2D>& out_tex) {
+    out_tex = nullptr;
+    std::lock_guard<std::mutex> lock(context_mutex_);
+    if (slot >= kSlots || !stage_[slot]) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    stage_[slot]->GetDesc(&td);
+    td.Usage        = D3D11_USAGE_STAGING;
+    td.BindFlags    = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    td.MiscFlags    = 0;
+    if (FAILED(device_->CreateTexture2D(&td, nullptr, out_tex.put()))) return false;
+    context_->CopyResource(out_tex.get(), stage_[slot].get());
+    return true;
 }
 
 void Capture::ReleaseReadbackStaging() {

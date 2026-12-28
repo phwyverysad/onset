@@ -2,6 +2,7 @@
 
 #include "ombra/log.h"
 
+#include <cwchar>  // wcstol (OsBuildNumber)
 #include <vector>
 
 namespace ombra {
@@ -36,6 +37,18 @@ int64_t QpcFrequency() {
     LARGE_INTEGER li;
     QueryPerformanceFrequency(&li);
     return li.QuadPart;
+}
+
+void ApplyPowerSaving() {
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version     = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    state.StateMask   = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state))) {
+        Log::Warn("power saving (EcoQoS) not applied: err=%lu", GetLastError());
+        return;
+    }
+    Log::Info("power saving (EcoQoS) on");
 }
 
 int DisplayRefreshHz(const std::string& device) {
@@ -157,6 +170,21 @@ bool WindowsAppsUseLightTheme() {
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
     return light != 0;
+}
+
+int OsBuildNumber() {
+    wchar_t build[32]{};
+    DWORD   size = sizeof(build);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                     L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size) != ERROR_SUCCESS)
+        return 0;
+    return static_cast<int>(wcstol(build, nullptr, 10));
+}
+
+const char* WindowsProductName(int build) {
+    if (build >= 22000) return "Windows 11";  // 21H2 and every later client build train
+    if (build >= 10240) return "Windows 10";  // the Windows 10 train (1507 .. 22H2)
+    return "Windows";
 }
 
 }  // namespace ombra

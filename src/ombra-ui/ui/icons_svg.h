@@ -141,6 +141,51 @@ inline constexpr const char* kIconSvgTrash =
 inline constexpr const char* kIconSvgCopy =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /> </svg>)svg";
 
+// IconType::Library -- Home: the Library tile (lucide-static v1.89.0 "library", fetched
+// 2026-12-11; same ISC terms as the set above): upright book spines, one leaning.
+inline constexpr const char* kIconSvgLibrary =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m16 6 4 14" /> <path d="M12 6v14" /> <path d="M8 8v12" /> <path d="M4 4v16" /> </svg>)svg";
+
+// The annotation glyphs below carry a heavier stroke (2.4 vs the set's 2) and fill more of the
+// 24-unit box: they render at ~20px in the markup toolbar, where the stock 2-wide Lucide stroke
+// thinned out to a hairline and read as faint specks.
+
+// IconType::Square -- image annotation: rectangle (lucide-static v1.89.0 "square").
+inline constexpr const char* kIconSvgSquare =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2" /> </svg>)svg";
+
+// IconType::CircleShape -- image annotation: ellipse (lucide-static v1.89.0 "circle").
+inline constexpr const char* kIconSvgCircle =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <circle cx="12" cy="12" r="9.5" /> </svg>)svg";
+
+// IconType::ArrowUpRight -- image annotation: arrow (lucide-static v1.89.0 "arrow-up-right", widened).
+inline constexpr const char* kIconSvgArrowUpRight =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="M6 6h12v12" /> <path d="M6 18 18 6" /> </svg>)svg";
+
+// IconType::Highlighter -- image annotation: marker (lucide-static v1.89.0 "highlighter").
+inline constexpr const char* kIconSvgHighlighter =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="m9 11-6 6v3h9l3-3" /> <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" /> </svg>)svg";
+
+// IconType::Type -- image annotation: text label (lucide-static v1.89.0 "type").
+inline constexpr const char* kIconSvgType =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="M12 4v16" /> <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /> <path d="M9 20h6" /> </svg>)svg";
+
+// IconType::Plus -- add (lucide-static "plus"); stock weight, other screens draw it small.
+inline constexpr const char* kIconSvgPlus =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M5 12h14" /> <path d="M12 5v14" /> </svg>)svg";
+
+// IconType::Minus -- image view: zoom out (lucide-static "minus", annotation weight).
+inline constexpr const char* kIconSvgMinus =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="M5 12h14" /> </svg>)svg";
+
+// IconType::Frame -- image view: fit the whole picture (lucide-static "maximize" corners).
+inline constexpr const char* kIconSvgFrame =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="M8 3H5a2 2 0 0 0-2 2v3" /> <path d="M21 8V5a2 2 0 0 0-2-2h-3" /> <path d="M3 16v3a2 2 0 0 0 2 2h3" /> <path d="M16 21h3a2 2 0 0 0 2-2v-3" /> </svg>)svg";
+
+// IconType::Undo2 -- image annotation: undo last mark (lucide-static v1.89.0 "undo-2").
+inline constexpr const char* kIconSvgUndo2 =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"> <path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /> </svg>)svg";
+
 // IconType::Film -- Home: the Clips tile (lucide-static "film").
 inline constexpr const char* kIconSvgFilm =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M7 3v18" /> <path d="M3 7.5h4" /> <path d="M3 12h18" /> <path d="M3 16.5h4" /> <path d="M17 3v18" /> <path d="M17 7.5h4" /> <path d="M17 16.5h4" /> </svg>)svg";
@@ -252,6 +297,16 @@ inline const char* IconSvgSource(IconType icon) {
         case IconType::Trash:    return kIconSvgTrash;
         case IconType::Copy:     return kIconSvgCopy;
         case IconType::Film:     return kIconSvgFilm;
+        case IconType::Square:       return kIconSvgSquare;
+        case IconType::CircleShape:  return kIconSvgCircle;
+        case IconType::ArrowUpRight: return kIconSvgArrowUpRight;
+        case IconType::Highlighter:  return kIconSvgHighlighter;
+        case IconType::Type:         return kIconSvgType;
+        case IconType::Undo2:        return kIconSvgUndo2;
+        case IconType::Plus:         return kIconSvgPlus;
+        case IconType::Minus:        return kIconSvgMinus;
+        case IconType::Frame:        return kIconSvgFrame;
+        case IconType::Library:  return kIconSvgLibrary;
         case IconType::VolumeOff: return kIconSvgVolumeOff;
         case IconType::Scissors: return kIconSvgScissors;
         case IconType::Power:    return kIconSvgPower;

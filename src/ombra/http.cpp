@@ -57,7 +57,7 @@ bool HttpGet(const std::wstring& url, const wchar_t* accept, uint64_t max_bytes,
         return false;
     }
     // The User-Agent GitHub requires: the product and version only.
-    const std::wstring agent = L"Ombra/" + WideFromUtf8(AppVersion());
+    const std::wstring agent = L"Onset/" + WideFromUtf8(AppVersion());
     WinHttpHandle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.h) {

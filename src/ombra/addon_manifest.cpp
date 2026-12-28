@@ -462,7 +462,7 @@ std::optional<AddonManifest> ParseAddonManifest(const std::string& text, std::st
     const JsonValue* api = root.Find("api");
     if (!api || api->type != JsonValue::Type::Number || !(api->num >= 1 && api->num <= 1e6) ||
         api->num != static_cast<double>(static_cast<int>(api->num))) {
-        error = "\"api\" must be the lowest Ombra API version the add-on needs, a whole number from 1";
+        error = "\"api\" must be the lowest Onset API version the add-on needs, a whole number from 1";
         return std::nullopt;
     }
     m.api = static_cast<int>(api->num);
@@ -687,7 +687,7 @@ std::vector<InstalledAddon> ScanAddons(const std::wstring& root, int api_max) {
                 continue;
             }
             if (m->api > api_max) {
-                Log::Warn("addons: skipped %s %s: needs API %d, this Ombra speaks up to %d", m->id.c_str(),
+                Log::Warn("addons: skipped %s %s: needs API %d, this Onset speaks up to %d", m->id.c_str(),
                           AddonVersionText(m->version).c_str(), m->api, api_max);
                 continue;
             }

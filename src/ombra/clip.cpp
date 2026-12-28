@@ -284,6 +284,9 @@ ClipSession::Result ClipSession::Run(const std::function<int64_t()>& now, const 
         crash_upload::ReportError(crash_upload::ErrorKind::Save, broken_ ? "clip_footage_evicted" : "clip_write_failed",
                                   "", broken_ ? "footage gone before the clip was written" : "couldn't write the clip");
     }
+    // The poster's hook (save.h's SaveContext::on_saved): a tool's clip lands through here, not
+    // SaveReplay, so the primary pipeline's callback must fire from both writers.
+    if (result.outcome == SaveOutcome::kSaved && ctx_->on_saved) ctx_->on_saved(dest_.path);
     if (Telemetry::Enabled()) {
         WIN32_FILE_ATTRIBUTE_DATA info{};
         const bool have_size = result.outcome == SaveOutcome::kSaved &&

@@ -16,7 +16,7 @@ namespace {
 // Our own surface property carrying the pacer's tick. AMF copies custom surface properties onto
 // the output, and OBS pairs frames the same way (its L"PTS"); the output's own GetPts() is the
 // encoder's to rewrite, so it isn't what we compare.
-constexpr const wchar_t* kTickProperty = L"OmbraTick";
+constexpr const wchar_t* kTickProperty = L"OnsetTick";
 
 // How long QueryOutput may block for the frame just submitted. The encode itself takes a few ms; a
 // wait this long means the session is stuck, and the supervisor's rebuild is the right answer.
@@ -478,7 +478,7 @@ bool AmfEncoder::Open(ID3D11Device* device, uint32_t w, uint32_t h, uint32_t fps
         fault_code_ = kFaultSizeOutOfRange;
         return false;
     }
-    // Without a blocking QueryOutput, waiting for the frame means an Ombra-side sleep loop on the
+    // Without a blocking QueryOutput, waiting for the frame means an Onset-side sleep loop on the
     // pacer's tick path. Every current driver supports it; refuse rather than poll.
     if (!query_timeout_ok) return OpenFailed("AMF driver lacks QueryOutput timeout support", AMF_OK);
 

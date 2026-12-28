@@ -124,8 +124,11 @@ NvencProbe ProbeNvenc(IDXGIAdapter1* adapter) {
 MftCaps ProbeMftHardwareEncoders() {
     MftCaps result;
 
-    HRESULT co_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool own_co = SUCCEEDED(co_hr);
+    // Only S_OK means this call initialized COM: S_FALSE (already initialized by an earlier
+    // probe on this thread) must not be CoUninitialize'd away from under its owner — that
+    // left the calling thread in the neutral apartment and broke its later RoInitialize.
+    const HRESULT co_hr  = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool    own_co = co_hr == S_OK;
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
         if (own_co) CoUninitialize();
         return result;

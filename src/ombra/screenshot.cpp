@@ -7,6 +7,9 @@
 
 #include <winrt/base.h>
 
+#include <algorithm>  // std::max (ScaleBgraDownToWidth)
+#include <cstring>    // std::memcpy
+
 namespace ombra {
 
 bool WriteBgraPng(const std::wstring& path, uint32_t width, uint32_t height, uint32_t row_pitch,
@@ -139,6 +142,101 @@ bool ReadPngAsBgra(const std::wstring& path, uint32_t& out_width, uint32_t& out_
     out_width  = w;
     out_height = h;
     return true;
+}
+
+bool ScaleBgraDownToWidth(uint32_t width, uint32_t height, uint32_t row_pitch,
+                          const std::vector<uint8_t>& bgra, uint32_t target_w, uint32_t& out_width,
+                          uint32_t& out_height, std::vector<uint8_t>& out_bgra) {
+    if (width == 0 || height == 0 || row_pitch < width * 4 ||
+        bgra.size() < static_cast<size_t>(row_pitch) * height || target_w == 0)
+        return false;
+    if (width <= target_w) {
+        out_bgra.resize(static_cast<size_t>(width) * 4 * height);
+        for (uint32_t y = 0; y < height; ++y)
+            std::memcpy(out_bgra.data() + static_cast<size_t>(y) * width * 4,
+                        bgra.data() + static_cast<size_t>(y) * row_pitch, width * 4);
+        out_width  = width;
+        out_height = height;
+        return true;
+    }
+    const uint32_t scaled_h = std::max(1u, static_cast<uint32_t>((static_cast<uint64_t>(height) * target_w + width / 2) / width));
+    winrt::com_ptr<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(factory.put()));
+    if (FAILED(hr)) {
+        Log::Warn("poster scale: CoCreateInstance(WICImagingFactory) failed (hr=0x%08lX)",
+                  static_cast<unsigned long>(hr));
+        return false;
+    }
+    winrt::com_ptr<IWICBitmap> source;
+    hr = factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGRA, row_pitch,
+                                         static_cast<UINT>(bgra.size()), const_cast<uint8_t*>(bgra.data()),
+                                         source.put());
+    if (FAILED(hr)) {
+        Log::Warn("poster scale: CreateBitmapFromMemory failed (hr=0x%08lX)", static_cast<unsigned long>(hr));
+        return false;
+    }
+    winrt::com_ptr<IWICBitmapScaler> scaler;
+    hr = factory->CreateBitmapScaler(scaler.put());
+    if (SUCCEEDED(hr)) hr = scaler->Initialize(source.get(), target_w, scaled_h, WICBitmapInterpolationModeFant);
+    if (FAILED(hr)) {
+        Log::Warn("poster scale: scaler init failed (hr=0x%08lX)", static_cast<unsigned long>(hr));
+        return false;
+    }
+    winrt::com_ptr<IWICFormatConverter> converter;
+    hr = factory->CreateFormatConverter(converter.put());
+    if (SUCCEEDED(hr))
+        hr = converter->Initialize(scaler.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                   nullptr, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) {
+        Log::Warn("poster scale: format conversion failed (hr=0x%08lX)", static_cast<unsigned long>(hr));
+        return false;
+    }
+    out_bgra.resize(static_cast<size_t>(target_w) * 4 * scaled_h);
+    hr = converter->CopyPixels(nullptr, target_w * 4, static_cast<UINT>(out_bgra.size()), out_bgra.data());
+    if (FAILED(hr)) {
+        Log::Warn("poster scale: CopyPixels failed (hr=0x%08lX)", static_cast<unsigned long>(hr));
+        out_bgra.clear();
+        return false;
+    }
+    out_width  = target_w;
+    out_height = scaled_h;
+    return true;
+}
+
+bool ReadStagingTextureBgra(ID3D11Texture2D* staging, uint32_t& out_width, uint32_t& out_height,
+                            uint32_t& out_pitch, std::vector<uint8_t>& out_bgra) {
+    out_width = out_height = out_pitch = 0;
+    out_bgra.clear();
+    if (!staging) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    staging->GetDesc(&td);
+    if (td.Usage != D3D11_USAGE_STAGING || td.Width == 0 || td.Height == 0) return false;
+    winrt::com_ptr<ID3D11Device>         device;
+    winrt::com_ptr<ID3D11DeviceContext>  context;
+    staging->GetDevice(device.put());
+    if (!device) return false;
+    device->GetImmediateContext(context.put());
+    if (!context) return false;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) return false;
+    out_width  = td.Width;
+    out_height = td.Height;
+    out_pitch  = mapped.RowPitch;
+    out_bgra.resize(static_cast<size_t>(mapped.RowPitch) * td.Height);
+    std::memcpy(out_bgra.data(), mapped.pData, out_bgra.size());
+    context->Unmap(staging, 0);
+    return true;
+}
+
+bool WritePosterPng(const std::wstring& path, uint32_t width, uint32_t height, uint32_t row_pitch,
+                    const std::vector<uint8_t>& bgra) {
+    constexpr uint32_t kPosterWidth = 480;
+    uint32_t           out_w = 0, out_h = 0;
+    std::vector<uint8_t> scaled;
+    if (!ScaleBgraDownToWidth(width, height, row_pitch, bgra, kPosterWidth, out_w, out_h, scaled))
+        return false;
+    return WriteBgraPng(path, out_w, out_h, out_w * 4, scaled);
 }
 
 }  // namespace ombra

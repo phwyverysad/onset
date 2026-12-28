@@ -1,6 +1,7 @@
 #include "ombra-ui/ui/theme.h"
 
 #include "ombra/config.h"
+#include "ombra/i18n.h"
 #include "ombra/json.h"
 #include "ombra/util.h"
 #include "ombra-ui/ui/color.h"
@@ -11,12 +12,24 @@ namespace ombra_ui {
 
 namespace {
 
+// The text locale shapes and line-breaks for the UI language (Thai needs th-TH, not en-US,
+// to break unspaced Thai to the next line instead of treating a phrase as one word).
+std::wstring UiTextLocale() {
+    const std::string code = ombra::UiLanguage();
+    if (code == "th") return L"th-TH";
+    if (code == "ru") return L"ru-RU";
+    if (code == "uk") return L"uk-UA";
+    if (code.find('-') != std::string::npos) return ombra::WideFromUtf8(code);  // pt-BR, pt-PT
+    return L"en-US";
+}
+
 ComPtr<IDWriteTextFormat> MakeFormat(IDWriteFactory* f, const wchar_t* family, IDWriteFontCollection* collection,
                                      DWRITE_FONT_WEIGHT weight, float size, DWRITE_TEXT_ALIGNMENT h,
                                      DWRITE_PARAGRAPH_ALIGNMENT v) {
     ComPtr<IDWriteTextFormat> fmt;
+    const std::wstring locale = UiTextLocale();
     HRESULT hr = f->CreateTextFormat(family, collection, weight, DWRITE_FONT_STYLE_NORMAL,
-                                     DWRITE_FONT_STRETCH_NORMAL, size, L"en-US", &fmt);
+                                     DWRITE_FONT_STRETCH_NORMAL, size, locale.c_str(), &fmt);
     if (FAILED(hr) || !fmt) return nullptr;
     fmt->SetTextAlignment(h);
     fmt->SetParagraphAlignment(v);
@@ -191,7 +204,7 @@ void Theme::RefreshRoles() {
     auto rgb = [](const D2D1_COLOR_F& d) { return Rgb{d.r, d.g, d.b}; };
     auto d2d = [](Rgb v, float a = 1.0f) { return D2D1::ColorF(v.r, v.g, v.b, a); };
 
-    // Any palette but Ombra's own two sets six colours; the rest derive the way Dark's tuned
+    // Any palette but Onset's own two sets six colours; the rest derive the way Dark's tuned
     // values relate to its six (control edge 12% toward text, secondary text 30% from muted
     // toward text, disabled 28% from muted toward the card). Status hues stay the mode's.
     if (palette_key_ != "dark" && palette_key_ != "light") {

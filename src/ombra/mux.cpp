@@ -9,10 +9,10 @@
 // to the plain layout. Recordings use Mp4FragmentedWriter, a port of OBS's hybrid MP4: the
 // fragmented moof/mfhd/traf/tfhd/tfdt/trun writer (mp4_flush_fragment), mvex/trex, and the
 // finalize that appends the full moov and turns the placeholder after ftyp into an mdat header
-// (mp4_mux_finalise). Fragment sizing and the per-chunk sample tables are Ombra's. The chapter track
+// (mp4_mux_finalise). Fragment sizing and the per-chunk sample tables are Onset's. The chapter track
 // (text trak, gmhd, tref/chap, and the TEXT_STUB_HEADER / CHAPTER_PKT_FOOTER bytes from
 // mp4-mux-internal.h) is ported too. Not ported: OBS's mdta metadata boxes. Audio tracks, the audio
-// edit list, Nero `chpl` and the freeform metadata tag are Ombra's own.
+// edit list, Nero `chpl` and the freeform metadata tag are Onset's own.
 #include "ombra/mux.h"
 #include "ombra/brand.h"
 

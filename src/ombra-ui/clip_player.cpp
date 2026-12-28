@@ -156,6 +156,15 @@ void ClipPlayer::Seek(double seconds) {
     if (!engine_ex_ || FAILED(engine_ex_->SetCurrentTimeEx(t, MF_MEDIA_ENGINE_SEEK_MODE_NORMAL))) engine_->SetCurrentTime(t);
 }
 
+void ClipPlayer::SeekApprox(double seconds) {
+    if (!engine_ || state_ != State::Ready) return;
+    const double t = std::clamp(seconds, 0.0, Duration());
+    // Approximate mode snaps to a keyframe: the decoder only has to decode one I-frame, so a drag
+    // that seeks many times a second gets a picture back between moves instead of cancelling an
+    // exact seek (which decodes from the keyframe to the target) over and over.
+    if (!engine_ex_ || FAILED(engine_ex_->SetCurrentTimeEx(t, MF_MEDIA_ENGINE_SEEK_MODE_APPROXIMATE))) engine_->SetCurrentTime(t);
+}
+
 double ClipPlayer::Position() const { return engine_ && state_ == State::Ready ? engine_->GetCurrentTime() : 0.0; }
 
 double ClipPlayer::Duration() const {
@@ -195,11 +204,13 @@ void ClipPlayer::SetAudioTrackEnabled(size_t index, bool enabled) {
     selection_pending_ = true;
 }
 
-bool ClipPlayer::EnsureFrame(UINT max_w, UINT max_h) {
-    if (!video_w_ || !video_h_ || !max_w || !max_h) return false;
-    const double scale = (std::min)({1.0, double(max_w) / video_w_, double(max_h) / video_h_});
-    const UINT w = (std::max)(2u, static_cast<UINT>(std::lround(video_w_ * scale)));
-    const UINT h = (std::max)(2u, static_cast<UINT>(std::lround(video_h_ * scale)));
+bool ClipPlayer::EnsureFrame(UINT, UINT) {
+    if (!video_w_ || !video_h_) return false;
+    // Native size, always: TransferVideoFrame then copies 1:1 (no MF scaling), and the one
+    // remaining scale -- the D2D draw into the video rect -- uses high-quality cubic
+    // (clips_screen.cpp). The old fit-to-panel texture double-filtered every frame soft.
+    const UINT w = video_w_;
+    const UINT h = video_h_;
     if (frame_) {
         D3D11_TEXTURE2D_DESC d{};
         frame_->GetDesc(&d);

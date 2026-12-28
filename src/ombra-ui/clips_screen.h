@@ -18,9 +18,11 @@
 #include <windows.h>
 #include <d2d1_1.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <map>  // annotation text-format cache
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,12 +32,20 @@ namespace ombra_ui {
 
 // The player's keyboard shortcuts, one table: OnKeyDown dispatches from it and anything that
 // lists the keys draws from it, so the two can't disagree.
-enum class ClipAction { PlayPause, Back5, Forward5, PrevFrame, NextFrame, PrevMarker, NextMarker, StartHere, EndHere, Close };
+enum class ClipAction {
+    PlayPause, Back5, Forward5, PrevFrame, NextFrame, PrevMarker, NextMarker,
+    StartHere, EndHere, UndoTrim, Close,
+    // Markup (stills and video frames alike; the image shortcuts card's rows).
+    AnnotRect, AnnotEllipse, AnnotArrow, AnnotPen, AnnotHighlight, AnnotText,
+    AnnotUndo, AnnotDelete, AnnotSave, AnnotFit, ZoomIn, ZoomOut,
+    GridSelectAll, GridDelete  // the library grid's shortcuts card rows
+};
 struct ClipShortcut {
     UINT        vk;
     const wchar_t* key;    // as drawn
     ClipAction  action;
     const wchar_t* label;
+    bool        ctrl = false;  // needs Ctrl held (plain vk match would fire on the bare key)
 };
 extern const ClipShortcut kClipShortcuts[];
 extern const size_t kClipShortcutCount;
@@ -75,12 +85,17 @@ struct ClipEntry {
     FILETIME     written{};
     uint64_t     bytes = 0;
     bool         info_loaded = false;
+    bool         image = false;  // a screenshot PNG (same folder, same grid); no player, no trim
     double       duration_s = 0.0;
     std::vector<double> keyframes_s;
     std::vector<ombra::FileMarker> markers;  // at_s in presentation time, as keyframes_s (MarkersOf)
     std::vector<uint8_t> thumb_bgra;  // decoded off the UI thread; becomes `thumb` in Draw
     UINT         thumb_w = 0, thumb_h = 0;
     ComPtr<ID2D1Bitmap1> thumb;
+    // Images only: the full-size decode, held until Draw builds `thumb`-sized bitmap for the
+    // grid and the full-size one for the open view (then cleared, best memory wins).
+    std::vector<uint8_t> image_bgra;
+    UINT         image_w = 0, image_h = 0;
 };
 
 // An add-on running a clip action (the engine's addon_runs), as its clip's tile shows it.
@@ -124,6 +139,7 @@ public:
     bool OnMouseDown(D2D1_POINT_2F pt);
     bool OnMouseUp(D2D1_POINT_2F pt);
     bool OnKeyDown(UINT vk);
+    bool OnChar(wchar_t ch);  // inline text on a screenshot (see OpenTextPrompt)
     void OnMouseWheel(float delta);
     // A right-click at `pt`, or the menu key / Shift+F10 (no point: the tile under the pointer):
     // the clip tile's menu. False when there's no tile there to open one for.
@@ -157,9 +173,16 @@ public:
         ApplyList(std::move(next));
     }
     std::wstring OpenPathForTest() const { return selected_ >= 0 ? clips_[selected_].path : std::wstring(); }
-    void SetTrimForTest(double in, double out) { trim_in_ = in; trim_out_ = out; }
+    void SetTrimForTest(double in, double out) { PushTrimUndo(); trim_in_ = in; trim_out_ = out; }
+    std::pair<double, double> TrimForTest() const { return {trim_in_, trim_out_}; }
     double ClipDurationForTest(int index) const { return clips_[index].duration_s; }
     const std::wstring& StatusForTest() const { return status_; }
+    void SetAnnotToolForTest(int tool) { tool_ = static_cast<AnnotTool>(tool); }
+    float AnnotZoomForTest() const { return annot_zoom_; }
+    D2D1_RECT_F AnnotDstForTest() const { return AnnotMediaDst(); }
+    int AnnotCountForTest() const { return static_cast<int>(annotations_.size()); }
+    int GridSelectedCountForTest() const { return static_cast<int>(grid_selected_paths_.size()); }
+    bool GridPathSelectedForTest(const std::wstring& path) const { return IsGridSelected(path); }
     // A frame-exact save shown as running at done/total on the open clip (no child process).
     void SetExportForTest(uint32_t done, uint32_t total);
     const std::wstring& ClipPathForTest(int index) const { return clips_[index].path; }
@@ -186,6 +209,7 @@ private:
     Hit HitAt(D2D1_POINT_2F pt) const;
 
     void LoadList();
+    std::wstring ClipsFolderSig() const;  // cheap change fingerprint of the clips folders
     void ApplyList(std::vector<ClipEntry> next);
     void LoadDetails(uint64_t generation, std::vector<std::wstring> paths);
     std::vector<int> Visible() const;  // clips_ indices under the current filter
@@ -202,12 +226,75 @@ private:
     void CloseClip();
     void SetStatus(const std::wstring& text);
 
+    // Screenshot annotation (the open image's markup): tools, drag state and the saved
+    // composite. Points are stored in image pixels, widths in image pixels too (converted
+    // from screen sizes at commit), so the preview and the saved file render identically.
+    enum class AnnotTool { None, Rect, Ellipse, Arrow, Pen, Highlight, Text };
+    struct Annotation {
+        AnnotTool kind = AnnotTool::None;
+        std::vector<D2D1_POINT_2F> pts;  // image pixels
+        int64_t at_frame = -1;           // video only: the frame this mark belongs to (-1: stills)
+        std::wstring text;               // Text only: pts[0] is the anchor (top-left)
+        D2D1_COLOR_F color{1.0f, 1.0f, 1.0f, 1.0f};
+        float width = 0;  // stroke width in image px (Text: font size)
+    };
+    void DrawAnnotations(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst, float img_w,
+                         float img_h, int64_t show_frame = -1);  // -1: every mark (stills)
+    void SaveAnnotatedImage();
+    void SaveAnnotatedFrame();  // video: the current frame + its marks, as a PNG copy
+    void OpenTextPrompt(D2D1_POINT_2F screen_pt);  // starts inline typing at the press (no popup)
+    void CommitInlineText();
+    void CancelInlineText();
+    D2D1_RECT_F ImageCoverDst() const;              // cover-fit rect of the open image in video_rect_
+    D2D1_RECT_F AnnotFitDst() const;                // the same, before zoom/pan (zoom 1, pan 0)
+    D2D1_POINT_2F ToImagePoint(D2D1_POINT_2F screen_pt) const;
+    int AnnotHitAt(D2D1_POINT_2F screen_pt) const;  // topmost mark under the pointer, else -1
+    void SetAnnotZoom(float zoom, D2D1_POINT_2F centre_screen);  // keeps centre_screen's image point put
+    void ClampAnnotPan();
+    D2D1_COLOR_F AnnotColor() const;  // the selected preset, or the custom pick past the presets
+    void UndoAnnotation();  // last move reverts first, then the newest mark goes
+    void DeleteSelectedAnnotation();
+    bool IsGridSelected(const std::wstring& path) const {
+        return std::find(grid_selected_paths_.begin(), grid_selected_paths_.end(), path) !=
+               grid_selected_paths_.end();
+    }
+    void DeleteSelectedClips();  // grid: recycle every selected clip after one confirm
+    D2D1_RECT_F AnnotBBox(const Annotation& a, float pad_img) const;  // image-px bounds (+pad)
+    int AnnotHandleAt(D2D1_POINT_2F screen_pt, int idx) const;  // resize handle under pt, else -1
+    // Topmost mark's handle under pt (body hit not required: an ellipse's corner handles sit
+    // outside the curve, so a body-first test would never reach them).
+    bool AnnotHandleHitAt(D2D1_POINT_2F screen_pt, int& idx_out, int& handle_out) const;
+    void DrawAnnotSelection(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                            float img_w, float img_h, const Annotation& a);
+    D2D1_SIZE_F AnnotMediaSize() const;  // open image or video frame size, px (0 when none)
+    D2D1_RECT_F AnnotMediaDst() const;   // where that media sits on screen (fit + zoom/pan)
+    bool AnnotMouseDown(D2D1_POINT_2F pt);  // the markup press path, shared by image and video
+    void DrawAnnotOverlays(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                           float img_w, float img_h);  // selection box + typing preview
+    void DrawAnnotToolbar(ID2D1DeviceContext* dc, const Theme& theme, float s);
+    // The whole composite (draw + readback + PNG) runs on a worker with its own D2D context:
+    // any of those steps can stall for seconds on the UI thread while the engine's
+    // capture+encode owns the GPU, and the overlay must never wait on them.
+    void DrawAnnotationsImpl(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                             float img_w, float img_h, int64_t show_frame,
+                             const std::vector<Annotation>& anns, const Annotation* preview);
+    bool SaveAnnotCopy(ID3D11Texture2D* src_tex, UINT w, UINT h, int64_t show_frame,
+                       const std::wstring& clip_path);
+    std::wstring AnnotDstPath(const std::wstring& clip_path) const;
+    float AnnotWidthFor(AnnotTool tool) const;      // screen px -> image px at the current fit
+    void SetAnnotSizeFromX(float x);                // the options row's slider, x in screen px
+    IDWriteTextFormat* TextFormatFor(float size_px);  // cached clone of the Body format at size_px
+
     // Player actions
     void RunAction(ClipAction a);
     void StepFrame(int dir);
     int64_t CurrentFrame() const;  // the frame on screen (or the one a step is heading to)
     void SetStartHere();
     void SetEndHere();
+    // Previous (trim_in_, trim_out_) pairs, newest last: pushed before every trim change
+    // (I/O keys, handle drags), popped by UndoTrim. Cleared when a clip opens.
+    void PushTrimUndo();
+    void UndoTrim();
     void ReplaceOriginal();
     bool ReplaceWithTrim(const std::wstring& src, const std::wstring& trim);
     void TogglePlay();
@@ -263,6 +350,7 @@ private:
 
     ScreenHost* host_ = nullptr;
     std::wstring root_;
+    std::wstring clips_sig_;  // clips-folder signature at the last tick (OnStatusTick reload)
     uint64_t     generation_ = 0;  // bumped per LoadList; stale worker results are dropped
     bool         loading_ = false;
     std::vector<ClipEntry> clips_;
@@ -293,9 +381,22 @@ private:
     // The clip's codec when Windows has no decoder for it (AV1 or HEVC): the store button's notice.
     std::optional<ombra::VideoCodec> needs_extension_;
     double       trim_in_ = 0.0, trim_out_ = 0.0;
+    std::vector<std::pair<double, double>> trim_undo_;
     double       fps_ = 0.0;           // the open clip's, 0 unknown
     int64_t      step_frame_ = -1;     // the frame the last step went to, -1 after any other seek or play
     enum class Drag { None, Scrub, In, Out } drag_ = Drag::None;
+    // Timeline drags (the playhead and the trim handles) coalesce their seeks on the frame timer:
+    // mouse moves only move the playhead (scrub_target_) and stamp scrub_last_move_ms_; the timer
+    // sends a cheap keyframe seek at most every kScrubSeekMs while the pointer moves, then one
+    // exact seek once it pauses or the button is released. Firing an exact seek per mouse move
+    // made Media Foundation cancel every seek before it finished, so the preview stuttered.
+    static constexpr double kScrubSeekMs  = 50.0;   // min gap between keyframe seeks while moving
+    static constexpr double kScrubPauseMs = 140.0;  // pointer still this long: land on the exact frame
+    double       scrub_target_ = 0.0;         // where the drag wants the playhead, seconds
+    double       scrub_last_move_ms_ = 0.0;   // motion::NowMs() of the last mouse move
+    double       scrub_last_seek_ms_ = 0.0;   // motion::NowMs() of the last keyframe seek sent
+    double       scrub_seeked_approx_ = -1.0; // the target of that keyframe seek (-1: none yet)
+    bool         scrub_exact_pending_ = false;  // the pointer paused/moved: an exact seek is owed
     // The open clip's audio tracks (file order) and which are on. Off = not heard, and left out
     // of Save and Copy.
     std::vector<std::wstring> track_names_;
@@ -323,6 +424,68 @@ private:
     double       status_until_ = 0;  // motion::NowMs(), so --drive's record mode films it on its clock
     ComPtr<ID2D1Bitmap1> frame_bitmap_;
     uint64_t     frame_bitmap_generation_ = 0;
+    ComPtr<ID2D1Bitmap1> image_bitmap_;  // the open screenshot's full-size bitmap (images only)
+
+    // Annotation state (images only; cleared whenever a clip/image opens or closes).
+    AnnotTool tool_ = AnnotTool::None;
+    std::vector<Annotation> annotations_;
+    int annot_color_idx_ = 2;  // red (kAnnotColors order in clips_screen.cpp)
+    // Per-tool stroke/font sizes in DIP (the options popup's Size slider), indexed by tool - 1:
+    // Rect, Ellipse, Arrow, Pen, Highlight, Text.
+    float annot_sizes_[6] = {3.0f, 3.0f, 3.0f, 4.0f, 16.0f, 20.0f};
+    bool annot_dragging_ = false;
+    std::vector<D2D1_POINT_2F> drag_pts_;  // image px, the mark being drawn
+    std::vector<std::unique_ptr<IconButtonControl>> tool_btns_;  // Rect..Text, in toolbar order
+    IconButtonControl annot_undo_btn_;
+    IconButtonControl annot_save_btn_;
+    D2D1_RECT_F annot_toolbar_{};
+    // The inline options row under the toolbar (Size slider + colour dots for the active tool;
+    // no modal popup -- a press on the image starts drawing at once, which a popup ate).
+    D2D1_RECT_F annot_options_rect_{};
+    D2D1_RECT_F annot_slider_rect_{};  // the track; hit expands it vertically at the hit test
+    std::vector<D2D1_RECT_F> annot_dot_rects_;
+    bool annot_slider_drag_ = false;
+    // Moving an existing mark: hover shows the move cursor, a press grabs the topmost mark
+    // under the pointer and drags it (brought to the front). Esc/Ctrl+Z mid-drag restores it.
+    int annot_move_idx_ = -1;
+    int annot_move_done_idx_ = -1;  // a finished move undo can still revert (orig pts kept below)
+    std::vector<D2D1_POINT_2F> annot_move_orig_;
+    D2D1_POINT_2F annot_move_last_{};
+    // Zoom/pan of the picture itself (1 = fit). ImageCoverDst applies both, so drawing,
+    // hit-testing and the saved composite all follow without special cases.
+    float annot_zoom_ = 1.0f;
+    D2D1_POINT_2F annot_pan_{};
+    bool annot_panning_ = false;
+    D2D1_POINT_2F annot_pan_last_{};
+    IconButtonControl annot_zoom_out_btn_;
+    IconButtonControl annot_zoom_in_btn_;
+    IconButtonControl annot_zoom_fit_btn_;
+    D2D1_RECT_F annot_zoom_label_rect_{};
+    // The custom colour dot (last in the row): picked in the Windows colour dialog, kept
+    // between marks. annot_color_idx_ == kAnnotColorCount selects it.
+    D2D1_COLOR_F annot_custom_color_{0.55f, 0.3f, 0.95f, 1.0f};
+    D2D1_RECT_F annot_custom_rect_{};
+    uint64_t annot_last_save_ms_ = 0;  // a second click inside the window is a mis-click, not a copy
+    bool annot_saving_ = false;        // a composite readback is in flight on a worker
+    std::mutex annot_draw_mutex_;      // serializes annotation rasterizing (UI draws vs save worker)
+    float annot_move_orig_width_ = 0;  // the moved/resized mark's width before the drag (undo)
+    // Selection chrome: the hovered/grabbed mark wears a padded box with eight handles
+    // (an arrow just its two endpoints); a handle drag resizes instead of moving.
+    int annot_hover_ = -1;
+    int annot_selected_ = -1;  // sticky: the last grabbed/drawn mark keeps its box until cleared
+    int annot_resize_idx_ = -1;
+    int annot_resize_handle_ = -1;  // 0 TL, 1 TM, 2 TR, 3 ML, 4 MR, 5 BL, 6 BM, 7 BR (arrow: 0/1)
+    std::vector<D2D1_POINT_2F> annot_resize_orig_;
+    float annot_resize_orig_width_ = 0;
+    // Live text box while the text prompt is up: anchor preview of what is being typed.
+    bool annot_typing_ = false;
+    std::wstring annot_typing_text_;
+    D2D1_POINT_2F annot_text_anchor_{};
+    float annot_text_font_img_ = 0;
+    ID2D1DeviceContext* last_dc_ = nullptr;     // from the last Draw; the save composite's context
+    const Theme*        last_theme_ = nullptr;  // ditto (text formats for annotations)
+    std::map<uint32_t, ComPtr<IDWriteTextFormat>> text_fmts_;  // by size*100
+
 
     // Geometry from Layout (device pixels).
     float        s_ = 1.0f;
@@ -335,6 +498,15 @@ private:
     int          marker_hover_ = -1;          // index into marker_groups_
     ChipGroupControl filter_chips_;  // [0] = All, then games_
     std::vector<D2D1_RECT_F> tile_rects_;  // per Visible() entry, unscrolled
+
+    // Grid multi-selection (by path, so it survives list reloads): marquee drag on the empty
+    // grid, Ctrl+click toggles, Ctrl+A takes all visible. A plain tile press with a selection
+    // collapses it to that tile; pressing the sole selected tile opens it as before.
+    std::vector<std::wstring> grid_selected_paths_;
+    bool marquee_drag_ = false;
+    bool marquee_additive_ = false;
+    D2D1_POINT_2F marquee_start_{}, marquee_cur_{};
+    std::vector<std::wstring> marquee_base_;
 
     ButtonControl     open_folder_btn_;
     IconButtonControl close_btn_;
@@ -351,6 +523,12 @@ private:
     // Shortcuts card beside the player: each row shows its keys and runs the action on click.
     struct KeyRow { std::vector<std::wstring> keys; std::wstring label; ClipAction action; bool group_start; std::wstring group; };
     static const std::vector<KeyRow>& KeyRows();
+    static const std::vector<KeyRow>& AnnotKeyRows();
+    static const std::vector<KeyRow>& GridKeyRows();
+    const std::vector<KeyRow>& ActiveKeyRows() const {
+        if (selected_ < 0) return GridKeyRows();
+        return clips_[selected_].image ? AnnotKeyRows() : KeyRows();
+    }
     D2D1_RECT_F  keys_card_{};
     std::vector<D2D1_RECT_F> key_row_rects_;
     int          key_hover_ = -1;

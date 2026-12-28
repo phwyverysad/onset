@@ -6,7 +6,10 @@ the shape before you spend time on it.
 
 ## Building
 
-Needs Windows 11, Visual Studio Build Tools (MSVC and the Windows SDK), CMake and Ninja.
+Needs Windows 10 version 2004 or later (Windows 11 too), Visual Studio Build Tools (MSVC and the
+Windows SDK), CMake and Ninja. Building on Windows 10 works the same: the SDK version doesn't set
+the runtime floor — what matters is never linking an API or import-ordinal that only exists on
+Windows 11 (resolve those at runtime instead; `frame_clock.cpp` is the worked example).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1   # -> build\Release
@@ -29,7 +32,13 @@ build\Release\ombra-tests.exe --gpu                  # adds the encoders and rea
 
 - **Nothing touches the game process.** Capture is Windows Graphics Capture only: no hooks, no
   injected DLLs. Anti-cheat compatibility depends on it.
-- **Windows 11 only.** Check capabilities at runtime; no Windows 10 code paths.
+- **Windows 10 (2004+) and 11.** The floor is build 19041 (`kMinWindowsBuild` in `util.h`, the
+  installer's `MinVersion`): below it the monitor capture interop and cursor toggle don't exist.
+  Above it, check capabilities at runtime — Windows 11-only features (borderless WGC capture,
+  per-app audio, the compositor-clock wait, `MinUpdateInterval`) must degrade, never be linked
+  directly: an import that only exists on Windows 11 stops the exe loading on Windows 10
+  entirely. Monitor capture on Windows 10 takes the DXGI-duplication path instead (no border,
+  no cursor) — see `dxgi_capture.cpp`.
 - **Small and cheap.** The engine runs all the time. Say what a change costs in memory and CPU.
 - **UI changes need screenshots.** `ombra-ui.exe --drive SCRIPT` renders the overlay headlessly,
   without an engine, to PNGs; attach before and after to the pull request. The command list is at

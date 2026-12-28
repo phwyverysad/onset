@@ -337,7 +337,7 @@ TEST_CASE("mux: markers become chapters and a metadata tag that ffprobe reads") 
     CHECK(info.Of("video").size() == 1);
     CHECK(info.Of("audio").size() == 1);
 
-    // Ombra's own reader still sees the same clip.
+    // Onset's own reader still sees the same clip.
     ClipInfo clip;
     REQUIRE(ReadClipInfo(path, clip));
     CHECK(clip.duration_s == doctest::Approx(90.0 / fx.fps));

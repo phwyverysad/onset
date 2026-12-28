@@ -731,7 +731,7 @@ void SettingsScreen::BuildAddonsPage() {
         card->title = Tr(L"Developer");
         auto row = std::make_shared<SettingRow>();
         row->title = Tr(L"Run add-ons from a folder");
-        row->help = Tr(L"For add-ons you're making: \"ombra addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
+        row->help = Tr(L"For add-ons you're making: \"onset addon dev FOLDER\" links one, and it runs without being installed. They aren't reviewed or signed.");
         auto sw = MakeSwitch(*spec);
         row->controls.push_back(sw);
         card->rows.push_back(row);
@@ -1554,7 +1554,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     };
     JsonValue list = JsonValue::MakeArray();
 
-    JsonValue blur = addon("motion-blur", "ready", "Motion blur", "Ombra",
+    JsonValue blur = addon("motion-blur", "ready", "Motion blur", "Onset",
                            "Blends each frame with the frames around it, like a camera's shutter, and saves the clip at 60 fps.");
     blur.Set("clip_actions", strs({"Add motion blur"}));
     {
@@ -1586,7 +1586,7 @@ void SettingsScreen::SeedAddonsForSnapshot() {
     }
     list.arr.push_back(blur);
 
-    JsonValue lol = addon("lol-events", "ready", "League of Legends events", "Ombra",
+    JsonValue lol = addon("lol-events", "ready", "League of Legends events", "Onset",
                           "Clips kills, multikills and objectives on its own.");
     lol.Set("games", strs({"League of Legends"}));
     list.arr.push_back(lol);
@@ -1694,7 +1694,7 @@ bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
             e.Set("version", JsonValue::MakeStr(version));
             if (group[0]) e.Set("group", JsonValue::MakeStr(group));
             e.Set("name", JsonValue::MakeStr(name));
-            e.Set("author", JsonValue::MakeStr("Ombra"));
+            e.Set("author", JsonValue::MakeStr("Onset"));
             e.Set("description", JsonValue::MakeStr(description));
             list.arr.push_back(std::move(e));
         };
@@ -1752,7 +1752,7 @@ bool SettingsScreen::SeedCatalogForSnapshot(const std::string& state) {
             o.Set("token", JsonValue::MakeStr("sample"));
             o.Set("addon", JsonValue::MakeStr("callout-captions"));
             o.Set("name", JsonValue::MakeStr("Callout captions"));
-            o.Set("author", JsonValue::MakeStr("Ombra"));
+            o.Set("author", JsonValue::MakeStr("Onset"));
             o.Set("version", JsonValue::MakeStr("0.3.1"));
             o.Set("access", JsonValue::MakeStr("confined"));
             JsonValue scopes = JsonValue::MakeArray();

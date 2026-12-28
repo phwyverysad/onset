@@ -121,7 +121,7 @@ constexpr int kWindowH      = kDetailY + kDetailHeight + 10;
 
 constexpr int    kMaxSeconds     = 8;   // hard wall-clock cap on the measured pass
 constexpr int     kControlSeconds = 3;   // present-only control pass, no capture
-constexpr wchar_t kWindowClassName[] = L"OmbraCaptureBenchWnd";
+constexpr wchar_t kWindowClassName[] = L"OnsetCaptureBenchWnd";
 
 double Percentile(std::vector<double>& v, double pct) {
     if (v.empty()) return 0.0;

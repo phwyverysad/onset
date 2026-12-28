@@ -1,4 +1,4 @@
-﻿// window_target.h: which window a window-mode capture records. Headless, no GPU: the matcher runs
+// window_target.h: which window a window-mode capture records. Headless, no GPU: the matcher runs
 // on hand-built snapshots, never on the real desktop.
 
 #include <doctest/doctest.h>
@@ -102,8 +102,8 @@ TEST_CASE("The game ignores One window's match string") {
     CHECK(WindowMatchesTarget(t, Client()));
 }
 
-TEST_CASE("Ombra's own windows never match") {
-    CHECK_FALSE(WindowMatchesTarget(Legacy(L"ombra"), Win(8, L"Ombra", L"E:\\Projects\\Ombra\\build\\Release\\ombra-ui.exe")));
+TEST_CASE("Onset's own windows never match") {
+    CHECK_FALSE(WindowMatchesTarget(Legacy(L"ombra"), Win(8, L"Onset", L"E:\\Projects\\Onset\\build\\Release\\onset-ui.exe")));
 }
 
 TEST_CASE("lobby to match: the fullscreen game in front takes over from the client") {

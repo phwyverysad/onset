@@ -359,6 +359,10 @@ LPCWSTR CursorResource(CursorKind c) {
         case CursorKind::Hand:  return IDC_HAND;
         case CursorKind::Move:  return IDC_SIZEALL;
         case CursorKind::IBeam: return IDC_IBEAM;
+        case CursorKind::ResizeEW:   return IDC_SIZEWE;
+        case CursorKind::ResizeNS:   return IDC_SIZENS;
+        case CursorKind::ResizeNWSE: return IDC_SIZENWSE;
+        case CursorKind::ResizeNESW: return IDC_SIZENESW;
         default:                return IDC_ARROW;
     }
 }
@@ -1138,6 +1142,13 @@ void OverlayHost::RequestWindowListAsync(std::function<void(std::vector<WindowEn
                         entry.not_game = flag("not_game");
                         entry.hwnd  = (hwnd_v && hwnd_v->type == ombra::JsonValue::Type::Number)
                                           ? static_cast<uint64_t>(hwnd_v->num) : 0;
+                        auto num_of = [&](const char* key) {
+                            const auto* v = w.Find(key);
+                            return (v && v->type == ombra::JsonValue::Type::Number)
+                                       ? static_cast<int>(v->num) : 0;
+                        };
+                        entry.width  = num_of("w");
+                        entry.height = num_of("h");
                         windows.push_back(std::move(entry));
                     }
                 }
@@ -2185,6 +2196,11 @@ void OverlayHost::ShowCrashAsk() {
               ModalButtons{N_(L"Send"), N_(L"Don't send")});
 }
 
+void OverlayHost::ApplyOverlayInCaptures(bool in_captures) {
+    if (hwnd_)
+        SetWindowDisplayAffinity(hwnd_, in_captures ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE);
+}
+
 void OverlayHost::ApplyEngineState(const std::optional<ombra::JsonValue>& schema_resp,
                                    const std::optional<ombra::JsonValue>& config_resp,
                                    const std::optional<ombra::JsonValue>& status_resp) {
@@ -2196,6 +2212,14 @@ void OverlayHost::ApplyEngineState(const std::optional<ombra::JsonValue>& schema
     if (config_resp) {
         if (const auto* cfg = config_resp->Find("config"); cfg) {
             theme_.ApplyUiConfig([cfg](const char* key) { return cfg->Find(key); });
+            // ui.overlay_in_captures off: capture (our own duplication/WGC, OBS, Discord) never
+            // sees this window, though it stays on screen. Applied live on every config refresh.
+            if (hwnd_) {
+                const auto* v = cfg->Find("ui.overlay_in_captures");
+                const DWORD aff =
+                    (v && v->type == ombra::JsonValue::Type::Bool && !v->b) ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+                SetWindowDisplayAffinity(hwnd_, aff);
+            }
         }
     }
     home_screen_->UpdateState(status_resp ? &*status_resp : nullptr,
@@ -2705,6 +2729,12 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 RenderFrame();
                 return 0;
             }
+            // Inline text on a screenshot: the clips editor types straight onto the picture.
+            if (!(active_modal_ && active_modal_->visible) && active_screen_ == ActiveScreen::Clips &&
+                clips_screen_ && clips_screen_->OnChar(static_cast<wchar_t>(wp))) {
+                RenderFrame();
+                return 0;
+            }
             break;
 
         case WM_CAPTURECHANGED:
@@ -3059,7 +3089,7 @@ bool OverlayHost::StartHeadless(int width, int height, float dpi_scale, PipeClie
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = OverlayHost::WndProc;
         wc.hInstance = inst;
-        wc.lpszClassName = L"OmbraDriverHost";
+        wc.lpszClassName = L"OnsetDriverHost";
         RegisterClassExW(&wc);
         hwnd_ = CreateWindowExW(0, wc.lpszClassName, L"" OMBRA_PRODUCT_NAME " driver", 0, 0, 0, 0, 0, HWND_MESSAGE,
                                 nullptr, inst, this);

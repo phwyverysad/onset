@@ -252,7 +252,8 @@ void IconButtonControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
             DrawIcon(dc, t, IconType::Replay, cx, cy, t.size.icon() * s, p.B(ink).Get());
             break;
         case Glyph::Icon:
-            DrawIcon(dc, t, icon, cx, cy, t.size.icon() * s, p.B(ink).Get());
+            DrawIcon(dc, t, icon, cx, cy,
+                     (icon_size > 0.0f ? icon_size : t.size.icon()) * s, p.B(ink).Get());
             break;
     }
     if (focus_visible) p.Focus(r, rad);
@@ -2581,7 +2582,10 @@ void TextPromptPopup::SetText(const std::wstring& text) {
 
 void TextPromptPopup::Place(const D2D1_RECT_F& anchor, const D2D1_RECT_F& view, const Theme& t, float s) {
     const Sizes& z = t.size;
-    field_.on_edit = [this](const std::wstring&) { field_.error_text.clear(); };
+    field_.on_edit = [this](const std::wstring& t) {
+        field_.error_text.clear();
+        if (on_change) on_change(t);
+    };
     field_.on_commit = [this](const std::wstring&) {
         if (TryCommit()) Close();
     };
@@ -2653,6 +2657,7 @@ bool TextPromptPopup::OnMouseDown(D2D1_POINT_2F pt) {
 
 bool TextPromptPopup::OnKeyDown(UINT vk) {
     if (vk == VK_ESCAPE) {
+        if (on_cancel) on_cancel();
         Close();
         return true;
     }

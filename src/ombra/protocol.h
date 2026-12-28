@@ -22,7 +22,7 @@
 //
 //   "app" (required, 1-64 bytes of UTF-8, no control characters) names the caller. Every request
 //   after the hello needs an "id"; a line over kMaxApiMessageBytes closes the connection, as does
-//   no hello within kHelloTimeoutMs. At most kMaxApiClients apps connect at once; Ombra's own
+//   no hello within kHelloTimeoutMs. At most kMaxApiClients apps connect at once; Onset's own
 //   command line has kMaxCommandLineClients places of its own.
 //   Error codes: bad_message, bad_request, unsupported_version, not_allowed, too_many_connections,
 //   unknown_type, plus each command's own.
@@ -31,7 +31,7 @@
 //                   <- {"replay":bool (the Instant Replay switch), "buffering":bool (footage is
 //                       being kept right now), "game":string|null, "buffer_seconds":number,
 //                       "recordings":[{"recording":number, "seconds":number}] (the caller's own
-//                       running recordings; only Ombra's command line has any until consent exists),
+//                       running recordings; only Onset's command line has any until consent exists),
 //                       "recovered":[{"recording":number (this engine run's id), "seconds":number,
 //                       "paths":[string]}] (the caller's own recordings an earlier run left
 //                       unfinished, a crash or a power cut, made playable at this engine's start;
@@ -47,7 +47,7 @@
 //                      "path":string|null (the first file), "monitors":[{"monitor", "reason",
 //                      "path" (null unless saved), "fell_back", "seconds"}] once the files are
 //                      written. A waiting connection answers nothing else until then.
-//                      Errors: bad_request, not_allowed (only Ombra's command line,
+//                      Errors: bad_request, not_allowed (only Onset's command line,
 //                      ombra.com/ombra.exe beside the engine, until consent exists), replay_off,
 //                      nothing_new, busy (the buffer is being resized: retry), failed (also while
 //                      the engine exits). A request while the same app's clip is still taking
@@ -62,21 +62,21 @@
 //                   <- {"marker":number (this engine run's id)}
 //                      Every clip covering the moment gets it: an MP4 chapter ("label · app",
 //                      or the type's name without a label) and an entry in the file's "markers"
-//                      tag, beside Ombra's own (kinds clip_saved, game_start, game_end; app
-//                      "Ombra"), which apps can't place. Errors: bad_request, not_allowed (as clip), replay_off (no footage
+//                      tag, beside Onset's own (kinds clip_saved, game_start, game_end; app
+//                      "Onset"), which apps can't place. Errors: bad_request, not_allowed (as clip), replay_off (no footage
 //                      covers the moment), too_many_markers (256 per app in the footage held).
 //
 //   replay          -> {"replay":bool}
 //                   <- {"replay":bool (the switch now), "changed":bool}
 //                      The Instant Replay switch; off discards the buffer. A change shows a toast
-//                      naming the app. Errors: bad_request, not_allowed (only Ombra's command line:
+//                      naming the app. Errors: bad_request, not_allowed (only Onset's command line:
 //                      no app may switch it until consent exists).
 //
 //   exit            -> {}
 //                   <- {}
 //                      Closes the engine the way the tray's Exit does (the "exiting" event
 //                      follows); the reply comes before it has finished. Errors: not_allowed
-//                      (only Ombra's command line), failed (its message loop isn't running: starting or exiting).
+//                      (only Onset's command line), failed (its message loop isn't running: starting or exiting).
 //
 //   record_start    -> {"before"?:number (seconds before now; default 0, capped at buffer_seconds),
 //                       "title"?:string (in the file or folder name)}
@@ -84,7 +84,7 @@
 //                      Records every monitor until record_stop (or the disk runs low), a file each
 //                      (a new "part" after a resolution change); answered once the first file
 //                      opens. Runs with Instant Replay off too: then nothing before the start.
-//                      Errors: bad_request, not_allowed (only Ombra's command line until consent
+//                      Errors: bad_request, not_allowed (only Onset's command line until consent
 //                      exists), already_recording (one per app; "recording" names it),
 //                      nothing_new (no footage within 10 s), busy, failed.
 //   record_stop     -> {"recording"?:number (default: the app's latest)}
@@ -103,7 +103,7 @@
 //                       unknown names are left out, not refused)}
 //                      Replaces what this connection hears; [] hears nothing. Answered by the
 //                      transport (PipeServer), not the API handler; the internal hello may send it
-//                      too (the overlay hears "paths" as Ombra's command line does). Events then arrive between
+//                      too (the overlay hears "paths" as Onset's command line does). Events then arrive between
 //                      responses, unasked, as {"type":"event","event":name, ...fields}:
 //                        replay      {"replay":bool}       the Instant Replay switch changed
 //                        buffering   {"buffering":bool}    footage started or stopped being kept
@@ -111,7 +111,7 @@
 //                        game_end    {"game":string}       that game ended
 //                        clip_saved  {"app":string|null (null: the user's own save), "clip"?:number
 //                                     (an app's clip id), "seconds":number, "paths"?:[string]
-//                                     (only for Ombra's own until consent exists)}
+//                                     (only for Onset's own until consent exists)}
 //                        recording_started {"app":string|null (null: the user's own), "recording":number}
 //                        recording_stopped {"app":string|null, "recording":number, "reason":string,
 //                                     "end":string (as record_stop's), "seconds":number,
@@ -132,10 +132,10 @@
 //                      A connection more than kMaxQueuedEvents behind, or one whose events can't
 //                      be written within 5 s, is closed (catch up with status after reconnecting).
 //
-// Add-ons (addon_host.h) speak this API over the connection Ombra hands them; their hello reply
+// Add-ons (addon_host.h) speak this API over the connection Onset hands them; their hello reply
 // adds "run":{"trigger":"clip_action", "action":string, "path"?:string (with clip_read)},
 // "settings":{"<setting id>":value} (each setting addon.json declares, the user's value or its
-// default; none for an info) and "language":string (the code Ombra shows, "en", "pt-BR", ...).
+// default; none for an info) and "language":string (the code Onset shows, "en", "pt-BR", ...).
 // When the user saves the add-on's settings mid-run it hears, subscribed or not,
 //   {"type":"event", "event":"settings", "settings":{...as in the hello}}
 // The user's values live in config.json's "addons":{"<add-on id>":{"<setting id>":value}};
@@ -162,7 +162,7 @@
 //                       add-on's process at once
 //   frame_pass      -> {"label"?:string (as clip_write), "fps"?:number (whole, 1 to the clip's;
 //                       default the clip's)}                (scopes clip_read and clip_write)
-//                   <- {"handle":number}   a pipe to Ombra's exporter, which decodes the clip, hands
+//                   <- {"handle":number}   a pipe to Onset's exporter, which decodes the clip, hands
 //                      each frame to the add-on and encodes what it hands back into the run's new
 //                      clip (in place of clip_write; finish it with clip_write_finish, which waits
 //                      for the exporter). Errors: busy (the run already writes a clip), failed.
@@ -390,7 +390,7 @@ inline constexpr int kApiVersionMin   = 1;  // the public API versions this engi
 inline constexpr int kApiVersionMax   = 1;
 inline constexpr size_t kMaxApiMessageBytes = 64 * 1024;
 inline constexpr int    kMaxApiClients      = 16;    // app connections at once; the overlay doesn't count
-inline constexpr int    kMaxCommandLineClients = 16;  // Ombra's own command line's, apart from the apps'
+inline constexpr int    kMaxCommandLineClients = 16;  // Onset's own command line's, apart from the apps'
 inline constexpr unsigned kHelloTimeoutMs   = 5000;  // a connection silent this long before its hello closes
 
 enum class PipeSurface { kInternal, kApi };
@@ -401,6 +401,6 @@ enum class PipeSurface { kInternal, kApi };
 // file-local to overlay_window.cpp, because the engine needs it too: FindWindowW(...) is how a
 // hotkey handler in ombra.exe (main.cpp) discovers whether an overlay is already on screen before
 // deciding to spawn a new ombra-ui.exe or close the existing one — see Tray::ToggleOverlay.
-inline constexpr const wchar_t* kOverlayWindowClassW = L"OmbraOverlayWindowClass";
+inline constexpr const wchar_t* kOverlayWindowClassW = L"OnsetOverlayWindowClass";
 
 }  // namespace ombra

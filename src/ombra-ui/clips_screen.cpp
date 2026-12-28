@@ -10,9 +10,11 @@
 #include "ombra/last_resort.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
+#include "ombra/screenshot.h"  // poster read/write/scale (linked into ombra-ui and ombra-tests)
 #include "ombra/util.h"
 
 #include <mfapi.h>
+#include <mfreadwrite.h>  // IMFSourceReader (DecodeFirstFrameBgra)
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>   // std::memcpy (DecodeFirstFrameBgra)
 #include <cwctype>
 #include <filesystem>
 
@@ -96,7 +99,7 @@ std::wstring GameOf(const std::filesystem::path& file, const std::filesystem::pa
             break;
         }
     }
-    return stem.empty() ? std::wstring(Tr(L"Clips")) : stem;
+    return stem.empty() ? std::wstring(Tr(L"Library")) : stem;
 }
 
 // A tile's title: the name the user gave it, else its game. The game then leads the caption
@@ -142,6 +145,76 @@ bool ShellThumbnail(const std::wstring& path, UINT px_w, UINT px_h, std::vector<
     return ok;
 }
 
+// First-frame decode through Media Foundation for clips the shell has no thumbnail for
+// (LoadDetails' last resort before the placeholder): the source reader asks for RGB32, so the
+// decoder (DXVA or software, whichever Windows registered for the codec) hands back a plain
+// frame to copy out. Scaled to poster width (480) on success. False where Windows has no
+// decoder for the clip's codec at all -- no AV1/HEVC Video Extension -- which is also where
+// the in-app player refuses the clip with its Store prompt. Runs on LoadDetails' worker
+// thread (COM MTA from its ComInit); MFStartup/MFShutdown here are refcounted process-wide.
+bool DecodeFirstFrameBgra(const std::wstring& path, std::vector<uint8_t>& bgra, UINT& w, UINT& h) {
+    if (FAILED(MFStartup(MF_VERSION))) return false;
+    struct MfGuard {
+        ~MfGuard() { MFShutdown(); }
+    } mf_guard;
+    ComPtr<IMFSourceReader> reader;
+    if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader))) return false;
+    const DWORD kVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    if (FAILED(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE)) ||
+        FAILED(reader->SetStreamSelection(kVideo, TRUE)))
+        return false;
+    ComPtr<IMFMediaType> type;
+    if (FAILED(MFCreateMediaType(&type))) return false;
+    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    if (FAILED(reader->SetCurrentMediaType(kVideo, nullptr, type.Get()))) return false;
+    ComPtr<IMFMediaType> actual;
+    if (FAILED(reader->GetCurrentMediaType(kVideo, &actual))) return false;
+    UINT64 frame_size = 0;
+    if (FAILED(actual->GetUINT64(MF_MT_FRAME_SIZE, &frame_size))) return false;
+    const uint32_t width  = static_cast<uint32_t>(frame_size >> 32);
+    const uint32_t height = static_cast<uint32_t>(frame_size & 0xFFFFFFFFu);
+    if (width == 0 || height == 0) return false;
+    UINT32 stride_attr = 0;
+    actual->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride_attr);
+    const uint32_t stride = stride_attr != 0 ? static_cast<uint32_t>(std::abs(static_cast<int32_t>(stride_attr)))
+                                             : width * 4;
+    if (stride < width * 4) return false;
+    // A clip starts on a keyframe, so the first delivered sample is a full frame; the bounded
+    // loop only skips reader housekeeping flags (a type change the reader announces once).
+    for (int attempt = 0; attempt < 600; ++attempt) {
+        DWORD    flags = 0;
+        LONGLONG stamp = 0;
+        ComPtr<IMFSample> sample;
+        if (FAILED(reader->ReadSample(kVideo, 0, nullptr, &flags, &stamp, &sample))) return false;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return false;
+        if (!sample) continue;
+        ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return false;
+        BYTE* data = nullptr;
+        DWORD  length = 0;
+        HRESULT hr = buffer->Lock(&data, nullptr, &length);
+        if (FAILED(hr) || !data) return false;
+        std::vector<uint8_t> full(static_cast<size_t>(stride) * height);
+        bool copied = length >= stride * (height - 1) + width * 4;
+        if (copied)
+            for (uint32_t y = 0; y < height; ++y)
+                std::memcpy(full.data() + static_cast<size_t>(y) * stride, data + static_cast<size_t>(y) * stride,
+                            width * 4);
+        buffer->Unlock();
+        if (!copied) return false;
+        uint32_t out_w = 0, out_h = 0;
+        std::vector<uint8_t> scaled;
+        if (!ombra::ScaleBgraDownToWidth(width, height, stride, full, 480, out_w, out_h, scaled))
+            return false;
+        bgra = std::move(scaled);
+        w = out_w;
+        h = out_h;
+        return true;
+    }
+    return false;
+}
+
 // A new file beside the original, never over it: "<name> (trim).mp4", "<name> (edit 2).mp4".
 std::wstring EditedPath(const std::wstring& src, const std::wstring& word) {
     const std::filesystem::path p(src);
@@ -152,6 +225,26 @@ std::wstring EditedPath(const std::wstring& src, const std::wstring& word) {
     }
     return {};
 }
+
+// Annotation colours (the options popup's grid, 2 rows of 3 like the reference: black, cyan,
+// red / green, yellow, white; index 2 is the default pen).
+constexpr D2D1_COLOR_F kAnnotColors[] = {
+    {0.08f, 0.08f, 0.08f, 1.0f},  // black
+    {0.00f, 0.80f, 0.90f, 1.0f},  // cyan
+    {0.92f, 0.15f, 0.15f, 1.0f},  // red
+    {0.15f, 0.75f, 0.25f, 1.0f},  // green
+    {1.00f, 0.85f, 0.10f, 1.0f},  // yellow
+    {1.00f, 1.00f, 1.00f, 1.0f},  // white
+};
+constexpr size_t kAnnotColorCount = std::size(kAnnotColors);
+
+// Per-tool Size slider ranges in DIP (Rect, Ellipse, Arrow, Pen, Highlight, Text).
+struct AnnotToolRange {
+    float lo, hi;
+};
+constexpr AnnotToolRange kAnnotToolRanges[] = {{1.0f, 10.0f}, {1.0f, 10.0f}, {1.0f, 10.0f},
+                                               {1.0f, 14.0f}, {6.0f, 40.0f}, {12.0f, 48.0f}};
+
 
 constexpr float kTileMinWidthDip = 250.0f;  // the grid's column count, not a size token
 
@@ -181,7 +274,7 @@ IconType MarkerIcon(ombra::MarkerType t) {
         default:             return IconType::MarkerGeneric;
     }
 }
-// Which marker of a crowded spot is drawn: important first, then an app's, then Ombra's own.
+// Which marker of a crowded spot is drawn: important first, then an app's, then Onset's own.
 int MarkerRank(const ombra::FileMarker& m) { return m.important ? 2 : ombra::IsOmbraMarkerType(m.type) ? 0 : 1; }
 float ControlsDip(const Sizes& z) { return z.control() + z.space_sm(); }
 float StatusDip(const Sizes& z) { return LineHeight(TypeRole::Caption) + z.space_xs(); }
@@ -205,9 +298,10 @@ const ClipShortcut kClipShortcuts[] = {
     // Up/down: free here and the same key on every layout (DaVinci Resolve: Shift+Up/Down).
     {VK_UP,         L"\u2191", ClipAction::PrevMarker, L"Previous marker"},
     {VK_DOWN,       L"\u2193", ClipAction::NextMarker, L"Next marker"},
-    {'I',           L"I",      ClipAction::StartHere, L"Start here"},
-    {'O',           L"O",      ClipAction::EndHere,   L"End here"},
-    {VK_ESCAPE,     L"Esc",    ClipAction::Close,     L"Back to clips"},
+    {'Q',           L"Q",      ClipAction::StartHere, L"Start here"},
+    {'W',           L"W",      ClipAction::EndHere,   L"End here"},
+    {'Z',           L"Ctrl+Z", ClipAction::UndoTrim,  L"Undo trim", true},
+    {VK_ESCAPE,     L"Esc",    ClipAction::Close,     L"Back to library"},
 };
 const size_t kClipShortcutCount = sizeof(kClipShortcuts) / sizeof(kClipShortcuts[0]);
 
@@ -231,10 +325,82 @@ ClipsScreen::ClipsScreen(ScreenHost* host) : host_(host) {
     };
     for (IconButtonControl* b : {&close_btn_, &play_btn_}) b->glyph = IconButtonControl::Glyph::Icon;
     close_btn_.icon = IconType::Close;
-    close_btn_.tooltip = Tr(L"Back to clips");
+    close_btn_.tooltip = Tr(L"Back to library");
     close_btn_.on_click = [this] { CloseClip(); };
     play_btn_.icon = IconType::Play;
     play_btn_.on_click = [this] { TogglePlay(); };
+    // Screenshot annotation toolbar (the image view's markup row; Layout places the buttons).
+    {
+        struct ToolDef {
+            AnnotTool tool;
+            IconType icon;
+            const wchar_t* tip;
+        };
+        const ToolDef defs[] = {
+            {AnnotTool::Rect, IconType::Square, L"Rectangle"},
+            {AnnotTool::Ellipse, IconType::CircleShape, L"Ellipse"},
+            {AnnotTool::Arrow, IconType::ArrowUpRight, L"Arrow"},
+            {AnnotTool::Pen, IconType::Pencil, L"Pen"},
+            {AnnotTool::Highlight, IconType::Highlighter, L"Highlighter"},
+            {AnnotTool::Text, IconType::Type, L"Text"},
+        };
+        for (size_t ti = 0; ti < std::size(defs); ++ti) {
+            const ToolDef& def = defs[ti];
+            auto b = std::make_unique<IconButtonControl>();
+            b->glyph = IconButtonControl::Glyph::Icon;
+            b->icon = def.icon;
+            b->icon_size = 20.0f;  // the theme's 14 DIP glyphs were specks in a 32 DIP button
+            b->tooltip = Tr(def.tip);
+            b->on_click = [this, tool = def.tool] {
+                tool_ = (tool_ == tool ? AnnotTool::None : tool);
+                if (host_) host_->RequestRepaint();
+            };
+            tool_btns_.push_back(std::move(b));
+        }
+        annot_undo_btn_.glyph = IconButtonControl::Glyph::Icon;
+        annot_undo_btn_.icon = IconType::Undo2;
+        annot_undo_btn_.icon_size = 20.0f;
+        annot_undo_btn_.tooltip = Tr(L"Undo");
+        annot_undo_btn_.on_click = [this] { UndoAnnotation(); };
+        annot_save_btn_.glyph = IconButtonControl::Glyph::Icon;
+        annot_save_btn_.icon = IconType::Save;
+        annot_save_btn_.icon_size = 20.0f;
+        annot_save_btn_.tooltip = Tr(L"Save annotated copy");
+        annot_save_btn_.on_click = [this] {
+            if (selected_ >= 0 && clips_[selected_].image)
+                SaveAnnotatedImage();
+            else
+                SaveAnnotatedFrame();  // video: current frame + its marks, as a PNG copy
+        };
+        // Zoom cluster (right of the toolbar, before undo/save): out, percentage, in, fit.
+        annot_zoom_out_btn_.glyph = IconButtonControl::Glyph::Icon;
+        annot_zoom_out_btn_.icon = IconType::Minus;
+        annot_zoom_out_btn_.icon_size = 20.0f;
+        annot_zoom_out_btn_.tooltip = Tr(L"Zoom out");
+        annot_zoom_out_btn_.on_click = [this] {
+            SetAnnotZoom(annot_zoom_ / 1.25f,
+                         D2D1::Point2F((video_rect_.left + video_rect_.right) * 0.5f,
+                                       (video_rect_.top + video_rect_.bottom) * 0.5f));
+        };
+        annot_zoom_in_btn_.glyph = IconButtonControl::Glyph::Icon;
+        annot_zoom_in_btn_.icon = IconType::Plus;
+        annot_zoom_in_btn_.icon_size = 20.0f;
+        annot_zoom_in_btn_.tooltip = Tr(L"Zoom in");
+        annot_zoom_in_btn_.on_click = [this] {
+            SetAnnotZoom(annot_zoom_ * 1.25f,
+                         D2D1::Point2F((video_rect_.left + video_rect_.right) * 0.5f,
+                                       (video_rect_.top + video_rect_.bottom) * 0.5f));
+        };
+        annot_zoom_fit_btn_.glyph = IconButtonControl::Glyph::Icon;
+        annot_zoom_fit_btn_.icon = IconType::Frame;
+        annot_zoom_fit_btn_.icon_size = 20.0f;
+        annot_zoom_fit_btn_.tooltip = Tr(L"Fit image");
+        annot_zoom_fit_btn_.on_click = [this] {
+            annot_zoom_ = 1.0f;
+            annot_pan_ = {};
+            if (host_) host_->RequestRepaint();
+        };
+    }
     volume_.on_mute = [this] {
         if (!player_) return;
         player_->SetMuted(!player_->Muted());
@@ -340,14 +506,53 @@ const std::vector<ClipsScreen::KeyRow>& ClipsScreen::KeyRows() {
             if (kClipShortcuts[i].action == a) return std::wstring(kClipShortcuts[i].key);
         return std::wstring();
     };
+    // Playback + trim, then the markup rows (minus their duplicate Close): one card teaches
+    // the whole player, drawing included.
+    static const std::vector<KeyRow> rows = [&key] {
+        std::vector<KeyRow> merged = {
+            {{key(ClipAction::PlayPause)}, Tr(L"Play / pause"), ClipAction::PlayPause, true, Tr(L"Playback")},
+            {{key(ClipAction::Back5), key(ClipAction::Forward5)}, Tr(L"Skip 5 s"), ClipAction::Forward5, false, L""},
+            {{key(ClipAction::PrevFrame), key(ClipAction::NextFrame)}, Tr(L"Step a frame"), ClipAction::NextFrame, false, L""},
+            {{key(ClipAction::PrevMarker), key(ClipAction::NextMarker)}, Tr(L"Jump to a marker"), ClipAction::NextMarker, false, L""},
+            {{key(ClipAction::StartHere)}, Tr(L"Start here"), ClipAction::StartHere, true, Tr(L"Trim")},
+            {{key(ClipAction::EndHere)}, Tr(L"End here"), ClipAction::EndHere, false, L""},
+            {{key(ClipAction::UndoTrim)}, Tr(L"Undo trim"), ClipAction::UndoTrim, false, L""},
+        };
+        const auto& annot = AnnotKeyRows();
+        merged.insert(merged.end(), annot.begin(), annot.end() - 1);  // drop the duplicate Close row
+        merged.push_back({{key(ClipAction::Close)}, Tr(L"Back to library"), ClipAction::Close, true, L""});
+        return merged;
+    }();
+    return rows;
+}
+
+const std::vector<ClipsScreen::KeyRow>& ClipsScreen::AnnotKeyRows() {
     static const std::vector<KeyRow> rows = {
-        {{key(ClipAction::PlayPause)}, Tr(L"Play / pause"), ClipAction::PlayPause, true, Tr(L"Playback")},
-        {{key(ClipAction::Back5), key(ClipAction::Forward5)}, Tr(L"Skip 5 s"), ClipAction::Forward5, false, L""},
-        {{key(ClipAction::PrevFrame), key(ClipAction::NextFrame)}, Tr(L"Step a frame"), ClipAction::NextFrame, false, L""},
-        {{key(ClipAction::PrevMarker), key(ClipAction::NextMarker)}, Tr(L"Jump to a marker"), ClipAction::NextMarker, false, L""},
-        {{key(ClipAction::StartHere)}, Tr(L"Start here"), ClipAction::StartHere, true, Tr(L"Trim")},
-        {{key(ClipAction::EndHere)}, Tr(L"End here"), ClipAction::EndHere, false, L""},
-        {{key(ClipAction::Close)}, Tr(L"Back to clips"), ClipAction::Close, true, L""},
+        {{L"R"}, Tr(L"Rectangle"), ClipAction::AnnotRect, true, Tr(L"Tools")},
+        {{L"E"}, Tr(L"Ellipse"), ClipAction::AnnotEllipse, false, L""},
+        {{L"A"}, Tr(L"Arrow"), ClipAction::AnnotArrow, false, L""},
+        {{L"P"}, Tr(L"Pen"), ClipAction::AnnotPen, false, L""},
+        {{L"H"}, Tr(L"Highlighter"), ClipAction::AnnotHighlight, false, L""},
+        {{L"T"}, Tr(L"Text"), ClipAction::AnnotText, false, L""},
+        {{L"Ctrl+Z"}, Tr(L"Undo"), ClipAction::AnnotUndo, true, Tr(L"Edit")},
+        {{L"Del"}, Tr(L"Delete selected"), ClipAction::AnnotDelete, false, L""},
+        {{L"Ctrl+S"}, Tr(L"Save annotated copy"), ClipAction::AnnotSave, false, L""},
+        {{L"+"}, Tr(L"Zoom in"), ClipAction::ZoomIn, true, Tr(L"View")},
+        {{L"–"}, Tr(L"Zoom out"), ClipAction::ZoomOut, false, L""},
+        {{L"Ctrl+wheel"}, Tr(L"Zoom at pointer"), ClipAction::ZoomIn, false, L""},
+        {{L"Alt+drag"}, Tr(L"Pan zoomed picture"), ClipAction::AnnotFit, false, L""},
+        {{L"F"}, Tr(L"Fit image"), ClipAction::AnnotFit, false, L""},
+        {{L"Esc"}, Tr(L"Back to library"), ClipAction::Close, true, L""},
+    };
+    return rows;
+}
+
+const std::vector<ClipsScreen::KeyRow>& ClipsScreen::GridKeyRows() {
+    static const std::vector<KeyRow> rows = {
+        {{L"Ctrl+A"}, Tr(L"Select all"), ClipAction::GridSelectAll, true, Tr(L"Library")},
+        {{L"Ctrl+click"}, Tr(L"Toggle selection"), ClipAction::GridSelectAll, false, L""},
+        {{L"Del"}, Tr(L"Delete selected"), ClipAction::GridDelete, false, L""},
+        {{L"Esc"}, Tr(L"Back to library"), ClipAction::Close, true, L""},
     };
     return rows;
 }
@@ -369,7 +574,7 @@ float ClipsScreen::KeysCardFlow(ID2D1DeviceContext* dc, const Theme& t, float s,
                      D2D1::RectF(x0, y, x1, y + cap), c.text3);
     y += cap + z.space_sm() * s;
     key_row_rects_.clear();
-    const auto& rows = KeyRows();
+    const auto& rows = ActiveKeyRows();
     for (size_t i = 0; i < rows.size(); ++i) {
         const KeyRow& r = rows[i];
         if (r.group_start && i > 0) {
@@ -404,6 +609,14 @@ std::vector<Control*> ClipsScreen::Buttons() {
     std::vector<Control*> out{&close_btn_, &play_btn_, &volume_, &speed_select_, &save_split_, &copy_btn_, &show_btn_,
                               &delete_btn_, &store_btn_, &cancel_export_btn_};
     for (const auto& c : track_chips_) out.push_back(c.get());
+    if (clips_[selected_].image || player_) {
+        for (const auto& b : tool_btns_) out.push_back(b.get());
+        out.push_back(&annot_undo_btn_);
+        out.push_back(&annot_save_btn_);
+        out.push_back(&annot_zoom_out_btn_);
+        out.push_back(&annot_zoom_in_btn_);
+        out.push_back(&annot_zoom_fit_btn_);
+    }
     return out;
 }
 
@@ -414,6 +627,8 @@ void ClipsScreen::Open(const std::wstring& root) {
     root_ = inst.isolated ? inst.data_dir + L"\\clips" : root;
     selected_ = -1;
     scroll_y_ = 0.0f;
+    grid_selected_paths_.clear();
+    marquee_drag_ = false;
     ApplyRuns({}, std::nullopt);  // nothing from an earlier visit; the answer below fills it
     runs_ended_.reset();
     runs_missed_ = 0;
@@ -424,9 +639,70 @@ void ClipsScreen::Open(const std::wstring& root) {
 
 // ---- add-on runs ---------------------------------------------------------------------------
 
+std::wstring ClipsScreen::ClipsFolderSig() const {
+    // Directory mtimes + per-folder file counts: a replay save or a screenshot landing in the
+    // folder (or a game subfolder) changes one of these within the second; a file merely
+    // growing does not, so a save in flight reloads once, not per poll.
+    std::wstring sig;
+    std::vector<std::wstring> roots{root_};
+    const std::wstring fallback = ombra::FallbackClipsDir();
+    if (!fallback.empty() && _wcsicmp(fallback.c_str(), root_.c_str()) != 0) roots.push_back(fallback);
+    const auto time_of = [](const FILETIME& ft) {
+        return (static_cast<int64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    };
+    const auto count_files = [](const std::wstring& pattern) {
+        long n = 0;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileExW(pattern.c_str(), FindExInfoStandard, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (h == INVALID_HANDLE_VALUE) return n;
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ++n;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        return n;
+    };
+    for (const std::wstring& root : roots) {
+        sig += root;
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        sig += L'|' + std::to_wstring(GetFileAttributesExW(root.c_str(), GetFileExInfoStandard, &a)
+                                          ? time_of(a.ftLastWriteTime)
+                                          : int64_t{0});
+        std::vector<std::wstring> parts;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileExW((root + L"\\*").c_str(), FindExInfoStandard, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                parts.push_back(std::wstring(fd.cFileName) + L':' +
+                                std::to_wstring(time_of(fd.ftLastWriteTime)) + L':' +
+                                std::to_wstring(count_files(root + L"\\" + fd.cFileName + L"\\*")));
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        sig += L':' + std::to_wstring(count_files(root + L"\\*"));
+        std::sort(parts.begin(), parts.end());
+        for (const std::wstring& p : parts) sig += L'|' + p;
+        sig += L';';
+    }
+    return sig;
+}
+
 void ClipsScreen::OnStatusTick() {
     // The grid shows them; an open clip isn't one a run holds (OpenClip refuses those).
     if (selected_ < 0) RequestRuns();
+    // A replay saved or a screenshot taken while this page sits open lands in the folder:
+    // pick it up here within the second instead of making the user leave and re-enter.
+    // (ApplyList follows an open clip by path, so this is safe with one open, too.)
+    if (!root_.empty()) {
+        std::wstring sig = ClipsFolderSig();
+        if (sig != clips_sig_) {
+            const bool baseline = clips_sig_.empty();
+            clips_sig_ = std::move(sig);
+            if (!baseline) LoadList();
+        }
+    }
     // The grid's status (a tile menu's Copy) ends here; the player's ends on its frame timer.
     if (selected_ < 0 && !status_.empty() && motion::NowMs() >= status_until_) {
         status_.clear();
@@ -638,6 +914,7 @@ void ClipsScreen::ReleaseDeviceResources() {
     player_.reset();
     player_failed_init_ = false;
     frame_bitmap_.Reset();
+    image_bitmap_.Reset();
     for (auto& c : clips_) c.thumb.Reset();  // bound to the D2D device; rebuilt from bytes below
     clips_.clear();
     selected_ = -1;
@@ -679,7 +956,15 @@ void ClipsScreen::LoadList() {
                 if (!it->is_regular_file(ec)) continue;
                 std::wstring ext = it->path().extension().wstring();
                 for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
-                if (ext != L".mp4") continue;
+                const bool image = ext == L".png";
+                if (ext != L".mp4" && !image) continue;
+                if (image) {
+                    // A clip's poster sidecar ("<stem>.poster.png", clip_file.h) is not a
+                    // screenshot: it previews its clip and is never listed on its own.
+                    std::wstring stem = it->path().stem().wstring();
+                    for (auto& ch : stem) ch = static_cast<wchar_t>(std::towlower(ch));
+                    if (stem.ends_with(L".poster")) continue;
+                }
                 // One root inside the other lists a clip once.
                 if (std::any_of(found.begin(), found.end(), [&](const ClipEntry& c) {
                         return _wcsicmp(c.path.c_str(), it->path().c_str()) == 0;
@@ -688,6 +973,7 @@ void ClipsScreen::LoadList() {
                 if (!GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &a)) continue;
                 ClipEntry e;
                 e.path = it->path().wstring();
+                e.image = image;
                 e.game = GameOf(it->path(), root);
                 e.written = a.ftLastWriteTime;
                 e.bytes = (uint64_t{a.nFileSizeHigh} << 32) | a.nFileSizeLow;
@@ -753,6 +1039,9 @@ void ClipsScreen::LoadDetails(uint64_t gen, std::vector<std::wstring> paths) {
             bool info_ok = false;
             std::vector<uint8_t> bgra;
             UINT w = 0, h = 0;
+            // Images: the full-size decode beside the grid thumbnail (see ClipEntry).
+            std::vector<uint8_t> full_bgra;
+            UINT full_w = 0, full_h = 0;
         };
         auto batch = std::make_shared<std::vector<Detail>>();
         auto flush = [&] {
@@ -774,6 +1063,9 @@ void ClipsScreen::LoadDetails(uint64_t gen, std::vector<std::wstring> paths) {
                         c.thumb_bgra = std::move(d.bgra);
                         c.thumb_w = d.w;
                         c.thumb_h = d.h;
+                        c.image_bgra = std::move(d.full_bgra);
+                        c.image_w = d.full_w;
+                        c.image_h = d.full_h;
                     }
                 }
                 host_->RequestRepaint();
@@ -783,8 +1075,48 @@ void ClipsScreen::LoadDetails(uint64_t gen, std::vector<std::wstring> paths) {
         for (const auto& p : paths) {
             Detail d;
             d.path = p;
+            // Screenshots (LoadList's .png entries): decode once, keep the full frame for the
+            // open view and a poster-width copy for the grid. No ClipInfo, no player.
+            {
+                std::wstring ext = std::filesystem::path(p).extension().wstring();
+                for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
+                if (ext == L".png") {
+                    uint32_t fw = 0, fh = 0;
+                    std::vector<uint8_t> full;
+                    if (ombra::ReadPngAsBgra(p, fw, fh, full)) {
+                        d.info_ok = true;  // duration stays 0; the grid badge keys off it
+                        uint32_t tw = 0, th = 0;
+                        std::vector<uint8_t> scaled;
+                        if (ombra::ScaleBgraDownToWidth(fw, fh, fw * 4, full, 480, tw, th, scaled)) {
+                            d.bgra = std::move(scaled);
+                            d.w = tw;
+                            d.h = th;
+                        }
+                        d.full_bgra = std::move(full);
+                        d.full_w = fw;
+                        d.full_h = fh;
+                    }
+                    batch->push_back(std::move(d));
+                    if (batch->size() >= 6) flush();
+                    continue;
+                }
+            }
             d.info_ok = ombra::ReadClipInfo(p, d.info);
-            ShellThumbnail(p, thumb_w, thumb_h, d.bgra, d.w, d.h);
+            // Poster first: the engine wrote one at save time from the live frame, so it is
+            // there even where Windows cannot decode the clip (no AV1/HEVC extension). Then
+            // the shell's thumbnail, then a first-frame decode of our own -- whose result is
+            // written back as the poster, so the next grid load (and Explorer, which ignores
+            // it) finds it ready. Every step is best-effort: the placeholder covers a miss.
+            const std::wstring poster = ombra::PosterPathForClip(p);
+            uint32_t poster_w = 0, poster_h = 0;
+            if (GetFileAttributesW(poster.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                ombra::ReadPngAsBgra(poster, poster_w, poster_h, d.bgra)) {
+                d.w = poster_w;
+                d.h = poster_h;
+            } else if (!ShellThumbnail(p, thumb_w, thumb_h, d.bgra, d.w, d.h) &&
+                       DecodeFirstFrameBgra(p, d.bgra, d.w, d.h)) {
+                ombra::WriteBgraPng(poster, d.w, d.h, d.w * 4, d.bgra);
+            }
             batch->push_back(std::move(d));
             if (batch->size() >= 6) flush();
         }
@@ -850,7 +1182,38 @@ void ClipsScreen::OpenClip(int index) {
     const ClipEntry& c = clips_[index];
     trim_in_ = 0.0;
     trim_out_ = c.duration_s;
+    trim_undo_.clear();
     needs_extension_.reset();
+    image_bitmap_.Reset();
+    annotations_.clear();
+    tool_           = AnnotTool::None;
+    annot_dragging_ = false;
+    drag_pts_.clear();
+    annot_move_idx_ = -1;
+    annot_move_done_idx_ = -1;
+    annot_move_orig_.clear();
+    annot_move_orig_width_ = 0;
+    annot_hover_ = -1;
+    annot_selected_ = -1;
+    annot_resize_idx_ = -1;
+    annot_resize_handle_ = -1;
+    annot_resize_orig_.clear();
+    annot_typing_ = false;
+    annot_typing_text_.clear();
+    annot_panning_  = false;
+    annot_slider_drag_ = false;
+    annot_zoom_     = 1.0f;
+    annot_pan_      = {};
+
+    if (c.image) {
+        // A screenshot: no player, no trim. Draw builds the bitmap from image_bgra.
+        if (player_) player_->Close();
+        if (host_) {
+            host_->SetFrameTimer(false);
+            host_->RequestRepaint();
+        }
+        return;
+    }
 
     if (!player_ && !player_failed_init_) {
         player_ = std::make_unique<ClipPlayer>();
@@ -893,14 +1256,691 @@ void ClipsScreen::OpenClip(int index) {
 void ClipsScreen::CloseClip() {
     if (player_) player_->Close();
     frame_bitmap_.Reset();
+    image_bitmap_.Reset();
+    if (selected_ >= 0 && clips_[selected_].image) {
+        clips_[selected_].image_bgra.clear();
+        clips_[selected_].image_bgra.shrink_to_fit();
+    }
     selected_ = -1;
     drag_ = Drag::None;
+    annot_move_idx_ = -1;
+    annot_move_done_idx_ = -1;
+    annot_panning_ = false;
+    annot_dragging_ = false;
+    annot_slider_drag_ = false;
     marker_groups_.clear();
     marker_hover_ = -1;
     if (host_) {
         host_->SetFrameTimer(false);
         host_->RequestRepaint();
     }
+}
+
+D2D1_SIZE_F ClipsScreen::AnnotMediaSize() const {
+    if (selected_ < 0) return {};
+    const ClipEntry& c = clips_[selected_];
+    if (c.image) {
+        if (image_bitmap_) return image_bitmap_->GetSize();
+        return D2D1::SizeF(static_cast<float>(c.image_w), static_cast<float>(c.image_h));
+    }
+    if (frame_bitmap_) return frame_bitmap_->GetSize();
+    if (player_ && player_->Frame()) {
+        D3D11_TEXTURE2D_DESC td{};
+        player_->Frame()->GetDesc(&td);
+        return D2D1::SizeF(static_cast<float>(td.Width), static_cast<float>(td.Height));
+    }
+    return {};
+}
+
+D2D1_RECT_F ClipsScreen::AnnotMediaDst() const {
+    return ImageCoverDst();  // fit + zoom/pan over AnnotFitDst, for stills and video alike
+}
+
+D2D1_RECT_F ClipsScreen::AnnotFitDst() const {
+    if (selected_ < 0) return video_rect_;
+    const D2D1_SIZE_F bs = AnnotMediaSize();
+    if (bs.width <= 0 || bs.height <= 0) return video_rect_;
+    const float bw = video_rect_.right - video_rect_.left, bh = video_rect_.bottom - video_rect_.top;
+    const float k  = (std::min)(bw / bs.width, bh / bs.height);
+    const float dw = bs.width * k, dh = bs.height * k;
+    return D2D1::RectF(video_rect_.left + (bw - dw) * 0.5f, video_rect_.top + (bh - dh) * 0.5f,
+                       video_rect_.left + (bw + dw) * 0.5f, video_rect_.top + (bh + dh) * 0.5f);
+}
+
+D2D1_RECT_F ClipsScreen::ImageCoverDst() const {
+    const D2D1_RECT_F fit = AnnotFitDst();
+    if (annot_zoom_ == 1.0f && annot_pan_.x == 0.0f && annot_pan_.y == 0.0f) return fit;
+    const float fw = fit.right - fit.left, fh = fit.bottom - fit.top;
+    const float cx = (fit.left + fit.right) * 0.5f, cy = (fit.top + fit.bottom) * 0.5f;
+    const float dw = fw * annot_zoom_, dh = fh * annot_zoom_;
+    return D2D1::RectF(cx - dw * 0.5f + annot_pan_.x, cy - dh * 0.5f + annot_pan_.y,
+                       cx + dw * 0.5f + annot_pan_.x, cy + dh * 0.5f + annot_pan_.y);
+}
+
+void ClipsScreen::ClampAnnotPan() {
+    if (annot_zoom_ <= 1.0f) {
+        annot_pan_ = {};
+        return;
+    }
+    const D2D1_RECT_F fit = AnnotFitDst();
+    const float fw = fit.right - fit.left, fh = fit.bottom - fit.top;
+    const float cx = (fit.left + fit.right) * 0.5f, cy = (fit.top + fit.bottom) * 0.5f;
+    const float dw = fw * annot_zoom_, dh = fh * annot_zoom_;
+    const float keep = 48.0f * s_;  // at least this much picture stays inside the box
+    const auto clamp_axis = [&](float& pan, float centre, float half, float box_lo, float box_hi) {
+        const float lo = box_lo + keep - (centre + half);
+        const float hi = box_hi - keep - (centre - half);
+        pan = lo <= hi ? (std::clamp)(pan, lo, hi) : 0.0f;
+    };
+    clamp_axis(annot_pan_.x, cx, dw * 0.5f, video_rect_.left, video_rect_.right);
+    clamp_axis(annot_pan_.y, cy, dh * 0.5f, video_rect_.top, video_rect_.bottom);
+}
+
+void ClipsScreen::SetAnnotZoom(float zoom, D2D1_POINT_2F centre_screen) {
+    zoom = (std::clamp)(zoom, 0.5f, 8.0f);
+    if (zoom == annot_zoom_) return;
+    const D2D1_RECT_F fit = AnnotFitDst();
+    const D2D1_RECT_F cur  = ImageCoverDst();
+    const float fw = fit.right - fit.left, fh = fit.bottom - fit.top;
+    const float cx = (fit.left + fit.right) * 0.5f, cy = (fit.top + fit.bottom) * 0.5f;
+    const float cw = cur.right - cur.left, ch = cur.bottom - cur.top;
+    // The image fraction under the centre stays under it at the new zoom.
+    const float fx = cw > 0.0f ? (centre_screen.x - cur.left) / cw : 0.5f;
+    const float fy = ch > 0.0f ? (centre_screen.y - cur.top) / ch : 0.5f;
+    annot_zoom_ = zoom;
+    annot_pan_.x = (centre_screen.x - fx * fw * zoom) - (cx - fw * zoom * 0.5f);
+    annot_pan_.y = (centre_screen.y - fy * fh * zoom) - (cy - fh * zoom * 0.5f);
+    ClampAnnotPan();
+    if (host_) host_->RequestRepaint();
+}
+
+D2D1_COLOR_F ClipsScreen::AnnotColor() const {
+    if (annot_color_idx_ >= 0 && annot_color_idx_ < static_cast<int>(kAnnotColorCount))
+        return kAnnotColors[annot_color_idx_];
+    return annot_custom_color_;
+}
+
+namespace {
+float AnnotSegDist(D2D1_POINT_2F p, D2D1_POINT_2F a, D2D1_POINT_2F b) {
+    const float dx = b.x - a.x, dy = b.y - a.y;
+    const float len2 = dx * dx + dy * dy;
+    float t = 0.0f;
+    if (len2 > 0.0f) t = (std::clamp)(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0f, 1.0f);
+    return std::hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+}  // namespace
+
+int ClipsScreen::AnnotHitAt(D2D1_POINT_2F screen_pt) const {
+    if (selected_ < 0 || annotations_.empty()) return -1;
+    if (!PointIn(video_rect_, screen_pt)) return -1;
+    const ClipEntry& c = clips_[selected_];
+    const D2D1_SIZE_F ms = AnnotMediaSize();
+    const float iw = ms.width, ih = ms.height;
+    const D2D1_RECT_F dst = AnnotMediaDst();
+    const float dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (iw <= 0 || ih <= 0 || dw <= 0 || dh <= 0) return -1;
+    const D2D1_POINT_2F p = ToImagePoint(screen_pt);
+    const float tol = 13.0f * s_ * (iw / dw);  // ~13 screen px of slack: generous, easy to grab
+    for (int i = static_cast<int>(annotations_.size()) - 1; i >= 0; --i) {
+        const Annotation& a = annotations_[static_cast<size_t>(i)];
+        if (!c.image && a.at_frame >= 0 && a.at_frame != CurrentFrame()) continue;  // other frames' marks
+        const float slack = tol + a.width * 0.5f;
+        bool hit = false;
+        switch (a.kind) {
+            case AnnotTool::Pen:
+            case AnnotTool::Highlight: {
+                for (size_t k = 1; k < a.pts.size() && !hit; ++k)
+                    hit = AnnotSegDist(p, a.pts[k - 1], a.pts[k]) <= slack;
+                if (a.pts.size() == 1)
+                    hit = std::hypot(p.x - a.pts[0].x, p.y - a.pts[0].y) <= slack;
+                break;
+            }
+            case AnnotTool::Arrow:
+                hit = a.pts.size() >= 2 && AnnotSegDist(p, a.pts[0], a.pts[1]) <= slack;
+                break;
+            case AnnotTool::Rect: {
+                if (a.pts.size() < 2) break;
+                const float x0 = (std::min)(a.pts[0].x, a.pts[1].x), x1 = (std::max)(a.pts[0].x, a.pts[1].x);
+                const float y0 = (std::min)(a.pts[0].y, a.pts[1].y), y1 = (std::max)(a.pts[0].y, a.pts[1].y);
+                hit = p.x >= x0 - slack && p.x <= x1 + slack && p.y >= y0 - slack && p.y <= y1 + slack;
+                break;
+            }
+            case AnnotTool::Ellipse: {
+                if (a.pts.size() < 2) break;
+                const float cx = (a.pts[0].x + a.pts[1].x) * 0.5f, cy = (a.pts[0].y + a.pts[1].y) * 0.5f;
+                const float rx = std::abs(a.pts[1].x - a.pts[0].x) * 0.5f + slack;
+                const float ry = std::abs(a.pts[1].y - a.pts[0].y) * 0.5f + slack;
+                hit = rx > 0.0f && ry > 0.0f &&
+                      ((p.x - cx) / rx) * ((p.x - cx) / rx) + ((p.y - cy) / ry) * ((p.y - cy) / ry) <= 1.0f;
+                break;
+            }
+            case AnnotTool::Text: {
+                if (a.pts.empty()) break;
+                const float est_w = static_cast<float>(a.text.size()) * a.width * 0.58f;
+                hit = p.x >= a.pts[0].x - slack && p.x <= a.pts[0].x + est_w + slack &&
+                      p.y >= a.pts[0].y - a.width * 0.25f - slack && p.y <= a.pts[0].y + a.width * 1.05f + slack;
+                break;
+            }
+            case AnnotTool::None:
+                break;
+        }
+        if (hit) return i;
+    }
+    return -1;
+}
+
+D2D1_RECT_F ClipsScreen::AnnotBBox(const Annotation& a, float pad_img) const {
+    if (a.pts.empty()) return {};
+    float x0, y0, x1, y1;
+    if (a.kind == AnnotTool::Text) {
+        const float est_w = static_cast<float>((std::max)(a.text.size(), size_t{1})) * a.width * 0.58f;
+        x0 = a.pts[0].x;
+        y0 = a.pts[0].y;
+        x1 = x0 + est_w;
+        y1 = y0 + a.width * 1.1f;
+    } else {
+        x0 = x1 = a.pts[0].x;
+        y0 = y1 = a.pts[0].y;
+        for (const D2D1_POINT_2F& p : a.pts) {
+            x0 = (std::min)(x0, p.x);
+            x1 = (std::max)(x1, p.x);
+            y0 = (std::min)(y0, p.y);
+            y1 = (std::max)(y1, p.y);
+        }
+    }
+    return D2D1::RectF(x0 - pad_img, y0 - pad_img, x1 + pad_img, y1 + pad_img);
+}
+
+namespace {
+// Resize handles around a selection box: TL, TM, TR, ML, MR, BL, BM, BR.
+struct AnnotHandlePoints {
+    D2D1_POINT_2F pts[8];
+};
+AnnotHandlePoints AnnotHandlesOf(const D2D1_RECT_F& box) {
+    const float cx = (box.left + box.right) * 0.5f, cy = (box.top + box.bottom) * 0.5f;
+    AnnotHandlePoints out{};
+    out.pts[0] = D2D1::Point2F(box.left, box.top);
+    out.pts[1] = D2D1::Point2F(cx, box.top);
+    out.pts[2] = D2D1::Point2F(box.right, box.top);
+    out.pts[3] = D2D1::Point2F(box.left, cy);
+    out.pts[4] = D2D1::Point2F(box.right, cy);
+    out.pts[5] = D2D1::Point2F(box.left, box.bottom);
+    out.pts[6] = D2D1::Point2F(cx, box.bottom);
+    out.pts[7] = D2D1::Point2F(box.right, box.bottom);
+    return out;
+}
+}  // namespace
+
+int ClipsScreen::AnnotHandleAt(D2D1_POINT_2F screen_pt, int idx) const {
+    if (idx < 0 || idx >= static_cast<int>(annotations_.size()) || selected_ < 0)
+        return -1;
+    const Annotation& a = annotations_[static_cast<size_t>(idx)];
+    const D2D1_SIZE_F ms = AnnotMediaSize();
+    const float iw = ms.width, ih = ms.height;
+    const D2D1_RECT_F dst = AnnotMediaDst();
+    const float dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (iw <= 0 || ih <= 0 || dw <= 0 || dh <= 0) return -1;
+    const auto M = [&](D2D1_POINT_2F p) {
+        return D2D1::Point2F(dst.left + p.x * dw / iw, dst.top + p.y * dh / ih);
+    };
+    const float rad = 14.0f * s_;  // a fat invisible ring around each dot: easy to catch
+    // Nearest handle wins: on a small mark the dots crowd together, and the first one in
+    // ring order is rarely the one under the pointer.
+    int   best = -1;
+    float best_d = rad;
+    const auto consider = [&](int i, D2D1_POINT_2F hp) {
+        const float d = std::hypot(screen_pt.x - hp.x, screen_pt.y - hp.y);
+        if (d <= best_d) {
+            best_d = d;
+            best   = i;
+        }
+    };
+    if (a.kind == AnnotTool::Arrow && a.pts.size() >= 2) {
+        for (int i = 0; i < 2; ++i) consider(i, M(a.pts[static_cast<size_t>(i)]));
+        return best;
+    }
+    const D2D1_RECT_F bb  = AnnotBBox(a, 0.0f);  // flush on the stroke, no offset
+    const D2D1_RECT_F sbox = D2D1::RectF(dst.left + bb.left * dw / iw, dst.top + bb.top * dh / ih,
+                                       dst.left + bb.right * dw / iw, dst.top + bb.bottom * dh / ih);
+    const AnnotHandlePoints hs = AnnotHandlesOf(sbox);
+    for (int i = 0; i < 8; ++i) consider(i, hs.pts[i]);
+    return best;
+}
+
+bool ClipsScreen::AnnotHandleHitAt(D2D1_POINT_2F screen_pt, int& idx_out, int& handle_out) const {
+    if (selected_ < 0 || annotations_.empty() || !PointIn(video_rect_, screen_pt)) return false;
+    const bool video = !clips_[selected_].image;
+    const D2D1_SIZE_F ms = AnnotMediaSize();
+    const D2D1_RECT_F dst = AnnotMediaDst();
+    const float dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    for (int i = static_cast<int>(annotations_.size()) - 1; i >= 0; --i) {
+        const Annotation& a = annotations_[static_cast<size_t>(i)];
+        if (ms.width > 0 && ms.height > 0 && dw > 0 && dh > 0) {
+            // A tiny mark's handles all pile onto it: grabbing there means move, not resize
+            // (resize stays available after zooming in).
+            const D2D1_RECT_F bb = AnnotBBox(a, 0.0f);
+            const float sw = (bb.right - bb.left) * dw / ms.width;
+            const float sh = (bb.bottom - bb.top) * dh / ms.height;
+            if ((std::max)(sw, sh) < 36.0f * s_) continue;
+        }
+        if (video && a.at_frame >= 0 && a.at_frame != CurrentFrame() && i != annot_move_idx_ &&
+            i != annot_resize_idx_)
+            continue;
+        const int h = AnnotHandleAt(screen_pt, i);
+        if (h >= 0) {
+            idx_out    = i;
+            handle_out = h;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ClipsScreen::DrawAnnotSelection(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                                     float img_w, float img_h, const Annotation& a) {
+    const float dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (dw <= 0 || dh <= 0 || img_w <= 0 || img_h <= 0) return;
+    const paint::Paint p{dc, theme, s_};
+    const ColorRoles& c = theme.color;
+    const auto M = [&](D2D1_POINT_2F q) { return D2D1::Point2F(dst.left + q.x * dw / img_w, dst.top + q.y * dh / img_h); };
+    const float hr = 5.0f * s_;  // small dots: the stroke/edges stay readable underneath
+    const auto handle = [&](D2D1_POINT_2F hp) {
+        dc->FillEllipse(D2D1::Ellipse(hp, hr, hr), p.B(D2D1::ColorF(1, 1, 1, 1)).Get());
+        dc->DrawEllipse(D2D1::Ellipse(hp, hr, hr), p.B(c.accent).Get(), 2.0f * s_);
+    };
+    if (a.kind == AnnotTool::Arrow && a.pts.size() >= 2) {
+        handle(M(a.pts[0]));
+        handle(M(a.pts[1]));
+        return;
+    }
+    const D2D1_RECT_F bb = AnnotBBox(a, 0.0f);  // the box and handles sit on the stroke itself
+    const D2D1_RECT_F sbox = D2D1::RectF(dst.left + bb.left * dw / img_w, dst.top + bb.top * dh / img_h,
+                                        dst.left + bb.right * dw / img_w, dst.top + bb.bottom * dh / img_h);
+    dc->DrawRectangle(sbox, p.B(c.accent).Get(), 1.5f * s_);
+    for (const D2D1_POINT_2F& hp : AnnotHandlesOf(sbox).pts) handle(hp);
+}
+
+D2D1_POINT_2F ClipsScreen::ToImagePoint(D2D1_POINT_2F screen_pt) const {
+    if (selected_ < 0) return screen_pt;
+    const D2D1_SIZE_F  ms  = AnnotMediaSize();
+    const float        iw = ms.width, ih = ms.height;
+    const D2D1_RECT_F  dst = AnnotMediaDst();
+    const float        dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (iw <= 0 || ih <= 0 || dw <= 0 || dh <= 0) return screen_pt;
+    return D2D1::Point2F((std::clamp)((screen_pt.x - dst.left) / dw * iw, 0.0f, iw),
+                         (std::clamp)((screen_pt.y - dst.top) / dh * ih, 0.0f, ih));
+}
+
+float ClipsScreen::AnnotWidthFor(AnnotTool tool) const {
+    const int   idx       = static_cast<int>(tool) - 1;
+    const float screen_px = (idx >= 0 && idx < 6 ? annot_sizes_[idx] : 3.0f) * s_;
+    if (selected_ < 0) return screen_px;
+    const float        iw = AnnotMediaSize().width;
+    const D2D1_RECT_F  dst = AnnotMediaDst();
+    const float        dw = dst.right - dst.left;
+    return (iw > 0 && dw > 0) ? screen_px * (iw / dw) : screen_px;
+}
+
+void ClipsScreen::UndoAnnotation() {
+    if (annot_move_done_idx_ >= 0 && annot_move_done_idx_ < static_cast<int>(annotations_.size())) {
+        annotations_[static_cast<size_t>(annot_move_done_idx_)].pts   = annot_move_orig_;
+        annotations_[static_cast<size_t>(annot_move_done_idx_)].width = annot_move_orig_width_;
+        annot_hover_ = -1;
+        annot_selected_ = -1;
+    } else if (!annotations_.empty()) {
+        if (selected_ >= 0 && !clips_[selected_].image) {
+            // Video: undo drops the newest mark on this frame, not another frame's.
+            for (int i = static_cast<int>(annotations_.size()) - 1; i >= 0; --i) {
+                if (annotations_[static_cast<size_t>(i)].at_frame == CurrentFrame()) {
+                    annotations_.erase(annotations_.begin() + i);
+                    break;
+                }
+            }
+        } else {
+            annotations_.pop_back();
+        }
+        annot_selected_ = -1;
+    } else {
+        return;
+    }
+    annot_move_done_idx_ = -1;
+    annot_move_orig_.clear();
+    if (host_) host_->RequestRepaint();
+}
+
+void ClipsScreen::DeleteSelectedAnnotation() {
+    int idx = annot_selected_;
+    if (idx < 0 || idx >= static_cast<int>(annotations_.size())) idx = annot_hover_;
+    if (idx < 0 || idx >= static_cast<int>(annotations_.size())) return;
+    annotations_.erase(annotations_.begin() + idx);
+    annot_selected_ = -1;
+    annot_hover_    = -1;
+    annot_move_done_idx_ = -1;
+    annot_move_orig_.clear();
+    if (host_) host_->RequestRepaint();
+}
+
+void ClipsScreen::SetAnnotSizeFromX(float x) {
+    const int idx = static_cast<int>(tool_) - 1;
+    if (idx < 0 || idx >= 6) return;
+    const float w = annot_slider_rect_.right - annot_slider_rect_.left;
+    if (w <= 0) return;
+    const float frac = (std::clamp)((x - annot_slider_rect_.left) / w, 0.0f, 1.0f);
+    const AnnotToolRange& r = kAnnotToolRanges[idx];
+    annot_sizes_[idx] = r.lo + frac * (r.hi - r.lo);
+}
+
+IDWriteTextFormat* ClipsScreen::TextFormatFor(float size_px) {
+    if (!last_theme_ || !last_theme_->dwrite) return nullptr;
+    const uint32_t key = static_cast<uint32_t>(size_px * 100.0f + 0.5f);
+    if (const auto it = text_fmts_.find(key); it != text_fmts_.end()) return it->second.Get();
+    IDWriteTextFormat* base = last_theme_->Font(TypeRole::Body);
+    if (!base) return nullptr;
+    wchar_t family[64]{};
+    base->GetFontFamilyName(family, static_cast<UINT32>(std::size(family)));
+    family[std::size(family) - 1] = L'\0';
+    wchar_t locale[32]{};
+    base->GetLocaleName(locale, static_cast<UINT32>(std::size(locale)));
+    locale[std::size(locale) - 1] = L'\0';
+    ComPtr<IDWriteTextFormat> fmt;
+    if (FAILED(last_theme_->dwrite->CreateTextFormat(family, nullptr, base->GetFontWeight(), base->GetFontStyle(),
+                                                     base->GetFontStretch(), size_px, locale, &fmt)))
+        return nullptr;
+    text_fmts_[key] = fmt;
+    return fmt.Get();
+}
+
+void ClipsScreen::DrawAnnotationsImpl(ID2D1DeviceContext* dc, const Theme&, const D2D1_RECT_F& dst, float img_w,
+                                  float img_h, int64_t show_frame, const std::vector<Annotation>& anns, const Annotation* preview) {
+    if (img_w <= 0 || img_h <= 0) return;
+    const float dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (dw <= 0 || dh <= 0) return;
+    // Rasterizing touches shared caches (stroke style, text formats): serialize UI draws
+    // against the save worker's composite, which runs on its own thread/context.
+    std::lock_guard<std::mutex> lock(annot_draw_mutex_);
+    const float sx = dw / img_w, sy = dh / img_h;
+    const auto M = [&](D2D1_POINT_2F p) { return D2D1::Point2F(dst.left + p.x * sx, dst.top + p.y * sy); };
+
+    ComPtr<ID2D1Factory> factory;
+    dc->GetFactory(&factory);
+    // A fresh stroke style from THIS context's factory every batch: one cached from another
+    // context (the UI's preview draws vs the save worker's composite) poisons the frame
+    // (EndDraw comes back D2DERR_WRONG_STATE) -- styles are factory-bound.
+    ComPtr<ID2D1StrokeStyle> stroke;
+    if (factory) {
+        D2D1_STROKE_STYLE_PROPERTIES sp{};
+        sp.startCap = D2D1_CAP_STYLE_ROUND;
+        sp.endCap   = D2D1_CAP_STYLE_ROUND;
+        sp.lineJoin = D2D1_LINE_JOIN_ROUND;
+        factory->CreateStrokeStyle(&sp, nullptr, 0, &stroke);
+    }
+
+    const auto draw_one = [&](const Annotation& a) {
+        if (a.pts.empty()) return;
+        ComPtr<ID2D1SolidColorBrush> brush;
+        if (FAILED(dc->CreateSolidColorBrush(a.color, &brush))) return;
+        const float w = (std::max)(1.0f, a.width * sx);
+        switch (a.kind) {
+            case AnnotTool::Rect: {
+                if (a.pts.size() < 2) return;
+                const D2D1_POINT_2F p0 = M(a.pts[0]), p1 = M(a.pts[1]);
+                dc->DrawRectangle(D2D1::RectF((std::min)(p0.x, p1.x), (std::min)(p0.y, p1.y), (std::max)(p0.x, p1.x),
+                                              (std::max)(p0.y, p1.y)),
+                                  brush.Get(), w);
+                break;
+            }
+            case AnnotTool::Ellipse: {
+                if (a.pts.size() < 2) return;
+                const D2D1_POINT_2F p0 = M(a.pts[0]), p1 = M(a.pts[1]);
+                dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f),
+                                              std::abs(p1.x - p0.x) * 0.5f, std::abs(p1.y - p0.y) * 0.5f),
+                                brush.Get(), w);
+                break;
+            }
+            case AnnotTool::Arrow: {
+                if (a.pts.size() < 2) return;
+                const D2D1_POINT_2F s0 = M(a.pts[0]), e = M(a.pts[1]);
+                dc->DrawLine(s0, e, brush.Get(), w, stroke.Get());
+                const float ang = std::atan2(e.y - s0.y, e.x - s0.x);
+                const float hl  = (std::max)(10.0f * sx, w * 4.0f);
+                for (const float head_ang : {ang + 2.70f, ang - 2.70f})
+                    dc->DrawLine(e, D2D1::Point2F(e.x + hl * std::cos(head_ang), e.y + hl * std::sin(head_ang)),
+                                 brush.Get(), w, stroke.Get());
+                break;
+            }
+            case AnnotTool::Pen:
+            case AnnotTool::Highlight: {
+                if (a.pts.size() < 2 || !factory) return;
+                ComPtr<ID2D1PathGeometry> path;
+                if (FAILED(factory->CreatePathGeometry(&path))) return;
+                ComPtr<ID2D1GeometrySink> sink;
+                if (FAILED(path->Open(&sink))) return;
+                sink->BeginFigure(M(a.pts[0]), D2D1_FIGURE_BEGIN_FILLED);
+                std::vector<D2D1_POINT_2F> mapped;
+                mapped.reserve(a.pts.size() - 1);
+                for (size_t i = 1; i < a.pts.size(); ++i) mapped.push_back(M(a.pts[i]));
+                sink->AddLines(mapped.data(), static_cast<UINT32>(mapped.size()));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+                dc->DrawGeometry(path.Get(), brush.Get(), w, stroke.Get());
+                break;
+            }
+            case AnnotTool::Text: {
+                IDWriteTextFormat* fmt = TextFormatFor(a.width * sx);
+                if (!fmt || !last_theme_ || !last_theme_->dwrite) return;
+                const D2D1_POINT_2F at = M(a.pts[0]);
+                ComPtr<IDWriteTextLayout> layout;
+                if (SUCCEEDED(last_theme_->dwrite->CreateTextLayout(a.text.c_str(), static_cast<UINT32>(a.text.size()),
+                                                                   fmt, (std::max)(10.0f, dst.right - at.x), 4096.0f,
+                                                                   &layout)))
+                    dc->DrawTextLayout(at, layout.Get(), brush.Get());
+                break;
+            }
+            case AnnotTool::None:
+                break;
+        }
+    };
+
+    for (const Annotation& a : anns) {
+        if (show_frame >= 0 && a.at_frame >= 0 && a.at_frame != show_frame) continue;
+        draw_one(a);
+    }
+    if (preview) draw_one(*preview);
+}
+
+void ClipsScreen::DrawAnnotations(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                                  float img_w, float img_h, int64_t show_frame) {
+    Annotation        temp;
+    const Annotation* preview = nullptr;
+    if (annot_dragging_ && tool_ != AnnotTool::None && tool_ != AnnotTool::Text && !drag_pts_.empty()) {
+        temp.kind     = tool_;
+        temp.at_frame = show_frame;
+        temp.pts      = drag_pts_;
+        temp.color    = AnnotColor();
+        if (tool_ == AnnotTool::Highlight) temp.color.a = 0.35f;
+        temp.width = AnnotWidthFor(tool_);
+        preview    = &temp;
+    }
+    DrawAnnotationsImpl(dc, theme, dst, img_w, img_h, show_frame, annotations_, preview);
+}
+
+void ClipsScreen::OpenTextPrompt(D2D1_POINT_2F screen_pt) {
+    // No popup: typing happens straight on the picture (the preview box + live text at the
+    // anchor; Enter commits, Esc discards, a press away from the box commits).
+    if (selected_ < 0) return;
+    annot_typing_        = true;
+    annot_typing_text_.clear();
+    annot_text_anchor_   = ToImagePoint(screen_pt);
+    annot_text_font_img_ = AnnotWidthFor(AnnotTool::Text);
+    if (host_) host_->RequestRepaint();
+}
+
+void ClipsScreen::CommitInlineText() {
+    if (!annot_typing_) return;
+    annot_typing_ = false;
+    if (!annot_typing_text_.empty() && selected_ >= 0) {
+        Annotation a;
+        a.kind     = AnnotTool::Text;
+        a.at_frame = clips_[selected_].image ? -1 : CurrentFrame();
+        a.pts.assign(1, annot_text_anchor_);
+        a.text   = annot_typing_text_;
+        a.color  = AnnotColor();
+        a.width  = annot_text_font_img_;
+        annotations_.push_back(std::move(a));
+        annot_move_done_idx_ = -1;
+        annot_move_orig_.clear();
+        annot_hover_    = static_cast<int>(annotations_.size()) - 1;
+        annot_selected_ = annot_hover_;
+    }
+    annot_typing_text_.clear();
+    if (host_) host_->RequestRepaint();
+}
+
+void ClipsScreen::CancelInlineText() {
+    if (!annot_typing_) return;
+    annot_typing_ = false;
+    annot_typing_text_.clear();
+    if (host_) host_->RequestRepaint();
+}
+
+bool ClipsScreen::OnChar(wchar_t ch) {
+    if (!annot_typing_) return false;
+    if (ch >= 0x20 && ch != 0x7f) annot_typing_text_ += ch;
+    if (host_) host_->RequestRepaint();
+    return true;
+}
+
+void ClipsScreen::SaveAnnotatedImage() {
+    CommitInlineText();  // text still being typed lands in the copy, not lost with the click
+    const uint64_t now = motion::NowMs();
+    if (now - annot_last_save_ms_ < 700) return;
+    if (selected_ < 0 || !clips_[selected_].image || !image_bitmap_) return;
+    ComPtr<IDXGISurface> surface;
+    ComPtr<ID3D11Texture2D> tex;
+    if (FAILED(image_bitmap_->GetSurface(&surface)) || FAILED(surface->QueryInterface(IID_PPV_ARGS(&tex)))) {
+        SetStatus(Tr(L"Couldn't save the copy"));
+        return;
+    }
+    if (!SaveAnnotCopy(tex.Get(), clips_[selected_].image_w, clips_[selected_].image_h, -1,
+                       clips_[selected_].path))
+        SetStatus(Tr(L"Couldn't save the copy"));
+}
+
+void ClipsScreen::SaveAnnotatedFrame() {
+    CommitInlineText();
+    const uint64_t now = motion::NowMs();
+    if (now - annot_last_save_ms_ < 700) return;
+    if (selected_ < 0 || clips_[selected_].image || !player_ || !player_->Frame()) return;
+    const D2D1_SIZE_F ms = AnnotMediaSize();
+    if (ms.width <= 0 || ms.height <= 0) return;
+    if (!SaveAnnotCopy(player_->Frame(), static_cast<UINT>(ms.width), static_cast<UINT>(ms.height),
+                       CurrentFrame(), clips_[selected_].path))
+        SetStatus(Tr(L"Couldn't save the copy"));
+}
+
+std::wstring ClipsScreen::AnnotDstPath(const std::wstring& clip_path) const {
+    std::wstring dst = EditedPath(clip_path, L"edit");
+    if (dst.empty()) return dst;
+    // A video frame writes PNG bytes: the name must say .png whatever the clip's suffix was.
+    std::filesystem::path p(dst);
+    std::wstring ext = p.extension().wstring();
+    for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
+    if (ext != L".png") {
+        const std::wstring stem = p.stem().wstring();
+        dst = (p.parent_path() / (stem + L".png")).wstring();
+        for (int n = 2; std::filesystem::exists(dst); ++n)
+            dst = (p.parent_path() / (stem + L" (" + std::to_wstring(n) + L").png")).wstring();
+    }
+    return dst;
+}
+
+bool ClipsScreen::SaveAnnotCopy(ID3D11Texture2D* src_tex, UINT w, UINT h, int64_t show_frame,
+                                const std::wstring& clip_path) {
+    if (annot_saving_ || !host_ || !src_tex || !last_theme_ || w == 0 || h == 0) return false;
+    const std::wstring dst = AnnotDstPath(clip_path);
+    if (dst.empty()) return false;
+    // Snapshot everything the worker needs; it never touches live annotation state.
+    const std::vector<Annotation> snapshot = annotations_;
+    const Theme* theme = last_theme_;
+    ComPtr<ID3D11Texture2D> tex = src_tex;  // addref: a recycled frame must survive the queue
+    for (const Annotation& a : snapshot)    // prime the text-format cache on this thread
+        if (a.kind == AnnotTool::Text && (show_frame < 0 || a.at_frame == show_frame)) TextFormatFor(a.width);
+    annot_saving_       = true;
+    annot_last_save_ms_ = motion::NowMs();
+    SetStatus(Tr(L"Saving…"));
+    host_->RunAsync([this, tex, snapshot, theme, w, h, show_frame, dst, post = host_->UiPoster()] {
+        ombra::ComInit com;
+        bool ok = false;
+        ComPtr<ID3D11Device> device;
+        tex->GetDevice(&device);
+        ComPtr<ID2D1Factory1> factory;
+        ComPtr<ID2D1Device> d2d_device;
+        ComPtr<ID2D1DeviceContext> dc;
+        ComPtr<IDXGIDevice> dxgi_device;
+        if (device && SUCCEEDED(device.As(&dxgi_device)) &&
+            SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(factory->CreateDevice(dxgi_device.Get(), &d2d_device)) &&
+            SUCCEEDED(d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) {
+            ComPtr<IDXGISurface> surface;
+            ComPtr<ID2D1Bitmap1> src_bmp;
+            const D2D1_BITMAP_PROPERTIES1 src_props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+            if (SUCCEEDED(tex->QueryInterface(IID_PPV_ARGS(&surface))) &&
+                SUCCEEDED(dc->CreateBitmapFromDxgiSurface(surface.Get(), &src_props, &src_bmp))) {
+                const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                    D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+                ComPtr<ID2D1Bitmap1> target;
+                if (SUCCEEDED(dc->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, &props, &target))) {
+                    dc->SetTarget(target.Get());
+                    dc->BeginDraw();
+                    dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+                    dc->DrawBitmap(src_bmp.Get(),
+                                   D2D1::RectF(0, 0, static_cast<float>(w), static_cast<float>(h)));
+                    DrawAnnotationsImpl(dc.Get(), *theme,
+                                        D2D1::RectF(0, 0, static_cast<float>(w), static_cast<float>(h)),
+                                        static_cast<float>(w), static_cast<float>(h), show_frame, snapshot,
+                                        nullptr);
+                    const HRESULT drawn = dc->EndDraw();
+                    dc->SetTarget(nullptr);
+                    if (SUCCEEDED(drawn)) {
+                        ComPtr<IDXGISurface> tsurface;
+                        ComPtr<ID3D11Texture2D> ttex;
+                        if (SUCCEEDED(target->GetSurface(&tsurface)) &&
+                            SUCCEEDED(tsurface->QueryInterface(IID_PPV_ARGS(&ttex)))) {
+                            D3D11_TEXTURE2D_DESC td{};
+                            ttex->GetDesc(&td);
+                            td.Usage          = D3D11_USAGE_STAGING;
+                            td.BindFlags      = 0;
+                            td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                            td.MiscFlags      = 0;
+                            ComPtr<ID3D11DeviceContext> ctx;
+                            device->GetImmediateContext(&ctx);
+                            ComPtr<ID3D11Texture2D> staging;
+                            if (ctx && SUCCEEDED(device->CreateTexture2D(&td, nullptr, &staging))) {
+                                ctx->CopyResource(staging.Get(), ttex.Get());
+                                uint32_t pw = 0, ph = 0, pitch = 0;
+                                std::vector<uint8_t> bgra;
+                                ok = ombra::ReadStagingTextureBgra(staging.Get(), pw, ph, pitch, bgra) &&
+                                     ombra::WriteBgraPng(dst, pw, ph, pitch, bgra);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        post([this, ok, dst] {
+            annot_saving_ = false;
+            if (ok) {
+                SetStatus(TrF(L"Saved as {0}", {std::filesystem::path(dst).filename().wstring()}));
+                LoadList();
+            } else {
+                SetStatus(Tr(L"Couldn't save the copy"));
+            }
+        });
+    });
+    return true;
 }
 
 void ClipsScreen::SetStatus(const std::wstring& text) {
@@ -910,7 +1950,7 @@ void ClipsScreen::SetStatus(const std::wstring& text) {
 }
 
 void ClipsScreen::TogglePlay() {
-    if (!player_) return;
+    if (!player_ || (selected_ >= 0 && clips_[selected_].image)) return;
     step_frame_ = -1;
     if (player_->Playing()) player_->Pause();
     else {
@@ -928,6 +1968,48 @@ void ClipsScreen::SeekTo(double seconds) {
 }
 
 void ClipsScreen::RunAction(ClipAction a) {
+    // Markup actions run on stills and video frames alike (the shortcuts card's rows and the
+    // tool hotkeys both land here); transport/trim below is video-only.
+    const auto annot_tool = [this](AnnotTool t) {
+        tool_ = (tool_ == t ? AnnotTool::None : t);
+        if (host_) host_->RequestRepaint();
+    };
+    const auto view_centre = [this] {
+        return D2D1::Point2F((video_rect_.left + video_rect_.right) * 0.5f,
+                             (video_rect_.top + video_rect_.bottom) * 0.5f);
+    };
+    switch (a) {
+        case ClipAction::AnnotRect: annot_tool(AnnotTool::Rect); return;
+        case ClipAction::AnnotEllipse: annot_tool(AnnotTool::Ellipse); return;
+        case ClipAction::AnnotArrow: annot_tool(AnnotTool::Arrow); return;
+        case ClipAction::AnnotPen: annot_tool(AnnotTool::Pen); return;
+        case ClipAction::AnnotHighlight: annot_tool(AnnotTool::Highlight); return;
+        case ClipAction::AnnotText: annot_tool(AnnotTool::Text); return;
+        case ClipAction::AnnotUndo: UndoAnnotation(); return;
+        case ClipAction::AnnotDelete: DeleteSelectedAnnotation(); return;
+        case ClipAction::AnnotSave:
+            if (selected_ >= 0 && clips_[selected_].image)
+                SaveAnnotatedImage();
+            else
+                SaveAnnotatedFrame();
+            return;
+        case ClipAction::AnnotFit:
+            annot_zoom_ = 1.0f;
+            annot_pan_  = {};
+            if (host_) host_->RequestRepaint();
+            return;
+        case ClipAction::ZoomIn: SetAnnotZoom(annot_zoom_ * 1.25f, view_centre()); return;
+        case ClipAction::ZoomOut: SetAnnotZoom(annot_zoom_ / 1.25f, view_centre()); return;
+        case ClipAction::GridSelectAll:
+            grid_selected_paths_.clear();
+            for (int i : Visible()) grid_selected_paths_.push_back(clips_[i].path);
+            if (host_) host_->RequestRepaint();
+            return;
+        case ClipAction::GridDelete: DeleteSelectedClips(); return;
+        default: break;
+    }
+    // A screenshot has no transport or trim: only Close (Esc) does anything.
+    if (selected_ >= 0 && clips_[selected_].image && a != ClipAction::Close) return;
     switch (a) {
         case ClipAction::PlayPause: TogglePlay(); break;
         case ClipAction::Back5: if (player_) SeekTo(player_->Position() - 5.0); break;
@@ -938,13 +2020,28 @@ void ClipsScreen::RunAction(ClipAction a) {
         case ClipAction::NextMarker: JumpMarker(+1); break;
         case ClipAction::StartHere: SetStartHere(); break;
         case ClipAction::EndHere: SetEndHere(); break;
-        case ClipAction::Close: CloseClip(); return;
+        case ClipAction::UndoTrim: UndoTrim(); break;
+        case ClipAction::Close:
+            if (selected_ < 0) {
+                if (!grid_selected_paths_.empty()) {
+                    grid_selected_paths_.clear();
+                    if (host_) host_->RequestRepaint();
+                } else if (host_) {
+                    host_->CloseOverlay();
+                }
+                return;
+            }
+            CloseClip();
+            return;
     }
     if (host_) host_->RequestRepaint();
 }
 
 int64_t ClipsScreen::CurrentFrame() const {
     if (!player_ || fps_ <= 0.0) return 0;
+    // A timeline drag's target, at once: the playhead and the time readout follow the pointer
+    // even while the player is still catching up with its last (keyframe) seek.
+    if (drag_ == Drag::Scrub) return FrameAt(scrub_target_, fps_);
     if (step_frame_ >= 0) return step_frame_;  // a step's seek may not have shown its frame yet
     // The clock, not the decoded frame's timestamp: after a seek the clock is the target at once,
     // and an exact seek shows the frame under it. (Frame timestamps from OnVideoStreamTick read 0
@@ -979,9 +2076,31 @@ void ClipsScreen::JumpMarker(int dir) {
     SeekToMarker(AdjacentMarker(clips_[selected_].markers, CurrentFrame(), fps_, dir));
 }
 
+void ClipsScreen::PushTrimUndo() {
+    if (selected_ < 0) return;
+    const std::pair<double, double> cur{trim_in_, trim_out_};
+    if (!trim_undo_.empty() && trim_undo_.back() == cur) return;
+    trim_undo_.push_back(cur);
+    if (trim_undo_.size() > 50) trim_undo_.erase(trim_undo_.begin());
+}
+
+void ClipsScreen::UndoTrim() {
+    if (trim_undo_.empty()) return;
+    const auto [in, out] = trim_undo_.back();
+    trim_undo_.pop_back();
+    trim_in_  = in;
+    trim_out_ = out;
+    if (player_) {
+        player_->SetLoop(Trimmed() ? trim_in_ : 0.0, Trimmed() ? trim_out_ : 0.0);
+        const double pos = player_->Position();
+        if (pos < trim_in_ || pos >= trim_out_ - 0.05) SeekTo(trim_in_);
+    }
+}
+
 // Start at the playhead, on the frame on screen (a start between keyframes re-encodes on save).
 void ClipsScreen::SetStartHere() {
     if (!player_ || selected_ < 0) return;
+    PushTrimUndo();
     trim_in_ = fps_ > 0.0 ? CurrentFrame() / fps_ : player_->Position();
     if (trim_in_ > trim_out_ - 0.5) trim_out_ = clips_[selected_].duration_s;
     player_->SetLoop(Trimmed() ? trim_in_ : 0.0, Trimmed() ? trim_out_ : 0.0);
@@ -991,6 +2110,7 @@ void ClipsScreen::SetStartHere() {
 // end time (TrimClip), so the end is that frame's end.
 void ClipsScreen::SetEndHere() {
     if (!player_ || selected_ < 0) return;
+    PushTrimUndo();
     const double dur = clips_[selected_].duration_s;
     const double end = fps_ > 0.0 ? (CurrentFrame() + 1) / fps_ : player_->Position();
     trim_out_ = std::clamp(end, trim_in_ + 0.5, dur);
@@ -1032,7 +2152,7 @@ std::wstring ClipsScreen::OffTrackNames() const {
     for (size_t i = 0; i < track_on_.size() && i < track_names_.size(); ++i) {
         if (track_on_[i]) continue;
         if (!out.empty()) out += L", ";
-        out += Tr(track_names_[i]);  // "Desktop", "Mic", "Game" are Ombra's; an app's own name stays
+        out += Tr(track_names_[i]);  // "Desktop", "Mic", "Game" are Onset's; an app's own name stays
     }
     return out;
 }
@@ -1356,6 +2476,21 @@ void ClipsScreen::ShowInFolder(const std::wstring& path) {
     if (host_) host_->CloseOverlay();
 }
 
+void ClipsScreen::DeleteSelectedClips() {
+    if (!host_ || grid_selected_paths_.empty()) return;
+    const std::vector<std::wstring> paths = grid_selected_paths_;
+    host_->ShowModal(Tr(L"Delete selected clips?"),
+                     TrF(L"{0} clips go to the Recycle Bin.", {std::to_wstring(paths.size())}), true,
+                     [this, paths] {
+                         for (const std::wstring& path : paths) {
+                             NativeWindowBlocked(L"Recycle Bin: " + path);
+                             ombra::RecycleClip(path, host_->OwnerWindow());
+                         }
+                         grid_selected_paths_.clear();
+                         LoadList();
+                     });
+}
+
 void ClipsScreen::DeleteClip(const std::wstring& path) {
     if (!host_) return;
     const std::wstring name = std::filesystem::path(path).filename().wstring();
@@ -1610,6 +2745,9 @@ void ClipsScreen::Layout(const D2D1_RECT_F& outer, float dpi_scale) {
         const int rows = (static_cast<int>(vis.size()) + cols - 1) / cols;
         content_h_ = rows > 0 ? rows * tile_h + (rows - 1) * gap : 0.0f;
         scroll_y_ = std::clamp(scroll_y_, 0.0f, (std::max)(0.0f, content_h_ - (grid_rect_.bottom - grid_rect_.top)));
+        // Shortcuts card, right of the grid card: same slot as the player's.
+        const float cw = 224.0f * s, kgap = 20.0f * s;
+        keys_card_ = D2D1::RectF(card_rect_.right + kgap, card_rect_.top, card_rect_.right + kgap + cw, card_rect_.bottom);
         return;
     }
 
@@ -1619,11 +2757,61 @@ void ClipsScreen::Layout(const D2D1_RECT_F& outer, float dpi_scale) {
     const float text_h = (LineHeight(TypeRole::Label) + LineHeight(TypeRole::Caption)) * s;
     const float close_y = bounds.top + (text_h - cb.height) * 0.5f;
     close_btn_.bounds = D2D1::RectF(bounds.right - cb.width, close_y, bounds.right, close_y + cb.height);
-    const float avail_h = (bounds.bottom - bounds.top) - title_h - PlayerBelowDip(z) * s;
+    const bool  image      = selected_ >= 0 && clips_[selected_].image;
+    const bool  annotatable = selected_ >= 0;  // stills and video frames share the markup tools
+    const float toolbar_h  = annotatable ? (z.control() + z.space_sm()) * s : 0.0f;
+    // The active tool's Size+Colors row (inline, under the toolbar: no modal popup to eat the
+    // first press -- a press on the picture starts drawing at once).
+    const float options_h  = (annotatable && tool_ != AnnotTool::None) ? (z.control() + z.space_sm()) * s : 0.0f;
+    const float avail_h    = (bounds.bottom - bounds.top) - title_h - toolbar_h - options_h - PlayerBelowDip(z) * s;
     float vw = W, vh = W * 9.0f / 16.0f;
     if (vh > avail_h) { vh = avail_h; vw = vh * 16.0f / 9.0f; }
     const float vx = bounds.left + (W - vw) * 0.5f;
-    video_rect_ = D2D1::RectF(vx, bounds.top + title_h, vx + vw, bounds.top + title_h + vh);
+    video_rect_ = D2D1::RectF(vx, bounds.top + title_h + toolbar_h + options_h, vx + vw,
+                              bounds.top + title_h + toolbar_h + options_h + vh);
+    if (annotatable && tool_ != AnnotTool::None) {
+        annot_options_rect_ = D2D1::RectF(bounds.left, bounds.top + title_h + toolbar_h, bounds.right,
+                                          bounds.top + title_h + toolbar_h + options_h);
+        const float cy = (annot_options_rect_.top + annot_options_rect_.bottom) * 0.5f;
+        float x = annot_options_rect_.left + 56.0f * s;  // past the "Size" label
+        annot_slider_rect_ = D2D1::RectF(x, cy - 2.0f * s, x + 170.0f * s, cy + 2.0f * s);
+        x += 170.0f * s + z.space_lg() * s + 64.0f * s;  // slider, gap, past the "Colors" label
+        annot_dot_rects_.clear();
+        const float dot = 24.0f * s;
+        for (size_t i = 0; i < kAnnotColorCount; ++i) {
+            annot_dot_rects_.push_back(D2D1::RectF(x, cy - dot * 0.5f, x + dot, cy + dot * 0.5f));
+            x += dot + z.space_xs() * s;
+        }
+        annot_custom_rect_ = D2D1::RectF(x, cy - dot * 0.5f, x + dot, cy + dot * 0.5f);
+    }
+    if (annotatable) {
+        annot_toolbar_ = D2D1::RectF(bounds.left, bounds.top + title_h, bounds.right,
+                                     bounds.top + title_h + toolbar_h);
+        const float bh  = z.control() * s;
+        const float gap = z.space_xs() * s;
+        float x = bounds.left;
+        for (const auto& b : tool_btns_) {
+            b->bounds = D2D1::RectF(x, annot_toolbar_.top, x + bh, annot_toolbar_.bottom);
+            x += bh + gap;
+        }
+        annot_save_btn_.bounds = D2D1::RectF(bounds.right - bh, annot_toolbar_.top, bounds.right, annot_toolbar_.bottom);
+        annot_undo_btn_.bounds =
+            D2D1::RectF(annot_save_btn_.bounds.left - gap - bh, annot_toolbar_.top,
+                        annot_save_btn_.bounds.left - gap, annot_toolbar_.bottom);
+        // Zoom cluster left of undo: in, percentage, out, fit (right to left).
+        annot_zoom_in_btn_.bounds =
+            D2D1::RectF(annot_undo_btn_.bounds.left - gap - bh, annot_toolbar_.top,
+                        annot_undo_btn_.bounds.left - gap, annot_toolbar_.bottom);
+        annot_zoom_label_rect_ =
+            D2D1::RectF(annot_zoom_in_btn_.bounds.left - gap - 56.0f * s, annot_toolbar_.top,
+                        annot_zoom_in_btn_.bounds.left - gap, annot_toolbar_.bottom);
+        annot_zoom_out_btn_.bounds =
+            D2D1::RectF(annot_zoom_label_rect_.left - gap - bh, annot_toolbar_.top,
+                        annot_zoom_label_rect_.left - gap, annot_toolbar_.bottom);
+        annot_zoom_fit_btn_.bounds =
+            D2D1::RectF(annot_zoom_out_btn_.bounds.left - gap - bh, annot_toolbar_.top,
+                        annot_zoom_out_btn_.bounds.left - gap, annot_toolbar_.bottom);
+    }
     float y = video_rect_.bottom + z.space_sm() * s;
     // Inset by the handle's half-width so a handle at either end stays inside the panel.
     const float inset = z.space_sm() * s;
@@ -1706,8 +2894,142 @@ void ClipsScreen::Layout(const D2D1_RECT_F& outer, float dpi_scale) {
     keys_card_ = D2D1::RectF(card_rect_.right + gap, card_rect_.top, card_rect_.right + gap + cw, card_rect_.bottom);
 }
 
+void ClipsScreen::DrawAnnotOverlays(ID2D1DeviceContext* dc, const Theme& theme, const D2D1_RECT_F& dst,
+                                     float img_w, float img_h) {
+    {
+        const int sel = annot_resize_idx_ >= 0 ? annot_resize_idx_
+                          : annot_move_idx_ >= 0 ? annot_move_idx_
+                          : (!annot_dragging_ && annot_hover_ >= 0) ? annot_hover_
+                          : annot_selected_;
+        if (sel >= 0 && sel < static_cast<int>(annotations_.size())) {
+            const Annotation& sa = annotations_[static_cast<size_t>(sel)];
+            const bool on_this_frame = selected_ < 0 || clips_[selected_].image || sa.at_frame < 0 ||
+                                       sa.at_frame == CurrentFrame() || annot_move_idx_ == sel ||
+                                       annot_resize_idx_ == sel;
+            if (on_this_frame)
+                DrawAnnotSelection(dc, theme, dst, static_cast<float>(img_w),
+                                   static_cast<float>(img_h), sa);
+        }
+    }
+    if (annot_typing_ && last_theme_) {
+        // The text box being typed into: border, live text and corner handles at the
+        // anchor, sized by the font the mark will be committed with.
+        const float sx = (dst.right - dst.left) / (std::max)(1.0f, static_cast<float>(img_w));
+        const float sy = (dst.bottom - dst.top) / (std::max)(1.0f, static_cast<float>(img_h));
+        const float font_screen = annot_text_font_img_ * sx;
+        const D2D1_POINT_2F at{dst.left + annot_text_anchor_.x * sx, dst.top + annot_text_anchor_.y * sy};
+        float text_w = static_cast<float>(annot_typing_text_.size()) * font_screen * 0.58f;
+        float text_h = font_screen * 1.1f;
+        IDWriteTextFormat* fmt = TextFormatFor(font_screen);
+        ComPtr<IDWriteTextLayout> layout;
+        if (fmt && SUCCEEDED(last_theme_->dwrite->CreateTextLayout(
+                       annot_typing_text_.c_str(), static_cast<UINT32>(annot_typing_text_.size()), fmt,
+                       4096.0f, 4096.0f, &layout))) {
+            DWRITE_TEXT_METRICS tm{};
+            if (SUCCEEDED(layout->GetMetrics(&tm))) {
+                text_w = tm.width;
+                text_h = tm.height;
+            }
+        }
+        const float pad = 2.0f * s_;
+        const D2D1_RECT_F box = D2D1::RectF(at.x - pad, at.y - pad * 0.6f,
+                                            at.x + (std::max)(text_w, font_screen * 1.2f) + pad,
+                                            at.y + text_h + pad * 0.6f);
+        const paint::Paint p{dc, theme, s_};
+        dc->DrawRectangle(box, p.B(theme.color.accent).Get(), 1.5f * s_);
+        const float hr = 5.0f * s_;  // small dots: the stroke/edges stay readable underneath
+        const D2D1_POINT_2F corners[4] = {D2D1::Point2F(box.left, box.top), D2D1::Point2F(box.right, box.top),
+                                          D2D1::Point2F(box.left, box.bottom), D2D1::Point2F(box.right, box.bottom)};
+        for (const D2D1_POINT_2F& hp : corners) {
+            dc->FillEllipse(D2D1::Ellipse(hp, hr, hr), p.B(D2D1::ColorF(1, 1, 1, 1)).Get());
+            dc->DrawEllipse(D2D1::Ellipse(hp, hr, hr), p.B(theme.color.accent).Get(), 2.0f * s_);
+        }
+        if (layout && !annot_typing_text_.empty())
+            dc->DrawTextLayout(at, layout.Get(), p.B(AnnotColor()).Get());
+        const float caret_x = at.x + text_w + 1.0f * s_;
+        dc->DrawLine(D2D1::Point2F(caret_x, at.y), D2D1::Point2F(caret_x, at.y + text_h),
+                     p.B(theme.color.accent).Get(), 1.5f * s_);
+    }
+}
+
+void ClipsScreen::DrawAnnotToolbar(ID2D1DeviceContext* dc, const Theme& theme, float s) {
+    const paint::Paint p{dc, theme, s};
+    const ColorRoles& c = theme.color;
+    const Sizes& z = theme.size;
+    // The markup toolbar (Layout placed it above the video): tools, colours, undo, save.
+    for (size_t i = 0; i < tool_btns_.size(); ++i) {
+        IconButtonControl& b = *tool_btns_[i];
+        if (tool_ == static_cast<AnnotTool>(i + 1)) p.Fill(b.bounds, z.radius_inner() * s, c.accent_soft);
+        b.Draw(dc, theme, s);
+    }
+    if (tool_ != AnnotTool::None) {
+        const int   idx     = static_cast<int>(tool_) - 1;
+        const float cy      = (annot_options_rect_.top + annot_options_rect_.bottom) * 0.5f;
+        const float label_h = LineHeight(TypeRole::Caption) * s;
+        p.Text(Tr(L"Size"), TypeRole::Caption,
+               D2D1::RectF(annot_options_rect_.left, cy - label_h * 0.5f,
+                           annot_options_rect_.left + 56.0f * s, cy + label_h * 0.5f),
+               c.text2);
+        const float frac = (kAnnotToolRanges[idx].hi > kAnnotToolRanges[idx].lo)
+                               ? (std::clamp)((annot_sizes_[idx] - kAnnotToolRanges[idx].lo) /
+                                                  (kAnnotToolRanges[idx].hi - kAnnotToolRanges[idx].lo),
+                                              0.0f, 1.0f)
+                               : 0.0f;
+        const float hx = annot_slider_rect_.left + frac * (annot_slider_rect_.right - annot_slider_rect_.left);
+        p.Fill(annot_slider_rect_, 2.0f * s, c.HoverLayer(2.0f));
+        if (hx > annot_slider_rect_.left)
+            p.Fill(D2D1::RectF(annot_slider_rect_.left, annot_slider_rect_.top, hx, annot_slider_rect_.bottom),
+                   2.0f * s, c.accent);
+        p.Circle(hx, cy, 7.0f * s, D2D1::ColorF(1, 1, 1, 1));
+        p.Circle(hx, cy, 4.5f * s, c.accent);
+        const float colors_x = annot_slider_rect_.right + z.space_lg() * s;
+        p.Text(Tr(L"Colors"), TypeRole::Caption,
+               D2D1::RectF(colors_x, cy - label_h * 0.5f, colors_x + 64.0f * s, cy + label_h * 0.5f), c.text2);
+        for (size_t i = 0; i < annot_dot_rects_.size() && i < kAnnotColorCount; ++i) {
+            const D2D1_RECT_F& r = annot_dot_rects_[i];
+            const float cx = (r.left + r.right) * 0.5f, cyy = (r.top + r.bottom) * 0.5f, rad = (r.right - r.left) * 0.5f;
+            p.Circle(cx, cyy, rad, kAnnotColors[i]);
+            if (static_cast<int>(i) == annot_color_idx_)
+                dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cyy), rad + 2.5f * s, rad + 2.5f * s),
+                                p.B(c.accent).Get(), 2.0f * s);
+        }
+        {  // The custom-colour dot: filled with the last pick, a plus on top.
+            const D2D1_RECT_F& r = annot_custom_rect_;
+            const float cx = (r.left + r.right) * 0.5f, cyy = (r.top + r.bottom) * 0.5f, rad = (r.right - r.left) * 0.5f;
+            p.Circle(cx, cyy, rad, annot_custom_color_);
+            const D2D1_COLOR_F& cc = annot_custom_color_;
+            const float lum = 0.299f * cc.r + 0.587f * cc.g + 0.114f * cc.b;
+            const D2D1_COLOR_F ink = lum > 0.55f ? D2D1::ColorF(0, 0, 0, 1) : D2D1::ColorF(1, 1, 1, 1);
+            const float arm = rad * 0.45f;
+            p.Line(cx - arm, cyy, cx + arm, cyy, ink);
+            p.Line(cx, cyy - arm, cx, cyy + arm, ink);
+            if (annot_color_idx_ >= static_cast<int>(kAnnotColorCount))
+                dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cyy), rad + 2.5f * s, rad + 2.5f * s),
+                                p.B(c.accent).Get(), 2.0f * s);
+        }
+    }
+    annot_undo_btn_.enabled = annot_move_done_idx_ >= 0 ||
+        std::any_of(annotations_.begin(), annotations_.end(), [this](const Annotation& a) {
+            return selected_ < 0 || clips_[selected_].image || a.at_frame < 0 ||
+                   a.at_frame == CurrentFrame();
+        });
+    annot_undo_btn_.Draw(dc, theme, s);
+    annot_save_btn_.enabled = true;  // always saves on the click, marks or no marks
+    annot_save_btn_.Draw(dc, theme, s);
+    annot_zoom_out_btn_.Draw(dc, theme, s);
+    annot_zoom_in_btn_.Draw(dc, theme, s);
+    annot_zoom_fit_btn_.Draw(dc, theme, s);
+    {
+        const int pct = static_cast<int>(annot_zoom_ * 100.0f + 0.5f);
+        p.Text(std::to_wstring(pct) + L"%", TypeRole::Caption, annot_zoom_label_rect_, c.text2,
+               {TextAlign::Center});
+    }
+}
 void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_scale) {
+
     const float s = dpi_scale;
+    last_dc_    = dc;      // for SaveAnnotatedImage's composite (same device/context)
+    last_theme_ = &theme;
     const paint::Paint p{dc, theme, s};
     const ColorRoles& c = theme.color;
     const Sizes& z = theme.size;
@@ -1723,7 +3045,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         for (const auto& clip : clips_) total += clip.bytes;
         const float text_r = (sort_select_.visible ? sort_select_.bounds.left : open_folder_btn_.bounds.left) - z.space_sm() * s;
         const float title_b = bounds_.top + LineHeight(TypeRole::Title) * s;
-        p.Text(Tr(L"Clips"), TypeRole::Title, D2D1::RectF(bounds_.left, bounds_.top, text_r, title_b), c.text);
+        p.Text(Tr(L"Library"), TypeRole::Title, D2D1::RectF(bounds_.left, bounds_.top, text_r, title_b), c.text);
         // A tile menu's result (Copied, Couldn't delete) stands in for the count while it lasts.
         const bool status = !status_.empty() && motion::NowMs() < status_until_;
         const std::wstring sub = status ? status_
@@ -1741,7 +3063,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         if (clips_.empty() && !loading_) {
             const float cy = paint::Cy(grid_rect_);
             const float icon = z.space_xxl() * s;
-            DrawIcon(dc, theme, IconType::Film, (bounds_.left + bounds_.right) * 0.5f, cy - icon, icon, p.B(c.text3).Get());
+            DrawIcon(dc, theme, IconType::Library, (bounds_.left + bounds_.right) * 0.5f, cy - icon, icon, p.B(c.text3).Get());
             const float lb = LineHeight(TypeRole::Label) * s;
             p.Text(Tr(L"No clips yet"), TypeRole::Label, D2D1::RectF(bounds_.left, cy, bounds_.right, cy + lb), c.text, {TextAlign::Center});
             p.Text(Tr(L"Saved replays show up here."), TypeRole::Caption,
@@ -1766,6 +3088,14 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             p.Fill(r, rad, c.raised);
             if (!RunOn(clip)) p.Fill(r, rad, c.HoverLayer(tile_fade_.Amount(static_cast<int>(i))));  // a held tile doesn't open
             p.Stroke(r, rad, c.line_strong);
+            if (IsGridSelected(clip.path)) {
+                const float inset = 1.5f * s_;
+                p.Fill(r, rad, c.accent_soft);
+                dc->DrawRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset),
+                                      rad, rad),
+                    p.B(c.accent).Get(), 2.0f * s_);
+            }
 
             const D2D1_RECT_F thumb = D2D1::RectF(r.left + tpad, r.top + tpad, r.right - tpad,
                                                   r.top + tpad + (r.right - r.left - 2.0f * tpad) * 9.0f / 16.0f);
@@ -1810,12 +3140,37 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
                 p.Fill(badge, z.radius_inner() * s, D2D1::ColorF(0, 0, 0, 0.72f));
                 p.Text(d, TypeRole::Caption, badge, D2D1::ColorF(1, 1, 1, 1), {TextAlign::Center});
             }
+            {  // Kind badge, top-right over the picture: a clip or a screenshot, at a glance.
+                const std::wstring label = clip.image ? Tr(L"Screenshot") : Tr(L"Clip");
+                const float bh = LineHeight(TypeRole::Caption) * s + z.space_xxs() * s;
+                const float m  = z.space_xs() * s;
+                const float ic = LineHeight(TypeRole::Caption) * s * 0.8f;
+                const float bw = p.TextW(label, TypeRole::Caption) + 2.0f * z.space_xs() * s + ic + z.space_xxs() * s;
+                const D2D1_RECT_F badge =
+                    D2D1::RectF(thumb.right - m - bw, thumb.top + m, thumb.right - m, thumb.top + m + bh);
+                p.Fill(badge, z.radius_inner() * s, D2D1::ColorF(0, 0, 0, 0.72f));
+                DrawIcon(dc, theme, clip.image ? IconType::Camera : IconType::Film,
+                         badge.left + z.space_xs() * s + ic * 0.5f, paint::Cy(badge), ic,
+                         p.B(D2D1::ColorF(1, 1, 1, 1)).Get());
+                p.Text(label, TypeRole::Caption,
+                       D2D1::RectF(badge.left + z.space_xs() * s + ic + z.space_xxs() * s, badge.top,
+                                   badge.right - z.space_xxs() * s, badge.bottom),
+                       D2D1::ColorF(1, 1, 1, 1), {TextAlign::Leading});
+            }
             const float tx = r.left + tpad, my = thumb.bottom + z.space_sm() * s;
             const float lb = LineHeight(TypeRole::Label) * s;
             p.Text(TitleOf(clip), TypeRole::Label, D2D1::RectF(tx, my, r.right - tpad, my + lb), c.text, {TextAlign::Leading, false, true});
             p.Text(CaptionOf(clip, FormatWhen(clip.written) + L"  ·  " + FormatBytes(clip.bytes)), TypeRole::Caption,
                    D2D1::RectF(tx, my + lb, r.right - tpad, my + lb + LineHeight(TypeRole::Caption) * s), c.text3,
                    {TextAlign::Leading, false, true});
+        }
+        if (marquee_drag_) {
+            const D2D1_RECT_F mr = D2D1::RectF((std::min)(marquee_start_.x, marquee_cur_.x),
+                                               (std::min)(marquee_start_.y, marquee_cur_.y),
+                                               (std::max)(marquee_start_.x, marquee_cur_.x),
+                                               (std::max)(marquee_start_.y, marquee_cur_.y));
+            p.Fill(mr, 0.0f, D2D1::ColorF(c.accent.r, c.accent.g, c.accent.b, 0.20f));
+            dc->DrawRectangle(mr, p.B(c.accent).Get(), 1.0f * s_);
         }
         dc->PopAxisAlignedClip();
 
@@ -1825,6 +3180,13 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         p.ScrollThumb(grid_rect_.right + half, grid_rect_.top, grid_rect_.bottom - grid_rect_.top, content_h_, scroll_y_);
         bar_.Place(grid_rect_.right + half, grid_rect_.top, grid_rect_.bottom - grid_rect_.top, content_h_,
                    z.control_xs() * s, half);
+        {  // the shortcuts card, same spot as the player's: library rows while browsing
+            keys_card_.bottom = KeysCardFlow(dc, theme, s, false);
+            const float r = z.radius_panel() * s;
+            p.Fill(keys_card_, r, c.panel);
+            p.CardEdge(keys_card_, r);
+            KeysCardFlow(dc, theme, s, true);
+        }
         return;
     }
 
@@ -1841,6 +3203,56 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
 
     const float rad = z.radius_card() * s;
     p.Fill(video_rect_, rad, D2D1::ColorF(0, 0, 0, 1));
+    if (clip.image) {
+        // A screenshot: the full-size decode as the picture (built once from image_bgra,
+        // which LoadDetails filled), cover-fit like a video frame. No timeline or transport
+        // below it -- just the file actions (copy/show/delete) at their usual bounds.
+        if (!image_bitmap_ && !clip.image_bgra.empty()) {
+            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+            ComPtr<ID2D1Bitmap1> bmp;
+            if (SUCCEEDED(dc->CreateBitmap(D2D1::SizeU(clip.image_w, clip.image_h), clip.image_bgra.data(),
+                                           clip.image_w * 4, &props, &bmp)))
+                image_bitmap_ = bmp;  // bytes freed in CloseClip (clip is const here)
+        }
+        const float bw = video_rect_.right - video_rect_.left, bh = video_rect_.bottom - video_rect_.top;
+        auto cover_dst = [&](ID2D1Bitmap1* bmp) {
+            const D2D1_SIZE_F bs = bmp->GetSize();
+            const float k = (std::min)(bw / bs.width, bh / bs.height);
+            const float dw = bs.width * k, dh = bs.height * k;
+            return D2D1::RectF(video_rect_.left + (bw - dw) * 0.5f, video_rect_.top + (bh - dh) * 0.5f,
+                               video_rect_.left + (bw + dw) * 0.5f, video_rect_.top + (bh + dh) * 0.5f);
+        };
+        if (image_bitmap_) {
+            // Zoom/pan live in ImageCoverDst; the picture (and its marks) clip to the box.
+            const D2D1_RECT_F dst = ImageCoverDst();
+            dc->PushAxisAlignedClip(video_rect_, D2D1_ANTIALIAS_MODE_ALIASED);
+            dc->DrawBitmap(image_bitmap_.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            DrawAnnotations(dc, theme, dst, static_cast<float>(clip.image_w), static_cast<float>(clip.image_h));
+            DrawAnnotOverlays(dc, theme, dst, static_cast<float>(clip.image_w), static_cast<float>(clip.image_h));
+            dc->PopAxisAlignedClip();
+        } else if (clip.thumb) {
+            dc->DrawBitmap(clip.thumb.Get(), cover_dst(clip.thumb.Get()), 1.0f,
+                           D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        } else
+            DrawIcon(dc, theme, IconType::Film, (video_rect_.left + video_rect_.right) * 0.5f, paint::Cy(video_rect_),
+                     z.space_xl() * s, p.B(c.text3).Get());
+        DrawAnnotToolbar(dc, theme, s);
+        for (ButtonControl* b : {&copy_btn_, &show_btn_, &delete_btn_}) b->Draw(dc, theme, s);
+        if (!status_.empty() && motion::NowMs() < status_until_) {
+            const float y = play_btn_.bounds.bottom + z.space_sm() * s;
+            p.Text(status_, TypeRole::Caption,
+                   D2D1::RectF(bounds_.left, y, bounds_.right, y + LineHeight(TypeRole::Caption) * s), c.text2);
+        }
+        {  // the shortcuts card, same spot as the player's: image rows while a still is open
+            keys_card_.bottom = KeysCardFlow(dc, theme, s, false);
+            const float r = z.radius_panel() * s;
+            p.Fill(keys_card_, r, c.panel);
+            p.CardEdge(keys_card_, r);
+            KeysCardFlow(dc, theme, s, true);
+        }
+        return;
+    }
     const ClipPlayer::State st = player_ ? player_->GetState() : ClipPlayer::State::Failed;
     if (player_ && player_->Frame() && st == ClipPlayer::State::Ready) {
         if (!frame_bitmap_ || frame_bitmap_generation_ != player_->FrameGeneration()) {
@@ -1855,13 +3267,16 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
         }
         if (frame_bitmap_) {
             const D2D1_SIZE_F bs = frame_bitmap_->GetSize();
-            const float bw = video_rect_.right - video_rect_.left, bh = video_rect_.bottom - video_rect_.top;
-            const float k = (std::min)(bw / bs.width, bh / bs.height);
-            const float dw = bs.width * k, dh = bs.height * k;
-            const D2D1_RECT_F dst = D2D1::RectF(video_rect_.left + (bw - dw) * 0.5f, video_rect_.top + (bh - dh) * 0.5f,
-                                                video_rect_.left + (bw + dw) * 0.5f, video_rect_.top + (bh + dh) * 0.5f);
-            dc->DrawBitmap(frame_bitmap_.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR);
+            const D2D1_RECT_F dst = AnnotMediaDst();  // fit + zoom/pan, shared with the markup math
+            dc->PushAxisAlignedClip(video_rect_, D2D1_ANTIALIAS_MODE_ALIASED);
+            // High-quality cubic for the one remaining scale (native frame texture -> panel):
+            // bilinear downscaling of screen text turns mushy; cubic keeps edges crisp.
+            dc->DrawBitmap(frame_bitmap_.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            DrawAnnotations(dc, theme, dst, bs.width, bs.height, CurrentFrame());
+            DrawAnnotOverlays(dc, theme, dst, bs.width, bs.height);
+            dc->PopAxisAlignedClip();
         }
+        DrawAnnotToolbar(dc, theme, s);  // the same markup row as on a still
     } else {
         // On the black video box in either theme: light text, not a theme colour.
         std::wstring msg;
@@ -1905,7 +3320,7 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
             p.Fill(h, z.radius_inner() * s, c.accent);
             p.Line(hx, h.top + 2.0f * hw, hx, h.bottom - 2.0f * hw, c.on_accent, 1.0f);
         }
-        const double pos = player_ ? player_->Position() : 0.0;
+        const double pos = drag_ == Drag::Scrub ? scrub_target_ : (player_ ? player_->Position() : 0.0);
         p.Circle(TimelineX(pos), tcy, 6.0f * s, c.text);
     }
 
@@ -1922,7 +3337,9 @@ void ClipsScreen::Draw(ID2D1DeviceContext* dc, const Theme& theme, float dpi_sca
 
     // Paused, the readout shows hundredths: a frame step has to visibly move it.
     const bool paused = player_ && !player_->Playing() && fps_ > 0.0;
-    const double pos = paused ? CurrentFrame() / fps_ : (player_ ? player_->Position() : 0.0);
+    const double pos = drag_ == Drag::Scrub ? scrub_target_
+                       : paused              ? CurrentFrame() / fps_
+                                             : (player_ ? player_->Position() : 0.0);
     p.Text((paused ? FormatPrecise(pos) : FormatDuration(pos)) + L" / " + FormatDuration(dur), TypeRole::Body,
            D2D1::RectF(volume_.bounds.right + z.space_md() * s, play_btn_.bounds.top, save_split_.bounds.left, play_btn_.bounds.bottom),
            c.text);
@@ -2081,7 +3498,7 @@ std::wstring ClipsScreen::MarkerTooltip(const MarkerGroup& g) const {
         if (g.members[k] >= static_cast<int>(ms.size())) return {};  // drawn from a list since replaced
         const ombra::FileMarker& m = ms[g.members[k]];
         if (!out.empty()) out += L"\n";
-        // A type's title is Ombra's ("Clip saved", "Kill"); a label is the app's own and stays as written.
+        // A type's title is Onset's ("Clip saved", "Kill"); a label is the app's own and stays as written.
         out += m.label.empty() ? Tr(ombra::WideFromUtf8(ombra::MarkerTypeTitle(m.type))) : ombra::WideFromUtf8(m.label);
         if (!m.app.empty()) out += L"  ·  " + ombra::WideFromUtf8(m.app);
         out += L"  " + FormatPrecise(m.at_s);
@@ -2103,6 +3520,7 @@ ClipsScreen::Hit ClipsScreen::HitAt(D2D1_POINT_2F pt) const {
         }
         return h;
     }
+    if (selected_ >= 0 && clips_[selected_].image) return h;  // no timeline/video hits on a still
     const float grab = 10.0f * s_;
     if (pt.y >= timeline_rect_.top && pt.y <= timeline_rect_.bottom) {
         if (std::abs(pt.x - TimelineX(trim_in_)) <= grab) return {Hit::InHandle, 0};
@@ -2119,8 +3537,186 @@ bool ClipsScreen::OnMouseMove(D2D1_POINT_2F pt) {
     pointer_ = pt;
     bool rep = false;
     for (Control* b : Buttons()) rep |= b->OnMouseMove(pt);
+    if (marquee_drag_) {
+        marquee_cur_ = pt;
+        const D2D1_RECT_F mr = D2D1::RectF((std::min)(marquee_start_.x, marquee_cur_.x),
+                                           (std::min)(marquee_start_.y, marquee_cur_.y) + scroll_y_,
+                                           (std::max)(marquee_start_.x, marquee_cur_.x),
+                                           (std::max)(marquee_start_.y, marquee_cur_.y) + scroll_y_);
+        std::vector<std::wstring> next = marquee_base_;
+        const std::vector<int> vis = Visible();
+        for (size_t i = 0; i < vis.size() && i < tile_rects_.size(); ++i) {
+            const D2D1_RECT_F& tr = tile_rects_[i];
+            const bool intersects = tr.left < mr.right && tr.right > mr.left && tr.top < mr.bottom &&
+                                    tr.bottom > mr.top;
+            if (!intersects) continue;
+            const std::wstring& path = clips_[vis[i]].path;
+            if (std::find(next.begin(), next.end(), path) == next.end()) next.push_back(path);
+        }
+        if (next != grid_selected_paths_) {
+            grid_selected_paths_ = std::move(next);
+            if (host_) host_->RequestRepaint();
+        }
+        return true;
+    }
     if (selected_ < 0 && bar_.Drag(pt, scroll_y_)) {
         hover_tile_ = -1;
+        return true;
+    }
+    if (annot_slider_drag_) {
+        SetAnnotSizeFromX(pt.x);
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_resize_idx_ >= 0 && annot_resize_idx_ < static_cast<int>(annotations_.size()) &&
+        selected_ >= 0) {
+        Annotation& a = annotations_[static_cast<size_t>(annot_resize_idx_)];
+        const D2D1_POINT_2F ip = ToImagePoint(pt);
+        const D2D1_SIZE_F ms = AnnotMediaSize();
+        const float iw = ms.width, ih = ms.height;
+        const int h    = annot_resize_handle_;
+        if (a.kind == AnnotTool::Arrow) {
+            if (h == 0 && !a.pts.empty())
+                a.pts[0] = ip;
+            else if (h == 1 && a.pts.size() >= 2)
+                a.pts[1] = ip;
+        } else if (a.kind == AnnotTool::Rect || a.kind == AnnotTool::Ellipse) {
+            if (annot_resize_orig_.size() >= 2 && a.pts.size() >= 2) {
+                float x0 = (std::min)(annot_resize_orig_[0].x, annot_resize_orig_[1].x);
+                float x1 = (std::max)(annot_resize_orig_[0].x, annot_resize_orig_[1].x);
+                float y0 = (std::min)(annot_resize_orig_[0].y, annot_resize_orig_[1].y);
+                float y1 = (std::max)(annot_resize_orig_[0].y, annot_resize_orig_[1].y);
+                switch (h) {
+                    case 0: x0 = ip.x; y0 = ip.y; break;
+                    case 1: y0 = ip.y; break;
+                    case 2: x1 = ip.x; y0 = ip.y; break;
+                    case 3: x0 = ip.x; break;
+                    case 4: x1 = ip.x; break;
+                    case 5: x0 = ip.x; y1 = ip.y; break;
+                    case 6: y1 = ip.y; break;
+                    default: x1 = ip.x; y1 = ip.y; break;
+                }
+                a.pts[0] = D2D1::Point2F(x0, y0);
+                a.pts[1] = D2D1::Point2F(x1, y1);
+            }
+        } else if (a.kind == AnnotTool::Text) {
+            Annotation oa;
+            oa.kind  = AnnotTool::Text;
+            oa.pts   = annot_resize_orig_;
+            oa.text  = a.text;
+            oa.width = annot_resize_orig_width_;
+            const D2D1_RECT_F ob = AnnotBBox(oa, 0.0f);
+            float f = 1.0f;
+            const float bw = ob.right - ob.left, bh = ob.bottom - ob.top;
+            if (h == 2 || h == 4 || h == 7)
+                f = bw > 1.0f ? (ip.x - ob.left) / bw : 1.0f;
+            else if (h == 0 || h == 3 || h == 5)
+                f = bw > 1.0f ? (ob.right - ip.x) / bw : 1.0f;
+            else if (h == 6)
+                f = bh > 1.0f ? (ip.y - ob.top) / bh : 1.0f;
+            else if (h == 1)
+                f = bh > 1.0f ? (ob.bottom - ip.y) / bh : 1.0f;
+            a.width = (std::clamp)(annot_resize_orig_width_ * (std::clamp)(f, 0.15f, 8.0f), 6.0f, 500.0f);
+            D2D1_POINT_2F anchor = annot_resize_orig_.empty() ? D2D1_POINT_2F{} : annot_resize_orig_[0];
+            if (h == 0 || h == 3 || h == 5) {
+                const float est_w = static_cast<float>((std::max)(a.text.size(), size_t{1})) * a.width * 0.58f;
+                anchor.x = ob.right - est_w;
+            }
+            a.pts.assign(1, D2D1::Point2F((std::clamp)(anchor.x, 0.0f, iw), (std::clamp)(anchor.y, 0.0f, ih)));
+        } else {  // Pen/Highlight: scale the polyline about the opposite edge/corner.
+            Annotation oa;
+            oa.kind  = a.kind;
+            oa.pts   = annot_resize_orig_;
+            oa.width = annot_resize_orig_width_;
+            const D2D1_RECT_F ob = AnnotBBox(oa, 0.0f);
+            const bool L = (h == 0 || h == 3 || h == 5), R = (h == 2 || h == 4 || h == 7);
+            const bool T = (h == 0 || h == 1 || h == 2), B = (h == 5 || h == 6 || h == 7);
+            float fx = 1.0f, fy = 1.0f, ax = 0.0f, ay = 0.0f;
+            if (R) {
+                ax = ob.left;
+                fx = ob.right - ob.left > 1.0f ? (ip.x - ax) / (ob.right - ax) : 1.0f;
+            } else if (L) {
+                ax = ob.right;
+                fx = ob.right - ob.left > 1.0f ? (ax - ip.x) / (ax - ob.left) : 1.0f;
+            }
+            if (B) {
+                ay = ob.top;
+                fy = ob.bottom - ob.top > 1.0f ? (ip.y - ay) / (ob.bottom - ay) : 1.0f;
+            } else if (T) {
+                ay = ob.bottom;
+                fy = ob.bottom - ob.top > 1.0f ? (ay - ip.y) / (ay - ob.top) : 1.0f;
+            }
+            fx = (std::clamp)(fx, 0.05f, 20.0f);
+            fy = (std::clamp)(fy, 0.05f, 20.0f);
+            a.pts = annot_resize_orig_;
+            for (D2D1_POINT_2F& q : a.pts) {
+                if (L || R) q.x = ax + (q.x - ax) * fx;
+                if (T || B) q.y = ay + (q.y - ay) * fy;
+                q.x = (std::clamp)(q.x, 0.0f, iw);
+                q.y = (std::clamp)(q.y, 0.0f, ih);
+            }
+        }
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_move_idx_ >= 0 && annot_move_idx_ < static_cast<int>(annotations_.size())) {
+        const D2D1_POINT_2F ip = ToImagePoint(pt);
+        const float dx = ip.x - annot_move_last_.x, dy = ip.y - annot_move_last_.y;
+        annot_move_last_ = ip;
+        if (dx != 0.0f || dy != 0.0f) {
+            Annotation& a = annotations_[static_cast<size_t>(annot_move_idx_)];
+            for (D2D1_POINT_2F& q : a.pts) {
+                q.x += dx;
+                q.y += dy;
+            }
+            // Keep the whole mark inside the picture by shifting the overshoot back.
+            if (selected_ >= 0 && a.kind != AnnotTool::Text) {
+                float minx = a.pts[0].x, miny = a.pts[0].y, maxx = a.pts[0].x, maxy = a.pts[0].y;
+                for (const D2D1_POINT_2F& q : a.pts) {
+                    minx = (std::min)(minx, q.x); maxx = (std::max)(maxx, q.x);
+                    miny = (std::min)(miny, q.y); maxy = (std::max)(maxy, q.y);
+                }
+                const D2D1_SIZE_F ms = AnnotMediaSize();
+                const float iw = ms.width, ih = ms.height;
+                float sx = 0.0f, sy = 0.0f;
+                if (minx < 0.0f) sx = -minx; else if (maxx > iw) sx = iw - maxx;
+                if (miny < 0.0f) sy = -miny; else if (maxy > ih) sy = ih - maxy;
+                if (sx != 0.0f || sy != 0.0f)
+                    for (D2D1_POINT_2F& q : a.pts) {
+                        q.x += sx;
+                        q.y += sy;
+                    }
+            } else if (!a.pts.empty()) {  // text: keep just its anchor inside
+                const D2D1_SIZE_F ms = AnnotMediaSize();
+                a.pts[0].x = (std::clamp)(a.pts[0].x, 0.0f, ms.width);
+                a.pts[0].y = (std::clamp)(a.pts[0].y, 0.0f, ms.height);
+            }
+        }
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_panning_) {
+        annot_pan_.x += pt.x - annot_pan_last_.x;
+        annot_pan_.y += pt.y - annot_pan_last_.y;
+        annot_pan_last_ = pt;
+        ClampAnnotPan();
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_dragging_) {
+        if (!PointIn(video_rect_, pt)) return true;  // outside the picture: hold the mark, don't extend it
+        const D2D1_POINT_2F ip = ToImagePoint(pt);
+        if (tool_ == AnnotTool::Pen || tool_ == AnnotTool::Highlight) {
+            if (drag_pts_.empty() ||
+                std::hypot(ip.x - drag_pts_.back().x, ip.y - drag_pts_.back().y) > 2.0f)
+                drag_pts_.push_back(ip);
+        } else if (!drag_pts_.empty()) {
+            if (drag_pts_.size() == 1)
+                drag_pts_.push_back(ip);
+            else
+                drag_pts_[1] = ip;
+        }
+        if (host_) host_->RequestRepaint();
         return true;
     }
     if (selected_ >= 0 && drag_ != Drag::None) {
@@ -2128,7 +3724,7 @@ bool ClipsScreen::OnMouseMove(D2D1_POINT_2F pt) {
         const double dur = clips_[selected_].duration_s;
         const double min_len = 0.5;
         if (drag_ == Drag::Scrub) {
-            SeekTo(t);
+            scrub_target_ = t;
         } else if (drag_ == Drag::In) {
             // Any frame; a keyframe within a few pixels pulls the handle onto it, since a start
             // there saves as a stream copy instead of re-encoding.
@@ -2136,19 +3732,30 @@ bool ClipsScreen::OnMouseMove(D2D1_POINT_2F pt) {
             const double key = SnapToKeyframe(t);
             if (std::abs(TimelineX(key) - pt.x) <= 6.0f * s_) k = key;
             k = std::clamp(k, 0.0, (std::max)(0.0, trim_out_ - min_len));
-            if (k != trim_in_) { trim_in_ = k; SeekTo(trim_in_); }
+            trim_in_ = k;
+            scrub_target_ = trim_in_;
         } else if (drag_ == Drag::Out) {
             trim_out_ = std::clamp(t, trim_in_ + min_len, dur);
-            SeekTo(trim_out_);
+            scrub_target_ = trim_out_;
         }
+        // No seek per mouse move: OnFrameTimer coalesces the drag's seeks (keyframe seeks while
+        // the pointer moves, one exact seek once it pauses). Returning true repaints the playhead
+        // and handles under the pointer at once.
+        scrub_last_move_ms_ = motion::NowMs();
+        scrub_exact_pending_ = true;
         if (player_) player_->SetLoop(Trimmed() ? trim_in_ : 0.0, Trimmed() ? trim_out_ : 0.0);
         return true;
     }
-    if (selected_ >= 0) {
+    {
         int kh = -1;
         for (size_t i = 0; i < key_row_rects_.size(); ++i) if (PointIn(key_row_rects_[i], pt)) kh = static_cast<int>(i);
         rep |= kh != key_hover_;
         key_hover_ = kh;
+    }
+    if (selected_ >= 0 && (clips_[selected_].image || player_)) {
+        const int hv = PointIn(video_rect_, pt) ? AnnotHitAt(pt) : -1;
+        rep |= hv != annot_hover_;
+        annot_hover_ = hv;
     }
     const Hit h = HitAt(pt);
     const int tile = h.kind == Hit::Tile ? h.index : -1;
@@ -2161,7 +3768,38 @@ bool ClipsScreen::OnMouseMove(D2D1_POINT_2F pt) {
 }
 
 CursorKind ClipsScreen::CursorAt(D2D1_POINT_2F pt) const {
+    if (marquee_drag_) return CursorKind::Arrow;
     if (drag_ == Drag::In || drag_ == Drag::Out) return CursorKind::Move;
+    const auto handle_cursor = [](int h, AnnotTool kind) {
+        if (kind == AnnotTool::Arrow) return CursorKind::Move;
+        switch (h) {
+            case 0: case 7: return CursorKind::ResizeNWSE;
+            case 2: case 5: return CursorKind::ResizeNESW;
+            case 3: case 4: return CursorKind::ResizeEW;
+            default:        return CursorKind::ResizeNS;
+        }
+    };
+    if (annot_resize_idx_ >= 0 && annot_resize_idx_ < static_cast<int>(annotations_.size()))
+        return handle_cursor(annot_resize_handle_,
+                             annotations_[static_cast<size_t>(annot_resize_idx_)].kind);
+    if (annot_typing_ && selected_ >= 0 && (clips_[selected_].image || player_) && PointIn(video_rect_, pt))
+        return CursorKind::IBeam;
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) && selected_ >= 0 && annot_zoom_ > 1.0f &&
+        PointIn(video_rect_, pt))
+        return CursorKind::Move;  // Alt held over a zoomed picture: drag pans it
+    if (annot_move_idx_ >= 0 || annot_panning_) return CursorKind::Move;
+    if (selected_ >= 0 && (clips_[selected_].image || player_) && PointIn(video_rect_, pt)) {
+        int hidx = -1, hhandle = -1;
+        if (AnnotHandleHitAt(pt, hidx, hhandle))
+            return handle_cursor(hhandle, annotations_[static_cast<size_t>(hidx)].kind);
+        const int hit = AnnotHitAt(pt);
+        if (hit >= 0) {
+            const int h = AnnotHandleAt(pt, hit);
+            if (h >= 0) return handle_cursor(h, annotations_[static_cast<size_t>(hit)].kind);
+            return CursorKind::Move;  // over a mark: grab to move
+        }
+        if (tool_ == AnnotTool::None && annot_zoom_ > 1.0f) return CursorKind::Move;  // pan the zoom
+    }
     for (Control* b : const_cast<ClipsScreen*>(this)->Buttons()) {
         if (b->visible && b->CursorAt(pt) != CursorKind::Arrow) return b->CursorAt(pt);
     }
@@ -2178,17 +3816,176 @@ CursorKind ClipsScreen::CursorAt(D2D1_POINT_2F pt) const {
     }
 }
 
+bool ClipsScreen::AnnotMouseDown(D2D1_POINT_2F pt) {
+    if (annot_typing_) {
+        const D2D1_RECT_F dst = AnnotMediaDst();
+        const D2D1_SIZE_F ms  = AnnotMediaSize();
+        const float sx = (dst.right - dst.left) / (std::max)(1.0f, ms.width);
+        const float sy = (dst.bottom - dst.top) / (std::max)(1.0f, ms.height);
+        const float fs = annot_text_font_img_ * sx;
+        const D2D1_POINT_2F at{dst.left + annot_text_anchor_.x * sx, dst.top + annot_text_anchor_.y * sy};
+        const float tw = (std::max)(static_cast<float>(annot_typing_text_.size()) * fs * 0.58f, fs * 1.2f);
+        const D2D1_RECT_F box = D2D1::RectF(at.x - 14.0f * s_, at.y - 14.0f * s_,
+                                            at.x + tw + 14.0f * s_, at.y + fs * 1.3f + 14.0f * s_);
+        if (PointIn(box, pt)) return true;  // still editing
+        CommitInlineText();                 // clicked away: keep the text, carry on
+    }
+    // Alt+press on a zoomed picture pans it, whatever tool is armed (draw/move/resize yield).
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) && annot_zoom_ > 1.0f && PointIn(video_rect_, pt)) {
+        annot_panning_  = true;
+        annot_pan_last_ = pt;
+        return true;
+    }
+    if (tool_ != AnnotTool::None) {
+        for (size_t i = 0; i < annot_dot_rects_.size(); ++i)
+            if (PointIn(annot_dot_rects_[i], pt)) {
+                annot_color_idx_ = static_cast<int>(i);
+                if (host_) host_->RequestRepaint();
+                return true;
+            }
+        if (PointIn(annot_custom_rect_, pt)) {
+            // The custom dot: the overlay's own colour editor popup, seeded with the last
+            // pick. (The common-dialog ChooseColor crashed the overlay outright when opened
+            // over it -- an access violation in the dialog's own code -- so the custom
+            // colour rides the popup system like every other picker here.)
+            auto editor = std::make_unique<ColorEditorPopup>();
+            editor->accent_foot = false;
+            const D2D1_COLOR_F before      = annot_custom_color_;
+            const int          before_idx  = annot_color_idx_;
+            const D2D1_COLOR_F& cur        = AnnotColor();
+            editor->SetColor((static_cast<uint32_t>(cur.r * 255.0f + 0.5f) << 16) |
+                             (static_cast<uint32_t>(cur.g * 255.0f + 0.5f) << 8) |
+                             static_cast<uint32_t>(cur.b * 255.0f + 0.5f));
+            const auto apply = [this](uint32_t rgb) {
+                annot_custom_color_ = D2D1::ColorF(((rgb >> 16) & 255) / 255.0f,
+                                                   ((rgb >> 8) & 255) / 255.0f,
+                                                   (rgb & 255) / 255.0f, 1.0f);
+                annot_color_idx_ = static_cast<int>(kAnnotColorCount);  // select the custom dot
+                if (host_) host_->RequestRepaint();
+            };
+            editor->on_preview = apply;
+            editor->on_commit  = apply;
+            editor->on_cancel  = [this, before, before_idx] {
+                annot_custom_color_ = before;
+                annot_color_idx_    = before_idx;
+                if (host_) host_->RequestRepaint();
+            };
+            host_->ShowPopup(std::move(editor), annot_custom_rect_);
+            return true;
+        }
+        const D2D1_RECT_F hit{D2D1::RectF(annot_slider_rect_.left, annot_slider_rect_.top - 10.0f * s_,
+                                          annot_slider_rect_.right, annot_slider_rect_.bottom + 10.0f * s_)};
+        if (PointIn(hit, pt)) {
+            annot_slider_drag_ = true;
+            SetAnnotSizeFromX(pt.x);
+            return true;
+        }
+    }
+    if (PointIn(video_rect_, pt)) {
+        // A press on an existing mark grabs it to move (it comes to the front, like a
+        // picked-up shape); a press elsewhere draws, prompts for text, or pans the zoom.
+        int hit = AnnotHitAt(pt);
+        int handle = hit >= 0 ? AnnotHandleAt(pt, hit) : -1;
+        if (hit < 0 && AnnotHandleHitAt(pt, hit, handle)) {
+            // A corner handle outside the body hit (an ellipse's corners): grab it anyway.
+        }
+        if (hit >= 0) {
+            Annotation ann = std::move(annotations_[static_cast<size_t>(hit)]);
+            annotations_.erase(annotations_.begin() + hit);
+            annotations_.push_back(std::move(ann));
+            const int idx = static_cast<int>(annotations_.size()) - 1;
+            annot_hover_ = idx;
+            annot_selected_ = idx;
+            annot_move_done_idx_ = -1;
+            if (!clips_[selected_].image && player_ && player_->Playing()) player_->Pause();
+            if (handle >= 0) {
+                // On a handle: resize from the grabbed geometry, not a move.
+                annot_resize_idx_         = idx;
+                annot_resize_handle_      = handle;
+                annot_resize_orig_        = annotations_.back().pts;
+                annot_resize_orig_width_  = annotations_.back().width;
+            } else {
+                annot_move_idx_          = idx;
+                annot_move_orig_         = annotations_.back().pts;
+                annot_move_orig_width_   = annotations_.back().width;
+                annot_move_last_         = ToImagePoint(pt);
+            }
+            if (host_) host_->RequestRepaint();
+            return true;
+        }
+        if (tool_ == AnnotTool::None) annot_selected_ = -1;  // pressed empty picture: let go
+        if (tool_ == AnnotTool::None && annot_zoom_ > 1.0f) {
+            annot_panning_  = true;
+            annot_pan_last_ = pt;
+            return true;
+        }
+    }
+    if (tool_ == AnnotTool::Text) {
+        if (PointIn(video_rect_, pt)) {
+            if (!clips_[selected_].image && player_ && player_->Playing()) player_->Pause();
+            OpenTextPrompt(pt);
+        }
+        return true;
+    }
+    if (tool_ != AnnotTool::None && PointIn(video_rect_, pt)) {
+        if (!clips_[selected_].image && player_ && player_->Playing()) player_->Pause();
+        annot_dragging_ = true;
+        drag_pts_       = {ToImagePoint(pt)};
+        return true;
+    }
+    return false;
+}
+
 bool ClipsScreen::OnMouseDown(D2D1_POINT_2F pt) {
     if (selected_ < 0) {
         for (Control* b : Buttons()) {
             if (b->OnMouseDown(pt)) return true;
         }
         if (bar_.Press(pt, scroll_y_)) return true;
+        for (size_t i = 0; i < key_row_rects_.size(); ++i) {
+            if (PointIn(key_row_rects_[i], pt)) {
+                RunAction(ActiveKeyRows()[i].action);
+                return true;
+            }
+        }
         const Hit h = HitAt(pt);
         if (h.kind == Hit::Tile) {
             const std::vector<int> vis = Visible();
-            // A clip an add-on is working on opens once it's done; its ✕ is the tile's one action.
-            if (h.index < static_cast<int>(vis.size()) && !RunOn(clips_[vis[h.index]])) OpenClip(vis[h.index]);
+            if (h.index < static_cast<int>(vis.size()) && !RunOn(clips_[vis[h.index]])) {
+                const std::wstring& path = clips_[vis[h.index]].path;
+                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
+                    // Ctrl+click toggles this tile in the selection (never opens).
+                    const auto it = std::find(grid_selected_paths_.begin(), grid_selected_paths_.end(), path);
+                    if (it != grid_selected_paths_.end())
+                        grid_selected_paths_.erase(it);
+                    else
+                        grid_selected_paths_.push_back(path);
+                    if (host_) host_->RequestRepaint();
+                    return true;
+                }
+                if (!grid_selected_paths_.empty()) {
+                    // A selection is showing: a plain press collapses it to this tile; pressing
+                    // the sole selected tile again opens it, as a plain press always has.
+                    if (grid_selected_paths_.size() == 1 && grid_selected_paths_[0] == path) {
+                        grid_selected_paths_.clear();
+                        OpenClip(vis[h.index]);
+                    } else {
+                        grid_selected_paths_ = {path};
+                        if (host_) host_->RequestRepaint();
+                    }
+                    return true;
+                }
+                OpenClip(vis[h.index]);  // a clip an add-on is working on opens once it's done
+            }
+            return true;
+        }
+        if (PointIn(grid_rect_, pt)) {
+            // Empty grid: drag out a marquee (Ctrl adds to the selection instead of replacing).
+            marquee_drag_     = true;
+            marquee_additive_ = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            marquee_base_     = marquee_additive_ ? grid_selected_paths_ : std::vector<std::wstring>{};
+            marquee_start_    = pt;
+            marquee_cur_      = pt;
             return true;
         }
         return false;
@@ -2198,20 +3995,45 @@ bool ClipsScreen::OnMouseDown(D2D1_POINT_2F pt) {
     }
     for (size_t i = 0; i < key_row_rects_.size(); ++i) {
         if (PointIn(key_row_rects_[i], pt)) {
-            RunAction(KeyRows()[i].action);
+            RunAction(ActiveKeyRows()[i].action);
             return true;
         }
     }
+    if (clips_[selected_].image) return AnnotMouseDown(pt);
+    if (player_ && player_->GetState() == ClipPlayer::State::Ready && AnnotMouseDown(pt)) return true;
     if (!player_ || player_->GetState() != ClipPlayer::State::Ready) return false;
     const Hit h = HitAt(pt);
     switch (h.kind) {
-        case Hit::InHandle: drag_ = Drag::In; break;
-        case Hit::OutHandle: drag_ = Drag::Out; break;
+        case Hit::InHandle:
+            PushTrimUndo();
+            drag_ = Drag::In;
+            step_frame_ = -1;
+            scrub_target_ = trim_in_;
+            scrub_last_move_ms_ = motion::NowMs();
+            scrub_last_seek_ms_ = 0.0;
+            scrub_seeked_approx_ = -1.0;
+            scrub_exact_pending_ = false;
+            break;
+        case Hit::OutHandle:
+            PushTrimUndo();
+            drag_ = Drag::Out;
+            step_frame_ = -1;
+            scrub_target_ = trim_out_;
+            scrub_last_move_ms_ = motion::NowMs();
+            scrub_last_seek_ms_ = 0.0;
+            scrub_seeked_approx_ = -1.0;
+            scrub_exact_pending_ = false;
+            break;
         case Hit::Timeline:
             drag_ = Drag::Scrub;
+            step_frame_ = -1;
             resume_after_scrub_ = player_->Playing();
             player_->Pause();
-            SeekTo(TimelineTime(pt.x));
+            scrub_target_ = TimelineTime(pt.x);
+            scrub_last_move_ms_ = scrub_last_seek_ms_ = motion::NowMs();
+            scrub_seeked_approx_ = scrub_target_;
+            scrub_exact_pending_ = false;
+            SeekTo(scrub_target_);  // a click lands exactly; a drag's moves coalesce on the timer
             break;
         // A seek, no scrub: a pixel of jitter would move the playhead off the marker.
         case Hit::Marker: SeekToMarker(marker_groups_[h.index].members.front()); break;
@@ -2224,6 +4046,88 @@ bool ClipsScreen::OnMouseDown(D2D1_POINT_2F pt) {
 }
 
 bool ClipsScreen::OnMouseUp(D2D1_POINT_2F pt) {
+    if (marquee_drag_) {
+        marquee_drag_ = false;
+        const float dx = pt.x - marquee_start_.x, dy = pt.y - marquee_start_.y;
+        if (std::hypot(dx, dy) < 4.0f * s_ && !marquee_additive_) {
+            grid_selected_paths_.clear();  // a plain click on empty grid clears the selection
+        }
+        marquee_base_.clear();
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_resize_idx_ >= 0) {
+        bool changed = false;
+        if (annot_resize_idx_ < static_cast<int>(annotations_.size())) {
+            const Annotation& a = annotations_[static_cast<size_t>(annot_resize_idx_)];
+            changed = a.width != annot_resize_orig_width_ || a.pts.size() != annot_resize_orig_.size();
+            for (size_t i = 0; !changed && i < a.pts.size(); ++i)
+                changed = a.pts[i].x != annot_resize_orig_[i].x || a.pts[i].y != annot_resize_orig_[i].y;
+        }
+        if (changed) {
+            annot_move_done_idx_   = annot_resize_idx_;
+            annot_move_orig_       = annot_resize_orig_;
+            annot_move_orig_width_ = annot_resize_orig_width_;
+        }
+        annot_resize_idx_ = -1;
+        annot_resize_handle_ = -1;
+        annot_resize_orig_.clear();
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_move_idx_ >= 0) {
+        // Keep the pre-move points: the next undo reverts this move before dropping a mark.
+        bool moved = false;
+        if (annot_move_idx_ < static_cast<int>(annotations_.size())) {
+            const auto& pts = annotations_[static_cast<size_t>(annot_move_idx_)].pts;
+            if (pts.size() != annot_move_orig_.size()) {
+                moved = true;
+            } else {
+                for (size_t i = 0; i < pts.size(); ++i)
+                    if (pts[i].x != annot_move_orig_[i].x || pts[i].y != annot_move_orig_[i].y) moved = true;
+            }
+        }
+        annot_move_done_idx_ = moved ? annot_move_idx_ : -1;
+        if (!moved) annot_move_orig_.clear();
+        annot_move_idx_ = -1;
+        if (host_) host_->RequestRepaint();
+        return true;
+    }
+    if (annot_panning_) {
+        annot_panning_ = false;
+        return true;
+    }
+    if (annot_slider_drag_) {
+        annot_slider_drag_ = false;
+        return true;
+    }
+    if (annot_dragging_) {
+        annot_dragging_ = false;
+        if (PointIn(video_rect_, pt)) {
+            // Released on the picture: commit the mark.
+            if (tool_ != AnnotTool::None && tool_ != AnnotTool::Text && drag_pts_.size() >= 2) {
+                const D2D1_POINT_2F a = drag_pts_.front(), b = drag_pts_.back();
+                if (std::hypot(b.x - a.x, b.y - a.y) > 1.0f) {
+                    Annotation ann;
+                    ann.kind     = tool_;
+                    ann.at_frame = clips_[selected_].image ? -1 : CurrentFrame();
+                    ann.pts      = drag_pts_;
+                    ann.color    = AnnotColor();
+                    if (tool_ == AnnotTool::Highlight) ann.color.a = 0.35f;
+                    ann.width = AnnotWidthFor(tool_);
+                    annotations_.push_back(std::move(ann));
+                    annot_move_done_idx_ = -1;
+                    annot_move_orig_.clear();
+                    annot_hover_    = static_cast<int>(annotations_.size()) - 1;
+                    annot_selected_ = annot_hover_;
+                }
+            }
+            drag_pts_.clear();
+            if (host_) host_->RequestRepaint();
+            return true;
+        }
+        drag_pts_.clear();  // released outside: discard, and let the control under the pointer have its release
+    }
     bool released = false;
     for (Control* b : Buttons()) released |= b->OnMouseUp(pt);
     released |= bar_.Release();
@@ -2231,23 +4135,108 @@ bool ClipsScreen::OnMouseUp(D2D1_POINT_2F pt) {
         if (released && host_) host_->RequestRepaint();
         return released;
     }
-    if (drag_ == Drag::Scrub && resume_after_scrub_ && player_) player_->Play();
+    if (drag_ == Drag::Scrub && player_) {
+        // Land on the exact frame under the pointer (the drag itself only sent keyframe seeks),
+        // then resume playback if the drag interrupted it.
+        player_->Seek(scrub_target_);
+        if (resume_after_scrub_) player_->Play();
+    }
     if ((drag_ == Drag::In || drag_ == Drag::Out) && player_) SeekTo(trim_in_);
     drag_ = Drag::None;
+    scrub_exact_pending_ = false;
     if (host_) host_->RequestRepaint();
     return true;
 }
 
 bool ClipsScreen::OnKeyDown(UINT vk) {
     if (selected_ < 0) {
+        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) && vk == 'A') {
+            grid_selected_paths_.clear();
+            for (int i : Visible()) grid_selected_paths_.push_back(clips_[i].path);
+            if (host_) host_->RequestRepaint();
+            return true;
+        }
+        if (vk == VK_DELETE && !grid_selected_paths_.empty()) {
+            DeleteSelectedClips();
+            return true;
+        }
         if (vk == VK_ESCAPE) {
+            if (!grid_selected_paths_.empty()) {
+                grid_selected_paths_.clear();
+                if (host_) host_->RequestRepaint();
+                return true;
+            }
             if (host_) host_->CloseOverlay();
             return true;
         }
         return false;
     }
+    const bool ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (annot_typing_) {
+        // Editing text on the picture: Enter commits, Esc discards, Backspace/Ctrl+Z erase a
+        // character; every other key is swallowed so shortcuts don't fire mid-word.
+        if (vk == VK_RETURN) {
+            CommitInlineText();
+        } else if (vk == VK_ESCAPE) {
+            CancelInlineText();
+        } else if (vk == VK_BACK || (ctrl_down && vk == 'Z')) {
+            if (!annot_typing_text_.empty()) annot_typing_text_.pop_back();
+            if (host_) host_->RequestRepaint();
+        }
+        return true;
+    }
+    if (clips_[selected_].image || player_) {
+        // The editor's own undo: Ctrl+Z drops the last mark (or abandons the drag/move in
+        // flight, restoring it); Esc mid-move puts the mark back instead of closing. On a
+        // clip with no tool armed Ctrl+Z stays the trim undo (the table below).
+        if (vk == VK_ESCAPE && annot_move_idx_ >= 0 &&
+            annot_move_idx_ < static_cast<int>(annotations_.size())) {
+            annotations_[static_cast<size_t>(annot_move_idx_)].pts   = annot_move_orig_;
+            annotations_[static_cast<size_t>(annot_move_idx_)].width = annot_move_orig_width_;
+            annot_move_idx_ = -1;
+            annot_move_orig_.clear();
+            if (host_) host_->RequestRepaint();
+            return true;
+        }
+        if (ctrl_down && vk == 'Z' && (clips_[selected_].image || tool_ != AnnotTool::None)) {
+            if (annot_move_idx_ >= 0 && annot_move_idx_ < static_cast<int>(annotations_.size())) {
+                annotations_[static_cast<size_t>(annot_move_idx_)].pts   = annot_move_orig_;
+            annotations_[static_cast<size_t>(annot_move_idx_)].width = annot_move_orig_width_;
+                annot_move_idx_ = -1;
+                annot_move_orig_.clear();
+            } else if (annot_panning_) {
+                annot_panning_ = false;
+            } else if (annot_dragging_) {
+                annot_dragging_ = false;
+                drag_pts_.clear();
+            } else {
+                UndoAnnotation();
+            }
+            if (host_) host_->RequestRepaint();
+            return true;
+        }
+        if (ctrl_down && vk == 'S') {
+            RunAction(ClipAction::AnnotSave);
+            return true;
+        }
+        if (!ctrl_down) {
+            switch (vk) {
+                case 'R': RunAction(ClipAction::AnnotRect); return true;
+                case 'E': RunAction(ClipAction::AnnotEllipse); return true;
+                case 'A': RunAction(ClipAction::AnnotArrow); return true;
+                case 'P': RunAction(ClipAction::AnnotPen); return true;
+                case 'H': RunAction(ClipAction::AnnotHighlight); return true;
+                case 'T': RunAction(ClipAction::AnnotText); return true;
+                case 'F': RunAction(ClipAction::AnnotFit); return true;
+                case VK_OEM_PLUS: case VK_ADD: RunAction(ClipAction::ZoomIn); return true;
+                case VK_OEM_MINUS: case VK_SUBTRACT: RunAction(ClipAction::ZoomOut); return true;
+                case VK_DELETE: RunAction(ClipAction::AnnotDelete); return true;
+                default: break;
+            }
+        }
+    }
     for (const ClipShortcut& k : kClipShortcuts) {
-        if (k.vk == vk) {
+        if (k.vk == vk && (!k.ctrl || ctrl_down)) {
             RunAction(k.action);
             return true;
         }
@@ -2256,6 +4245,19 @@ bool ClipsScreen::OnKeyDown(UINT vk) {
 }
 
 void ClipsScreen::OnMouseWheel(float delta) {
+    if (selected_ >= 0 && (clips_[selected_].image || player_)) {
+        if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
+            // Ctrl+wheel zooms on the pointer (one notch ~ x1.15).
+            SetAnnotZoom(annot_zoom_ * std::pow(1.15f, delta),
+                         pointer_.value_or(D2D1::Point2F((video_rect_.left + video_rect_.right) * 0.5f,
+                                                         (video_rect_.top + video_rect_.bottom) * 0.5f)));
+        } else if (annot_zoom_ > 1.0f) {
+            annot_pan_.y -= delta * 60.0f * s_;
+            ClampAnnotPan();
+            if (host_) host_->RequestRepaint();
+        }
+        return;
+    }
     if (selected_ >= 0) return;
     scroll_y_ -= delta * 120.0f * s_;  // `delta` is in notches: about half a tile row each
     const float view_h = grid_rect_.bottom - grid_rect_.top;
@@ -2277,6 +4279,24 @@ bool ClipsScreen::OnFrameTimer() {
             c.duration_s = player_->Duration();
             trim_out_ = c.duration_s;
             changed = true;
+        }
+        // Timeline drag seeks (clips_screen.h): coalesced to the latest target. While the pointer
+        // moves, at most one cheap keyframe seek every kScrubSeekMs; once it has been still for
+        // kScrubPauseMs, one exact seek lands on the frame under it. The mouse moves themselves
+        // never seek, so a fast drag no longer floods Media Foundation with exact seeks.
+        if (drag_ != Drag::None) {
+            const double now = motion::NowMs();
+            if (now - scrub_last_move_ms_ >= kScrubPauseMs) {
+                if (scrub_exact_pending_) {
+                    scrub_exact_pending_ = false;
+                    scrub_seeked_approx_ = scrub_target_;
+                    player_->Seek(scrub_target_);
+                }
+            } else if (now - scrub_last_seek_ms_ >= kScrubSeekMs && scrub_seeked_approx_ != scrub_target_) {
+                scrub_seeked_approx_ = scrub_target_;
+                scrub_last_seek_ms_ = now;
+                player_->SeekApprox(scrub_target_);
+            }
         }
     }
     if (!status_.empty() && motion::NowMs() >= status_until_) {

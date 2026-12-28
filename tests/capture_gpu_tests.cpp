@@ -10,6 +10,7 @@
 #include "support/test_env.h"
 
 #include "ombra/capture.h"
+#include "ombra/dxgi_capture.h"
 #include "ombra/encode_target.h"
 #include "ombra/screenshot.h"
 #include "ombra/util.h"
@@ -89,7 +90,7 @@ private:
         WNDCLASSW wc{};
         wc.lpfnWndProc   = Proc;
         wc.hInstance     = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"OmbraTestFramedWindow";
+        wc.lpszClassName = L"OnsetTestFramedWindow";
         wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         RECT outer{0, 0, kClientW, kClientH};
@@ -361,6 +362,77 @@ TEST_CASE("gpu: a screenshot of the stage texture writes a PNG that decodes to t
     CHECK(std::abs(int(decoded[px + 1]) - int(rgba[1] * 255.0f + 0.5f)) <= 2);
     CHECK(std::abs(int(decoded[px + 0]) - int(rgba[2] * 255.0f + 0.5f)) <= 2);
     CHECK(decoded[px + 3] == 255);  // forced opaque
+}
+
+// The poster's contract (engine.cpp writes one at save time; the Clips grid reads it back):
+// WritePosterPng scales the stage frame to poster width, and the result decodes to that size.
+TEST_CASE("gpu: a poster written from the stage texture scales to poster width and reads back" *
+          doctest::test_suite("gpu")) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    const auto adapter = ResolveEncodeAdapter("auto");
+    REQUIRE(adapter.has_value());
+    Capture capture;
+    REQUIRE(capture.Open(/*capture_cursor=*/false, CaptureTarget{}, adapter->luid));
+
+    const float rgba[4] = {0.85f, 0.20f, 0.45f, 1.0f};
+    capture.FillStageColor(rgba);
+    std::vector<uint8_t> bgra;
+    uint32_t             row_pitch = 0;
+    capture.ReadSlotRegionBGRA(0, 0, 0, capture.Width(), capture.Height(), bgra, row_pitch);
+    capture.ReleaseReadbackStaging();
+    const uint32_t width = capture.Width(), height = capture.Height();
+    capture.Close();
+    REQUIRE(width > 0);
+    REQUIRE(height > 0);
+
+    const std::wstring path = TestOutputPath(L"capture\\poster.png");
+    REQUIRE(EnsureParentDir(path));
+    REQUIRE(WritePosterPng(path, width, height, row_pitch, bgra));
+
+    uint32_t             decoded_w = 0, decoded_h = 0;
+    std::vector<uint8_t> decoded;
+    REQUIRE(ReadPngAsBgra(path, decoded_w, decoded_h, decoded));
+    const uint32_t expect_w = (std::min)(width, 480u);
+    CHECK(decoded_w == expect_w);
+    CHECK(decoded_h == (std::max)(1u, static_cast<uint32_t>((static_cast<uint64_t>(height) * expect_w + width / 2) / width)));
+    const size_t px = (size_t(decoded_h / 2) * decoded_w + decoded_w / 2) * 4;
+    CHECK(std::abs(int(decoded[px + 2]) - int(rgba[0] * 255.0f + 0.5f)) <= 3);
+    CHECK(std::abs(int(decoded[px + 1]) - int(rgba[1] * 255.0f + 0.5f)) <= 3);
+    CHECK(std::abs(int(decoded[px + 0]) - int(rgba[2] * 255.0f + 0.5f)) <= 3);
+    CHECK(decoded[px + 3] == 255);
+}
+
+// The Windows 10 border-free path (dxgi_capture.h): duplication delivers the primary monitor
+// into stage slots at screen size, readback included. Skips where duplication is unavailable
+// (a VM without a display driver stack, a rotated output).
+TEST_CASE("gpu: DXGI duplication captures the primary monitor into stage slots" * doctest::test_suite("gpu")) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    const auto adapter = ResolveEncodeAdapter("auto");
+    REQUIRE(adapter.has_value());
+    DxgiCapture capture;
+    if (!capture.TryOpen(/*capture_cursor=*/false, CaptureTarget{}, adapter->luid)) {
+        MESSAGE("dxgi capture unavailable here: " << capture.FaultReason() << " -- skipped");
+        return;
+    }
+    REQUIRE(capture.Width() > 0);
+    REQUIRE(capture.Height() > 0);
+    CHECK((capture.Width() & 1u) == 0);
+    CHECK((capture.Height() & 1u) == 0);
+    capture.StartCapture();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!capture.HasFrame() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE(capture.HasFrame());
+    REQUIRE(capture.IsHealthy());
+    const auto claim = capture.ClaimSlotForEncoding();
+    std::vector<uint8_t> bgra;
+    uint32_t             row_pitch = 0;
+    capture.ReadSlotRegionBGRA(claim.slot, 0, 0, capture.Width(), capture.Height(), bgra, row_pitch);
+    capture.ReleaseEncodingSlot();
+    capture.ReleaseReadbackStaging();
+    capture.Close();
+    CHECK_FALSE(bgra.empty());
+    CHECK(row_pitch >= capture.Width() * 4);
 }
 
 TEST_CASE("gpu: a monitor thumbnail is a PNG no larger than the requested size" *

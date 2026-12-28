@@ -144,8 +144,9 @@ TEST_CASE("pacer: the first encode waits for the source's first frame") {
     REQUIRE(!ticks.empty());
     CHECK(ticks.front().index == 0);
     CHECK(pacer.FirstFrameWaitTicks() >= 5);
-    CHECK(pacer.TicksSubmitted() == encodes.size());
-    CHECK(pacer.DuplicateTicks() < encodes.size());  // the held ticks don't count as duplicates
+    CHECK(pacer.TicksSubmitted() == ticks.size());       // every tick delivered exactly one AU
+    CHECK(pacer.TicksSubmitted() >= encodes.size());     // duplicates reuse an AU, not an encode
+    CHECK(pacer.DuplicateTicks() < pacer.TicksSubmitted());  // the held ticks don't count as duplicates
 }
 
 TEST_CASE("pacer: a duplicate tick is the same frame again, not the same slot") {
@@ -157,13 +158,36 @@ TEST_CASE("pacer: a duplicate tick is the same frame again, not the same slot") 
     std::this_thread::sleep_for(100ms);
     const uint64_t held = pacer.DuplicateTicks();  // frame 1 claimed over and over
     source.fresh_each_claim.store(true);
-    std::this_thread::sleep_for(150ms);
+    std::this_thread::sleep_for(300ms);  // headroom for a batched duplicate sleep to end first
     pacer.Stop();
 
     REQUIRE(encoder.Encodes().size() > 6);
     for (const auto& e : encoder.Encodes()) CHECK(e.slot == 1);
     CHECK(held > 0);
-    CHECK(pacer.DuplicateTicks() <= held + 1);  // the tick racing the switch may still repeat
+    // The tick racing the switch may still repeat -- plus one burst of owed duplicates emitted
+    // when a batched sleep ends after the switch (their scheduled ticks still held the old frame).
+    CHECK(pacer.DuplicateTicks() <= held + 8);
+}
+
+// A held frame still produces one AU per tick (the ring timeline is per-tick), but only the
+// first duplicate goes through the encoder: later duplicates reuse its skip AU instead of
+// re-encoding the identical picture at the output frame rate.
+TEST_CASE("pacer: a held frame reuses the duplicate AU instead of re-encoding every tick") {
+    FakeSource  source;
+    source.Publish();
+    FakeEncoder encoder;
+    Pacer       pacer;
+    std::atomic<int> callbacks{0};
+    pacer.Start(source, encoder, kFps, [&callbacks](const IVideoEncoder::AccessUnit& au, const Tick&) {
+        CHECK(au.ok);
+        callbacks.fetch_add(1);
+    });
+    std::this_thread::sleep_for(200ms);
+    pacer.Stop();
+
+    CHECK(callbacks.load() >= 6);                       // every tick still delivers an AU
+    CHECK(encoder.Encodes().size() <= 3);               // fresh frame + one real duplicate encode
+    CHECK(pacer.DuplicateTicks() >= encoder.Encodes().size());
 }
 
 TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the wall clock") {
@@ -182,25 +206,33 @@ TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the
     pacer.Stop();
 
     const auto encodes = encoder.Encodes();
-    REQUIRE(encodes.size() >= 10);
+    REQUIRE(encodes.size() >= 2);
     CHECK(pacer.ResyncCount() > 0);
-    uint64_t previous = encodes.front().timestamp;
-    for (size_t i = 1; i < encodes.size(); ++i) {
-        CHECK(encodes[i].timestamp > previous);  // the encoders and the mux need them rising
-        previous = encodes[i].timestamp;
+
+    std::lock_guard<std::mutex> lock(ticks_mutex);
+    REQUIRE(ticks.size() >= 10);
+    uint64_t previous = ticks.front().index;
+    for (size_t i = 1; i < ticks.size(); ++i) {
+        CHECK(ticks[i].index > previous);  // the encoders and the mux need them rising
+        previous = ticks[i].index;
     }
 
     // What the mux plays (index / fps) matches how long the frames really took. Submitting every
-    // frame's index + 1 made this about a third of the real time.
-    const double played_ms = (encodes.back().timestamp - encodes.front().timestamp) * 1000.0 / kFps;
-    const double real_ms   = MsSince(encodes.front().at, encodes.back().at);
-    MESSAGE(encodes.size() << " frames, played " << played_ms << " ms, real " << real_ms << " ms");
+    // frame's index + 1 made this about a third of the real time. Measured on the ticks now:
+    // duplicate ticks reuse the AU, so the encoder (called for the fresh frame and the first
+    // duplicate only) no longer stamps the timeline's end.
+    LARGE_INTEGER qpf{};
+    QueryPerformanceFrequency(&qpf);
+    const double played_ms =
+        static_cast<double>(ticks.back().index - ticks.front().index) * 1000.0 / kFps;
+    const double real_ms =
+        static_cast<double>(ticks.back().qpc - ticks.front().qpc) * 1000.0 / static_cast<double>(qpf.QuadPart);
+    MESSAGE(ticks.size() << " ticks (" << encodes.size() << " encodes), played " << played_ms
+                         << " ms, real " << real_ms << " ms");
     CHECK(played_ms == doctest::Approx(real_ms).epsilon(0.1));
-    CHECK(pacer.TicksSubmitted() == encodes.size());
-
-    std::lock_guard<std::mutex> lock(ticks_mutex);
-    REQUIRE(ticks.size() == encodes.size());
-    CHECK(ticks.back().index == encodes.back().timestamp);  // ring and encoder agree
+    CHECK(pacer.TicksSubmitted() == ticks.size());
+    CHECK(encodes.size() < ticks.size());  // duplicates reused the AU instead of encoding
+    CHECK(encodes.front().timestamp == ticks.front().index);
 }
 
 TEST_CASE("pacer: a source that never delivers still starts encoding after the bound") {
@@ -219,7 +251,8 @@ TEST_CASE("pacer: a source that never delivers still starts encoding after the b
     CHECK(first_ms >= 400.0);
     CHECK(first_ms <= 1500.0);
     CHECK(encodes.front().timestamp == 0);
-    CHECK(encodes.size() >= 10);  // and keeps going: the gate is passed once, not per tick
+    CHECK(pacer.TicksSubmitted() >= 10);  // and keeps going: the gate is passed once, not per tick
+    CHECK(encodes.size() <= 3);           // the undrawn slot's duplicates reuse one encode
 }
 
 TEST_CASE("pacer: Stop returns promptly while waiting for the first frame") {

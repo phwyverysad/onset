@@ -236,7 +236,23 @@ TEST_CASE("i18n: OMBRA_UI_LANG overrides the setting; the pseudo-locale marks ev
     CHECK(std::wstring(TrN(2, L"{0} clip", L"{0} clips")) == Pseudo(L"{0} clips"));
 }
 
-TEST_CASE("i18n: ui.language allows Auto and exactly the languages Ombra has plural rules for") {
+TEST_CASE("i18n: the shipped Thai translation reaches Tr and keeps one plural form") {
+    // th ships in ombra-ui.exe's PO resources (lang/th.po), read from beside this test binary.
+    SetEnvironmentVariableW(L"OMBRA_UI_LANG", nullptr);
+    SetUiLanguage("th");
+    REQUIRE(UiLanguage() == "th");
+    CHECK(std::wstring(Tr(L"Clip saved")) == L"บันทึกคลิปแล้ว");
+    CHECK(std::wstring(Tr(L"Settings")) == L"การตั้งค่า");
+    CHECK(std::wstring(TrF(L"Saved {0} ({1})", {L"x", L"y"})) == L"บันทึก x แล้ว (y)");
+    // Thai has a single plural form: every count takes msgstr[0], never the English plural.
+    CHECK(std::wstring(TrNF(1, L"{0} clip saved", L"{0} clips saved", {L"1"})) == L"บันทึกคลิปแล้ว 1");
+    CHECK(std::wstring(TrNF(7, L"{0} clip saved", L"{0} clips saved", {L"7"})) == L"บันทึกคลิปแล้ว 7");
+    CHECK(std::wstring(TrC(L"date: month, day, time or year", L"{0} {1} {2}")) == L"{1} {0} {2}");
+    SetUiLanguage("en");
+    CHECK(std::wstring(Tr(L"Clip saved")) == L"Clip saved");
+}
+
+TEST_CASE("i18n: ui.language allows Auto and exactly the languages Onset has plural rules for") {
     std::string want = "auto";
     for (const Language& l : KnownLanguages()) want += std::string("|") + l.code;
     const auto& all = AllSettings();

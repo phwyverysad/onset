@@ -238,7 +238,7 @@ TEST_CASE("GOG and Ubisoft: registry installs, scratch key") {
     const fs::path exe = root / "Games" / "Witcher" / "witcher.exe";
     WriteText(exe, "MZ");
 
-    const std::wstring base = L"Software\\OmbraTests\\launchers";
+    const std::wstring base = L"Software\\OnsetTests\\launchers";
     RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
     auto put = [&](const std::wstring& sub, const wchar_t* value, const std::wstring& data) {
         HKEY k = nullptr;
@@ -276,7 +276,7 @@ TEST_CASE("GOG and Ubisoft: registry installs, scratch key") {
     CHECK(ubi[0].name == L"Anno");
     CHECK(ubi[0].source == GameSource::Ubisoft);
 
-    CHECK(ScanGog(HKEY_CURRENT_USER, L"Software\\OmbraTests\\nothing").empty());
+    CHECK(ScanGog(HKEY_CURRENT_USER, L"Software\\OnsetTests\\nothing").empty());
     RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
 }
 

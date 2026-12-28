@@ -557,6 +557,7 @@ std::future<ReplaySaveResults> SaveReplay(const std::vector<SaveContext*>& conte
             auto& result = op->result.monitors[i];
             result.outcome = DoSave(ctx, t_end, folder.empty() ? nullptr : &folder, &result.path,
                                     &result.fell_back, &result.seconds, &result.last_resort);
+            if (result.outcome == SaveOutcome::kSaved && ctx->on_saved) ctx->on_saved(result.path);
             if (op->remaining.fetch_sub(1) != 1) return;
             bool saved = false, incomplete = false;
             for (const auto& monitor : op->result.monitors) {
@@ -600,7 +601,7 @@ void PlaceClipSavedMarker(const std::vector<SaveContext*>& contexts, int64_t qpc
     m.owner = kOmbraMarkerOwner;
     if (contexts.front()->markers->Add(m, kOmbraMarkerKey, MarkerReachAt(contexts, qpc).oldest_qpc) !=
         MarkerTimeline::AddResult::kAdded)
-        Log::Info("markers: no room for Ombra's clip-saved marker");
+        Log::Info("markers: no room for Onset's clip-saved marker");
 }
 
 BookmarkResult PlaceBookmark(const std::vector<SaveContext*>& contexts, int64_t qpc) {

@@ -1075,12 +1075,29 @@ bool CardContainer::QueryTooltip(std::wstring* text, D2D1_POINT_2F* anchor) cons
 
 // --- Tile ---------------------------------------------------------------------------------------
 
+float TileControl::PictureAspect() const {
+    if (thumb_w && thumb_h) return static_cast<float>(thumb_w) / static_cast<float>(thumb_h);
+    if (picture_aspect > 0.0f) return picture_aspect;
+    return 16.0f / 9.0f;
+}
+
+// The picture box for `avail_w` of width: the pictured thing's own aspect, clamped so a sliver of
+// a window (a 32:9 strip, a phone screen) cannot make the tile absurd. Clamped tall, the box
+// narrows and centres instead -- a portrait window still previews portrait, just not enormous.
+D2D1_SIZE_F TileControl::PictureSize(float avail_w) const {
+    const float a = PictureAspect();
+    float       h = avail_w / a;
+    h             = (std::max)(avail_w * 0.42f, (std::min)(avail_w * 0.92f, h));
+    const float w = (std::min)(avail_w, h * a);
+    return D2D1::SizeF(w, w / a);
+}
+
 D2D1_SIZE_F TileControl::Measure(const LayoutConstraints& c, const LayoutContext& ctx) {
     const Sizes z = ctx.theme ? ctx.theme->size : Sizes{};
     const float s = ctx.dpi_scale, w = c.BoundedWidth() ? c.max_w : 200 * s;
     const bool pic = HasPicture();
     const float pad = (pic ? z.space_sm() : z.space_md()) * s;
-    const float thumb = pic ? (w - 2 * pad) * 9 / 16 + z.space_sm() * s : 0.0f;
+    const float thumb = pic ? PictureSize(w - 2 * pad).height + z.space_sm() * s : 0.0f;
     const float text = LineHeight(TypeRole::Label) * s + (detail.empty() ? 0.0f : LineHeight(TypeRole::Caption) * s);
     return D2D1::SizeF(w, 2 * pad + thumb + text + ExtrasHeight(z, s));
 }
@@ -1117,7 +1134,10 @@ void TileControl::Draw(ID2D1DeviceContext* dc, const Theme& t, float s) {
     float y = r.top + pad;
     D2D1_RECT_F mark_box = r;
     if (pic) {
-        const auto box = D2D1::RectF(r.left + pad, y, r.right - pad, y + (r.right - r.left - 2 * pad) * 9 / 16);
+        const float avail_w = r.right - r.left - 2 * pad;
+        const D2D1_SIZE_F psz = PictureSize(avail_w);
+        const float bx = r.left + pad + (avail_w - psz.width) / 2;
+        const auto box = D2D1::RectF(bx, y, bx + psz.width, y + psz.height);
         const float ir = z.radius_control() * s;
         if (!thumb_bgra.empty() && !bitmap_ && thumb_w && thumb_h) {
             const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
@@ -2471,7 +2491,7 @@ float MemoryCard::Flow(ID2D1DeviceContext* dc, const Theme& t, float s, bool dra
         return y + cap + pad;
     }
 
-    // Headline: what Ombra holds, and its share of the machine.
+    // Headline: what Onset holds, and its share of the machine.
     const double total = data.TotalBytes();
     text(FormatMemory(total), TypeRole::Title, x0, title, c.text, trim);
     if (data.sys_total_bytes > 0.0) {
@@ -2490,7 +2510,7 @@ float MemoryCard::Flow(ID2D1DeviceContext* dc, const Theme& t, float s, bool dra
     }
     y += z.space_sm() * s;
 
-    // Composition bar: pills with gaps, sized by share of Ombra's own footprint (a bar against the
+    // Composition bar: pills with gaps, sized by share of Onset's own footprint (a bar against the
     // whole machine would be a 5% sliver). A tiny segment keeps a round pill's width.
     const D2D1_COLOR_F c_video = c.info, c_audio = c.success, c_engine = c.text3;
     const float bar_h = 8 * s;
@@ -2556,7 +2576,7 @@ float MemoryCard::Flow(ID2D1DeviceContext* dc, const Theme& t, float s, bool dra
         y += title;
     }
 
-    // The machine's RAM, with Ombra's slice of it -- answers "can I afford 120 s?".
+    // The machine's RAM, with Onset's slice of it -- answers "can I afford 120 s?".
     if (data.sys_total_bytes > 0.0) {
         divider();
         wchar_t used[16];

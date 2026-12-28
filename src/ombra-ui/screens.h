@@ -167,6 +167,8 @@ struct WindowEntry {
     std::wstring title;
     std::string  process;  // exe filename ("chrome.exe"); what the Monitors card saves as the match
     uint64_t     hwnd = 0;
+    int          width = 0;   // window rect, px: the tile's picture follows this aspect
+    int          height = 0;
     std::wstring image_path;  // the exe's full path: what "Mark as game" stores
     bool         is_game = false;   // the engine's Games list says so (committed decisions)
     bool         not_game = false;
@@ -227,6 +229,8 @@ public:
     // Asks get_status now: after the user starts or stops a recording (shown at once, before the
     // engine's event), and on each engine event.
     virtual void RefreshStatusNow() {}
+    // ui.overlay_in_captures just committed: exclude/include the overlay window itself.
+    virtual void ApplyOverlayInCaptures(bool in_captures) { (void)in_captures; }
     virtual void ShowModal(const std::wstring& title, const std::wstring& msg,
                            bool is_danger, std::function<void()> on_confirm,
                            std::function<void()> on_cancel = nullptr,
@@ -454,7 +458,8 @@ private:
     // couldn't untick the box, so the steps to do it by hand.
     void          OpenExclusiveSheet(bool manual = false);
     ExclusiveView exclusive_;
-    bool HasOffer() const { return !exclusive_.game.empty() || HomeUpdateOffer(update_) != UpdateOffer::None; }
+    // The update plate was removed: only the exclusive-fullscreen notice has an offer now.
+    bool HasOffer() const { return !exclusive_.game.empty(); }
     float        UpdateHeight(float s) const;  // the gap and plate, 0 without an offer
     float        UpdateWidth(float s) const;   // the plate's own width, before matching the hint's
     // The plate's row from `x`, centred on `cy`; returns its width. Measures only without `dc`.
@@ -1487,6 +1492,7 @@ private:
     std::map<uint64_t, MonitorThumbCache> window_thumb_cache_;
     std::set<uint64_t> window_thumb_pending_;
     std::set<uint64_t> window_thumb_fresh_;
+    bool window_icons_pending_ = false;  // app-icon fallback fetch in flight (game_icons_ cache)
     bool windows_show_all_ = false;  // "Show all N windows" expanded
 
     // Same cache contract as monitor_thumb_cache_ above, for BuildAudioPage' "Live now" list
@@ -1576,6 +1582,14 @@ private:
     // value shows immediately and survives a rebuild; SaveAll()/DiscardAll() are the only two places
     // that clear it.
     std::unordered_map<std::string, ombra::JsonValue> pending_changes_;
+    // Where the pending edit was made (rail/sub): the save bar's red pulse shows only once the
+    // user wanders to another page with it unsaved, and shakes once on that transition.
+    int pending_rail_ = -1, pending_sub_ = -1;
+    int shown_rail_ = 0, shown_sub_ = 0;  // the page actually on screen (nav lock reference)
+    bool nav_refused_ = false;            // a switch was refused with edits pending (red frame on)
+    double nav_shake_ms_ = 0;             // when a locked switch last rattled the window
+    bool dirty_away_was_ = false;
+    double dirty_shake_ms_ = 0;  // motion::NowMs() when the away-transition last fired
     // Why the last Save didn't take, shown in the Save bar; the edits stay staged for a retry. Empty
     // once a new Save, edit or Discard moves on.
     std::wstring save_error_;

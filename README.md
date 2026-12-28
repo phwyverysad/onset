@@ -92,8 +92,9 @@ bar. Each event, from a saved clip to a problem, has its own popup and sound swi
 - Quality presets from Low to Ultra, or your own bitrate and rate control
 - Gaming laptops: encodes on the NVIDIA GPU while the game runs there, otherwise on the GPU
   driving the display when it can encode. Your GPU settings and MUX switch are never changed
-- Captures through Windows Graphics Capture, never by hooking the game, so games with anti-cheat
-  record like any other window
+- Captures through Windows Graphics Capture (DXGI Desktop Duplication for monitors on Windows
+  10, where WGC's border can't be turned off), never by hooking the game, so games with
+  anti-cheat record like any other window
 - A game in legacy exclusive fullscreen, which Windows can't record: Home says so and offers the
   fix, and recording pauses instead of saving clips of your desktop
 
@@ -160,10 +161,17 @@ irm https://zyrecx.github.io/ombra/install.ps1 | iex
 > Builds aren't code-signed, so SmartScreen shows "Unknown publisher" when you open the
 > downloaded installer.
 
-**Requirements:** Windows 11. Hardware encoding on an NVIDIA GTX 10 series or newer (driver
-471.41 or newer), an AMD GPU with AMF, or an Intel GPU with Quick Sync; AV1 on RTX 40, RX 7000,
-Ryzen 7040, Intel Arc, Core Ultra and newer (NVIDIA: driver 570 or newer). Any other PC records on
-the CPU.
+**Requirements:** Windows 10 version 2004 (build 19041) or later, including Windows 11. Hardware
+encoding on an NVIDIA GTX 10 series or newer (driver 471.41 or newer), an AMD GPU with AMF, or an
+Intel GPU with Quick Sync; AV1 on RTX 40, RX 7000, Ryzen 7040, Intel Arc, Core Ultra and newer
+(NVIDIA: driver 570 or newer). Any other PC records on the CPU.
+
+On Windows 10, monitor capture uses DXGI Desktop Duplication instead of Windows Graphics
+Capture, so no colored border is drawn around the screen (WGC's borderless switch is Windows 11
+only); the mouse cursor is not included in those recordings. Window and game capture still use
+WGC, whose border shows on the live screen only — it is never in the recording. Capturing one
+app's audio on its own track also needs Windows 11 — on Windows 10, the Desktop track records
+everything instead.
 
 ## Default keys
 

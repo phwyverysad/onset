@@ -13,6 +13,8 @@
 #include "support/nvenc_caps.h"
 #include "support/test_env.h"
 
+#include "ombra-ui/clip_player.h"  // ClipPlayer::HasDecoder (the AV1 guard below)
+
 #include "ombra/audio_tracks.h"
 #include "ombra/clip_file.h"
 #include "ombra/clip_ops.h"
@@ -24,6 +26,7 @@
 #include "ombra/util.h"
 
 #include <windows.h>
+#include <mfapi.h>  // MFVideoFormat_AV1
 
 #include <cmath>
 #include <cwctype>
@@ -157,7 +160,7 @@ TEST_CASE("clip file: a trim starts on the keyframe before the request and keeps
 // doesn't know), 3483 (209), 3500 (210).
 static const char* kSourceMarkers =
     R"({"v":1,"markers":[{"ms":500,"kind":"kill","app":"Tool"},)"
-    R"({"ms":2000,"kind":"game_start","label":"VALORANT","app":"Ombra"},)"
+    R"({"ms":2000,"kind":"game_start","label":"VALORANT","app":"Onset"},)"
     R"({"ms":2183,"kind":"kill","app":"Tool","important":true,"x":7},)"
     R"({"ms":2200,"kind":"death","label":"First blood","app":"Tool"},)"
     R"({"ms":3000,"kind":"ace","app":"Tool"},{"ms":3483,"kind":"round_end","app":"Tool"},)"
@@ -244,13 +247,13 @@ TEST_CASE("clip file: a file's markers read back for showing, oldest first") {
     const std::vector<FileMarker> m =
         ReadFileMarkers(R"({"v":1,"markers":[{"ms":2183,"kind":"kill","app":"Tool","important":true},)"
                         R"({"ms":500,"kind":"ace","label":"Clutch","app":"Tool"},{"kind":"kill"},7,{"ms":-4},)"
-                        R"({"ms":2000,"kind":"game_start","label":"VALORANT","app":"Ombra","important":"yes"}]})");
+                        R"({"ms":2000,"kind":"game_start","label":"VALORANT","app":"Onset","important":"yes"}]})");
     REQUIRE(m.size() == 3);
     CHECK(m[0].at_s == doctest::Approx(0.5));
     CHECK(m[0].type == MarkerType::kGeneric);  // a kind this build doesn't know
     CHECK(m[0].label == "Clutch");
     CHECK(m[1].type == MarkerType::kGameStart);
-    CHECK(m[1].app == "Ombra");
+    CHECK(m[1].app == "Onset");
     CHECK(!m[1].important);
     CHECK(m[2].at_s == doctest::Approx(2.183));
     CHECK(m[2].type == MarkerType::kKill);
@@ -393,11 +396,20 @@ double FrameDistance(const VideoBgra& a, size_t ia, const VideoBgra& b, size_t i
     return sum / (double(w) * h * 4);
 }
 
+// Whether this machine has a usable NVIDIA encoder, mirroring AmfUsable() for the "nvidia"
+// iterations below: an AMD-only box has no NVENC to re-encode on, so those iterations skip
+// (the AMD ones still run) instead of failing on an unavailable adapter.
+bool NvencUsable() {
+    const auto picked = PickEncodeAdapter(EnumerateAdapters(nullptr), "nvidia", {});
+    return picked && picked->backend == EncoderBackend::Nvenc;
+}
+
 // The frame-exact trim: decoded on the GPU, encoded again on the same one. Also decoded into system
 // memory (a decoder without DXVA for the clip) and uploaded, on NVIDIA only to keep the run short.
 TEST_CASE("gpu: a re-encoded trim starts on the exact frame and keeps audio in sync" * doctest::test_suite("gpu")) {
     SeedAmfCapsInProcess();
     for (const char* gpu : {"nvidia", "amd"}) {
+        if (std::string(gpu) == "nvidia" && !NvencUsable()) continue;
         if (std::string(gpu) == "amd" && !AmfUsable()) continue;
         for (VideoCodec codec : {VideoCodec::H264, VideoCodec::AV1})
         for (bool gpu_decode : {true, false}) {
@@ -409,6 +421,9 @@ TEST_CASE("gpu: a re-encoded trim starts on the exact frame and keeps audio in s
             CAPTURE(VideoCodecName(codec));
             CAPTURE(gpu_decode);
             const bool av1 = codec == VideoCodec::AV1;
+            // No AV1 decoder registered (the AV1 Video Extension is absent -- a stock Windows 10
+            // install): the source reader cannot decode the AV1 cases at all, in either decode mode.
+            if (av1 && !ombra_ui::ClipPlayer::HasDecoder(MFVideoFormat_AV1)) continue;
             const std::wstring src = MakeSource(av1 ? L"re_src_av1.mp4" : L"re_src_h264.mp4", codec);
             const std::wstring dst = TestOutputPath(std::wstring(L"clip_file\\re_") + (av1 ? L"av1_" : L"h264_") +
                                                     (gpu[0] == 'n' ? L"nv.mp4" : L"amd.mp4"));
@@ -458,6 +473,10 @@ TEST_CASE("gpu: a re-encoded trim starts on the exact frame and keeps audio in s
 // A padded source (as AMF writes 1080 lines in 1082) re-encodes at its picture size: the padding
 // rows are not carried over as image.
 TEST_CASE("gpu: a re-encode of a padded clip keeps only its picture" * doctest::test_suite("gpu")) {
+    if (!NvencUsable()) {
+        MESSAGE("no NVIDIA adapter: skipped");
+        return;
+    }
     const Av1Fixture& fx = StandardAv1Fixture();
     std::vector<MuxAu> aus;
     for (size_t i = 0; i < fx.aus.size(); ++i) aus.push_back({fx.aus[i].obus, fx.aus[i].key, i});

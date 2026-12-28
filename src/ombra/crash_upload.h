@@ -143,7 +143,7 @@ std::string BuildErrorEnvelope(const std::string& event_id, const std::string& e
 // ---- Release health: one session per UTC day and release, sent once the day is over ----
 //
 // Sentry's crash-free rate and daily active installs per version. A day's session is the worst that
-// happened in it: crashed (a dump of any Ombra process) > abnormal (the engine ended without exiting
+// happened in it: crashed (a dump of any Onset process) > abnormal (the engine ended without exiting
 // and without a dump) > errored (an error event) > exited. No ID, except the install ID as `did` at
 // the usage stop. Sentry takes sessions up to 5 days old; older days are dropped unsent.
 

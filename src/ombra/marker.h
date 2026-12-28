@@ -1,6 +1,6 @@
 // Markers: named moments on the engine's timeline, not in any one file. A file covering a marker's
 // moment gets it, as an MP4 chapter plus an entry in the file's "markers" tag (mux.h), when the
-// marker is Ombra's or the user's, or the file is the user's or the marking app's own.
+// marker is Onset's or the user's, or the file is the user's or the marking app's own.
 #pragma once
 
 #include "ombra/mux.h"
@@ -16,7 +16,7 @@
 namespace ombra {
 
 // What a marker marks (fixed: each type has a themed icon). Apps pick from kGeneric..kLastAppType;
-// the rest only Ombra places.
+// the rest only Onset places.
 enum class MarkerType : uint8_t {
     kGeneric, kKill, kDeath, kAssist, kWin, kLoss, kObjective, kHighlight, kRoundStart, kRoundEnd,
     kClipSaved, kGameStart, kGameEnd,
@@ -26,8 +26,8 @@ inline constexpr MarkerType kLastAppType = MarkerType::kRoundEnd;
 const char* MarkerTypeName(MarkerType type);
 std::optional<MarkerType> ParseMarkerType(std::string_view name);
 inline bool IsOmbraMarkerType(MarkerType type) { return type > kLastAppType; }
-inline constexpr const char* kOmbraMarkerOwner = "Ombra";
-// The timeline keys (MarkerTimeline::Add) whose markers every file gets: Ombra's own, and the user's
+inline constexpr const char* kOmbraMarkerOwner = "Onset";
+// The timeline keys (MarkerTimeline::Add) whose markers every file gets: Onset's own, and the user's
 // (hotkeys.bookmark, PlaceBookmark in save.h). Any other key is an app's, kept to its own files and the user's.
 // Both start with ':', which no app's key does (the engine names those, never from what an app
 // calls itself), so no app passes as either.
@@ -55,7 +55,7 @@ struct Marker {
 };
 
 // The chapter a marker becomes: "Pentakill · LeagueTool", or "Kill · LeagueTool" without a label.
-// Ombra's own read type then detail, without the owner: "Game start · VALORANT", "Clip saved".
+// Onset's own read type then detail, without the owner: "Game start · VALORANT", "Clip saved".
 std::string MarkerChapterTitle(const Marker& marker);
 
 // Where a file's frames sit on the qpc timeline, so a marker lands on the frame at or before it.
@@ -149,7 +149,7 @@ public:
     std::vector<Marker> Between(int64_t from_qpc, int64_t to_qpc) const;
     // What a file from `first_qpc` (its first frame) to `end_qpc` may get: Between, reaching back
     // the lead, kept to the markers its owner may see. `file_app`: the key (as Add's) of the app
-    // whose file it is, which gets its own and Ombra's and the user's; empty: the user's file, which
+    // whose file it is, which gets its own and Onset's and the user's; empty: the user's file, which
     // gets every app's too. MarkersForFile decides which land.
     std::vector<Marker> ForFile(int64_t first_qpc, int64_t end_qpc, std::string_view file_app = {}) const;
     int64_t LeadQpc() const { return lead_qpc_; }
@@ -175,7 +175,7 @@ inline constexpr double kGameMarkerMinSeconds  = 30.0;
 // and no new start placed (a client handing over to the match, a window the game recreates).
 inline constexpr double kGameMarkerJoinSeconds = 120.0;
 
-// Turns the buffer controller's game changes into Ombra's game start and end markers, labelled
+// Turns the buffer controller's game changes into Onset's game start and end markers, labelled
 // with the game's name. Not thread-safe: one caller at a time (the controller's sink).
 class GameMarkers {
 public:

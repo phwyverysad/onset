@@ -1,5 +1,5 @@
 // The toast sounds' resource ids (sounds.rc, linked into ombra-ui only) and their playback.
-// The WAVs are Ombra's own, synthesized by scripts/toast-sounds.py.
+// The WAVs are Onset's own, synthesized by scripts/toast-sounds.py.
 #pragma once
 
 #define OMBRA_RC_SOUND_SUCCESS 301

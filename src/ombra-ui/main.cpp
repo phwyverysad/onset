@@ -16,6 +16,7 @@
 #include "ombra-ui/ui/motion.h"
 #include "ombra-ui/ui/widget.h"
 #include "ombra-ui/driver.h"
+#include "ombra-ui/ui_entry.h"
 
 #include "ombra-ui/setup_screen.h"
 #include "ombra/config.h"
@@ -23,6 +24,7 @@
 #include "ombra/crash.h"
 #include "ombra/i18n.h"
 #include "ombra/log.h"
+#include "ombra/util.h"
 #include "ombra/version.h"
 #include "ombra/paths.h"
 #include "ombra/protocol.h"
@@ -1073,21 +1075,41 @@ int RunSelfTest() {
 }  // namespace
 
 // ombra-ui is WIN32-subsystem with Per-Monitor V2 DPI awareness.
+int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv);
+
 int RunUi() {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-
-    // Only rebind to the console screen buffer when stdout/stderr aren't already pointing
-    // somewhere (e.g. redirected to a file by a test script) -- freopen to CONOUT$
-    // unconditionally would silently discard redirected output.
-    if (GetStdHandle(STD_OUTPUT_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE* fp = nullptr;
-        freopen_s(&fp, "CONOUT$", "w", stdout);
-        freopen_s(&fp, "CONOUT$", "w", stderr);
-    }
-
     wchar_t*     cmdline = GetCommandLineW();
     int          argc    = 0;
     wchar_t**    argv    = CommandLineToArgvW(cmdline, &argc);
+    return RunUiImpl(argc, argv, /*in_engine_thread=*/false, /*free_argv=*/true);
+}
+
+namespace ombra_ui {
+int RunUiEntry(const std::vector<std::wstring>& args, bool in_engine_thread) {
+    std::vector<std::wstring> full;
+    full.reserve(args.size() + 1);
+    full.emplace_back(L"onset");
+    full.insert(full.end(), args.begin(), args.end());
+    std::vector<wchar_t*> ptrs;
+    ptrs.reserve(full.size());
+    for (auto& s : full) ptrs.push_back(s.data());
+    return RunUiImpl(static_cast<int>(ptrs.size()), ptrs.data(), in_engine_thread, false);
+}
+}  // namespace ombra_ui
+
+int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
+    if (!in_engine_thread) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+        // Only rebind to the console screen buffer when stdout/stderr aren't already pointing
+        // somewhere (e.g. redirected to a file by a test script) -- freopen to CONOUT$
+        // unconditionally would silently discard redirected output.
+        if (GetStdHandle(STD_OUTPUT_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS)) {
+            FILE* fp = nullptr;
+            freopen_s(&fp, "CONOUT$", "w", stdout);
+            freopen_s(&fp, "CONOUT$", "w", stderr);
+        }
+    }
 
     // --drive is always an isolated instance: set before Log::Init, the first reader of OMBRA_HOME.
     const bool drive = argv && argc > 1 && std::wstring(argv[1]) == L"--drive";
@@ -1100,13 +1122,13 @@ int RunUi() {
 #ifdef OMBRA_GALLERY_INC
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--gallery") {
         const int rc = ombra_gallery::Run(argc, argv);
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
 #endif
 #ifdef OMBRA_PREVIEW_ONLY
     if (!drive) {
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return 2;
     }
 #endif
@@ -1120,31 +1142,36 @@ int RunUi() {
     }
 
     // Before the first line: toasts are their own processes (T), the rest is the overlay (U).
+    // In an engine thread the process-wide init (tag, log file, crash handler) is the engine's
+    // already: flipping the tag here would relabel the engine's own log lines.
     const bool toast = argv && argc > 1 && std::wstring(argv[1]) == L"--toast";
-    Log::SetProcessTag(toast ? 'T' : 'U');
-    Log::SetThreadName("main");
-    Log::Init();
-    // Toasts start one process per save; their lines carry the pid already, a header each is noise.
-    if (!toast) Log::Info("ombra-ui %s (%s) starting", ombra::AppVersion(), ombra::BuildCommit());
-    ombra::crash::Install("ombra-ui");
+    if (!in_engine_thread) {
+        Log::SetProcessTag(toast ? 'T' : 'U');
+        Log::Init();
+        // Toasts start one process per save; their lines carry the pid already, a header each is noise.
+        if (!toast) Log::Info("ombra-ui %s (%s) starting", ombra::AppVersion(), ombra::BuildCommit());
+        ombra::crash::Install("onset-ui");
+        // Overlay and toasts share the name; whichever starts next reports it (the engine has telemetry
+        // and prunes the dumps; the UI only logs).
+        if (const auto prev = ombra::crash::TakePreviousCrash("onset-ui"))
+            Log::Info("previous ombra-ui run crashed: %s (dump %ls)", prev->reason.c_str(),
+                      prev->dump_name.empty() ? L"none" : prev->dump_name.c_str());
+    }
+    Log::SetThreadName(in_engine_thread ? "ui" : "main");
+    ombra::ApplyPowerSaving();  // overlay/toasts are background work next to the game in front
     // Before any text is built: the overlay's screens and a toast's lines are made once, in the
     // language of this moment (a change applies to the next overlay or toast).
     ombra::SetUiLanguage(ombra::LoadConfig().config.ui_language);
-    // Overlay and toasts share the name; whichever starts next reports it (the engine has telemetry
-    // and prunes the dumps; the UI only logs).
-    if (const auto prev = ombra::crash::TakePreviousCrash("ombra-ui"))
-        Log::Info("previous ombra-ui run crashed: %s (dump %ls)", prev->reason.c_str(),
-                  prev->dump_name.empty() ? L"none" : prev->dump_name.c_str());
 
     if (drive) {
         const int rc = ombra_ui::RunDrive(argc, argv);
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
 
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--selftest") {
         const int rc = RunSelfTest();
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--snapshots") {
@@ -1155,13 +1182,13 @@ int RunUi() {
             std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
             if (!ok) ++fails;
         });
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return fails == 0 ? 0 : 1;
     }
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--overlaytest") {
         const std::wstring out_png = (argc > 2) ? argv[2] : L"out\\ombra_overlay_test.png";
         const int rc = ombra_ui::RunOverlayTest(out_png);
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--toast") {
@@ -1182,7 +1209,7 @@ int RunUi() {
         // --toast <event> --sound-only: the popup's row is off, its sound's on (engine.cpp SpawnToast).
         const bool sound_only = argc == 4 && std::wstring(argv[3]) == L"--sound-only";
         const int rc = ombra_ui::RunToast(event, std::move(waits), info, sound_only);
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
     if (argv && argc > 1 && std::wstring(argv[1]) == L"--toasttest") {
@@ -1203,10 +1230,10 @@ int RunUi() {
         const std::wstring detail = argc > 14 ? argv[14] : L"";
         const int rc = ombra_ui::RunToastTest(out_png, event, compact, seconds, alpha, scale, app, clips, title, game, bar, reason,
                                               detail);
-        LocalFree(argv);
+        if (free_argv) LocalFree(argv);
         return rc;
     }
-    if (argv) LocalFree(argv);
+    if (argv) if (free_argv) LocalFree(argv);
 
     PipeClient  client;
     std::string fatal_reason;
@@ -1232,6 +1259,8 @@ int RunUi() {
     return 0;
 }
 
+#ifndef OMBRA_UI_NO_ENTRY  // merged into onset.exe: the engine's wWinMain dispatches --ui here
 int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     return RunUi();
 }
+#endif
