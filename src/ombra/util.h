@@ -16,11 +16,12 @@ int64_t QpcNow();
 int64_t QpcFrequency();
 
 // Asks Windows to treat this process as background work (power throttling / EcoQoS execution
-// speed): the scheduler may run it at lower speed/power when it is not on the critical path,
-// which is exactly the resident recorder between key presses. Windows lifts the throttle on its
-// own when the work demands it, so capture pacing is unaffected. Logged once; a refusal (an old
-// API on some SKU) never stops the caller.
-void ApplyPowerSaving();
+// speed) while `enabled`, or clears that request when off: the scheduler may run it at lower
+// speed/power when it is not on the critical path, which is exactly the resident recorder between
+// key presses. Windows lifts the throttle on its own when the work demands it, so capture pacing
+// is unaffected. Logged once per state change; a refusal (an old API on some SKU) never stops the
+// caller.
+void ApplyPowerSaving(bool enabled);
 
 // The exe a process was started from, of any length; empty when it can't be asked. By id it opens
 // the process with PROCESS_QUERY_LIMITED_INFORMATION, which Windows also grants for a game under

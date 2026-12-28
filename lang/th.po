@@ -3759,6 +3759,18 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr "การแคปหน้าจอเห็นหน้าต่างโอเวอร์เลย์: คลิปของ Onset เอง, OBS และ Discord"
 
 #: src/ombra-ui/screens.cpp
+msgid "Power"
+msgstr "การใช้พลังงาน"
+
+#: src/ombra-ui/screens.cpp
+msgid "Power saving"
+msgstr "ประหยัดพลังงาน"
+
+#: src/ombra-ui/screens.cpp
+msgid "Runs Onset as background work between captures, so Windows can schedule it at lower power (EcoQoS). Recordings stay the same. Off keeps full-speed CPU scheduling, for benchmarking or troubleshooting."
+msgstr "ให้ Onset ทำงานเป็นงานพื้นหลังระหว่างการบันทึก Windows จึงอาจจัดสรรพลังงานให้ต่ำลง (EcoQoS) คลิปที่บันทึกยังเหมือนเดิม หากปิดไว้ CPU จะทำงานเต็มความเร็ว เหมาะกับการทดสอบหรือแก้ปัญหา"
+
+#: src/ombra-ui/screens.cpp
 msgid "Setup"
 msgstr "การตั้งค่าเริ่มต้น"
 
@@ -5261,4 +5273,3 @@ msgstr "เมื่อวาน {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-

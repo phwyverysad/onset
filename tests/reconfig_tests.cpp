@@ -511,4 +511,41 @@ TEST_CASE("supervisor: a minimized One window target is waited for, not encoded 
     sup.Stop();
 }
 
+namespace {
+bool ExecutionSpeedThrottleOn() {
+    PROCESS_POWER_THROTTLING_STATE st{};
+    st.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    if (!GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st, sizeof(st))) return false;
+    return (st.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0;
+}
+}  // namespace
+
+TEST_CASE("reconfig: engine.power_saving applies or clears the EcoQoS throttle live") {
+    constexpr size_t kMb = 1024 * 1024;
+    Ring video;
+    video.Init(1 * kMb, 64 * 1024);
+    PipelineSupervisor sup(60, 10000, 2, &video);
+    sup.SetArmed(false);  // no generation to build: nothing touches the GPU
+    BufferController controller(&sup);
+    Config cfg{};
+    CHECK(cfg.engine_power_saving);  // on by default
+    SaveContext save_ctx;
+    save_ctx.ring = &video;
+
+    JsonValue off = JsonValue::MakeObject();
+    off.Set("engine.power_saving", JsonValue::MakeBool(false));
+    REQUIRE(ApplyLiveConfig(cfg, off, sup, controller, save_ctx, video).ok);
+    CHECK_FALSE(cfg.engine_power_saving);
+    CHECK_FALSE(ExecutionSpeedThrottleOn());
+
+    JsonValue on = JsonValue::MakeObject();
+    on.Set("engine.power_saving", JsonValue::MakeBool(true));
+    REQUIRE(ApplyLiveConfig(cfg, on, sup, controller, save_ctx, video).ok);
+    CHECK(cfg.engine_power_saving);
+    CHECK(ExecutionSpeedThrottleOn());
+
+    ApplyPowerSaving(false);  // leave the test process unthrottled
+    CHECK_FALSE(ExecutionSpeedThrottleOn());
+}
+
 }  // namespace ombra::test

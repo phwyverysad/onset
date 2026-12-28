@@ -3716,6 +3716,18 @@ msgid "Screen capture sees the overlay window: Onset's own recordings, OBS and D
 msgstr ""
 
 #: src/ombra-ui/screens.cpp
+msgid "Power"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Power saving"
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
+msgid "Runs Onset as background work between captures, so Windows can schedule it at lower power (EcoQoS). Recordings stay the same. Off keeps full-speed CPU scheduling, for benchmarking or troubleshooting."
+msgstr ""
+
+#: src/ombra-ui/screens.cpp
 msgid "Setup"
 msgstr "初始设置"
 

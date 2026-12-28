@@ -4,6 +4,7 @@
 
 #include <cwchar>  // wcstol (OsBuildNumber)
 #include <iterator>
+#include <mutex>
 #include <vector>
 
 namespace ombra {
@@ -40,16 +41,24 @@ int64_t QpcFrequency() {
     return li.QuadPart;
 }
 
-void ApplyPowerSaving() {
+void ApplyPowerSaving(bool enabled) {
+    // The engine and the UI thread both call this; only a real state change touches Windows or
+    // the log. -1 = never set, 0 = off, 1 = on.
+    static std::mutex m;
+    static int        applied = -1;
+    const int         want    = enabled ? 1 : 0;
+    std::lock_guard<std::mutex> lock(m);
+    if (applied == want) return;
+    applied = want;
     PROCESS_POWER_THROTTLING_STATE state{};
     state.Version     = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
     state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-    state.StateMask   = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    state.StateMask   = enabled ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0;
     if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state))) {
-        Log::Warn("power saving (EcoQoS) not applied: err=%lu", GetLastError());
+        Log::Warn("power saving (EcoQoS) %s not applied: err=%lu", enabled ? "on" : "off", GetLastError());
         return;
     }
-    Log::Info("power saving (EcoQoS) on");
+    Log::Info("power saving (EcoQoS) %s", enabled ? "on" : "off");
 }
 
 std::wstring ProcessImagePath(HANDLE process) {

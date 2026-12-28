@@ -237,7 +237,7 @@ inline constexpr const char* kUsageSettingsSent[] = {
     "ui.toast_on_save", "ui.toast_on_buffer_toggle", "ui.toast_on_record", "ui.toast_on_screenshot",
     "ui.toast_on_bookmark", "ui.toast_on_problem", "ui.toast_sound_on_save", "ui.toast_sound_on_record",
     "ui.toast_sound_on_screenshot", "ui.toast_sound_on_bookmark", "ui.toast_sound_on_buffer_toggle", "ui.toast_sound_on_problem", "ui.screen_frame", "ui.panels", "ui.memory_card", "ui.card_borders",
-    "audio.full_mix_track", "audio.per_app_mode", "updates.check", "updates.auto_install", "updates.addons", "engine.telemetry", "record.start_back",
+    "audio.full_mix_track", "audio.per_app_mode", "updates.check", "updates.auto_install", "updates.addons", "engine.telemetry", "engine.power_saving", "record.start_back",
     "capture.framerate", "encode.bitrate_kbps", "encode.max_bitrate_kbps", "encode.cq", "encode.keyframe_sec",
     "buffer.max_bytes", "audio.bitrate_kbps", "log.max_bytes", "ui.screen_frame_radius",
     "ui.screen_frame_thickness", "buffer.seconds", "encode.preset", "encode.quality_preset", "capture.mode",
@@ -245,7 +245,7 @@ inline constexpr const char* kUsageSettingsSent[] = {
     "buffer.storage", "audio.codec", "save.overlap_policy", "hotkeys.backend", "ui.theme", "ui.accent",
     "ui.panel_position", "ui.panel_attach", "ui.screen_frame_color", "ui.rail_position", "ui.home_layout", "ui.corners",
     "log.level", "ui.font", "ui.language", "ui.density", "ui.toast_position", "ui.toast_attach", "ui.toast_with_panel", "ui.toast_style",
-    "ui.toast_details", "ui.toast_time_bar", "ui.toast_animate", "ui.toast_duration", "ui.toast_in_captures", "developer.addons"};
+    "ui.toast_details", "ui.toast_time_bar", "ui.toast_animate", "ui.toast_duration", "ui.toast_in_captures", "ui.overlay_in_captures", "developer.addons"};
 // Sent only as whether they differ from the default (`<key>.changed`): typed or picked by the user.
 inline constexpr const char* kUsageSettingsChangedOnly[] = {"output.filename", "hotkeys.save_replay",
                                                             "hotkeys.toggle_buffer", "hotkeys.toggle_record", "hotkeys.bookmark",

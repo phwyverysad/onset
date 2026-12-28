@@ -321,7 +321,9 @@ const FieldFormEntry kFieldForms[] = {
     { "encode.video_codec",        FieldForm::Custom }, // Codec card's header (BuildAdvancedEncoderPage)
     // Inside the Codec card, only when the staged GPU's AV1 can't code the recorded size exactly.
     { "encode.amf_av1_unaligned",  FieldForm::Custom },
+    { "ui.overlay_in_captures",    FieldForm::Custom },    // Overlay card (BuildAdvancedSystemPage)
     { "engine.telemetry",          FieldForm::Custom },
+    { "engine.power_saving",       FieldForm::Custom },    // Power card (BuildAdvancedSystemPage)
     { "updates.check",             FieldForm::Custom },    // Updates card (BuildAdvancedSystemPage)
     { "updates.auto_install",      FieldForm::Custom },
     { "diagnostics.sharing",       FieldForm::Custom },    // a LevelDetail (BuildAdvancedSystemPage)
@@ -4572,6 +4574,18 @@ void SettingsScreen::BuildAdvancedSystemPage() {
         card->rows.push_back(row_of(L"Show overlay in recordings",
                                     L"Screen capture sees the overlay window: " OMBRA_PRODUCT_NAME
                                     "'s own recordings, OBS and Discord.",
+                                    {switch_for(*spec, true)}));
+        sec.AddRow(card);
+    }
+
+    // Power saving: Windows power throttling (EcoQoS) for the whole process, applied live on Save.
+    if (const FieldSpec* spec = FindSpecIn(specs_, "engine.power_saving"); spec && spec->implemented) {
+        auto card = std::make_shared<CardContainer>();
+        card->title = ombra::Tr(L"Power");
+        card->rows.push_back(row_of(L"Power saving",
+                                    L"Runs " OMBRA_PRODUCT_NAME " as background work between captures, so Windows can "
+                                    L"schedule it at lower power (EcoQoS). Recordings stay the same. Off keeps "
+                                    L"full-speed CPU scheduling, for benchmarking or troubleshooting.",
                                     {switch_for(*spec, true)}));
         sec.AddRow(card);
     }

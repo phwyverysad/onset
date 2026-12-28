@@ -1158,10 +1158,14 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
                       prev->dump_name.empty() ? L"none" : prev->dump_name.c_str());
     }
     Log::SetThreadName(in_engine_thread ? "ui" : "main");
-    ombra::ApplyPowerSaving();  // overlay/toasts are background work next to the game in front
     // Before any text is built: the overlay's screens and a toast's lines are made once, in the
     // language of this moment (a change applies to the next overlay or toast).
-    ombra::SetUiLanguage(ombra::LoadConfig().config.ui_language);
+    const auto ui_config = ombra::LoadConfig();
+    // Overlay/toasts are background work next to the game in front. A child process and the
+    // engine's UI thread follow the configured setting; the engine itself applied it at startup
+    // and applies changes live (reconfig.cpp), so repeating it here is a no-op unless it changed.
+    ombra::ApplyPowerSaving(ui_config.config.engine_power_saving);
+    ombra::SetUiLanguage(ui_config.config.ui_language);
 
     if (drive) {
         const int rc = ombra_ui::RunDrive(argc, argv);

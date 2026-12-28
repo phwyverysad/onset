@@ -1302,7 +1302,7 @@ int RunEngine(int argc, wchar_t** argv) {
         }
     }
     LogRssStage("after init_apartment");
-    ApplyPowerSaving();  // resident between key presses: background QoS, lifted by Windows under load
+    ApplyPowerSaving(cfg.engine_power_saving);  // resident between key presses: background QoS, lifted by Windows under load
 
     // Budget in bytes, not seconds, since bitrate is variable (ComputeRingSizing: seconds *
     // max_bitrate * 1.3, plus pin-time overshoot). Shared with PreviewConfig so the projected and

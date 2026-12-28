@@ -195,6 +195,14 @@ struct SettingMeta {
       "like saves and restarts, to CSV files in %LOCALAPPDATA%\\" OMBRA_INSTALL_ID "\\telemetry. Nothing leaves " \
       "your machine.", \
       "A few MB of disk per day, capped at 50 MB total.") \
+    /* util.h ApplyPowerSaving: Windows process power throttling (EcoQoS execution speed), applied at
+       startup (engine.cpp) and live when a Save changes it (reconfig.cpp). */ \
+    X(engine_power_saving, "engine.power_saving", true, Tier::Advanced, "System", \
+      "", "", ApplyTier::Free, true, \
+      "Power saving", \
+      "Runs " OMBRA_PRODUCT_NAME " as background work between captures, so Windows can schedule it at lower " \
+      "power (EcoQoS). Recordings stay the same.", \
+      "Off keeps full-speed CPU scheduling, for benchmarking or troubleshooting.") \
     /* Written by the Record card's Now / N s ago picker, not a Settings row (screens.cpp). */ \
     X(record_start_back, "record.start_back", false, Tier::Common, "Recording", \
       "", "", ApplyTier::Free, true, \

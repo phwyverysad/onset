@@ -291,6 +291,8 @@ LiveApplyResult ApplyLiveConfig(Config& live_cfg, const JsonValue& patch_json,
     const std::string prev_accent = live_cfg.ui_accent, prev_theme = live_cfg.ui_theme;
 
     SetWindowsAutostart(working.engine_autostart);
+    if (working.engine_power_saving != live_cfg.engine_power_saving)
+        ApplyPowerSaving(working.engine_power_saving);
     Log::SetLevel(ParseLogLevel(working.log_level));
     Log::EnablePruning(static_cast<size_t>(working.log_max_bytes));
     // The change is live either way, so ok stays true; the error says it won't survive a restart.
