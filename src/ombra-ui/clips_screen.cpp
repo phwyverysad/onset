@@ -1281,17 +1281,20 @@ void ClipsScreen::OpenClip(int index) {
     track_on_.assign(track_names_.size(), true);
     if (player_) {
         const bool av1 = info.codec == ombra::VideoCodec::AV1, hevc = info.codec == ombra::VideoCodec::HEVC;
-        // The installer ships its own decoder transcoder (decoder\ffmpeg.exe), so AV1/HEVC clips
-        // need no Windows codec extension: they are previewed through a cached H.264 copy. The
-        // Store-extension button only appears in builds that carry no transcoder.
+        // AV1/HEVC play natively when Windows has a decoder for it — that opens the clip at once.
+        // The installer's own transcoder (decoder\ffmpeg.exe) stands in when Windows has no
+        // decoder, and also takes over automatically if the native decoder fails mid-clip
+        // (ClipPlayer::Tick -> StartPreviewFallback). The Store-extension button only appears in
+        // builds that carry no transcoder.
         const bool bundled_preview = (av1 || hevc) && ClipPlayer::PreviewFallbackAvailable();
-        if (info_ok && (av1 || hevc) && !bundled_preview &&
-            !ClipPlayer::HasDecoder(av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC)) {
+        const bool system_decoder =
+            info_ok && (av1 || hevc) && ClipPlayer::HasDecoder(av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC);
+        if (info_ok && (av1 || hevc) && !bundled_preview && !system_decoder) {
             needs_extension_ = info.codec;
             store_btn_.label = Tr(hevc ? L"Get the HEVC Video Extensions" : L"Get the AV1 Video Extension");
             player_->Close();
         } else {
-            player_->Open(c.path, info_ok && bundled_preview);
+            player_->Open(c.path, info_ok && bundled_preview && !system_decoder);
             player_->SetLoop(0.0, 0.0);
         }
     }
