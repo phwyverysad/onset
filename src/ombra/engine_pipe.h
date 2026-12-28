@@ -153,9 +153,12 @@ public:
     AudioSourceBoard board;
 
     void Post(std::vector<AudioSourceSpec> specs) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        pending_ = std::move(specs);
-        has_pending_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            pending_ = std::move(specs);
+            has_pending_.store(true, std::memory_order_release);
+        }
+        Wake();
     }
     bool HasPending() const { return has_pending_.load(std::memory_order_acquire); }
     std::optional<std::vector<AudioSourceSpec>> Take() {
@@ -165,9 +168,17 @@ public:
         pending_.reset();
         return out;
     }
+    // Waits up to `timeout` for Post() or Wake() (or spurious wake): the watcher sleeps here
+    // between polls instead of slicing a sleep into four extra wakeups.
+    void WaitForChange(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait_for(lock, timeout);
+    }
+    void Wake() { changed_.notify_all(); }
 
 private:
     std::mutex                                  mutex_;
+    std::condition_variable                     changed_;
     std::optional<std::vector<AudioSourceSpec>> pending_;
     std::atomic<bool>                           has_pending_{false};
 };

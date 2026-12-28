@@ -48,6 +48,8 @@ public:
     SlotClaim ClaimSlotForEncoding() override;
     void      ReleaseEncodingSlot() override { encoding_slot_.store(kNoSlot, std::memory_order_release); }
     bool      HasFrame() const override { return has_frame_.load(std::memory_order_acquire); }
+    // Signaled by Loop whenever a desktop frame is published (capture_source.h's FrameEvent).
+    void*     FrameEvent() const override { return frame_event_; }
 
     bool     SizeChanged() const override { return pending_resize_.Changed(); }
     uint32_t PendingWidth() const override { return pending_resize_.Width(); }
@@ -136,6 +138,7 @@ private:
     std::atomic<bool> faulted_{false};
     std::string       health_issue_ = "healthy";
     std::thread       thread_;
+    HANDLE            frame_event_ = nullptr;  // auto-reset, set by Loop after a publish; closed in Close()
 };
 
 }  // namespace ombra

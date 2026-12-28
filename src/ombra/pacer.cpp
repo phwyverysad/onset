@@ -15,10 +15,36 @@ int64_t QpcNow() {
     QueryPerformanceCounter(&li);
     return li.QuadPart;
 }
+
+// A steady-clock deadline as a relative 100 ns waitable-timer due time: negative = relative, never
+// 0 (0 would be treated as already-expired-and-cancel: some builds fire it immediately without
+// waiting), rounded toward the passed deadline.
+LONGLONG DueFromNow(std::chrono::steady_clock::time_point target) {
+    const auto now = std::chrono::steady_clock::now();
+    if (target <= now) return -1;
+    const auto rel_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(target - now).count();
+    LONGLONG due = -(static_cast<LONGLONG>(rel_ns / 100));
+    return due == 0 ? -1 : due;
+}
+
+// Arms the manual-reset high-resolution timer to fire at `target`. False if SetWaitableTimerEx
+// refused (rare: resource exhaustion, a handle gone bad across a sleep/resume); the caller falls
+// back to a plain sleep for that wait and counts it, never logs here (hot path).
+bool ArmTimer(HANDLE timer, std::chrono::steady_clock::time_point target) {
+    if (!timer) return false;
+    LARGE_INTEGER due;
+    due.QuadPart = DueFromNow(target);
+    return SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0) != FALSE;
+}
 }  // namespace
 
 void Pacer::Start(ICaptureSource& capture, IVideoEncoder& encoder, uint32_t fps, AuCallback cb,
                    PreEncodeCallback pre_encode_cb, FrameScaler* scaler) {
+    // Both auto-reset, created before the thread that waits on them starts. Closed in the
+    // destructor, after Stop() has joined the thread.
+    if (!stop_event_) stop_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!wake_event_.load(std::memory_order_acquire))
+        wake_event_.store(CreateEventW(nullptr, FALSE, FALSE, nullptr), std::memory_order_release);
     running_.store(true);
     thread_ = std::thread(&Pacer::Run, this, &capture, &encoder, fps, std::move(cb),
                            std::move(pre_encode_cb), scaler);
@@ -26,40 +52,22 @@ void Pacer::Start(ICaptureSource& capture, IVideoEncoder& encoder, uint32_t fps,
 
 void Pacer::Stop() {
     running_.store(false);
+    if (void* stop = stop_event_) SetEvent(static_cast<HANDLE>(stop));
     if (thread_.joinable()) thread_.join();
 }
 
-void Pacer::WaitUntilNextTick(std::chrono::steady_clock::time_point target) {
-    using clock = std::chrono::steady_clock;
-    if (timer_handle_) {
-        const auto now = clock::now();
-        if (target > now) {
-            const auto rel_ns =
-                std::chrono::duration_cast<std::chrono::nanoseconds>(target - now).count();
-            LARGE_INTEGER due;
-            // Negative due time = relative, in 100ns units. Must be non-zero or the timer is
-            // treated as already-expired-and-cancel, which on some builds fires immediately
-            // without actually waiting — round up to at least 1 tick (100ns).
-            due.QuadPart = -(static_cast<LONGLONG>(rel_ns / 100));
-            if (due.QuadPart == 0) due.QuadPart = -1;
-            // The return value used to
-            // go unchecked -- on failure the MANUAL_RESET timer stays in whatever state it was
-            // already in (unsignaled on the very first tick, since it was just created), so the
-            // unconditional WaitForSingleObject(..., INFINITE) below would block forever, and so
-            // would Stop()'s thread_.join() waiting on this thread to notice running_ went false. No
-            // log/lock on this path (this file's own per-tick rule) -- count it and fall back to a
-            // plain sleep for this one tick instead, same as the no-high-res-timer branch below.
-            if (SetWaitableTimerEx(static_cast<HANDLE>(timer_handle_), &due, 0, nullptr, nullptr,
-                                    nullptr, 0)) {
-                WaitForSingleObject(static_cast<HANDLE>(timer_handle_), INFINITE);
-            } else {
-                ++timer_arm_failures_;
-                std::this_thread::sleep_until(target);
-            }
-        }
-    } else {
-        std::this_thread::sleep_until(target);
+void Pacer::Wake() {
+    if (void* wake = wake_event_.load(std::memory_order_acquire)) SetEvent(static_cast<HANDLE>(wake));
+}
+
+Pacer::~Pacer() {
+    Stop();
+    if (stop_event_) {
+        CloseHandle(static_cast<HANDLE>(stop_event_));
+        stop_event_ = nullptr;
     }
+    if (void* wake = wake_event_.exchange(nullptr, std::memory_order_acq_rel))
+        CloseHandle(static_cast<HANDLE>(wake));
 }
 
 void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, AuCallback cb,
@@ -97,35 +105,104 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
                   "(CreateWaitableTimerExW high-res flag unsupported)");
     }
 
-    uint64_t   last_frame = 0;  // SlotClaim::frame of the previous claim; 0 = nothing published
-    uint64_t   tick_index = 0;
-    // The previous duplicate tick's AU, encoded from the same picture this tick claims again.
-    // Re-submitting an identical picture only re-produces that skip AU (zero residual against the
-    // same reference), so later duplicate ticks hand the ring the cached bytes instead of paying
-    // a scaler/encoder round-trip per tick at the output frame rate. Cleared by any fresh frame
-    // and never holds a keyframe (re-emitting an IDR per duplicate tick would bloat the ring).
-    //
-    // H.264 only: an AV1 or HEVC decoder rejects an AU whose bytes repeat the previous one
-    // (identical frame number / OBU frame id: "Error parsing frame header", and Media Foundation
-    // fails with MF_E_INVALID_STREAM_DATA), so those codecs encode every duplicate tick into a
-    // fresh frame and neither the cache nor the burst sleep applies to them.
-    std::vector<uint8_t> dup_au;
-    bool                 have_dup_au = false;
-    const bool           replay_ok = encoder->Codec() == VideoCodec::H264;
-    // Duplicate runs batch their sleeps: instead of waking every period to re-emit the cached
-    // AU, sleep through a few periods at once (capped ~100 ms so Stop and fault detection stay
-    // prompt) and emit the owed duplicates in one burst on the same tick grid.
+    HANDLE stop_event  = static_cast<HANDLE>(stop_event_);
+    HANDLE wake_event  = wake_event_.load(std::memory_order_acquire);
+    // The source's "a new frame was published" event, when it has one: lets a held run sleep until
+    // the screen actually changes instead of waking every period to discover it didn't. Null for
+    // sources without one (test fakes): a held run then just batches its sleeps on the timer.
+    HANDLE frame_event = capture->FrameEvent();
+
+    uint64_t   last_frame      = 0;  // SlotClaim::frame of the previous claim
+    bool       have_last_frame = false;  // false until the first claim: it always encodes
+    uint64_t   tick_index      = 0;  // the next tick's CFR index
+    // The output timeline's wall clock. `tick_index` is due at `tick_time`; every tick emitted —
+    // encoded or held — moves both on by one period. A held run advances the grid in one step
+    // when it wakes (see below), so tick_index / tick_time stay locked to real time however long
+    // the loop slept.
+    clock::time_point tick_time = clock::now();
+    const clock::time_point first_frame_deadline = tick_time + kFirstFrameWait;
+    bool       waiting_for_first_frame = true;
+    bool       first_record = true;
+    // The previous tick repeated the picture before it. Nothing has changed on screen: the next
+    // ticks are held (no scaler, no encoder, no AU bytes) until the source publishes a new frame.
+    bool       holding = false;
+
+    // A held run batches its sleeps: instead of waking every period to re-submit the same
+    // picture, sleep through up to ~100 ms of ticks in one wait (capped so screenshot, preset and
+    // health checks stay prompt, and bounded by `batch_periods` at high frame rates) and emit the
+    // owed held ticks in one burst on the same tick grid. A new frame wakes the wait at once
+    // through the source's frame event.
     const int batch_periods =
         static_cast<int>((std::clamp)(int64_t{100'000'000} / period.count(), int64_t{1}, int64_t{32}));
+    // A wake after a stall of minutes (suspend/resume) must not materialise an hour of held
+    // descriptors in one burst: at most a minute's worth are emitted, the rest is a resync-style
+    // advance of the grid (counted as dropped ticks, the picture holds across the gap anyway).
+    const uint64_t max_hold_burst = static_cast<uint64_t>(fps) * 60;
     LARGE_INTEGER qpf{};
     QueryPerformanceFrequency(&qpf);
     const int64_t period_qpc = (std::max)(int64_t{1}, qpf.QuadPart / static_cast<int64_t>(fps));
-    clock::time_point next_tick = clock::now();
-    const clock::time_point first_frame_deadline = next_tick + kFirstFrameWait;
-    bool       waiting_for_first_frame = true;
-    bool       first_record = true;
 
     uint32_t preset_seq = 0;
+
+    // Waits until `target` on the high-resolution timer, returning early on Stop(). False when the
+    // loop was asked to stop. (The timer's own arm failure falls back to a plain sleep for that
+    // one wait and counts it — see TimerArmFailures.)
+    auto wait_until = [&](clock::time_point target) -> bool {
+        if (timer && ArmTimer(timer, target)) {
+            HANDLE handles[2];
+            DWORD  n = 0;
+            if (stop_event) handles[n++] = stop_event;
+            handles[n++] = timer;
+            const DWORD r = WaitForMultipleObjects(n, handles, FALSE, INFINITE);
+            if (stop_event && r == WAIT_OBJECT_0) return false;
+            return running_.load(std::memory_order_relaxed);
+        }
+        if (timer) ++timer_arm_failures_;
+        std::this_thread::sleep_until(target);
+        return running_.load(std::memory_order_relaxed);
+    };
+
+    // Waits through a held picture: returns on a new frame (frame_event), a Wake() request, Stop,
+    // or at `deadline` (the end of this held batch). The timer is armed at the deadline; without
+    // one (no timer handle, or arming failed) the wait uses a plain timeout instead.
+    auto wait_hold = [&](clock::time_point deadline) {
+        bool timer_armed = ArmTimer(timer, deadline);
+        if (timer && !timer_armed) ++timer_arm_failures_;
+        HANDLE handles[4];
+        DWORD  n = 0;
+        if (stop_event) handles[n++] = stop_event;
+        if (frame_event) handles[n++] = frame_event;
+        if (wake_event) handles[n++] = wake_event;
+        if (timer_armed) handles[n++] = timer;
+        if (n == 0) {
+            std::this_thread::sleep_until(deadline);
+            return;
+        }
+        DWORD timeout = INFINITE;
+        if (!timer_armed) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock::now()).count();
+            timeout = left > 0 ? static_cast<DWORD>(left) : 0;
+        }
+        WaitForMultipleObjects(n, handles, FALSE, timeout);
+    };
+
+    // Emits one held tick on the timeline: no scaler, no encoder, no AU bytes. The muxer times
+    // video by tick index and holds the previous sample's picture across the delta, so all the
+    // ring needs is the descriptor (ring.Append with length 0, repeated).
+    const IVideoEncoder::AccessUnit held_au{nullptr, 0, false, true};
+    auto emit_held = [&](uint64_t index, int64_t qpc) {
+        if (recorder_) {
+            FlightRecord br;
+            br.flags |= FlightRecord::kDuplicate;
+            br.qpc = qpc;
+            recorder_->Push(br);
+        }
+        const Tick t{index, qpc, true};
+        cb(held_au, t);
+        ++duplicate_ticks_;
+        ++ticks_submitted_;
+    };
+
     while (running_.load(std::memory_order_relaxed)) {
         // Between two encodes and before the wait, so the change (0.1-0.6 ms on NVENC) comes out of
         // the tick's slack, not its encode time. Tried once per new value: a refused one waits for
@@ -144,98 +221,139 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
             }
         }
 
-        FlightRecord rec;  // this tick's line in the flight recorder, pushed once it's encoded
-        const auto now = clock::now();
-        if (now > next_tick) {
-            ++late_ticks_;  // already past deadline before we even waited
-            rec.flags |= FlightRecord::kLate;
-        }
+        FlightRecord rec;  // this tick's line in the flight recorder, pushed once it's encoded/held
 
-        // If the pacer has fallen more than a full period behind (a stall — GPU contention, a
-        // debugger pause, whatever), waiting for next_tick would return instantly for every
-        // backlogged tick and burst-submit them to "catch up." That bunches frames instead of
-        // dropping them, which breaks the frames<->wall-time relationship the ring's save window
-        // depends on. Resync instead: drop the backlog, count it, and resume on the next tick of the
-        // same grid. tick_index skips the dropped ticks too, so the frame before the gap plays
-        // through it: the mux times video by index and audio by QPC, and an index that only counted
-        // submitted frames made an overloaded encoder's clips sped up and out of sync.
-        if (now > next_tick + period) {
-            const auto skipped = (now - next_tick) / period + 1;
-            next_tick += skipped * period;
-            if (!waiting_for_first_frame) tick_index += static_cast<uint64_t>(skipped);
-            ++resync_count_;
-            rec.flags |= FlightRecord::kResync;
-            rec.skipped = static_cast<uint8_t>(std::min<int64_t>(skipped, 255));
-        }
-        WaitUntilNextTick(next_tick);
-
-        const auto woke = clock::now();
-        const double overshoot_ms = std::chrono::duration<double, std::milli>(woke - next_tick).count();
-        wait_overshoot_ms_.Record(overshoot_ms);
-        rec.overshoot_us = static_cast<uint16_t>(std::clamp(overshoot_ms * 1000.0, 0.0, 65535.0));
-
-        // DXGI_ERROR_DEVICE_REMOVED/RESET and "WGC item closed" are recoverable at
-        // runtime, never a die() here. Checked once per tick (cheap — see Capture::IsHealthy's
-        // comment) so a fault is caught before this tick claims a slot from a capture session
-        // that's already gone. Stopping the loop and returning is this thread's whole
-        // responsibility; PipelineSupervisor's watchdog is what notices
-        // TicksSubmitted() has stopped advancing / capture->IsHealthy() is false and rebuilds —
-        // this function does not know it is being supervised.
-        if (!capture->IsHealthy()) {
-            running_.store(false, std::memory_order_release);
-            break;
-        }
-
-        // Before the claim, so a skipped tick leaves no slot marked as encoding, and before
-        // tick_index moves, so the first AU is still index 0 and the timeline has no gap.
-        if (waiting_for_first_frame) {
-            if (!capture->HasFrame() && woke < first_frame_deadline) {
-                ++first_frame_wait_ticks_;
-                next_tick += period;
-                continue;
+        if (holding) {
+            // Nothing new has arrived since the last tick: sleep through this batch of ticks, or
+            // until the source publishes a frame / Wake() / Stop(). Then emit the held ticks that
+            // came due and claim the source once below to see whether it has a new picture for
+            // the latest of them.
+            const auto deadline = tick_time + period * (batch_periods - 1);
+            wait_hold(deadline);
+            if (!running_.load(std::memory_order_relaxed)) break;
+            // Checked once per wake (cheap — see Capture::IsHealthy's comment): a fault is caught
+            // before this tick claims a slot from a capture session that's already gone.
+            if (!capture->IsHealthy()) {
+                running_.store(false, std::memory_order_release);
+                break;
             }
-            waiting_for_first_frame = false;
+            const auto woke = clock::now();
+            uint64_t   slots = 0;
+            if (woke >= tick_time) slots = static_cast<uint64_t>((woke - tick_time) / period) + 1;
+            // The latest due slot is claimed and emitted below; the older ones are held ticks.
+            if (slots > 1) {
+                uint64_t held = slots - 1;
+                if (held > max_hold_burst) {
+                    const uint64_t dropped = held - max_hold_burst;
+                    tick_index += dropped;
+                    tick_time  += period * dropped;
+                    ++resync_count_;
+                    held = max_hold_burst;
+                }
+                const int64_t last_qpc = QpcNow();
+                const int64_t base_qpc = last_qpc - static_cast<int64_t>(held) * period_qpc;
+                for (uint64_t i = 0; i < held; ++i)
+                    emit_held(tick_index + i, base_qpc + static_cast<int64_t>(i) * period_qpc);
+                tick_index += held;
+                tick_time  += period * held;
+            }
+        } else {
+            // Active pacing: one tick per grid slot.
+            const auto now = clock::now();
+            if (now > tick_time) {
+                ++late_ticks_;  // already past deadline before we even waited
+                rec.flags |= FlightRecord::kLate;
+            }
+
+            // If the pacer has fallen more than a full period behind (a stall — GPU contention, a
+            // debugger pause, whatever), waiting for tick_time would return instantly for every
+            // backlogged tick and burst-submit them to "catch up." That bunches frames instead of
+            // dropping them, which breaks the frames<->wall-time relationship the ring's save window
+            // depends on. Resync instead: drop the backlog, count it, and resume on the next tick of the
+            // same grid. tick_index skips the dropped ticks too, so the frame before the gap plays
+            // through it: the mux times video by index and audio by QPC, and an index that only counted
+            // submitted frames made an overloaded encoder's clips sped up and out of sync.
+            if (now > tick_time + period) {
+                const auto skipped = (now - tick_time) / period + 1;
+                tick_time += skipped * period;
+                if (!waiting_for_first_frame) tick_index += static_cast<uint64_t>(skipped);
+                ++resync_count_;
+                rec.flags |= FlightRecord::kResync;
+                rec.skipped = static_cast<uint8_t>(std::min<int64_t>(skipped, 255));
+            }
+            if (!wait_until(tick_time)) break;
+
+            const auto woke = clock::now();
+            const double overshoot_ms = std::chrono::duration<double, std::milli>(woke - tick_time).count();
+            wait_overshoot_ms_.Record(overshoot_ms);
+            rec.overshoot_us = static_cast<uint16_t>(std::clamp(overshoot_ms * 1000.0, 0.0, 65535.0));
+
+            // DXGI_ERROR_DEVICE_REMOVED/RESET and "WGC item closed" are recoverable at
+            // runtime, never a die() here. Checked once per tick (cheap — see Capture::IsHealthy's
+            // comment) so a fault is caught before this tick claims a slot from a capture session
+            // that's already gone. Stopping the loop and returning is this thread's whole
+            // responsibility; PipelineSupervisor's watchdog is what notices
+            // TicksSubmitted() has stopped advancing / capture->IsHealthy() is false and rebuilds —
+            // this function does not know it is being supervised.
+            if (!capture->IsHealthy()) {
+                running_.store(false, std::memory_order_release);
+                break;
+            }
+
+            // Before the claim, so a skipped tick leaves no slot marked as encoding, and before
+            // tick_index moves, so the first AU is still index 0 and the timeline has no gap.
+            if (waiting_for_first_frame) {
+                if (!capture->HasFrame() && woke < first_frame_deadline) {
+                    ++first_frame_wait_ticks_;
+                    tick_time += period;
+                    continue;
+                }
+                waiting_for_first_frame = false;
+            }
         }
 
         const ICaptureSource::SlotClaim claim = capture->ClaimSlotForEncoding();
         const uint32_t                  slot  = claim.slot;
-        const bool                      repeated = claim.frame == last_frame;
-        if (repeated) {
-            ++duplicate_ticks_;
-            rec.flags |= FlightRecord::kDuplicate;
-        }
+        const bool                      repeated = have_last_frame && claim.frame == last_frame;
+        have_last_frame = true;
         last_frame = claim.frame;
+        if (repeated) rec.flags |= FlightRecord::kDuplicate;
 
         Tick tick{tick_index, QpcNow(), repeated};
         if (pre_encode_cb) pre_encode_cb(*capture, slot, tick);
+
+        if (repeated) {
+            // Held tick: the source has nothing newer than the picture the last tick showed, so
+            // the scaler and the encoder are not touched at all. Encoding every held tick was
+            // the price of a still screen on AV1/HEVC (where a byte-identical replay is rejected
+            // by decoders, so each duplicate tick went through the encoder); on every codec the
+            // ring only needs the timeline entry, because the mux holds the previous sample's
+            // picture across this tick's index (the stts delta).
+            if (recorder_) {
+                rec.qpc      = tick.qpc;
+                rec.au_bytes = 0;
+                if (first_record) rec.flags |= FlightRecord::kFirst;
+                first_record = false;
+                recorder_->Push(rec);
+            }
+            cb(held_au, tick);
+            capture->ReleaseEncodingSlot();
+            ++duplicate_ticks_;
+            ++ticks_submitted_;
+            ++tick_index;
+            tick_time += period;
+            holding = true;
+            continue;
+        }
+
+        // A fresh frame: scale/encode it, hand the AU to the ring.
         const auto encode_start = clock::now();
         IVideoEncoder::AccessUnit au;
-        const bool                reused_au = repeated && have_dup_au && replay_ok;
-        if (reused_au) {
-            au.data       = dup_au.data();
-            au.size       = dup_au.size();
-            au.is_keyframe = false;
-            au.ok         = true;
-        } else if (scaler) {
-            // A duplicate tick claims the same frame again: the scaler's output still holds that
-            // exact picture from the tick that produced it, so re-scaling would only re-draw the
-            // same fullscreen triangle into the same texture. Skip it; the encode below reads the
-            // same output texture either way.
-            if (!repeated) scaler->Scale(slot);
+        if (scaler) {
+            scaler->Scale(slot);
             au = encoder->EncodeSlot(0, scaler->Width(), scaler->Height(), tick_index);
         } else {
             au = encoder->EncodeSlot(slot, capture->Width(), capture->Height(), tick_index);
-        }
-        if (!reused_au && au.ok) {
-            // Cache only an AU produced from an already-repeated picture: its input equals the
-            // encoder's reference, so it is the all-skip frame later duplicates re-emit. A fresh
-            // frame's AU carries real deltas and must never be replayed.
-            if (replay_ok && repeated && !au.is_keyframe) {
-                dup_au.assign(au.data, au.data + au.size);
-                have_dup_au = true;
-            } else {
-                have_dup_au = false;
-            }
         }
         const double encode_ms = std::chrono::duration<double, std::milli>(clock::now() - encode_start).count();
         encode_ms_.Record(encode_ms);
@@ -258,9 +376,9 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
             break;
         }
         cb(au, tick);
-        if (!reused_au) encoder->UnlockLast();  // nothing was locked for a reused AU
+        encoder->UnlockLast();
         capture->ReleaseEncodingSlot();
-        if (!reused_au && encoder->Faulted()) {
+        if (encoder->Faulted()) {
             // UnlockLast() failed after a successful EncodeSlot — this tick's AU was still valid
             // and already handed to `cb` (already appended to the ring), so finish the loop body
             // normally and stop only *after* counting this tick, rather than discarding a tick
@@ -273,35 +391,8 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
 
         ++ticks_submitted_;
         ++tick_index;
-        next_tick += period;
-
-        // A reused-AU tick means the picture has stopped changing: sleep through the next
-        // batch_periods ticks in one wait, then emit their duplicates in a burst on the same
-        // grid (indices consecutive, qpc evenly spaced). The ring timeline is unchanged; the
-        // thread just stops waking at the output frame rate to say so. A fresh frame arriving
-        // during the sleep is picked up by the next ordinary tick.
-        if (reused_au && batch_periods > 1 && running_.load(std::memory_order_relaxed)) {
-            WaitUntilNextTick(next_tick + period * (batch_periods - 1));
-            if (running_.load(std::memory_order_relaxed)) {
-                const IVideoEncoder::AccessUnit burst_au{dup_au.data(), dup_au.size(), false, true};
-                const int64_t base_qpc = QpcNow() - static_cast<int64_t>(batch_periods - 1) * period_qpc;
-                for (int i = 0; i < batch_periods && running_.load(std::memory_order_relaxed); ++i) {
-                    const Tick bt{tick_index, base_qpc + static_cast<int64_t>(i) * period_qpc, true};
-                    if (recorder_) {
-                        FlightRecord br;
-                        br.flags   |= FlightRecord::kDuplicate;
-                        br.qpc      = bt.qpc;
-                        br.au_bytes = static_cast<uint32_t>((std::min)(dup_au.size(), size_t{UINT32_MAX}));
-                        recorder_->Push(br);
-                    }
-                    cb(burst_au, bt);
-                    ++duplicate_ticks_;
-                    ++ticks_submitted_;
-                    ++tick_index;
-                }
-                next_tick += period * batch_periods;
-            }
-        }
+        tick_time += period;
+        holding = false;
     }
 
     // Off the tick path: the loop has ended.

@@ -306,6 +306,83 @@ TEST_CASE("mux: equal ticks are a zero-duration sample, as before") {
     CHECK(info.duration_s == doctest::Approx(30.0 / fx.fps));
 }
 
+// The pacer holds a still picture by emitting zero-byte AUs at the output tick rate (no encoder
+// call, no stored bytes). The muxer folds those held ticks into the previous real sample's stts
+// duration instead of writing empty samples (stsz size 0), which demuxers drop — so a held span
+// or a still clip keeps its duration and plays as the previous frame held, and decodes clean.
+TEST_CASE("mux: held ticks extend the previous sample instead of writing empty samples") {
+    const H264Fixture& fx = StandardFixture();
+    // Real 0..39 (ticks 0..39), held 40..99, real 40..49 (ticks 100..109), held tail 110..229.
+    std::vector<MuxAu> aus;
+    for (uint64_t i = 0; i < 40; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, i});
+    for (uint64_t i = 40; i < 100; ++i) aus.push_back({{}, false, i});
+    for (uint64_t i = 40; i < 50; ++i) aus.push_back({fx.aus[i].annexb, fx.aus[i].idr, 100 + (i - 40)});
+    for (uint64_t i = 110; i < 230; ++i) aus.push_back({{}, false, i});
+    const std::wstring path = TestOutputPath(L"mux_held_ticks.mp4");
+    REQUIRE(MuxWriteMp4(path, fx.sps_pps, fx.width, fx.height, fx.fps, aus));
+
+    ClipInfo info;
+    REQUIRE(ReadClipInfo(path, info));
+    CHECK(info.duration_s == doctest::Approx(230.0 / fx.fps));
+    CHECK(info.video_frames == 50);  // 40 + 10 real samples; held ticks are durations, not samples
+    const ProbeInfo probe = Probe(path);
+    REQUIRE_MESSAGE(probe.ok, probe.error);
+    CHECK(probe.duration_s == doctest::Approx(230.0 / fx.fps));
+    CHECK(DecodeErrors(path, L"0:v").empty());
+    // The held tail is a real duration on the last packet, not a stream that stops at the hold.
+    const VideoFrames frames = ProbeVideoFrames(path);
+    CHECK(frames.count == 50);
+    CHECK(frames.last_pts_s == doctest::Approx(109.0 / fx.fps));
+
+    // A stream that starts with a held tick has no picture to hold: rejected, not written.
+    const std::wstring bad_path = TestOutputPath(L"mux_held_first.mp4");
+    size_t bad_i = 0;
+    CHECK_FALSE(MuxWriteMp4Stream(
+        bad_path, fx.sps_pps, fx.width, fx.height, fx.fps,
+        [&](MuxVideoSample& sample, std::vector<uint8_t>& bytes) {
+            if (bad_i == 6) return MuxPull::kEnd;
+            sample = {bad_i == 0, bad_i};
+            if (bad_i > 0) bytes = fx.aus[bad_i].annexb;  // sample 0: empty bytes
+            ++bad_i;
+            return MuxPull::kSample;
+        },
+        nullptr, VideoCodec::H264));
+    CHECK(GetFileAttributesW(bad_path.c_str()) == INVALID_FILE_ATTRIBUTES);
+}
+
+TEST_CASE("mux: a fragmented recording folds held ticks into the previous sample's duration") {
+    const H264Fixture& fx = StandardFixture();
+    const std::wstring path = TestOutputPath(L"mux_frag_held_ticks.mp4");
+    Mp4FragmentedWriter writer;
+    REQUIRE(writer.Open(path, fx.sps_pps, fx.width, fx.height, fx.fps, VideoCodec::H264, {}, {}));
+    auto add = [&](bool key, uint64_t tick, const std::vector<uint8_t>& bytes) {
+        return writer.AddVideo({key, tick}, bytes);
+    };
+    for (uint64_t i = 0; i < 20; ++i) REQUIRE(add(fx.aus[i].idr, i, fx.aus[i].annexb));
+    for (uint64_t i = 20; i < 80; ++i) REQUIRE(add(false, i, {}));
+    for (uint64_t i = 20; i < 40; ++i) REQUIRE(add(fx.aus[i].idr, 80 + (i - 20), fx.aus[i].annexb));
+    for (uint64_t i = 100; i < 220; ++i) REQUIRE(add(false, i, {}));
+    REQUIRE(writer.Finish(1, {}));
+
+    ClipInfo info;
+    REQUIRE(ReadClipInfo(path, info));
+    CHECK(info.duration_s == doctest::Approx(220.0 / fx.fps));
+    CHECK(info.video_frames == 40);
+    const ProbeInfo probe = Probe(path);
+    REQUIRE_MESSAGE(probe.ok, probe.error);
+    CHECK(probe.duration_s == doctest::Approx(220.0 / fx.fps));
+    const VideoFrames frames = ProbeVideoFrames(path);
+    CHECK(frames.count == 40);
+    CHECK(frames.last_pts_s == doctest::Approx(99.0 / fx.fps));
+    CHECK(DecodeErrors(path, L"0:v").empty());
+
+    // A recording can't begin on a held tick (no picture to hold, no keyframe).
+    const std::wstring bad_path = TestOutputPath(L"mux_frag_held_first.mp4");
+    Mp4FragmentedWriter bad;
+    REQUIRE(bad.Open(bad_path, fx.sps_pps, fx.width, fx.height, fx.fps, VideoCodec::H264, {}, {}));
+    CHECK_FALSE(bad.AddVideo({false, 0}, {}));
+}
+
 TEST_CASE("mux: markers become chapters and a metadata tag that ffprobe reads") {
     const H264Fixture& fx = StandardFixture();
     std::vector<MuxAu> aus;

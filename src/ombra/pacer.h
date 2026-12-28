@@ -50,7 +50,11 @@ struct PacerLatencyStats {
 struct Tick {
     uint64_t index = 0;
     int64_t  qpc   = 0;
-    bool     repeated = false;  // the source had nothing new: the previous tick's picture again
+    // The source had nothing new: the previous tick's picture again. The access unit handed to
+    // the callback carries no bytes (`size == 0`, `data == nullptr`): a held tick is not encoded,
+    // not scaled and not stored, only counted on the timeline — the muxer's stts holds the
+    // previous sample's picture across the tick-index delta.
+    bool     repeated = false;
 };
 
 class Pacer {
@@ -76,13 +80,25 @@ public:
     // With a `scaler`, each tick draws the claimed slot into the scaler's output and encodes that
     // (registered with the encoder as its only slot, 0); the pre-encode callback still sees the
     // captured, unscaled slot.
+    //
+    // A tick whose claimed frame is the previous tick's again is *held*: no scaler, no encoder,
+    // no AU bytes — just a timeline entry (`Tick::repeated`, AccessUnit size 0), batched so a
+    // still screen doesn't wake the loop (or run an encoder) at the output frame rate. When the
+    // source offers ICaptureSource::FrameEvent(), a held run sleeps until a new frame is
+    // published (or ~100 ms passes) rather than polling every period.
     void Start(ICaptureSource& capture, IVideoEncoder& encoder, uint32_t fps, AuCallback cb,
                PreEncodeCallback pre_encode_cb = nullptr, FrameScaler* scaler = nullptr);
     void Stop();
+    ~Pacer();
 
     // Before Start(): every tick also goes to `recorder` (flight_recorder.h), which the caller owns
     // and keeps alive past Stop(). Null (the default) records nothing.
     void SetFlightRecorder(FlightRecorder* recorder) { recorder_ = recorder; }
+
+    // Wakes a held run now instead of at its next ~100 ms bound: for work that runs inline on
+    // the pre-encode callback (a screenshot or poster requested while the screen stands still).
+    // Any thread; a no-op before Start() / after Stop().
+    void Wake();
 
     // Before Start(): `wanted` (PresetIndex 1..7, owned by the caller and outliving Stop()) is read
     // once a tick; when it differs from the last preset tried, starting at `opened`, the tick hands
@@ -130,7 +146,6 @@ public:
 private:
     void Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, AuCallback cb,
               PreEncodeCallback pre_encode_cb, FrameScaler* scaler);
-    void WaitUntilNextTick(std::chrono::steady_clock::time_point target);
 
     FlightRecorder*   recorder_ = nullptr;
     const std::atomic<int>* preset_wanted_ = nullptr;
@@ -147,9 +162,11 @@ private:
     std::atomic<uint64_t> timer_arm_failures_{0};
     std::atomic<uint64_t> first_frame_wait_ticks_{0};
 
-    // Windows HANDLE, kept as void* so this header doesn't have to pull in <windows.h> for
+    // Windows HANDLEs, kept as void* so this header doesn't have to pull in <windows.h> for
     // consumers that only want the counters (gputest, faulttest, etc. don't need it).
-    void*             timer_handle_ = nullptr;
+    void*             timer_handle_ = nullptr;  // pacer thread; created and closed there
+    void*             stop_event_   = nullptr;  // Stop() signals it so a wait returns at once
+    std::atomic<void*> wake_event_{nullptr};    // Wake() signals it; atomic for a thread-safe load
     PacerTimerBackend backend_used_ = PacerTimerBackend::kTimeBeginPeriod;
 
     LatencyHistogram wait_overshoot_ms_;

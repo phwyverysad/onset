@@ -86,6 +86,10 @@ bool RamArena::Write(size_t offset, const uint8_t* data, size_t size) {
 }
 
 bool RamArena::ReadInto(size_t offset, size_t length, std::vector<uint8_t>& out) const {
+    if (length == 0) {  // a held tick's descriptor: valid, zero bytes
+        out.clear();
+        return true;
+    }
     out.resize(length);
     const size_t first_chunk = (std::min)(length, size_ - offset);
     std::memcpy(out.data(), base_ + offset, first_chunk);
@@ -177,6 +181,10 @@ bool FileArena::Write(size_t offset, const uint8_t* data, size_t size) {
 }
 
 bool FileArena::ReadInto(size_t offset, size_t length, std::vector<uint8_t>& out) const {
+    if (length == 0) {  // a held tick's descriptor: valid, zero bytes
+        out.clear();
+        return true;
+    }
     out.resize(length);
     const size_t first_chunk = (std::min)(length, size_ - offset);
     if (!CopyMapped(out.data(), view_ + offset, first_chunk)) return false;
@@ -443,33 +451,38 @@ void Ring::Append(const uint8_t* data, size_t size, int64_t qpc, uint64_t index,
     if (dropping_gop_) return;
     if (size > arena_->Size()) die("Ring::Append: access unit larger than the ring's entire physical arena");
 
-    // Evict toward the soft budget first; a pin can block this short of the target.
-    while (live_bytes_ + size > capacity_) {
-        const size_t before = descriptors_.size();
-        EvictLocked();
-        if (descriptors_.size() == before) break;  // pin (or an empty ring) blocked further eviction
-    }
-    // Past the soft budget and still not enough room (pin blocked eviction): overshoot into the
-    // physical headroom rather than drop a frame. A physical-capacity overflow (a reader fell
-    // further behind than the headroom allows) breaks the oldest pin, one at a time until the AU
-    // fits: those saves fail, newer readers and the engine keep going.
-    while (arena_->Size() - live_bytes_ < size && !descriptors_.empty()) {
-        const size_t before = descriptors_.size();
-        EvictLocked();
-        if (descriptors_.size() == before) BreakOldestReaderLocked();
-    }
+    // A zero-byte AU (a pacer held tick: the timeline entry only, no coded picture — the mux holds
+    // the previous sample across the tick-index gap) stores no bytes in the arena; the descriptor
+    // below still goes in, so pins, durations and health counts see the tick.
+    if (size > 0) {
+        // Evict toward the soft budget first; a pin can block this short of the target.
+        while (live_bytes_ + size > capacity_) {
+            const size_t before = descriptors_.size();
+            EvictLocked();
+            if (descriptors_.size() == before) break;  // pin (or an empty ring) blocked further eviction
+        }
+        // Past the soft budget and still not enough room (pin blocked eviction): overshoot into the
+        // physical headroom rather than drop a frame. A physical-capacity overflow (a reader fell
+        // further behind than the headroom allows) breaks the oldest pin, one at a time until the AU
+        // fits: those saves fail, newer readers and the engine keep going.
+        while (arena_->Size() - live_bytes_ < size && !descriptors_.empty()) {
+            const size_t before = descriptors_.size();
+            EvictLocked();
+            if (descriptors_.size() == before) BreakOldestReaderLocked();
+        }
 
-    if (!arena_->EnsureCommitted(write_pos_, size) && !ReclaimCommitLocked(size)) {
-        dropping_gop_ = true;  // nothing to reuse (empty or pinned): drop this GOP, retry at the next keyframe
-        return;
-    }
-
-    if (!arena_->Write(write_pos_, data, size)) {
-        MoveToRamLocked();
-        // Only a keyframe can start the new arena; anything else references footage just lost.
-        if (!is_keyframe || !arena_->EnsureCommitted(0, size) || !arena_->Write(0, data, size)) {
-            dropping_gop_ = true;
+        if (!arena_->EnsureCommitted(write_pos_, size) && !ReclaimCommitLocked(size)) {
+            dropping_gop_ = true;  // nothing to reuse (empty or pinned): drop this GOP, retry at the next keyframe
             return;
+        }
+
+        if (!arena_->Write(write_pos_, data, size)) {
+            MoveToRamLocked();
+            // Only a keyframe can start the new arena; anything else references footage just lost.
+            if (!is_keyframe || !arena_->EnsureCommitted(0, size) || !arena_->Write(0, data, size)) {
+                dropping_gop_ = true;
+                return;
+            }
         }
     }
 

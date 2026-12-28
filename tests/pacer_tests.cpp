@@ -44,6 +44,7 @@ public:
     }
     void ReleaseEncodingSlot() override {}
     bool HasFrame() const override { return has_frame_.load(); }
+    void* FrameEvent() const override { return frame_event; }  // optional: cold-path wake test
     bool SizeChanged() const override { return false; }
     uint32_t PendingWidth() const override { return 0; }
     uint32_t PendingHeight() const override { return 0; }
@@ -62,6 +63,7 @@ public:
     // Every claim sees a newer frame, still in slot 1: what two slots look like when the source
     // presents faster than the pacer ticks.
     std::atomic<bool> fresh_each_claim{false};
+    HANDLE           frame_event = nullptr;  // when set, the pacer also waits on it in a held run
 
 private:
     std::atomic<uint32_t> latest_{0};
@@ -170,31 +172,43 @@ TEST_CASE("pacer: a duplicate tick is the same frame again, not the same slot") 
     CHECK(pacer.DuplicateTicks() <= held + 8);
 }
 
-// A held frame still produces one AU per tick (the ring timeline is per-tick), but only the
-// first duplicate goes through the encoder: later duplicates reuse its skip AU instead of
-// re-encoding the identical picture at the output frame rate.
-TEST_CASE("pacer: a held frame reuses the duplicate AU instead of re-encoding every tick") {
+// A held frame still produces one tick per output frame (the ring timeline is per-tick), but the
+// held ticks are not encoded, scaled or stored: the callback gets a zero-byte "held" AU and the
+// muxer holds the previous sample's picture across the tick-index delta (the stts gap).
+TEST_CASE("pacer: a held frame is not encoded again; held ticks carry no AU bytes") {
     FakeSource  source;
     source.Publish();
     FakeEncoder encoder;
     Pacer       pacer;
     std::atomic<int> callbacks{0};
-    pacer.Start(source, encoder, kFps, [&callbacks](const IVideoEncoder::AccessUnit& au, const Tick&) {
+    std::atomic<int> held{0};
+    pacer.Start(source, encoder, kFps, [&](const IVideoEncoder::AccessUnit& au, const Tick& t) {
         CHECK(au.ok);
+        if (au.size == 0) {
+            CHECK(t.repeated);
+            CHECK(au.data == nullptr);
+            CHECK_FALSE(au.is_keyframe);
+            held.fetch_add(1);
+        } else {
+            CHECK_FALSE(t.repeated);
+        }
         callbacks.fetch_add(1);
     });
     std::this_thread::sleep_for(200ms);
     pacer.Stop();
 
-    CHECK(callbacks.load() >= 6);                       // every tick still delivers an AU
-    CHECK(encoder.Encodes().size() <= 3);               // fresh frame + one real duplicate encode
-    CHECK(pacer.DuplicateTicks() >= encoder.Encodes().size());
+    CHECK(callbacks.load() >= 6);                       // every tick still delivers a timeline entry
+    CHECK(encoder.Encodes().size() == 1);               // the fresh frame only: duplicates never encode
+    CHECK(pacer.DuplicateTicks() > 0);
+    CHECK(held.load() == static_cast<int>(pacer.DuplicateTicks()));
+    CHECK(callbacks.load() == static_cast<int>(pacer.TicksSubmitted()));
 }
 
 // AV1 and HEVC decoders reject an AU whose bytes repeat the previous one (same frame number or
-// OBU frame id; Media Foundation fails with MF_E_INVALID_STREAM_DATA), so those codecs must
-// encode every duplicate tick into a fresh frame instead of replaying the cached AU.
-TEST_CASE("pacer: a held frame is re-encoded for every tick on AV1 and HEVC") {
+// OBU frame id; Media Foundation fails with MF_E_INVALID_STREAM_DATA). Held ticks therefore never
+// replay bytes either — on every codec they are zero-byte timeline entries the muxer holds the
+// previous sample across, so AV1/HEVC stop encoding the same picture at the output frame rate.
+TEST_CASE("pacer: a held frame is not encoded or replayed on AV1 and HEVC either") {
     for (const VideoCodec codec : {VideoCodec::AV1, VideoCodec::HEVC}) {
         CAPTURE(static_cast<int>(codec));
         FakeSource  source;
@@ -203,8 +217,13 @@ TEST_CASE("pacer: a held frame is re-encoded for every tick on AV1 and HEVC") {
         encoder.codec = codec;
         Pacer pacer;
         std::atomic<int> callbacks{0};
-        pacer.Start(source, encoder, kFps, [&callbacks](const IVideoEncoder::AccessUnit& au, const Tick&) {
+        std::atomic<int> held{0};
+        pacer.Start(source, encoder, kFps, [&](const IVideoEncoder::AccessUnit& au, const Tick& t) {
             CHECK(au.ok);
+            if (au.size == 0) {
+                CHECK(t.repeated);
+                held.fetch_add(1);
+            }
             callbacks.fetch_add(1);
         });
         std::this_thread::sleep_for(200ms);
@@ -212,13 +231,51 @@ TEST_CASE("pacer: a held frame is re-encoded for every tick on AV1 and HEVC") {
 
         CHECK(callbacks.load() >= 6);
         CHECK(pacer.DuplicateTicks() > 0);
-        CHECK(encoder.Encodes().size() >= static_cast<size_t>(callbacks.load()));
+        CHECK(encoder.Encodes().size() == 1);           // fresh frame only; no duplicate encodes
+        CHECK(held.load() == static_cast<int>(pacer.DuplicateTicks()));
+        CHECK(encoder.Encodes().size() < static_cast<size_t>(callbacks.load()));
     }
+}
+
+// A source with a frame event (Capture / DxgiCapture) wakes a held run the moment it publishes;
+// an event that fires while the claimed frame is still the old one must just re-hold, never
+// encode or skip a tick off the grid.
+TEST_CASE("pacer: a frame-event wake with no new picture stays held and keeps the grid") {
+    FakeSource  source;
+    source.frame_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    REQUIRE(source.frame_event != nullptr);
+    source.Publish();
+    FakeEncoder encoder;
+    Pacer       pacer;
+    std::atomic<int> callbacks{0};
+    std::atomic<int> held{0};
+    pacer.Start(source, encoder, kFps, [&](const IVideoEncoder::AccessUnit& au, const Tick& t) {
+        CHECK(au.ok);
+        if (au.size == 0) {
+            CHECK(t.repeated);
+            held.fetch_add(1);
+        }
+        callbacks.fetch_add(1);
+    });
+    std::this_thread::sleep_for(100ms);
+    for (int i = 0; i < 5; ++i) {  // spurious wakes: same frame claimed again
+        SetEvent(source.frame_event);
+        std::this_thread::sleep_for(15ms);
+    }
+    std::this_thread::sleep_for(50ms);
+    pacer.Stop();
+    CloseHandle(source.frame_event);
+
+    CHECK(encoder.Encodes().size() == 1);
+    CHECK(held.load() >= 5);
+    CHECK(callbacks.load() == static_cast<int>(pacer.TicksSubmitted()));
+    CHECK(pacer.DuplicateTicks() == static_cast<uint64_t>(held.load()));
 }
 
 TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the wall clock") {
     FakeSource  source;
     source.Publish();
+    source.fresh_each_claim.store(true);  // every tick has a new picture for the slow encoder
     FakeEncoder encoder;
     encoder.encode_time = 50ms;  // three 60 fps periods per frame
     Pacer pacer;
@@ -244,9 +301,9 @@ TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the
     }
 
     // What the mux plays (index / fps) matches how long the frames really took. Submitting every
-    // frame's index + 1 made this about a third of the real time. Measured on the ticks now:
-    // duplicate ticks reuse the AU, so the encoder (called for the fresh frame and the first
-    // duplicate only) no longer stamps the timeline's end.
+    // frame's index + 1 made this about a third of the real time: the resync path skips
+    // tick_index (the picture before the gap holds through it) and held ticks keep counting on
+    // the same grid.
     LARGE_INTEGER qpf{};
     QueryPerformanceFrequency(&qpf);
     const double played_ms =
@@ -257,7 +314,7 @@ TEST_CASE("pacer: an encoder too slow for the frame rate keeps video time on the
                          << " ms, real " << real_ms << " ms");
     CHECK(played_ms == doctest::Approx(real_ms).epsilon(0.1));
     CHECK(pacer.TicksSubmitted() == ticks.size());
-    CHECK(encodes.size() < ticks.size());  // duplicates reused the AU instead of encoding
+    CHECK(encodes.size() <= ticks.size());  // resyncs skip ticks; held ticks carry no encode either
     CHECK(encodes.front().timestamp == ticks.front().index);
 }
 

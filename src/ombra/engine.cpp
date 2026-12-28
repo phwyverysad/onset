@@ -1603,7 +1603,12 @@ int RunEngine(int argc, wchar_t** argv) {
     // below): an engine that never screenshots or saves carries two fewer idle threads.
     // Primary pipeline only (see PosterContext): its saves and recordings ask for a poster of
     // the clip they just wrote; other monitors' clips get shell/MF thumbnails in the grid.
-    save_ctx.on_saved = [&poster_ctx](const std::wstring& clip_path) { RequestPoster(&poster_ctx, clip_path); };
+    save_ctx.on_saved = [&poster_ctx, &supervisor](const std::wstring& clip_path) {
+        RequestPoster(&poster_ctx, clip_path);
+        // The pre-encode callback runs the poster copy; wake the pacer if a still picture has it
+        // sleeping in a held run, instead of waiting out its hold bound.
+        supervisor.WakePacer();
+    };
     AutotuneContext autotune_ctx;
     supervisor.SetPreEncodeCallback([&](ICaptureSource& capture, uint32_t slot, const Tick&) {
         const bool shot   = screenshot_ctx.requested.exchange(false, std::memory_order_acq_rel);
@@ -2011,16 +2016,22 @@ int RunEngine(int argc, wchar_t** argv) {
                     cur = next;
                 }
 
-                // Short slices so shutdown and a new source list are picked up promptly (same
-                // pattern as GpuLoadWatcher).
+                // One wait per poll: a new source list (Post) or shutdown (Wake) returns from it at
+                // once, otherwise it times out after the poll interval. Only while there is
+                // something to watch closely — standby holding (sound or the display coming back
+                // must reopen the captures now, not up to a second later, so the start of what you
+                // put your earphones on to hear is still recorded) or the hub suspended (an arm
+                // has to reopen the captures promptly) — is the wait sliced at 200 ms.
                 auto slept = std::chrono::milliseconds(0);
                 while (slept < kPollInterval && audio_target_watcher_running.load(std::memory_order_acquire) &&
                        !audio_control.HasPending()) {
-                    auto slice = (std::min)(std::chrono::milliseconds(200), kPollInterval - slept);
-                    std::this_thread::sleep_for(slice);
+                    const bool close_watch = standby || audio_hub.Suspended() != unwanted;
+                    auto slice = close_watch ? (std::min)(std::chrono::milliseconds(200), kPollInterval - slept)
+                                             : kPollInterval - slept;
+                    audio_control.WaitForChange(slice);
                     slept += slice;
-                    // Held: sound or the display coming back reopens the captures now, not up to a second
-                    // later, so the start of what you put your earphones on to hear is still recorded.
+                    if (!audio_target_watcher_running.load(std::memory_order_acquire) || audio_control.HasPending())
+                        break;
                     if (standby && (!g_display_off.load(std::memory_order_relaxed) ||
                                     (FAILED(com.hr) || output_probe.Audible())))
                         break;
@@ -2584,6 +2595,7 @@ int RunEngine(int argc, wchar_t** argv) {
     // touching its sources' AudioCaptures, so it must be joined before anything below does.
     exit_watch->Step("audio watcher stop");
     audio_target_watcher_running.store(false, std::memory_order_release);
+    audio_control.Wake();  // returns from its poll wait at once
     if (audio_target_watcher.joinable()) audio_target_watcher.join();
 
     exit_watch->Step("controller stop");

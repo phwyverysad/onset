@@ -511,11 +511,18 @@ std::wstring Telemetry::Directory() {
 }
 
 TelemetrySampler::TelemetrySampler(Probe probe, std::chrono::seconds interval)
-    : probe_(std::move(probe)), interval_(interval), thread_(&TelemetrySampler::Run, this) {}
+    : probe_(std::move(probe)), interval_(interval), stop_event_(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+    thread_ = std::thread(&TelemetrySampler::Run, this);
+}
 
 TelemetrySampler::~TelemetrySampler() {
     running_.store(false, std::memory_order_release);
+    if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
     if (thread_.joinable()) thread_.join();
+    if (stop_event_) {
+        CloseHandle(static_cast<HANDLE>(stop_event_));
+        stop_event_ = nullptr;
+    }
 }
 
 void TelemetrySampler::Run() {
@@ -538,12 +545,12 @@ void TelemetrySampler::Run() {
         } else {
             have_prev = false;
         }
-        // Short slices so shutdown doesn't wait out a full poll.
-        for (auto slept = std::chrono::milliseconds(0);
-             slept < kPollInterval && running_.load(std::memory_order_acquire);
-             slept += std::chrono::milliseconds(200)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }
+        // Sleep the poll out in one wait on the stop event (one wake a second; none of the old
+        // five 200 ms slices), and return at once when the sampler stops.
+        if (stop_event_)
+            WaitForSingleObject(static_cast<HANDLE>(stop_event_), static_cast<DWORD>(std::chrono::milliseconds(kPollInterval).count()));
+        else
+            std::this_thread::sleep_for(kPollInterval);
     }
 }
 

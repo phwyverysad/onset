@@ -81,6 +81,7 @@ private:
     Probe                probe_;
     std::chrono::seconds interval_;
     std::atomic<bool>    running_{true};
+    void*                stop_event_ = nullptr;  // Win32 auto-reset event; the sampler sleeps on it
     std::thread          thread_;  // declared last so it starts after the members above exist
 };
 
