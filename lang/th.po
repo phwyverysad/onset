@@ -3842,7 +3842,7 @@ msgstr "ส่งไปแล้ว 5 ครั้งวันนี้ ให�
 
 #: src/ombra-ui/screens.cpp
 msgid "Detailed logging"
-msgstr "บันทึกเอี๊ยดละเอียด"
+msgstr "บันทึกโดยละเอียด"
 
 #: src/ombra-ui/screens.cpp
 msgid "For a problem that's hard to pin down. Leave it off unless asked."
