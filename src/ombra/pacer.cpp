@@ -131,9 +131,11 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
     // picture, sleep through up to ~100 ms of ticks in one wait (capped so screenshot, preset and
     // health checks stay prompt, and bounded by `batch_periods` at high frame rates) and emit the
     // owed held ticks in one burst on the same tick grid. A new frame wakes the wait at once
-    // through the source's frame event.
+    // through the source's frame event. Sources that don't publish one (test fakes) keep the
+    // per-tick wait: without the event a batch could sleep straight past a fresh frame.
     const int batch_periods =
-        static_cast<int>((std::clamp)(int64_t{100'000'000} / period.count(), int64_t{1}, int64_t{32}));
+        frame_event ? static_cast<int>((std::clamp)(int64_t{100'000'000} / period.count(), int64_t{1}, int64_t{32}))
+                    : 1;
     // A wake after a stall of minutes (suspend/resume) must not materialise an hour of held
     // descriptors in one burst: at most a minute's worth are emitted, the rest is a resync-style
     // advance of the grid (counted as dropped ticks, the picture holds across the gap anyway).
@@ -312,9 +314,36 @@ void Pacer::Run(ICaptureSource* capture, IVideoEncoder* encoder, uint32_t fps, A
             }
         }
 
-        const ICaptureSource::SlotClaim claim = capture->ClaimSlotForEncoding();
-        const uint32_t                  slot  = claim.slot;
-        const bool                      repeated = have_last_frame && claim.frame == last_frame;
+        ICaptureSource::SlotClaim claim    = capture->ClaimSlotForEncoding();
+        bool                      repeated = have_last_frame && claim.frame == last_frame;
+        if (repeated && frame_event && !holding) {
+            // The tick can land a hair before the source publishes its next frame (two clocks:
+            // the pacer's grid and WGC's/synthetic capture's own present thread), so a single
+            // repeated claim is usually jitter, not a held screen. Give the source the rest of
+            // this tick's slot to deliver a newer frame before calling it held; only a frame
+            // still absent when the next tick is due is a real hold. The event was possibly
+            // left signaled by the publish we already hold (the claim above raced it), so drain
+            // it and look again before waiting on it.
+            const auto deadline = tick_time + period;
+            for (;;) {
+                if (!running_.load(std::memory_order_relaxed)) break;
+                if (!capture->IsHealthy()) {
+                    running_.store(false, std::memory_order_release);
+                    break;
+                }
+                capture->ReleaseEncodingSlot();
+                WaitForSingleObject(frame_event, 0);  // drops a signal for the frame already claimed
+                claim    = capture->ClaimSlotForEncoding();
+                repeated = claim.frame == last_frame;
+                if (!repeated || clock::now() >= deadline) break;
+                wait_hold(deadline);
+            }
+            if (!running_.load(std::memory_order_relaxed)) {
+                capture->ReleaseEncodingSlot();
+                break;
+            }
+        }
+        const uint32_t slot = claim.slot;
         have_last_frame = true;
         last_frame = claim.frame;
         if (repeated) rec.flags |= FlightRecord::kDuplicate;

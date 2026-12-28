@@ -244,8 +244,11 @@ LiveApplyResult ApplyLiveConfig(Config& live_cfg, const JsonValue& patch_json,
         }
 
         // The capture backend follows the target (dxgi_capture.h): a switch to or from
-        // "monitor" on Windows 10 swaps WGC/DXGI from the next generation this builds.
-        p.supervisor.SetCaptureFactory(AutoCaptureFactory(working.capture_target));
+        // "monitor" on Windows 10 swaps WGC/DXGI from the next generation this builds. Only when
+        // the target actually changes — an unrelated setting leaves the running capture factory
+        // alone (an injected/synthetic factory stays in place).
+        if (working.capture_target != live_cfg.capture_target)
+            p.supervisor.SetCaptureFactory(AutoCaptureFactory(working.capture_target));
 
         const bool reconfigured = p.supervisor.RequestReconfigure(req);
 

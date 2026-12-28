@@ -87,6 +87,9 @@ public:
     SlotClaim ClaimSlotForEncoding() override;
     void     ReleaseEncodingSlot() override { encoding_slot_.store(kNoSlot, std::memory_order_release); }
     bool     HasFrame() const override { return has_frame_.load(std::memory_order_acquire); }
+    // Like WGC/DXGI: signal each publish so the pacer can wake for a fresh frame instead of
+    // calling a jittery tick a hold.
+    void*    FrameEvent() const override { return frame_event_; }
 
     bool     SizeChanged() const override { return pending_resize_.Changed(); }
     uint32_t PendingWidth() const override { return pending_resize_.Width(); }
@@ -133,6 +136,7 @@ private:
 
     std::atomic<bool> running_{false};
     std::thread       thread_;
+    void*             frame_event_ = nullptr;  // auto-reset, signaled on each publish
 
     std::string fault_reason_;  // set by Open() on an injected fail_next_opens fault
 };

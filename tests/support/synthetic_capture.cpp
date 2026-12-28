@@ -39,6 +39,7 @@ bool SyntheticCapture::Open(bool capture_cursor, const CaptureTarget&, const LUI
     }
     scene_->cursor.store(capture_cursor);
     scene_->opens.fetch_add(1);
+    if (!frame_event_) frame_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (scene_->on_opened) scene_->on_opened();
     return true;
 }
@@ -109,6 +110,7 @@ void SyntheticCapture::PresentLoop() {
             latest_slot_.store(next_slot, std::memory_order_release);
             has_frame_.store(true, std::memory_order_release);
         }
+        if (frame_event_) SetEvent(static_cast<HANDLE>(frame_event_));
         if (flash) {
             int64_t unset = 0;
             scene_->first_flash_present_qpc.compare_exchange_strong(unset, QpcNow());
@@ -183,6 +185,10 @@ void SyntheticCapture::TestForceContentSize(uint32_t w, uint32_t h) {
 void SyntheticCapture::Close() {
     running_.store(false, std::memory_order_release);
     if (thread_.joinable()) thread_.join();
+    if (frame_event_) {
+        CloseHandle(static_cast<HANDLE>(frame_event_));
+        frame_event_ = nullptr;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     for (uint32_t i = 0; i < kSlots; ++i) {
         rtvs_[i]  = nullptr;
