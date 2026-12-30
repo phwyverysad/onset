@@ -216,7 +216,7 @@ TEST_CASE("cs2 data: a CS2 that started before the file needs a restart, a later
     }
     PastTheStart();
     const uint64_t later = Now();
-    Cs2Data        cs2(record, &Cs2SteamRoots, true);  // Ombra restarted: the file is as old as it was
+    Cs2Data        cs2(record, &Cs2SteamRoots, true);  // Onset restarted: the file is as old as it was
     REQUIRE(cs2.Sync({"game-events"}));
     CHECK(cs2.NeedsRestart("game-events", before));
     CHECK_FALSE(cs2.NeedsRestart("game-events", later));

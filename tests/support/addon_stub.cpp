@@ -4,7 +4,7 @@
 // It does what `stub.txt` beside it says, one word on the first line, with optional arguments on
 // the next lines:
 //   probe <pipe name> <file path>   reports, as one JSON line on its connection, what its sandbox
-//                                   allowed: opening Ombra's pipe by name and reading a user file
+//                                   allowed: opening Onset's pipe by name and reading a user file
 //                                   (the Win32 error of each, 0 for success); whether it can copy
 //                                   the screen, has the variables OMBRA_TEST_SECRET and SystemRoot,
 //                                   and holds the internet and the media capability
@@ -494,7 +494,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdline, int) {
 
     if (mode == L"crash") return kCrashExit;
 
-    if (mode == L"probe") {  // raw: no hello, one line the test reads on Ombra's side
+    if (mode == L"probe") {  // raw: no hello, one line the test reads on Onset's side
         const std::string line = "{\"type\":\"probe\",\"pipe_by_name\":" +
                                  std::to_string(OpenError(lines[1], GENERIC_READ | GENERIC_WRITE)) +
                                  ",\"user_file\":" + std::to_string(OpenError(lines[2], GENERIC_READ)) +

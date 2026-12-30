@@ -333,9 +333,9 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     SaveToastInfo elsewhere;
     ToastText text;
     CHECK_FALSE(LastResortText(L"save_elsewhere", ToastLastResort(elsewhere), &text));  // the usual fallback
-    SetToastLastResort(elsewhere, {L"D:\\Ombra", FolderRefusal::kBlocked});
+    SetToastLastResort(elsewhere, {L"D:\\Onset", FolderRefusal::kBlocked});
     REQUIRE(LastResortText(L"save_elsewhere", ToastLastResort(elsewhere), &text));
-    CHECK(text.title == L"Clip saved to D:\\Ombra");
+    CHECK(text.title == L"Clip saved to D:\\Onset");
     CHECK(text.detail == L"Output folder blocked");
     FolderCheck check;
     check.refusal = "no_folder";
@@ -353,9 +353,9 @@ TEST_CASE("save: a recording's toast names its length, in hours past one") {
     check.volume_read_only = -1;
     check.error = ERROR_FILE_NOT_FOUND;  // what Controlled Folder Access gives
     CHECK(RefusalOf(check) == FolderRefusal::kBlocked);
-    SetToastLastResort(elsewhere, {L"D:\\Ombra", FolderRefusal::kFull});
+    SetToastLastResort(elsewhere, {L"D:\\Onset", FolderRefusal::kFull});
     REQUIRE(LastResortText(L"record_saved", ToastLastResort(elsewhere), &text));
-    CHECK(text.title == L"Recording saved to D:\\Ombra");
+    CHECK(text.title == L"Recording saved to D:\\Onset");
     CHECK(text.detail == L"Output folder full");
     ToastText ended{L"Recording saved", L"Why it ended", {}};
     REQUIRE(LastResortText(L"record_ended_driver", ToastLastResort(elsewhere), &ended));
@@ -1246,12 +1246,12 @@ TEST_CASE("FolderRefusalContext: places the refused folder without naming a path
     CHECK(std::string(FailedDirPlace(L"", videos)).empty());
     CHECK(std::string(FailedDirPlace(L"C:\\Users\\a\\Videos", videos)) == "videos");
     CHECK(std::string(FailedDirPlace(L"c:/users/a/videos/", videos)) == "videos");
-    CHECK(std::string(FailedDirPlace(L"C:\\Users\\a\\Videos\\Ombra", videos)) == "in_videos");
+    CHECK(std::string(FailedDirPlace(L"C:\\Users\\a\\Videos\\Onset", videos)) == "in_videos");
     CHECK(std::string(FailedDirPlace(L"C:\\Users\\a", videos)) == "above_videos");
     CHECK(std::string(FailedDirPlace(L"C:\\Users\\a\\Videos2", videos)) == "elsewhere");  // a prefix, not a parent
     CHECK(std::string(FailedDirPlace(L"D:\\Clips", videos)) == "elsewhere");
     CHECK(std::string(FailedDirPlace(L"D:\\Clips", L"")) == "elsewhere");
-    CHECK(std::string(FailedDirPlace(L"\\\\?\\C:\\Users\\a\\Videos\\Ombra", videos)) == "in_videos");
+    CHECK(std::string(FailedDirPlace(L"\\\\?\\C:\\Users\\a\\Videos\\Onset", videos)) == "in_videos");
     CHECK(std::string(FailedDirPlace(L"\\\\?\\UNC\\nas\\v\\x", L"\\\\nas\\v")) == "in_videos");
 
     const std::vector<std::wstring> onedrive = {L"C:\\Users\\a\\OneDrive", L""};

@@ -32,7 +32,7 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     n.params.app = L"Caf\u00e9 app";
     n.params.game = L"Deadlock";
     n.params.reason = L"no space";
-    n.params.last_resort = {L"D:\\Ombra", FolderRefusal::kFull};
+    n.params.last_resort = {L"D:\\Onset", FolderRefusal::kFull};
     n.params.seconds = 30.5;
     n.params.count = 2;
     n.params.displays_down = {1, 2, 2, true};
@@ -45,7 +45,7 @@ TEST_CASE("notice_log: JSON keeps every parameter") {
     CHECK(back[0].params.app == L"Caf\u00e9 app");
     CHECK(back[0].params.game == L"Deadlock");
     CHECK(back[0].params.reason == L"no space");
-    CHECK(back[0].params.last_resort.folder == L"D:\\Ombra");
+    CHECK(back[0].params.last_resort.folder == L"D:\\Onset");
     CHECK(back[0].params.last_resort.reason == FolderRefusal::kFull);
     CHECK(back[0].params.seconds == 30.5);
     CHECK(back[0].params.count == 2);

@@ -51,7 +51,7 @@ TEST_CASE("addon catalog: UTC timestamps") {
 
 TEST_CASE("addon catalog: reads entries, leaves out bad ones") {
     const std::string extra =
-        ",\"published\":\"2026-12-20T12:00:00Z\",\"group\":\"playing\",\"name\":\"Motion blur\",\"author\":\"Ombra\","
+        ",\"published\":\"2026-12-20T12:00:00Z\",\"group\":\"playing\",\"name\":\"Motion blur\",\"author\":\"Onset\","
         "\"description\":\"Blends frames.\",\"l10n\":{\"pt-BR\":{\"name\":\"Desfoque\"}}";
     const auto c = Parse(Catalog(Entry("motion-blur", "1.0.0", extra) + "," +
                                  Entry("Bad Id", "1.0.0") + "," +
@@ -71,10 +71,10 @@ TEST_CASE("addon catalog: reads entries, leaves out bad ones") {
     CHECK(e.published_unix == *ParseUtcTimestamp("2026-12-20T12:00:00Z"));
     CHECK(e.group == "playing");
     CHECK(e.name == "Motion blur");
-    CHECK(e.author == "Ombra");
+    CHECK(e.author == "Onset");
     CHECK(e.l10n.at("pt-BR").name == "Desfoque");
     CHECK(c->entries[1].id == "y");
-    // Bad id, bad version, a duplicate, a bad time; the skin is another Ombra's, silently.
+    // Bad id, bad version, a duplicate, a bad time; the skin is another Onset's, silently.
     CHECK(c->warnings.size() == 4);
 }
 
@@ -141,7 +141,7 @@ TEST_CASE("addon catalog: entry fields are checked") {
     CHECK(c->entries[0].sha256 == kHash);
 }
 
-TEST_CASE("addon catalog: the newest version this Ombra runs") {
+TEST_CASE("addon catalog: the newest version this Onset runs") {
     const auto c = Parse(Catalog(Entry("a", "1.2.0") + "," + Entry("a", "1.10.0") + "," + Entry("a", "2.0.0", "", 9) +
                                  "," + Entry("b", "0.1.0")));
     REQUIRE(c);
@@ -159,7 +159,7 @@ TEST_CASE("addon catalog: the newest version this Ombra runs") {
     CHECK(NewestAddonEntry(*later, "a", {1, {0, 4, 2}})->version == AddonVersion{1, 1, 0});
 }
 
-TEST_CASE("addon catalog: a version for an API Ombra no longer speaks is never the newest, only what Browse explains") {
+TEST_CASE("addon catalog: a version for an API Onset no longer speaks is never the newest, only what Browse explains") {
     const AddonPlatform platform{3, {0, 9, 0}, 2};  // speaks API 2 and 3
     const auto          c = Parse(Catalog(
         Entry("mixed", "1.0.0", "", 1) + "," + Entry("mixed", "1.1.0", "", 2) + "," + Entry("mixed", "1.2.0", "", 1) + "," +
@@ -184,16 +184,16 @@ TEST_CASE("addon catalog: a version for an API Ombra no longer speaks is never t
     };
     browse("mixed", AddonFit::kRuns, {1, 1, 0});
     browse("old", AddonFit::kOutdated, {1, 1, 0});
-    browse("gap", AddonFit::kTooNew, {2, 0, 0});  // updating Ombra helps, so that is what it says
+    browse("gap", AddonFit::kTooNew, {2, 0, 0});  // updating Onset helps, so that is what it says
     browse("soon", AddonFit::kTooNew, {1, 0, 0});
     browse("tie", AddonFit::kTooNew, {1, 2, 0});
-    browse("near", AddonFit::kTooNew, {1, 1, 0});   // Ombra 1.1.0 runs it, whatever API that speaks
-    browse("named", AddonFit::kTooNew, {1, 1, 0});  // the other names an Ombra older than this one
-    browse("reached", AddonFit::kTooNew, {1, 0, 0});  // neither names a newer Ombra: the lower API
+    browse("near", AddonFit::kTooNew, {1, 1, 0});   // Onset 1.1.0 runs it, whatever API that speaks
+    browse("named", AddonFit::kTooNew, {1, 1, 0});  // the other names an Onset older than this one
+    browse("reached", AddonFit::kTooNew, {1, 0, 0});  // neither names a newer Onset: the lower API
     CHECK_FALSE(BrowseAddonEntry(*c, "none", platform).entry);
 }
 
-TEST_CASE("addon catalog: text in Ombra's language") {
+TEST_CASE("addon catalog: text in Onset's language") {
     AddonCatalogEntry e;
     e.name                = "Motion blur";
     e.description         = "Blends frames.";

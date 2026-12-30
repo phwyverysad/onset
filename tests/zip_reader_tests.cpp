@@ -20,13 +20,13 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// 880 bytes ("Ombra add-on package. " x 40), raw deflate at level 9.
+// 880 bytes ("Onset add-on package. " x 40), raw deflate at level 9.
 const std::string kDeflated("\xf3\xcf\x4d\x2a\x4a\x54\x48\x4c\x49\xd1\xcd\xcf\x53\x28\x48\x4c\xce\x4e\x4c\x4f\xd5"
                             "\x53\xf0\x1f\x15\x1d\x15\x1d\x15\xa5\x81\x28\x00",
                             33);
 std::string Plain() {
     std::string s;
-    for (int i = 0; i < 40; ++i) s += "Ombra add-on package. ";
+    for (int i = 0; i < 40; ++i) s += "Onset add-on package. ";
     return s;
 }
 

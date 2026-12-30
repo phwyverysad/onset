@@ -906,13 +906,13 @@ TEST_CASE("addons host: an allowed clip action starts confined and hears its cli
 
 namespace {
 
-constexpr char kGameTriggers[] = R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["clips","clip_write"])";
+constexpr char kGameTriggers[] = R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["clips","clip_write"])";
 
 // A process standing in for a game: the stub under another exe's name, sleeping.
 struct FakeGame {
     std::wstring        exe;
     PROCESS_INFORMATION pi{};
-    explicit FakeGame(const wchar_t* name = L"Ombra-Test-Game.exe") {
+    explicit FakeGame(const wchar_t* name = L"Onset-Test-Game.exe") {
         wchar_t self[MAX_PATH]{};
         GetModuleFileNameW(nullptr, self, MAX_PATH);
         const fs::path dir = fs::path(TestRoot()) / L"game";
@@ -944,7 +944,7 @@ bool RunningSoon(AddonHost& host, size_t want) {
 
 TEST_CASE("addons host: a game add-on runs from its game's focus to its exit") {
     const ContainerCleanup cleanup{"stub-game"}, other_cleanup{"stub-other"};
-    const InstalledAddon   addon = InstallStub("stub-game", "game\nOmbra-Test-Game.exe\n", false, kGameTriggers);
+    const InstalledAddon   addon = InstallStub("stub-game", "game\nOnset-Test-Game.exe\n", false, kGameTriggers);
     const InstalledAddon   other = InstallStub("stub-other", "game\nother.exe\n", false,
                                                R"("triggers":["game"],"games":["other.exe"])");
     HostRig     rig;
@@ -983,7 +983,7 @@ TEST_CASE("addons host: a game add-on runs from its game's focus to its exit") {
 
 TEST_CASE("addons host: turning a game add-on off ends it, and on starts it again") {
     const ContainerCleanup cleanup{"stub-switch"};
-    const InstalledAddon   addon = InstallStub("stub-switch", "game\nOmbra-Test-Game.exe\n", false,
+    const InstalledAddon   addon = InstallStub("stub-switch", "game\nOnset-Test-Game.exe\n", false,
                                                R"("triggers":["game"],"games":["*"],"scopes":["clips"])");
     HostRig     rig;
     std::string error;
@@ -1017,10 +1017,10 @@ bool FileSoon(const std::wstring& path, bool there);
 TEST_CASE("addons host: a game switched off in an add-on's settings doesn't start it") {
     const ContainerCleanup cleanup{"stub-own"};
     const FakeSteam        steam(L"host-own");
-    const InstalledAddon   addon = InstallStub("stub-own", "game\nOmbra-Test-Game.exe\n", false,
-        R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["clips","cs2_data"],)"
+    const InstalledAddon   addon = InstallStub("stub-own", "game\nOnset-Test-Game.exe\n", false,
+        R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["clips","cs2_data"],)"
         R"("settings":[{"id":"on","type":"checkbox","title":"On","default":true}],)"
-        R"("game_settings":[{"game":"ombra-test-game.exe","title":"Test","switch":"on"}])");
+        R"("game_settings":[{"game":"onset-test-game.exe","title":"Test","switch":"on"}])");
     HostRig     rig;
     std::string error;
     rig.host.SetStoredSettings(ParseJson(R"({"stub-own":{"on":false}})"));
@@ -1068,11 +1068,11 @@ TEST_CASE("addons host: unsaved settings reach an add-on that previews them whil
     bool                   declared = true;
     SUBCASE("declared") {}
     SUBCASE("not declared") { declared = false; }
-    const InstalledAddon addon = InstallStub("stub-preview", "game\nOmbra-Test-Game.exe\n", false,
-        std::string(R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["clips","panels"],"panels":[{"id":"p","title":"P"}],)") +
+    const InstalledAddon addon = InstallStub("stub-preview", "game\nOnset-Test-Game.exe\n", false,
+        std::string(R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["clips","panels"],"panels":[{"id":"p","title":"P"}],)") +
         (declared ? R"("preview_settings":true,)" : "") +
         R"("settings":[{"id":"on","type":"checkbox","title":"On","default":true},{"id":"big","type":"checkbox","title":"Big","default":false}],)"
-        R"("game_settings":[{"game":"ombra-test-game.exe","title":"Test","switch":"on"}])");
+        R"("game_settings":[{"game":"onset-test-game.exe","title":"Test","switch":"on"}])");
     HostRig     rig;
     std::string error;
     REQUIRE(ApproveAddon(addon, error));
@@ -1145,10 +1145,10 @@ TEST_CASE("addons host: Counter-Strike 2 switched off in an add-on's settings ha
     const ContainerCleanup cleanup{"stub-cs2-switch"};
     const FakeSteam        steam(L"host-switch");
     const InstalledAddon   addon = InstallStub("stub-cs2-switch", "cs2-off\n", false,
-        R"("triggers":["game"],"games":["cs2.exe","ombra-test-game.exe"],"scopes":["cs2_data"],)"
+        R"("triggers":["game"],"games":["cs2.exe","onset-test-game.exe"],"scopes":["cs2_data"],)"
         R"("settings":[{"id":"cs2","type":"checkbox","title":"CS2","default":true},)"
         R"({"id":"racer","type":"checkbox","title":"Racer","default":true}],)"
-        R"("game_settings":[{"game":"cs2.exe","title":"CS2","switch":"cs2"},{"game":"ombra-test-game.exe","title":"Racer","switch":"racer"}])");
+        R"("game_settings":[{"game":"cs2.exe","title":"CS2","switch":"cs2"},{"game":"onset-test-game.exe","title":"Racer","switch":"racer"}])");
     HostRig            rig;
     std::string        error;
     const std::wstring file = steam.Config("stub-cs2-switch");
@@ -1204,7 +1204,7 @@ struct BusyGameSource final : PerfSource {
 TEST_CASE("addons host: a game add-on gets the numbers it asks for until its game ends") {
     const ContainerCleanup cleanup{"stub-numbers"};
     const InstalledAddon   addon = InstallStub("stub-numbers", "numbers\n", false,
-                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["performance"])");
+                                               R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["performance"])");
     std::atomic<int> reads{0}, made{0};
     HostRig          rig;
     rig.host.SetPerfSource([&] { ++made; return std::make_unique<BusyGameSource>(reads); }, 20);
@@ -1263,7 +1263,7 @@ TEST_CASE("addons host: a game add-on without the scope is refused performance n
 TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and it is told when they show") {
     const ContainerCleanup cleanup{"stub-panels"};
     const InstalledAddon   addon = InstallStub("stub-panels", "panels\n", false,
-                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+                                               R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"])");
     std::atomic<PanelsShown> screen{PanelsShown::kShown};
     std::atomic<int>         looks{0};
     std::atomic<uint32_t>    looked_for{0};
@@ -1460,7 +1460,7 @@ TEST_CASE("addon manifest: the desktop trigger is for a game add-on's panels") {
 TEST_CASE("addons host: a panel that is always up has one run, on the desktop and with every game") {
     const ContainerCleanup cleanup{"stub-desktop"};
     const char* const      manifest =
-        R"("triggers":["game","desktop"],"games":["ombra-test-game.exe"],"scopes":["panels"],"panels":[{"id":"stats","title":"Stats"}])";
+        R"("triggers":["game","desktop"],"games":["onset-test-game.exe"],"scopes":["panels"],"panels":[{"id":"stats","title":"Stats"}])";
     const InstalledAddon  addon = InstallStub("stub-desktop", "panels\n", false, manifest);
     std::mutex            screen_mutex;
     PanelScreen           screen = PanelsShown::kNoGame;
@@ -1516,7 +1516,7 @@ TEST_CASE("addons host: a panel that is always up has one run, on the desktop an
         // Hidden in this game alone.
         rig.host.SetHudLayout(ParseHudLayout(ParseJson(
             R"([{"game":"","panels":[{"addon":"stub-desktop","id":"stats","always":true}]},)"
-            R"({"game":"ombra-test-game.exe","panels":[{"addon":"stub-desktop","id":"stats","hidden":true}]}])")));
+            R"({"game":"onset-test-game.exe","panels":[{"addon":"stub-desktop","id":"stats","hidden":true}]}])")));
         REQUIRE(says("desktop unseen"));
         game.Quit();
         show(PanelsShown::kNoGame, "", {});
@@ -1698,7 +1698,7 @@ TEST_CASE("addons host: the panels to arrange are listed with what they hold, or
     const ContainerCleanup cleanup{"stub-list-panels"};
     const InstalledAddon   addon = InstallStub(
         "stub-list-panels", "panels\n", false,
-        R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"],)"
+        R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"],)"
         R"("panels":[{"id":"stats","title":"Performance","sample":{"layout":{"text":"143"}}},{"id":"alone","title":"Alone"}],)"
         R"("l10n":{"pt":{"panels":{"stats":{"title":"Desempenho"}}}})");
     const InstalledAddon other = InstallStub(
@@ -1748,7 +1748,7 @@ TEST_CASE("addons host: the panels to arrange are listed with what they hold, or
         };
         for (int i = 0; i < 1000 && text() != "seen"; ++i) Sleep(10);
         CHECK(text() == "seen");
-        CHECK(list.game == "Ombra-Test-Game.exe");
+        CHECK(list.game == "Onset-Test-Game.exe");
         CHECK(list.game_name == "Test Game");
         CHECK(names(list) == Names{"stub-list-panels:alone", "stub-list-panels:stats:up"});
         CHECK(list.panels[1].title == "Desempenho");
@@ -1797,9 +1797,9 @@ TEST_CASE("addon manifest: only shows panels") {
 TEST_CASE("addons host: with all panels off an add-on that only has them doesn't run, and others hear theirs aren't shown") {
     const ContainerCleanup cleanup{"stub-only-panels"}, cleanup2{"stub-more-panels"};
     const InstalledAddon   only = InstallStub("stub-only-panels", "panels\n", false,
-                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+                                              R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"])");
     const InstalledAddon   more = InstallStub("stub-more-panels", "panels\n", false,
-                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels","clips"])");
+                                              R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels","clips"])");
     std::atomic<int> looks{0};
     HostRig          rig;
     rig.host.SetPanelLook([&](uint32_t) { ++looks; return PanelsShown::kShown; }, 20);
@@ -1854,7 +1854,7 @@ TEST_CASE("addons host: with all panels off an add-on that only has them doesn't
 TEST_CASE("addons host: an add-on that quit when its panels were switched off starts again in the same game") {
     const ContainerCleanup cleanup{"stub-quit-panels"};
     const InstalledAddon   addon = InstallStub("stub-quit-panels", "panels-quit\n", false,
-                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels","clips"])");
+                                               R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels","clips"])");
     HostRig rig;
     rig.host.SetPanelLook([](uint32_t) { return PanelsShown::kShown; }, 20);
     rig.host.Scan();
@@ -1900,7 +1900,7 @@ TEST_CASE("addons host: an add-on that quit when its panels were switched off st
 TEST_CASE("addons host: a pressed button is told to its add-on, one it has and can be pressed") {
     const ContainerCleanup cleanup{"stub-buttons"};
     const InstalledAddon   addon = InstallStub("stub-buttons", "panel-buttons\n", false,
-                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+                                               R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"])");
     HostRig     rig;
     std::string error;
     rig.host.Scan();
@@ -1931,7 +1931,7 @@ TEST_CASE("addons host: a pressed button is told to its add-on, one it has and c
 TEST_CASE("addons host: a panel shows a picture its run handed over, which goes with the run") {
     const ContainerCleanup cleanup{"stub-picture"};
     const InstalledAddon   addon = InstallStub("stub-picture", "panel-picture\n", false,
-                                               R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+                                               R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"])");
     HostRig     rig;
     std::string error;
     rig.host.Scan();
@@ -2300,7 +2300,7 @@ TEST_CASE("addons host: a game add-on that couldn't be started is tried again fo
 
 namespace {
 
-constexpr char kCs2Triggers[] = R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["cs2_data"])";
+constexpr char kCs2Triggers[] = R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["cs2_data"])";
 
 bool FileSoon(const std::wstring& path, bool there) {
     for (int i = 0; i < 500 && fs::exists(path) != there; ++i) Sleep(10);
@@ -2545,7 +2545,7 @@ TEST_CASE("addons host: Counter-Strike 2 installed while Onset runs gets its fil
 
 TEST_CASE("addons host: no add-on starts for a game that is already gone") {
     const ContainerCleanup cleanup{"stub-gone"};
-    const InstalledAddon   addon = InstallStub("stub-gone", "game\nOmbra-Test-Game.exe\n", false, kGameTriggers);
+    const InstalledAddon   addon = InstallStub("stub-gone", "game\nOnset-Test-Game.exe\n", false, kGameTriggers);
     HostRig     rig;
     std::string error;
     rig.host.Scan();
@@ -2607,7 +2607,7 @@ TEST_CASE("addons host: a clip action never hears unsaved settings") {
         "\npt-BR\n"
         R"({"amount":1,"weighting":"pyramid","gamma":2,"tag":"","flash":false})"
         "\n",
-        false, tools + R"(,"games":["ombra-test-game.exe"],"panels":[{"id":"p","title":"P"}],"preview_settings":true)" + kBlurSettings);
+        false, tools + R"(,"games":["onset-test-game.exe"],"panels":[{"id":"p","title":"P"}],"preview_settings":true)" + kBlurSettings);
     HostRig     rig;
     std::string error;
     REQUIRE(ApproveAddon(addon, error));
@@ -3432,7 +3432,7 @@ TEST_CASE("addons dev: a run from the command line is told its panels show only 
     const DevCleanup       dev;
     const ContainerCleanup cleanup{"stub-dev-panels"};
     const fs::path         folder = DevFolder("stub-dev-panels", "panels\n",
-                                              R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["panels"])");
+                                              R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["panels"])");
     DevRig                 rig;
     rig.host.SetPanelLook([](uint32_t) { return PanelsShown::kShown; }, 20);
     const auto wait_text = [&](const std::string& text) {
@@ -3447,7 +3447,7 @@ TEST_CASE("addons dev: a run from the command line is told its panels show only 
     CHECK_FALSE(rig.host.HasPanels());
     REQUIRE_MESSAGE(rig.host.LinkDev(folder.wstring(), m, error), error);
     CHECK(rig.host.HasPanels());
-    REQUIRE_MESSAGE(rig.host.RunForGame("stub-dev-panels", "ombra-test-game.exe", error), error);
+    REQUIRE_MESSAGE(rig.host.RunForGame("stub-dev-panels", "onset-test-game.exe", error), error);
     REQUIRE(wait_text("unseen"));  // no game yet
     FakeGame game;
     rig.host.SetGame(game.exe, "Test Game", game.pi.dwProcessId);
@@ -5036,8 +5036,8 @@ TEST_CASE("addons bundled: three crashes turn it off until the next version") {
 TEST_CASE("addons bundled: runs with its game, and its Counter-Strike 2 file goes when it is turned off") {
     const ContainerCleanup cleanup{"stub-bcs2"};
     const FakeSteam        steam(L"host-bundled");
-    const BundledStub      stub("stub-bcs2", "game\nOmbra-Test-Game.exe\n",
-                                R"("triggers":["game"],"games":["ombra-test-game.exe"],"scopes":["cs2_data","clips"])");
+    const BundledStub      stub("stub-bcs2", "game\nOnset-Test-Game.exe\n",
+                                R"("triggers":["game"],"games":["onset-test-game.exe"],"scopes":["cs2_data","clips"])");
     HostRig                rig;
     std::string            error;
     rig.host.SetBundledRoot(stub.root.wstring());

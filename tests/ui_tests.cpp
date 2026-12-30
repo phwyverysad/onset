@@ -3502,7 +3502,7 @@ TEST_CASE("ui: Home says a game in exclusive fullscreen can't be recorded, and o
     CHECK(find(draw(), L"This game can't be recorded in this fullscreen mode"));
     status("game", true, false, "user", false);
 
-    // A box ticked for this user: Ombra unticks it, for that exe, and then asks for a restart.
+    // A box ticked for this user: Onset unticks it, for that exe, and then asks for a restart.
     NotesSheet* sheet = open();
     REQUIRE(sheet);
     CHECK(sheet->confirm_text == L"Untick it");
@@ -3531,7 +3531,7 @@ TEST_CASE("ui: Home says a game in exclusive fullscreen can't be recorded, and o
     CHECK_FALSE(sheet->on_confirm);
     CHECK(find(draw(), kHeadline));
 
-    // Ticked for every user, or not ticked at all: nothing Ombra can change.
+    // Ticked for every user, or not ticked at all: nothing Onset can change.
     for (const char* flag : {"machine", "none"}) {
         CAPTURE(flag);
         status("game", true, false, flag, false);
@@ -4102,9 +4102,9 @@ TEST_CASE("ui: a toast card words an event's parameters as the popup does") {
     ombra_ui::ToastCard card;
     ombra::NoticeParams p;
     p.app         = L"Tool";
-    p.last_resort = {L"D:\\Ombra", ombra::FolderRefusal::kFull};
+    p.last_resort = {L"D:\\Onset", ombra::FolderRefusal::kFull};
     REQUIRE(ombra_ui::ToastCardFor(L"save_elsewhere", p, &card));
-    CHECK(card.title == L"Clip saved to D:\\Ombra");
+    CHECK(card.title == L"Clip saved to D:\\Onset");
     CHECK(card.detail == L"Output folder full");
     CHECK(card.app == L"Tool");
     CHECK(card.tone == ombra_ui::ToastCard::Tone::Warning);
@@ -4176,12 +4176,12 @@ TEST_CASE("ui: an Earlier row links to where the file went, else the log for a f
     n.id = 7;
     n.unix_time = static_cast<int64_t>(std::time(nullptr));
     n.event = L"save_elsewhere";
-    n.params.last_resort = {L"D:\\Ombra", ombra::FolderRefusal::kFull};
+    n.params.last_resort = {L"D:\\Onset", ombra::FolderRefusal::kFull};
     ombra_ui::EarlierItem e;
     REQUIRE(ombra_ui::EarlierItemFor(n, &e));
     CHECK(e.id == 7);
     CHECK(e.action == ombra_ui::NoticeAction::OpenFolder);
-    CHECK(e.folder == L"D:\\Ombra");
+    CHECK(e.folder == L"D:\\Onset");
     CHECK(e.tone == ombra_ui::ToastCard::Tone::Warning);
     CHECK(e.detail == L"Output folder full");
     // Today shows the bare time, HH:MM.
@@ -4207,7 +4207,7 @@ TEST_CASE("ui: an Earlier row links to where the file went, else the log for a f
     n.params.app = L"Tool";
     REQUIRE(ombra_ui::EarlierItemFor(n, &e));
     CHECK(e.detail == L"Tool");
-    n.params.last_resort.folder = L"D:\\Ombra";
+    n.params.last_resort.folder = L"D:\\Onset";
     REQUIRE(ombra_ui::EarlierItemFor(n, &e));
     CHECK(e.action == ombra_ui::NoticeAction::OpenFolder);
     CHECK(e.detail == L"Tool");  // the log isn't what the link opens
@@ -10200,7 +10200,7 @@ TEST_CASE("ui: a linked add-on's Update that needs a newer Onset says so in the 
         apply(offered);
     }
 
-    host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"it needs Ombra 9.0.0 or newer"})");
+    host.link_reply = ombra::ParseJson(R"({"ok":false,"error":"it needs Onset 9.0.0 or newer"})");
     host.list_reply = list(R"("blocked":"1.1.0","needs_ombra":"9.0.0")");
     REQUIRE(update());
     update()->on_click();

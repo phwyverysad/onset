@@ -247,7 +247,7 @@ TEST_CASE("engine pipe: unticking the fullscreen flag needs a program, and one n
     HandlerRig rig;
     CHECK(IsBool(rig.Request("untick_fullscreen_flag").Find("ok"), false));
     JsonValue fields = JsonValue::MakeObject();
-    fields.Set("exe", JsonValue::MakeStr("C:\\Ombra tests\\no such game.exe"));  // nothing to change
+    fields.Set("exe", JsonValue::MakeStr("C:\\Onset tests\\no such game.exe"));  // nothing to change
     CHECK(IsBool(rig.Request("untick_fullscreen_flag", std::move(fields)).Find("ok"), true));
     const JsonValue status = rig.Request("get_status");
     const JsonValue* exclusive = status.Find("exclusive_fullscreen");
@@ -440,14 +440,14 @@ TEST_CASE("conditions: frames are judged only when a clip would stutter, and say
     using K = FrameCondition::Kind;
     // Smooth: a game sending nearly every frame, nothing dropped.
     CHECK(JudgeFrames({120, 7200, 300, 0}, 60, true).kind == K::None);
-    // Ombra dropped 1.6%: a warning; 5.6%: danger. Dropped counts against the ticks, not frames stored.
+    // Onset dropped 1.6%: a warning; 5.6%: danger. Dropped counts against the ticks, not frames stored.
     FrameCondition c = JudgeFrames({120, 7086, 40, 114}, 60, true);
     CHECK(c.kind == K::FramesDropped);
     CHECK(c.severity == ConditionSeverity::Warning);
     CHECK(c.dropped_pct == doctest::Approx(1.583).epsilon(0.01));
     CHECK(c.seconds == 120);
     CHECK(JudgeFrames({120, 6800, 40, 400}, 60, true).severity == ConditionSeverity::Danger);
-    // Ombra's own drops count whatever the source.
+    // Onset's own drops count whatever the source.
     CHECK(JudgeFrames({120, 6800, 40, 400}, 60, false).kind == K::FramesDropped);
     // The game sent 47 of 60: the game's doing; a display or window repeats when still, so nothing.
     c = JudgeFrames({120, 7200, 1560, 0}, 60, true);

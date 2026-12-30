@@ -53,7 +53,7 @@ TEST_CASE("panel visibility: a display is covered by another program in fullscre
     };
     CHECK(covered({}).empty());
     CHECK(covered({Front(Game())}).empty());
-    CHECK(covered({Front(Game())}, 0) == Devices{"one"});  // a game Ombra doesn't know
+    CHECK(covered({Front(Game())}, 0) == Devices{"one"});  // a game Onset doesn't know
     CHECK(covered({Front(Game()), At(9, 1920, 0, 3840, 1080)}) == Devices{"two"});  // a film beside the game
     CHECK(covered({Front(At(9, 0, 0, 3840, 1080))}) == Devices{"one", "two"});
     CHECK(covered({Front(At(9, 0, 0, 1920, 1040))}).empty());  // the taskbar shows
