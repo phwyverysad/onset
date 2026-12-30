@@ -1,4 +1,4 @@
-// Ombra's site: the backdrop, the hero folding into a bar, the drawers, the demo keys (Alt+F10 saves,
+// Onset's site: the backdrop, the hero folding into a bar, the drawers, the demo keys (Alt+F10 saves,
 // Alt+F9 records, as the app does), the app gallery and the theme switch. No dependencies.
 (() => {
   const d = document.documentElement;
@@ -58,7 +58,7 @@
   addEventListener('load', reveal);
   document.addEventListener('focusin', e => { const s = e.target.closest('.drawer'); if (s) s.classList.add('in'); });
 
-  // Save: Alt+F10 on the page or a click on the keycaps (a running Ombra can take Alt+F10 first,
+  // Save: Alt+F10 on the page or a click on the keycaps (a running Onset can take Alt+F10 first,
   // which is why the caps are buttons). The toast names the footage next to the keys pressed: the
   // hero's backdrop or the strips' clip; a key press takes the strips' when one is on screen.
   const toast = document.getElementById('toast'), tTitle = toast.querySelector('b'), tDetail = toast.querySelector('span');
@@ -109,7 +109,7 @@
     if (!b) return;
     const url = 'https://zyrecx.github.io/ombra/';
     try {
-      if (navigator.share) await navigator.share({ title: 'Ombra: instant replay and recording for Windows', url });
+      if (navigator.share) await navigator.share({ title: 'Onset: instant replay and recording for Windows', url });
       else { await navigator.clipboard.writeText(url); b.dataset.done = '1'; }
     } catch (_) {}
   });

@@ -33,7 +33,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Ombra version
+      label: Onset version
       description: The first line of the newest log, or ombra.exe → Properties → Details.
       placeholder: "0.1.0"
     validations:
@@ -63,5 +63,5 @@ body:
       label: Logs
       description: |
         In Settings → Advanced → Diagnostics, **Send to developer** uploads them and gives you a
-        reference to paste here. Or right-click Ombra's tray icon, choose **Get logs**, and drag the
+        reference to paste here. Or right-click Onset's tray icon, choose **Get logs**, and drag the
         zip from Downloads in here. Paths and window titles are removed either way.

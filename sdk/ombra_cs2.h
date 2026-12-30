@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ombra contributors
 //
-// ombra_cs2.h: Counter-Strike 2's live match data (Valve's Game State Integration) for an Ombra
+// ombra_cs2.h: Counter-Strike 2's live match data (Valve's Game State Integration) for an Onset
 // add-on with scope "cs2_data". Use it beside ombra.h; links ws2_32.lib (MSVC picks it up from the
 // pragma below). Include it before any <windows.h> of your own made without WIN32_LEAN_AND_MEAN.
 //
@@ -18,7 +18,7 @@
 //         if (!ombra.ErrorCode().empty()) return 0;
 //     }
 //
-// Ombra puts the config file CS2 needs in its folder and opens the port; CS2 posts to your add-on
+// Onset puts the config file CS2 needs in its folder and opens the port; CS2 posts to your add-on
 // directly. CS2 reads that file when it starts, so nothing comes from a CS2 that was already
 // running when the user allowed your add-on.
 #pragma once
@@ -42,7 +42,7 @@ public:
     Cs2Data(const Cs2Data&)            = delete;
     Cs2Data& operator=(const Cs2Data&) = delete;
 
-    // Asks Ombra for the port CS2 posts to; once per run. False when there is none: the
+    // Asks Onset for the port CS2 posts to; once per run. False when there is none: the
     // connection's ErrorCode() and ErrorMessage() say why (CS2 isn't installed, another program
     // took the port).
     bool Open(Connection& ombra) {

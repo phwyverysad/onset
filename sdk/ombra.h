@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ombra contributors
 //
-// ombra.h: write an Ombra add-on in C++. One header, no dependencies beyond Windows and, for the
+// ombra.h: write an Onset add-on in C++. One header, no dependencies beyond Windows and, for the
 // frame pass, D3D11 (link d3d11.lib and dxgi.lib; MSVC picks them up from the pragmas below).
 // C++17 or later, with floating-point <charconv> (MSVC 2019 16.4, GCC 11, libc++ 20). Define OMBRA_NO_FRAME_PASS before including it to leave D3D11 out.
 //
-// Ombra starts your add-on and hands it an open connection; it never connects by itself. A clip
+// Onset starts your add-on and hands it an open connection; it never connects by itself. A clip
 // action, the whole program:
 //
 //     int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -64,7 +64,7 @@ namespace ombra {
 inline constexpr int kApiVersion = 1;
 
 // ---------------------------------------------------------------------------------------------
-// Json: just enough JSON for Ombra's messages.
+// Json: just enough JSON for Onset's messages.
 
 class Json {
 public:
@@ -465,7 +465,7 @@ inline std::string Base64(const void* data, size_t bytes) {
 }  // namespace detail
 
 // ---------------------------------------------------------------------------------------------
-// Connection: the add-on's line to Ombra.
+// Connection: the add-on's line to Onset.
 
 // A template setting's value in pieces: the user's text, and the variables in it by their ids.
 // `variables` are the ids addon.json gives the setting; any other {word} is text.
@@ -498,7 +498,7 @@ inline std::vector<TemplatePart> TemplateParts(std::string_view value, const std
     return parts;
 }
 
-// Why Ombra started the add-on, from the hello's reply.
+// Why Onset started the add-on, from the hello's reply.
 struct Run {
     std::string trigger;  // "clip_action", "clip_saved", "game" or "desktop"
     std::string action;   // clip_action: its id from addon.json
@@ -526,7 +526,7 @@ public:
     Connection(const Connection&)            = delete;
     Connection& operator=(const Connection&) = delete;
 
-    // Takes the connection Ombra handed this process (`--ombra-pipe=<n>` on its command line).
+    // Takes the connection Onset handed this process (`--ombra-pipe=<n>` on its command line).
     // False when it was started some other way.
     bool Open() {
         const wchar_t* arg = std::wcsstr(GetCommandLineW(), L"--ombra-pipe=");
@@ -540,7 +540,7 @@ public:
         return pipe ? true : Failed("not_started_by_ombra", "no connection");
     }
 
-    // Says hello; must come first. `run` gets why Ombra started the add-on.
+    // Says hello; must come first. `run` gets why Onset started the add-on.
     bool Hello(Run* run = nullptr) {
         Json hello = Json::Object();
         hello.Set("type", "hello").Set("id", next_id_++).Set("api", kApiVersion);
@@ -560,14 +560,14 @@ public:
         }
         return true;
     }
-    // Ombra's version, after Hello.
+    // Onset's version, after Hello.
     const std::string& EngineVersion() const { return engine_; }
     // The add-on's settings, after Hello: {"<setting id>": value} for each setting addon.json
     // declares (an info setting has none), the user's value or its default. A "settings" event
     // (NextEvent) means the user saved new values mid-run, or is only trying them if addon.json has
     // "preview_settings"; this already holds them then.
     const Json& Settings() const { return settings_; }
-    // The language Ombra shows ("en", "pt-BR", ...), after Hello: what the user reads in it.
+    // The language Onset shows ("en", "pt-BR", ...), after Hello: what the user reads in it.
     const std::string& Language() const { return language_; }
 
     // Sends {"type":type, "id", ...fields} and returns the reply. A broken connection answers
@@ -628,7 +628,7 @@ public:
         return Failed("disconnected", "Ombra closed the connection");
     }
 
-    // Scope clips: marks the moment `seconds_ago` in what Ombra keeps; every file that covers it gets
+    // Scope clips: marks the moment `seconds_ago` in what Onset keeps; every file that covers it gets
     // the marker. `kind`: generic, kill, death, assist, win, loss, objective, highlight, round_start
     // or round_end. `label`: at most 64 characters. Errors: replay_off (nothing is being kept),
     // too_many_markers.
@@ -701,7 +701,7 @@ public:
     // "numbers" holding those of `names` that could be read just then: "fps", "gpu_load", "gpu_temp",
     // "gpu_power", "gpu_memory_clock", "dropped" (README "Performance numbers"). Calling it again
     // replaces the list; an empty one ends the events. `unreadable` gets the names this game doesn't
-    // let Ombra read. Error: no_game (a run from the command line, and the game isn't running yet).
+    // let Onset read. Error: no_game (a run from the command line, and the game isn't running yet).
     bool WatchNumbers(const std::vector<std::string>& names, std::vector<std::string>* unreadable = nullptr) {
         Json want = Json::Array();
         for (const std::string& n : names) want.Push(Json(n));
@@ -724,9 +724,9 @@ public:
         look.Set("panel", Json(panel)).Set("layout", std::move(layout));
         return Ok(Request("panel", std::move(look)));
     }
-    // Scope panels: hands Ombra a picture you made while running, the bytes of a PNG or JPEG file, at
+    // Scope panels: hands Onset a picture you made while running, the bytes of a PNG or JPEG file, at
     // most 45 KB. What comes back is its name for "picture" in a layout; empty:
-    // it was refused. Ombra keeps those your panels show and your last few others, until your run ends.
+    // it was refused. Onset keeps those your panels show and your last few others, until your run ends.
     std::string AddPicture(const void* file, size_t bytes) {
         if (bytes > 45 * 1024) {  // sent, it could be more than a message may hold, which ends the connection
             Failed("bad_request", "\"image\" is over 45 KB");
@@ -742,15 +742,15 @@ public:
         fields.Set("panel", Json(panel));
         return Ok(Request("panel", std::move(fields)));
     }
-    // Lines into Ombra's log, named after the add-on (no scope needed). Each line is cut at 1000
-    // bytes; Ombra's log keeps the first 500 lines of a run. A developer's add-on's lines also
+    // Lines into Onset's log, named after the add-on (no scope needed). Each line is cut at 1000
+    // bytes; Onset's log keeps the first 500 lines of a run. A developer's add-on's lines also
     // show in `ombra addon run` and on its card.
     bool Log(std::string_view text) {
         Json fields = Json::Object();
         fields.Set("text", Json(text));
         return Ok(Request("log", std::move(fields)));
     }
-    // Why this run failed, in one short sentence for the user (no scope needed): Ombra's failure
+    // Why this run failed, in one short sentence for the user (no scope needed): Onset's failure
     // toast shows it under your add-on's name instead of "See the log". Write it in Language(),
     // plain text, at most 120 bytes; a later call replaces it. It is shown only if the process
     // then exits with a non-zero code: return one right after (a crash shows no sentence).
@@ -796,8 +796,8 @@ private:
 // ---------------------------------------------------------------------------------------------
 // FramePass: change a clip's frames on the GPU (scopes clip_read and clip_write).
 //
-// Ombra decodes the run's clip and hands each frame to the add-on as a BGRA texture; for each one
-// the add-on hands back one frame or none, and Ombra encodes those into a new clip beside the
+// Onset decodes the run's clip and hands each frame to the add-on as a BGRA texture; for each one
+// the add-on hands back one frame or none, and Onset encodes those into a new clip beside the
 // source, keeping its audio and markers. The new clip runs at `fps` frames a second (at most the
 // source's), one frame every 1/fps from the source time of the first frame handed back: hand
 // back none for the first frames and the clip starts later, audio with it.
@@ -831,8 +831,8 @@ public:
     FramePass(const FramePass&)            = delete;
     FramePass& operator=(const FramePass&) = delete;
 
-    // Asks Ombra for the pass and makes a D3D11 device on the GPU that decodes, holding both
-    // textures. Then Run must follow within 10 s: Ombra waits that long for each answer.
+    // Asks Onset for the pass and makes a D3D11 device on the GPU that decodes, holding both
+    // textures. Then Run must follow within 10 s: Onset waits that long for each answer.
     bool Start(Connection& ombra, const FramePassOptions& options = {}) {
         Release();
         ombra_ = &ombra;
@@ -898,7 +898,7 @@ public:
     // SourceFps() times): frames the add-on still holds. kSkip when none is left.
     using FlushFn = std::function<FrameAnswer(ID3D11Texture2D* output)>;
 
-    // Runs every frame through `on_frame`, then `on_flush`, waits for Ombra to finish encoding,
+    // Runs every frame through `on_frame`, then `on_flush`, waits for Onset to finish encoding,
     // and lists the new clip in Clips (FinishClip); `path` gets its path. False when anything
     // failed or a callback stopped it; ErrorCode()/ErrorMessage() say why.
     bool Run(const FrameFn& on_frame, const FlushFn& on_flush = nullptr, std::string* path = nullptr) {
@@ -923,7 +923,7 @@ public:
                 if (out_mutex_->AcquireSync(0, kWaitMs) != S_OK) return Abort("the output frame wasn't free");
                 if (!Answer("end", on_flush ? on_flush(output_) : FrameAnswer::kSkip)) return false;
             } else if (type == "done") {
-                link_.Close();  // before finishing: Ombra waits for the exporter to exit
+                link_.Close();  // before finishing: Onset waits for the exporter to exit
                 return ombra_->FinishClip(path) ? true : Fail(ombra_->ErrorCode(), ombra_->ErrorMessage());
             } else if (type == "error") {
                 link_.Close();
@@ -938,7 +938,7 @@ public:
     const std::string& ErrorMessage() const { return error_message_; }
 
 private:
-    static constexpr DWORD kWaitMs = 10000;  // Ombra's own limit for each answer and texture
+    static constexpr DWORD kWaitMs = 10000;  // Onset's own limit for each answer and texture
 
     // Gives the output texture back (to the encoder with kHandBack) and answers.
     bool Answer(const char* type, FrameAnswer answer) {

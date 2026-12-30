@@ -1,4 +1,4 @@
-# Contributing to Ombra
+# Contributing to Onset
 
 Thanks for helping. Bug reports and suggestions go in [issues](../../issues/new/choose), each with a
 short form. For code, open an issue first for anything bigger than a small fix, so we can agree on
@@ -18,7 +18,7 @@ build\Release\ombra-tests.exe --gpu                  # adds the encoders and rea
 ```
 
 `build.ps1` downloads a pinned, hash-checked nasm for x264. Tests run in an isolated home under
-`%TEMP%\ombra-tests\` and never touch your own config, clips or running Ombra.
+`%TEMP%\ombra-tests\` and never touch your own config, clips or running Onset.
 
 ## How the code is laid out
 
@@ -28,7 +28,7 @@ build\Release\ombra-tests.exe --gpu                  # adds the encoders and rea
   and talks to the engine over a named pipe.
 - `tests/` holds the doctest suite. New tests go there.
 
-## Rules that keep Ombra working
+## Rules that keep Onset working
 
 - **Nothing touches the game process.** Capture is Windows Graphics Capture only: no hooks, no
   injected DLLs. Anti-cheat compatibility depends on it.
@@ -63,7 +63,7 @@ A translation is one gettext file, `lang/<code>.po`; any string it lacks shows i
    is missing. A new file also needs its line in `src/ombra-ui/lang.rc`; the script prints it.
 2. Translate with [Poedit](https://poedit.net) or any text editor. Keep `{0}`, `{1}`... (their
    order may change). A plural entry needs every form.
-3. Preview it without building: run Ombra with `OMBRA_LANG_DIR` set to your `lang` folder and
+3. Preview it without building: run Onset with `OMBRA_LANG_DIR` set to your `lang` folder and
    `OMBRA_UI_LANG=<code>`. `OMBRA_UI_LANG=qps-ploc` shows the pseudo-locale, which marks every
    translatable string and lengthens it by a third, so text that isn't translatable or gets cut
    off stands out. With a build, `py -I scripts/check-translation.py <code>` renders the Settings
@@ -73,5 +73,5 @@ A translation is one gettext file, `lang/<code>.po`; any string it lacks shows i
 
 ## Licence
 
-Ombra is GPL-3.0-or-later. By contributing you agree your contribution is released under the same
+Onset is GPL-3.0-or-later. By contributing you agree your contribution is released under the same
 licence.

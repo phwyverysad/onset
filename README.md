@@ -2,7 +2,7 @@
   <img src="docs/img/ombra-mark.svg" alt="" width="84">
 </p>
 
-<h1 align="center">Ombra</h1>
+<h1 align="center">Onset</h1>
 
 <p align="center">
   <b>Lightweight instant replay and recording for Windows.</b>
@@ -17,7 +17,7 @@
 
 https://github.com/user-attachments/assets/8e14c6ab-7047-4224-b035-7f010acbc301
 
-Ombra keeps the last minutes of your screen and sound in a rolling buffer, encoded on your NVIDIA,
+Onset keeps the last minutes of your screen and sound in a rolling buffer, encoded on your NVIDIA,
 AMD or Intel GPU or on the CPU. One key turns the buffer into a clip, another records until you
 stop, even from before you pressed it, and the overlay lets you watch, trim and copy clips without
 leaving the game.
@@ -25,9 +25,9 @@ leaving the game.
 Very light by default, without missing out on features: [add-ons](#add-ons) bring the rest, and you
 pick which.
 
-## Why Ombra
+## Why Onset
 
-- **Very light, without missing out.** Ombra does recording and clips. Anything else, from motion blur
+- **Very light, without missing out.** Onset does recording and clips. Anything else, from motion blur
   to cloud uploads, can be an [add-on](#add-ons), and you install only what you use.
 - **Small.** A native C++ app in a 5 MB installer, with no browser engine, .NET or OBS runtime
   inside. While it buffers a game it uses about 0.4% of the CPU (median over 16 hours of play:
@@ -37,7 +37,7 @@ pick which.
   go while no game runs.
 - **Recording that can start in the past.** Record until you stop, from up to 30 seconds before
   you pressed, while the replay buffer keeps running. It writes the stream the buffer already
-  holds, so there's no second encode. If your PC crashes or loses power, Ombra turns the recording
+  holds, so there's no second encode. If your PC crashes or loses power, Onset turns the recording
   into a normal MP4 the next time it starts.
 - **Frame-exact trims, in the overlay.** Watch a clip, step through it frame by frame, drag its
   ends and save. Cuts land on the exact frame; the GPU re-encodes the kept part in a second or two.
@@ -77,7 +77,7 @@ Something missing? [Make your own](sdk/README.md), or see how the
 
 ## Make it yours
 
-Twelve themes come with Ombra, Catppuccin, Nord, Dracula, Gruvbox and Rosé Pine among them, or
+Twelve themes come with Onset, Catppuccin, Nord, Dracula, Gruvbox and Rosé Pine among them, or
 follow Windows' light or dark mode, or make your own from any colours. Pick an accent colour, a
 font, rounder or sharper corners and how dense the controls are. The panel floats in the middle of
 the screen or attaches to any edge, with an optional frame around the screen. Home lays its tiles
@@ -143,7 +143,7 @@ event, from a saved clip to a problem, has its own popup and sound switch.
 
 ## Command line
 
-The installer puts `ombra` on your PATH. Scripts, stream decks and other apps can drive Ombra
+The installer puts `ombra` on your PATH. Scripts, stream decks and other apps can drive Onset
 while it runs:
 
 ```powershell
@@ -159,7 +159,7 @@ codes.
 ## Install
 
 The [installer](../../releases/latest/download/Ombra-Setup.exe) is the recommended way: it lets you
-choose the folder and shortcuts, and keeps Ombra up to date.
+choose the folder and shortcuts, and keeps Onset up to date.
 
 Or from PowerShell, without the wizard (installs to `%LOCALAPPDATA%\Programs\Ombra`):
 
@@ -210,17 +210,17 @@ Pausing the buffer has no key until you set one. Clips are saved to
 
 ## Privacy
 
-Ombra never sends your clips anywhere, and there's no account. During setup you choose what it
+Onset never sends your clips anywhere, and there's no account. During setup you choose what it
 may report: nothing, error reports (crashes and failures, with paths and names removed), or error reports plus
 daily performance numbers and the games you recorded. Nothing is sent before setup finishes, and a
 crash before then only if you say so. Logs go to the developer only when you press Send. Twice a day
-Ombra asks GitHub whether a new version is out; nothing about you or your PC goes with it, and
+Onset asks GitHub whether a new version is out; nothing about you or your PC goes with it, and
 Settings > Advanced turns it off. An add-on can use the internet only if you allow it.
 [What exactly is sent](PRIVACY.md).
 
 ## How it works
 
-Ombra is two programs:
+Onset is two programs:
 
 - **`ombra.exe`, the recorder.** Always running, in the tray. Captures the screen and audio,
   encodes them on your GPU (or CPU) into a rolling buffer, and saves a clip when you press the key.
@@ -231,8 +231,8 @@ Ombra is two programs:
 
 **Planned**
 
-- [ ] **Ombra as a library:** other apps can offer replay and recording without their users
-      installing Ombra, and use the installed Ombra when there is one
+- [ ] **Onset as a library:** other apps can offer replay and recording without their users
+      installing Onset, and use the installed Onset when there is one
 - [ ] **More games in Game events**
 
 **Not done yet** (ideas, open to suggestions and pull requests)
@@ -249,7 +249,7 @@ Bug reports, ideas and pull requests are welcome.
   logs: right-click the tray icon, **Get logs**.
 - **Have an idea?** [Suggest a feature](../../issues/new?template=feature_request.yml).
 - **Want to add a feature?** [Make an add-on](sdk/README.md) in your own repo.
-- **Want to work on Ombra itself?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+- **Want to work on Onset itself?** Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 <details>
 <summary><b>Build from source</b></summary>
@@ -273,5 +273,5 @@ powershell -ExecutionPolicy Bypass -File build.ps1   # -> build\Release
 <tr><td><a href="https://rsms.me/inter/">Inter</a>, <a href="https://vercel.com/font">Geist</a></td><td>Fonts</td></tr>
 </table>
 
-Ombra is free software under the [GPL-3.0](LICENSE). Licences and notices:
+Onset is free software under the [GPL-3.0](LICENSE). Licences and notices:
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
