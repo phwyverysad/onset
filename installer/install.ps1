@@ -1,5 +1,5 @@
 # Installs Onset for the current user:
-#   irm https://github.com/Zyrecx/ombra/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/phwyverysad/Onset/releases/latest/download/install.ps1 | iex
 # A thin wrapper around Onset-Setup.exe, which owns the folder, Start menu entry, PATH, updates and
 # uninstall: this downloads the setup of the release it came with, checks its SHA-256, runs it
 # silently and starts Onset. Rerunning it reinstalls or updates in place.
@@ -15,7 +15,7 @@
 function Install-Onset {
     $version = '@VERSION@'
     $sha256  = '@SHA256@'
-    $url     = "https://github.com/Zyrecx/ombra/releases/download/v$version/Onset-Setup.exe"
+    $url     = "https://github.com/phwyverysad/Onset/releases/download/v$version/Onset-Setup.exe"
     $appKey  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A9CB7CB6-5F31-4850-A642-4E51EBD7011D}_is1'
 
     if ($sha256 -notmatch '^[0-9a-f]{64}$') { throw 'This is the unfilled install.ps1 template; use the one from a release.' }

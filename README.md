@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest/download/Ombra-Setup.exe"><img src="docs/img/download-windows.svg" alt="Download for Windows" height="44"></a>
+  <a href="https://github.com/phwyverysad/Onset/releases/latest/download/Onset-Setup.exe"><img src="docs/img/download-windows.svg" alt="Download for Windows" height="44"></a>
 </p>
 <p align="center">
-  <a href="https://zyrecx.github.io/ombra/">Website</a> &nbsp;·&nbsp; <a href="../../releases/latest">Release notes</a> &nbsp;·&nbsp; <a href="#install">Other downloads</a>
+  <a href="https://phwyverysad.github.io/Onset/">Website</a> &nbsp;·&nbsp; <a href="../../releases/latest">Release notes</a> &nbsp;·&nbsp; <a href="#install">Other downloads</a>
 </p>
 
 https://github.com/user-attachments/assets/8e14c6ab-7047-4224-b035-7f010acbc301
@@ -153,25 +153,25 @@ ombra record start --before 10   # record from 10 seconds ago until "ombra recor
 ombra watch game_start game_end  # print events as they happen
 ```
 
-Commands take `--json` for one line of JSON. `ombra help` lists them all, with their exit
+Commands take `--json` for one line of JSON. `onset help` lists them all, with their exit
 codes.
 
 ## Install
 
-The [installer](../../releases/latest/download/Ombra-Setup.exe) is the recommended way: it lets you
+The [installer](https://github.com/phwyverysad/Onset/releases/latest/download/Onset-Setup.exe) is the recommended way: it lets you
 choose the folder and shortcuts, and keeps Onset up to date.
 
-Or from PowerShell, without the wizard (installs to `%LOCALAPPDATA%\Programs\Ombra`):
+Or from PowerShell, without the wizard (installs to `%LOCALAPPDATA%\Programs\Onset`):
 
 ```powershell
-irm https://zyrecx.github.io/ombra/install.ps1 | iex
+irm https://phwyverysad.github.io/Onset/install.ps1 | iex
 ```
 
 <details>
 <summary><b>Other ways to install</b></summary>
 
 <table>
-<tr><td><b>Portable</b></td><td><a href="../../releases/latest"><code>Ombra-Portable.zip</code></a>: unzip anywhere and run <code>ombra.exe</code></td></tr>
+<tr><td><b>Portable</b></td><td><a href="https://github.com/phwyverysad/Onset/releases/latest/download/Onset-Portable.zip"><code>Onset-Portable.zip</code></a>: unzip anywhere and run <code>onset.exe</code></td></tr>
 <tr><td><b>winget</b></td><td><code>winget install Zyrecx.Ombra</code> (in review)</td></tr>
 <tr><td><b>Scoop</b></td><td><code>scoop bucket add zyrecx https://github.com/Zyrecx/scoop-bucket</code><br><code>scoop install zyrecx/ombra</code></td></tr>
 </table>
