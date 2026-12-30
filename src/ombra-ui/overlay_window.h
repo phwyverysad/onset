@@ -71,7 +71,7 @@ public:
     // Message loop pump when shown modally
     void RunModalLoop();
 
-    // `ombra-ui.exe --drive` (driver.cpp): this host with no visible window. Frames render into an
+    // `onset-ui.exe --drive` (driver.cpp): this host with no visible window. Frames render into an
     // offscreen width x height texture; a message-only window receives the async replies and the
     // status timer. `client` connected: state comes from that engine as in Show(); otherwise the
     // schema's defaults, as the snapshots use.

@@ -39,7 +39,7 @@ bool PipeClient::Connect(DWORD timeout_ms, const std::function<bool()>& keep_wai
         }
         // Same two retryable errors the pipe tests' client (tests/instance_tests.cpp) retries:
         // ERROR_FILE_NOT_FOUND means the engine's accept thread hasn't created its first pipe
-        // instance yet (this is exactly the race ombra-ui hits spawning ombra.exe), ERROR_PIPE_BUSY
+        // instance yet (this is exactly the race onset-ui hits spawning onset.exe), ERROR_PIPE_BUSY
         // means an instance exists but every slot is serving another client right now.
         const DWORD err = GetLastError();
         if (err != ERROR_PIPE_BUSY && err != ERROR_FILE_NOT_FOUND) {

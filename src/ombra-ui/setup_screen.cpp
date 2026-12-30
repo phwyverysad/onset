@@ -40,7 +40,7 @@ static void WriteMarker(const std::wstring& path) {
     if (path.empty()) return;
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        ombra::Log::Warn("ombra-ui: could not write setup marker %ls (err=%lu)", path.c_str(), GetLastError());
+        ombra::Log::Warn("onset-ui: could not write setup marker %ls (err=%lu)", path.c_str(), GetLastError());
         return;
     }
     CloseHandle(h);
@@ -357,7 +357,7 @@ void SetupScreen::Open(const JsonValue* status, const JsonValue* config) {
 }
 
 // The engine tests the folder, not the overlay: Controlled Folder Access and anti-ransomware
-// tools decide per executable, and ombra.exe is the one that writes the clips.
+// tools decide per executable, and onset.exe is the one that writes the clips.
 // After a Browse pick the old answer stays up until the new one replaces it, so the step doesn't
 // rescale twice on the way from one refused folder to another.
 void SetupScreen::CheckFolderAsync(bool keep_shown) {
@@ -1016,7 +1016,7 @@ float SetupScreen::FolderWarnHeight() const {
 }
 
 // Controlled Folder Access has no page of its own to link: Ransomware protection holds "Allow an
-// app through Controlled folder access", whose Recently blocked apps lists ombra.exe after the
+// app through Controlled folder access", whose Recently blocked apps lists onset.exe after the
 // check. The folder is tested again when the user comes back, since only a write can tell.
 void SetupScreen::OpenWindowsSecurity() {
     if (NativeWindowBlocked(L"Windows Security (Ransomware protection)")) return;

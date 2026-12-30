@@ -1,4 +1,4 @@
-// The add-ons' on-screen panels, drawn by a process of their own (ombra-ui --panels HANDLE) that
+// The add-ons' on-screen panels, drawn by a process of their own (onset-ui --panels HANDLE) that
 // lives only while one is up over a game. PanelBoard is what it draws, without a window.
 #pragma once
 

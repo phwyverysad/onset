@@ -40,7 +40,7 @@ enum class ActiveScreen {
 };
 
 // While set, the UI opens no native window (folder pickers, Explorer) and tells the sink what it
-// would have opened instead. `ombra-ui.exe --drive` sets it: its clicks must never put a window on
+// would have opened instead. `onset-ui.exe --drive` sets it: its clicks must never put a window on
 // the user's screen.
 void SetNativeWindowSink(std::function<void(const std::wstring&)> sink);
 // True = don't open `what` (a window, dialog, the clipboard, the Recycle Bin): the sink was told.
@@ -86,7 +86,7 @@ class ScreenHost;
 // Scoop's command. Nothing without an offer. `after_install`: the engine answered update_install.
 // `seeded`: a snapshot's, never sent on.
 void ShowWhatsNew(ScreenHost* host, const UpdateView& update, bool seeded, std::function<void()> after_install);
-// get_status.exclusive_fullscreen: a game Ombra can't record in the fullscreen mode it runs in.
+// get_status.exclusive_fullscreen: a game Onset can't record in the fullscreen mode it runs in.
 struct ExclusiveView {
     std::wstring game;      // empty: none, or nothing is being recorded anyway
     std::string  exe;       // full path
@@ -493,7 +493,7 @@ private:
     void         OpenWhatsNew();
     std::wstring UpdateHeadline() const;
     // A game that can't be recorded in its fullscreen mode takes the update's plate (and has a card
-    // in the Notifications panel's Now): its button opens what's wrong and the fix. `manual`: Ombra
+    // in the Notifications panel's Now): its button opens what's wrong and the fix. `manual`: Onset
     // couldn't untick the box, so the steps to do it by hand.
     void          OpenExclusiveSheet(bool manual = false);
     ExclusiveView exclusive_;
@@ -576,12 +576,12 @@ struct AddonView {
     std::wstring icon;   // its picture's path; may be empty
     std::wstring link;  // installed from a link: its repo
     std::wstring newer;  // a newer version waiting: its repo's latest release, or the catalog's
-    std::wstring blocked;      // instead: one too new for this Ombra
+    std::wstring blocked;      // instead: one too new for this Onset
     std::wstring needs_ombra;  // what that one needs ("" unsaid); too_new: what the installed one needs
     bool         catalog = false;  // installed from the catalog
     bool         updates = true;   // catalog: whether it updates by itself while updates.addons is on
     bool         full_access = false;
-    bool         bundled = false;  // comes with Ombra: its switch and settings only, never uninstalled
+    bool         bundled = false;  // comes with Onset: its switch and settings only, never uninstalled
     bool         cs2_restart = false;  // the running CS2 posts to it only once restarted
     bool         on_save = false;  // runs for every saved clip
     bool         desktop = false, always = false;  // runs all the time once one of its panels is set to Always; one is
@@ -589,7 +589,7 @@ struct AddonView {
     std::vector<std::string>  scopes;  // protocol.h names
     std::vector<Setting> settings;
     std::vector<Game>    game_settings;
-    bool FitsOmbra() const { return state != "outdated" && state != "too_new"; }  // this Ombra's version can run it
+    bool FitsOmbra() const { return state != "outdated" && state != "too_new"; }  // this Onset's version can run it
     bool Switchable() const { return state != "not_allowed" && state != "broken" && FitsOmbra(); }
     bool Enabled() const { return state != "off" && state != "crashed"; }
     bool ShowsPanels() const {  // over the games it runs in
@@ -600,7 +600,7 @@ struct AddonView {
     }
 };
 
-// After Check now: the row about add-ons that need a newer Ombra, to run or for their latest version.
+// After Check now: the row about add-ons that need a newer Onset, to run or for their latest version.
 struct OmbraRowText {
     enum class Button { None, Update, Look };  // Update: ShowWhatsNew; Look: update_check
     std::wstring title, help;  // title empty: no row
@@ -1025,7 +1025,7 @@ private:
     void ExportLogs();
     bool logs_busy_ = false;
     std::wstring logs_status_;
-    // Send to developer: the same bundle into data_dir, then `ombra.exe send-logs` (crash_upload.h
+    // Send to developer: the same bundle into data_dir, then `onset.exe send-logs` (crash_upload.h
     // RunSendLogs), detached so it finishes if the overlay closes; this waits for it while open.
     // The id names the upload before it starts: it is the reference the user quotes in an issue,
     // and the record under "What was sent" keeps it after the overlay closes.
@@ -1098,7 +1098,7 @@ private:
                         std::map<std::string, bool> sent);
     // The Updates card's Check now: addon_check_updates, then the list again.
     void CheckAddonUpdates();
-    // The Installed tab is open after a Check now: its row on Ombra's own update follows update_.
+    // The Installed tab is open after a Check now: its row on Onset's own update follows update_.
     bool ShowsOmbraRow() const;
     void UnlinkAddon(const std::string& id);
     // Install from a folder: the folder picker, then addon_install_offer; the offer opens the
@@ -1122,8 +1122,8 @@ private:
         std::wstring icon;                // its picture's file, once the engine has it
         std::string  source;              // "" the official catalog, else the list it came from
         bool         full_access = false; // what the list says; the downloaded manifest decides
-        std::optional<std::wstring> needs_ombra;  // too new for this Ombra: the version it needs, "" unsaid
-        bool         outdated = false;    // too old for this Ombra: only its author's update helps
+        std::optional<std::wstring> needs_ombra;  // too new for this Onset: the version it needs, "" unsaid
+        bool         outdated = false;    // too old for this Onset: only its author's update helps
     };
     // A list of add-ons someone shares, added from a link: its add-ons browse as a run of their own.
     struct CatalogSource {

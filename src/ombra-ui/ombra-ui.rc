@@ -1,4 +1,4 @@
-// Same icon as ombra.rc: ombra-ui.exe is a separate PE and gets no icon from the engine's.
+// Same icon as ombra.rc: onset-ui.exe is a separate PE and gets no icon from the engine's.
 #include "ombra/resource.h"
 IDI_APP_ICON ICON "ombra/ombra.ico"
 

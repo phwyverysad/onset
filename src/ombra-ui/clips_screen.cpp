@@ -11,7 +11,7 @@
 #include "ombra/last_resort.h"
 #include "ombra/log.h"
 #include "ombra/paths.h"
-#include "ombra/screenshot.h"  // poster read/write/scale (linked into ombra-ui and ombra-tests)
+#include "ombra/screenshot.h"  // poster read/write/scale (linked into onset-ui and ombra-tests)
 #include "ombra/util.h"
 
 #include <mfapi.h>
@@ -2327,7 +2327,7 @@ void ClipsScreen::SaveFinished(const SaveDone& d) {
     }
 }
 
-// `ombra.exe export` beside this exe, its stdout read on a worker: progress lines while it runs,
+// `onset.exe export` beside this exe, its stdout read on a worker: progress lines while it runs,
 // then "done START END OUTCOME" or "error MESSAGE" (engine.cpp RunExport). It is windowless and
 // runs in the same OMBRA_HOME, so --drive exercises it for real; it inherits only its stdout pipe
 // and the cancel event. When the overlay closes the child carries on: the reader just dies with
@@ -3561,7 +3561,7 @@ std::wstring ClipsScreen::MarkerTooltip(const MarkerGroup& g) const {
         if (!out.empty()) out += L"\n";
         // A type's title is Onset's ("Clip saved", "Kill"); a label is the app's own and stays as written.
         out += m.label.empty() ? Tr(ombra::WideFromUtf8(ombra::MarkerTypeTitle(m.type))) : ombra::WideFromUtf8(m.label);
-        // Who placed it, except Ombra and the add-ons that come with it, as in MarkerChapterTitle.
+        // Who placed it, except Onset and the add-ons that come with it, as in MarkerChapterTitle.
         if (!m.app.empty() && !m.bundled && !ombra::IsOmbraMarkerType(m.type)) out += L"  ·  " + ombra::WideFromUtf8(m.app);
         out += L"  " + FormatPrecise(m.at_s);
     }

@@ -1,4 +1,4 @@
-// What a frame drew as text, for `ombra-ui.exe --drive` (driver.cpp): find-by-text clicks, a text
+// What a frame drew as text, for `onset-ui.exe --drive` (driver.cpp): find-by-text clicks, a text
 // dump of the screen and overflow checks, without a widget tree to walk. Every widget draws its text
 // through DrawString, so one hook sees all of it. Off in normal runs: `g_draw_probe` is null and the
 // cost is one pointer test per string.

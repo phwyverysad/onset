@@ -309,9 +309,9 @@ private:
     void TogglePlay();
     void SeekTo(double seconds);
     double SnapToKeyframe(double seconds) const;
-    // The kept range starts between keyframes: saving re-encodes it (`ombra.exe export`).
+    // The kept range starts between keyframes: saving re-encodes it (`onset.exe export`).
     bool NeedsReencode() const;
-    // A frame-exact save, run by `ombra.exe export` (clip_reencode.h) so it outlives the overlay.
+    // A frame-exact save, run by `onset.exe export` (clip_reencode.h) so it outlives the overlay.
     struct SaveDone {
         ombra::TrimResult r;
         std::wstring      src, dst;

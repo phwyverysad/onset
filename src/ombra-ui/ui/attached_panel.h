@@ -48,7 +48,7 @@ AttachedPanelGeometry MakeAttachedGeometry(PanelEdge edge, const D2D1_RECT_F& co
 Microsoft::WRL::ComPtr<ID2D1PathGeometry> BuildAttachedPanelPath(ID2D1Factory* factory,
                                                                  const AttachedPanelGeometry& g);
 
-// A panel filling one of the screen's corners (Ombra's own, not Noctalia's): a concave fillet where
+// A panel filling one of the screen's corners (Onset's own, not Noctalia's): a concave fillet where
 // it leaves each of the two edges it touches, its one free corner convex. `content` must touch both
 // edges; the silhouette overhangs it by the bulge along each. Radii are clamped as above. Null on failure.
 Microsoft::WRL::ComPtr<ID2D1PathGeometry> BuildCornerPanelPath(ID2D1Factory* factory, const D2D1_RECT_F& content,

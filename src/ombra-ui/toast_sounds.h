@@ -1,4 +1,4 @@
-// The toast sounds' resource ids (sounds.rc, linked into ombra-ui only) and their playback.
+// The toast sounds' resource ids (sounds.rc, linked into onset-ui only) and their playback.
 // The WAVs are Onset's own, synthesized by scripts/toast-sounds.py.
 #pragma once
 

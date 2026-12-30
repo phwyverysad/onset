@@ -436,7 +436,7 @@ bool ToastWindow::InitGraphics(bool warp, HMONITOR mon) {
 }
 
 bool ToastWindow::CreateHostWindow(int x, int y, int width, int height) {
-    // ui.toast_in_captures off: screen capture (Ombra's own, OBS, Discord) never sees the popup.
+    // ui.toast_in_captures off: screen capture (Onset's own, OBS, Discord) never sees the popup.
     hwnd_ = CreatePopupWindow(kToastWindowClass, L"" OMBRA_PRODUCT_NAME " Toast", WndProc,
                               RECT{x, y, x + width, y + height}, in_captures_, this);
     if (!hwnd_) return false;
@@ -1040,7 +1040,7 @@ int RunToast(const std::wstring& event, std::vector<HANDLE> save_waits, HANDLE s
     }
 
     // Local, self-contained config read -- no pipe/engine connection. The popup rows
-    // (ui.toast_on_*) aren't re-checked here: ombra.exe already decided to show this one, and an
+    // (ui.toast_on_*) aren't re-checked here: onset.exe already decided to show this one, and an
     // app's toast pops up whatever they say. The sound is decided here, from the event's row.
     const ombra::ConfigLoadResult loaded = ombra::LoadConfig();
     const ombra::Config& cfg = loaded.config;

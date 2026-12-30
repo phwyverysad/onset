@@ -1,6 +1,6 @@
-// ombra-ui's client for the pipe protocol.h/pipe.h contract.
+// onset-ui's client for the pipe protocol.h/pipe.h contract.
 //
-// A small, synchronous, blocking client: ombra-ui has exactly one thing to talk to (the one
+// A small, synchronous, blocking client: onset-ui has exactly one thing to talk to (the one
 // engine instance it either found or spawned) and no concurrent-request need, so
 // there is nothing here pipe.h's own worker-per-client model needs mirroring. The handle is
 // overlapped, so every read and write goes through PipeTransfer (pipe_io.h).
@@ -47,13 +47,13 @@ public:
     // and returns the parsed response, or std::nullopt on a transport/timeout/parse failure.
     //
     // Onset's engine restarts itself for a capture.monitors change (EngineSelfRestart, main.cpp)
-    // and that used to strand every ombra-ui session holding this
+    // and that used to strand every onset-ui session holding this
     // client: the write against the now-dead pipe instance fails immediately, Request() returned
     // nullopt, and every caller's failure path (ApplySettingChange/CommitAudioSourcesNoRealloc,
     // screens.cpp) only logs when a response object actually came back — a transport failure logs
     // nothing and repaints as if the click had simply done nothing. Found 2026-09-10 diagnosing
     // "the audio panel doesn't do anything": drag/ungroup/remove all worked perfectly against a
-    // freshly-launched ombra-ui, and all silently no-op'd the moment the engine had restarted since
+    // freshly-launched onset-ui, and all silently no-op'd the moment the engine had restarted since
     // that launch — same click, same code, only the pipe status differed. Request() now retries
     // reads and value replacements once through a fresh Connect()+Hello() on a write/read failure.
     // Actions (including Action settings) are never repeated after an ambiguous failure.

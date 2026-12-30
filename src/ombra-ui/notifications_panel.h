@@ -42,7 +42,7 @@ struct EarlierItem {
     std::wstring    folder;  // OpenFolder's
 };
 
-// Now's items for a get_status reply: a game Ombra can't record in its fullscreen mode first (Home
+// Now's items for a get_status reply: a game Onset can't record in its fullscreen mode first (Home
 // shows it too: the game is missing from clips, not just worse), then its `conditions`, worded here
 // (the engine sends kinds and numbers, conditions.h). A kind this build doesn't know is left out.
 std::vector<NowItem> NowItemsFromStatus(const ombra::JsonValue& status);

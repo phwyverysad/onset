@@ -1,4 +1,4 @@
-// ombra-ui.exe --drive (driver.cpp).
+// onset-ui.exe --drive (driver.cpp).
 #pragma once
 
 #include <string>

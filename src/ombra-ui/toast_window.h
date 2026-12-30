@@ -1,4 +1,4 @@
-// Short-lived toast popup — spawned by ombra.exe as a brand-new `ombra-ui.exe --toast <event>`
+// Short-lived toast popup — spawned by onset.exe as a brand-new `onset-ui.exe --toast <event>`
 // process per save/buffer-toggle event. Deliberately
 // NOT OverlayHost: OverlayHost::RenderFrame is tightly coupled to the Home/Settings screens and the
 // full-monitor scrim, neither of which a one-card popup needs. This is a standalone class with its

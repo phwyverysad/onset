@@ -75,7 +75,7 @@ public:
         std::string reason;   // blocked | full | missing | read_only, when refused
         std::wstring instead; // where a save would go; empty when nowhere takes it
         bool instead_known = true;  // false: the engine ran out of time before finding one
-        // Controlled Folder Access blocks ombra.exe here: it is on in block mode and the write
+        // Controlled Folder Access blocks onset.exe here: it is on in block mode and the write
         // failed with ERROR_FILE_NOT_FOUND, what it gives a blocked create (measured).
         bool cfa = false;
     };

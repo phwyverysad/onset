@@ -1,13 +1,13 @@
-// ombra-ui.exe --drive: the real overlay, headless and scriptable, so a UI change can be clicked
+// onset-ui.exe --drive: the real overlay, headless and scriptable, so a UI change can be clicked
 // through and looked at without anyone at the live overlay.
 //
-//   ombra-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--second WxH@S] [--out DIR] [SCRIPT|-]
+//   onset-ui.exe --drive [--engine [--fresh] [--keep]] [--gpu] [--size WxH] [--dpi S] [--second WxH@S] [--out DIR] [SCRIPT|-]
 //   --second: a display to the right of it at scale S, for arranging the panels; full snaps then show both
 //
 // OverlayHost::StartHeadless renders into an offscreen texture; input goes through the live
 // window's own message handler; nothing appears on screen and nothing takes focus. The process is
 // always an isolated instance (OMBRA_HOME = %TEMP%\ombra-drive\home, set in main.cpp before
-// anything reads it). --engine starts an isolated ombra.exe there with a copy of the user's
+// anything reads it). --engine starts an isolated onset.exe there with a copy of the user's
 // config.json (--fresh: defaults, and no add-ons), so Save applies to the isolated config.
 // Isolated engines show no tray icon, bind no hotkeys, spawn no toasts and run no Auto-Tune
 // benchmark; this one's saves go to the sandbox (RedirectOutputs). It still captures the desktop
@@ -44,7 +44,7 @@
 //   fixture audio [perapp]: Desktop, Mic (off), three app tracks (two mixed), three apps playing
 //   fixture setup [folder:REASON] [instead:PATH|none|unchecked] [cfa] [floating]: the setup screen with fixed sample
 //     facts (a dGPU and an iGPU, 1080p 120 Hz, 15.3 GB); folder: as if check_folder refused the clip folder
-//     (blocked | full | missing | read_only), clips going to D:\Ombra unless instead: says otherwise
+//     (blocked | full | missing | read_only), clips going to D:\Onset unless instead: says otherwise
 //     (unchecked: the engine ran out of time looking); cfa: Controlled Folder Access is what blocks it;
 //     floating: the config's notifications float instead of sitting on the edge
 //   fixture update STATE [KIND [LATEST]]: the Updates card (Advanced > Diagnostics) in one update_status
@@ -65,8 +65,8 @@
 //     updaterunning (the install refused) | refused (the folder refused); linkbehind: no card, an
 //     Update from a link whose release turned out to hold nothing newer; cs2restart: no card, Game
 //     events waits for Counter-Strike 2 to restart; blocked: no card, the updates that wait need a
-//     newer Ombra; checkedrun | checkedlatest | checkedboth | checkedauthor: no card, after Check now
-//     (`fixture update` before it says whether Ombra 0.6.0, which they need, is out)
+//     newer Onset; checkedrun | checkedlatest | checkedboth | checkedauthor: no card, after Check now
+//     (`fixture update` before it says whether Onset 0.6.0, which they need, is out)
 //   fixture home [on|off|waiting|down[:other][:WHICH]] [SECONDS] [game:NAME|window:NAME|displays:N] [frames:S,N,R,D]
 //     (words in any order): Home with an engine's status and config (hotkeys, folder, stats), recording that subject ("game:A B"
 //     for spaces); down: recording is down, the GPU hung (other: another reason), on every display or

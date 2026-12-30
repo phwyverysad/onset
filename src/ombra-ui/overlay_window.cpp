@@ -155,7 +155,7 @@ constexpr UINT kWmRunOnUi = WM_APP + 11;
 // Self-contained PNG decode for the thumbnail worker thread: its own WIC factory instance (never
 // OverlayHost::wic_factory_, which is created on and affine to the UI thread) so this can run on a
 // detached worker with no cross-thread COM object sharing at all. Mirrors ombra/screenshot.cpp's
-// ReadPngAsBgra shape, but that file isn't linked into ombra-ui, so this is its own small copy
+// ReadPngAsBgra shape, but that file isn't linked into onset-ui, so this is its own small copy
 // rather than a shared call.
 bool DecodePngToBgraLocal(const std::wstring& path, UINT& out_w, UINT& out_h,
                           std::vector<uint8_t>& out_bgra, HRESULT* out_hr = nullptr) {
@@ -3991,7 +3991,7 @@ LRESULT OverlayHost::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Headless host for `ombra-ui.exe --drive` (driver.cpp)
+// Headless host for `onset-ui.exe --drive` (driver.cpp)
 // ---------------------------------------------------------------------------------------------
 
 bool OverlayHost::MakeHeadlessTarget(int width, int height, ComPtr<ID3D11Texture2D>& tex, ComPtr<ID2D1Bitmap1>& bitmap) {

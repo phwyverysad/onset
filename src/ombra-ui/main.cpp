@@ -1,12 +1,12 @@
-// ombra-ui.exe — process shell + pipe client: find or start the engine, talk to it over the pipe,
+// onset-ui.exe — process shell + pipe client: find or start the engine, talk to it over the pipe,
 // show the overlay. The first-run marker below is kept for the first-run setup; the engine
 // derives the bitrate from the quality preset itself, so no first run has to write one.
 //
 // Entry points:
-//   ombra-ui.exe             real flow: connect (spawning ombra.exe if needed), then the overlay.
-//   ombra-ui.exe --drive     headless, scriptable overlay for checking UI changes (driver.cpp).
-//   ombra-ui.exe --selftest  headless: exercises the same connect/spawn/get_schema/get_config/
-//                             first-run-marker logic against a real running ombra.exe,
+//   onset-ui.exe             real flow: connect (spawning onset.exe if needed), then the overlay.
+//   onset-ui.exe --drive     headless, scriptable overlay for checking UI changes (driver.cpp).
+//   onset-ui.exe --selftest  headless: exercises the same connect/spawn/get_schema/get_config/
+//                             first-run-marker logic against a real running onset.exe,
 //                             asserts against ground truth, prints PASS/FAIL, no window shown.
 #include "ombra-ui/open_timing.h"
 #include "ombra-ui/overlay_window.h"
@@ -83,7 +83,7 @@ std::string StrField(const JsonValue& obj, const char* key) {
 // ---------------------------------------------------------------------------------------------
 // Single-instance probe + spawn, on paths.h's Instance().instance_mutex:
 // the engine now acquires this mutex before any GPU/capture/audio setup, so its mere existence
-// (regardless of who currently holds pipe-serving duties) is a reliable "an ombra.exe process
+// (regardless of who currently holds pipe-serving duties) is a reliable "an onset.exe process
 // object is alive" signal — no probe-then-race the way a connect attempt alone would be.
 // ---------------------------------------------------------------------------------------------
 
@@ -94,10 +94,10 @@ bool IsEngineInstanceRunning() {
     return true;
 }
 
-// Locates ombra.exe next to this executable and launches it detached from ombra-ui's own console
-// (CREATE_NO_WINDOW — ombra.exe is a console-subsystem app; without this it would inherit
-// ombra-ui's console, and closing ombra-ui or a Ctrl+C there could tear the engine down with it,
-// i.e. closing ombra-ui.exe must not affect the running engine).
+// Locates onset.exe next to this executable and launches it detached from onset-ui's own console
+// (CREATE_NO_WINDOW — onset.exe is a console-subsystem app; without this it would inherit
+// onset-ui's console, and closing onset-ui or a Ctrl+C there could tear the engine down with it,
+// i.e. closing onset-ui.exe must not affect the running engine).
 //
 // `out_pi`, when non-null, receives the child's handles and this function does NOT close them —
 // the caller then owns them and must CloseHandle() both. This exists so a caller that needs to
@@ -109,7 +109,7 @@ bool SpawnEngine(PROCESS_INFORMATION* out_pi = nullptr) {
     wchar_t self_path[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, self_path, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
-        Log::Error("ombra-ui: GetModuleFileNameW failed (err=%lu)", GetLastError());
+        Log::Error("onset-ui: GetModuleFileNameW failed (err=%lu)", GetLastError());
         return false;
     }
     std::wstring dir(self_path, n);
@@ -123,7 +123,7 @@ bool SpawnEngine(PROCESS_INFORMATION* out_pi = nullptr) {
     std::wstring         cmdline = L"\"" + engine_path + L"\"";
     if (!CreateProcessW(engine_path.c_str(), cmdline.data(), nullptr, nullptr, FALSE,
                          CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        Log::Error("ombra-ui: CreateProcessW failed for %ls (err=%lu)", engine_path.c_str(),
+        Log::Error("onset-ui: CreateProcessW failed for %ls (err=%lu)", engine_path.c_str(),
                    GetLastError());
         return false;
     }
@@ -156,18 +156,18 @@ bool EnsureEngineRunningAndConnect(PipeClient& client, std::string* fatal_reason
         return last_reason.empty() ? 0 : -1;
     };
     auto fail_fast = [&]() {
-        Log::Error("ombra-ui: engine rejected the handshake: %s", last_reason.c_str());
+        Log::Error("onset-ui: engine rejected the handshake: %s", last_reason.c_str());
         if (fatal_reason) *fatal_reason = last_reason;
         client.Close();
     };
 
-    // Fast path: something is already listening (a prior ombra-ui launch, the tray, a manual
+    // Fast path: something is already listening (a prior onset-ui launch, the tray, a manual
     // start) — this covers the large majority of real launches without ever touching
     // CreateProcessW.
     if (client.Connect(800)) {
         const int r = try_hello(3000);
         if (r == 1) {
-            std::printf("  ombra-ui       connected to an already-running engine\n");
+            std::printf("  onset-ui       connected to an already-running engine\n");
             return true;
         }
         if (r == -1) { fail_fast(); return false; }
@@ -183,21 +183,21 @@ bool EnsureEngineRunningAndConnect(PipeClient& client, std::string* fatal_reason
         // An instance exists (mutex held) but isn't answering yet — it's still inside its own
         // startup (GPU/capture/audio setup takes a few seconds).
         // Don't spawn a second one; just wait longer for the first.
-        Log::Info("ombra-ui: an engine instance is starting up, waiting for its pipe");
+        Log::Info("onset-ui: an engine instance is starting up, waiting for its pipe");
         if (client.Connect(kStartupWaitMs, IsEngineInstanceRunning)) {
             const int r = try_hello(5000);
             if (r == 1) {
-                std::printf("  ombra-ui       waited for an already-starting engine, then connected\n");
+                std::printf("  onset-ui       waited for an already-starting engine, then connected\n");
                 return true;
             }
             if (r == -1) { fail_fast(); return false; }
         }
         client.Close();
-        Log::Error("ombra-ui: an engine instance is running but never answered the pipe");
+        Log::Error("onset-ui: an engine instance is running but never answered the pipe");
         return false;
     }
 
-    Log::Info("ombra-ui: no engine instance found, spawning " OMBRA_ENGINE_EXE);
+    Log::Info("onset-ui: no engine instance found, spawning " OMBRA_ENGINE_EXE);
     PROCESS_INFORMATION pi{};
     if (!SpawnEngine(&pi)) return false;
     // Until the engine takes the instance mutex (first thing at startup, but after a self-restart's
@@ -210,7 +210,7 @@ bool EnsureEngineRunningAndConnect(PipeClient& client, std::string* fatal_reason
     if (client.Connect(kStartupWaitMs, engine_alive)) {
         const int r = try_hello(5000);
         if (r == 1) {
-            std::printf("  ombra-ui       spawned a new engine instance and connected\n");
+            std::printf("  onset-ui       spawned a new engine instance and connected\n");
             connected = true;
         } else if (r == -1) {
             fail_fast();
@@ -229,9 +229,9 @@ bool EnsureEngineRunningAndConnect(PipeClient& client, std::string* fatal_reason
     }
     if (connected || !last_reason.empty()) return connected;
     if (exit_code != STILL_ACTIVE)
-        Log::Error("ombra-ui: spawned " OMBRA_ENGINE_EXE " exited (code 0x%08lX) before answering the pipe", exit_code);
+        Log::Error("onset-ui: spawned " OMBRA_ENGINE_EXE " exited (code 0x%08lX) before answering the pipe", exit_code);
     else
-        Log::Error("ombra-ui: spawned " OMBRA_ENGINE_EXE " but it never answered the pipe");
+        Log::Error("onset-ui: spawned " OMBRA_ENGINE_EXE " but it never answered the pipe");
     return false;
 }
 
@@ -1076,7 +1076,7 @@ int RunSelfTest() {
 
 }  // namespace
 
-// ombra-ui is WIN32-subsystem with Per-Monitor V2 DPI awareness.
+// onset-ui is WIN32-subsystem with Per-Monitor V2 DPI awareness.
 int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv);
 
 int RunUi() {
@@ -1150,12 +1150,12 @@ int RunUiImpl(int argc, wchar_t** argv, bool in_engine_thread, bool free_argv) {
         Log::SetProcessTag(toast ? 'T' : panels ? 'P' : 'U');
         Log::Init();
         // Toasts start one process per save; their lines carry the pid already, a header each is noise.
-        if (!toast) Log::Info("ombra-ui %s (%s) starting", ombra::AppVersion(), ombra::BuildCommit());
+        if (!toast) Log::Info("onset-ui %s (%s) starting", ombra::AppVersion(), ombra::BuildCommit());
         ombra::crash::Install("onset-ui");
         // Overlay and toasts share the name; whichever starts next reports it (the engine has telemetry
         // and prunes the dumps; the UI only logs).
         if (const auto prev = ombra::crash::TakePreviousCrash("onset-ui"))
-            Log::Info("previous ombra-ui run crashed: %s (dump %ls)", prev->reason.c_str(),
+            Log::Info("previous onset-ui run crashed: %s (dump %ls)", prev->reason.c_str(),
                       prev->dump_name.empty() ? L"none" : prev->dump_name.c_str());
     }
     Log::SetThreadName(in_engine_thread ? "ui" : "main");
