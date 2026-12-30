@@ -1,4 +1,4 @@
-"""Synthesize the toast sounds (src/ombra-ui/sounds/*.wav) from code: they are Ombra's own, GPL.
+"""Synthesize the toast sounds (src/ombra-ui/sounds/*.wav) from code: they are Onset's own, GPL.
 
     py -I scripts/toast-sounds.py [OUT_DIR]
 

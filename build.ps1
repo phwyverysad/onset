@@ -1,4 +1,4 @@
-# Configure and build Ombra.   powershell -ExecutionPolicy Bypass -File build.ps1 [Debug|Release]
+# Configure and build Onset.   powershell -ExecutionPolicy Bypass -File build.ps1 [Debug|Release]
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'scripts\devenv.ps1')
 

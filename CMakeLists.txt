@@ -1,11 +1,11 @@
-# Ombra: two executables.
+# Onset: two executables.
 # Build with: powershell -ExecutionPolicy Bypass -File build.ps1
 
 cmake_minimum_required(VERSION 3.24)
 project(ombra VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "Ombra is Windows-only: WGC + NVENC + WASAPI.")
+    message(FATAL_ERROR "Onset is Windows-only: WGC + NVENC + WASAPI.")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)

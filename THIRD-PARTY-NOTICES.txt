@@ -1,7 +1,7 @@
-Ombra third-party notices
+Onset third-party notices
 =========================
 
-Ombra is licensed under the GNU General Public License, version 3 or later (see LICENSE). It
+Onset is licensed under the GNU General Public License, version 3 or later (see LICENSE). It
 includes or is derived from the software below, under the licences shown. GPL-2.0-or-later and
 LGPL-2.1-or-later code is used under the GPL-3.0-or-later terms of the whole program; the GPL
 version 3 text is in LICENSE.

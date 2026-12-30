@@ -1,4 +1,4 @@
-﻿# Builds the add-ons that ship with Ombra into build\bundled-addons\<id>\ (addon.json, its icon and the exe),
+﻿# Builds the add-ons that ship with Onset into build\bundled-addons\<id>\ (addon.json, its icon and the exe),
 # from a pinned commit of https://github.com/Zyrecx/ombra-addons. package.ps1 runs it.
 # To ship a newer one: push it there, then change $commit.
 $ErrorActionPreference = 'Stop'

@@ -3,7 +3,7 @@
 # records the desktop. Clips go to <Dir>\clips.
 #   powershell -ExecutionPolicy Bypass -File scripts/isolated-engine.ps1 start [-Dir DIR] [-Audio] [-Set KEY=JSON,...]
 #   powershell -ExecutionPolicy Bypass -File scripts/isolated-engine.ps1 stop  [-Dir DIR]
-# Talk to it with the same OMBRA_HOME:  $env:OMBRA_HOME = DIR; build\Release\ombra.com status
+# Talk to it with the same OMBRA_HOME:  $env:OMBRA_HOME = DIR; build\Release\onset.com status
 # start writes a fresh config.json each time; -Audio keeps the default desktop loopback on. -Set adds
 # settings (-Set buffer.seconds=60,encode.video_codec=hevc); a value that isn't JSON is taken as text.
 param(

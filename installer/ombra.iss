@@ -1,4 +1,4 @@
-; Ombra's installer (Inno Setup 6). Built by scripts\package.ps1, which fetches a pinned Inno Setup and
+; Onset's installer (Inno Setup 6). Built by scripts\package.ps1, which fetches a pinned Inno Setup and
 ; passes BuildDir, AddonsDir and OutputDir; run directly, it reads ..\build\Release and
 ; ..\build\bundled-addons and writes ..\out\installer.
 ;
@@ -7,7 +7,7 @@
 ; AppId in the same folder would make Inno name the uninstaller unins001.exe).
 ;
 ; The updater runs this setup as
-;   Ombra-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE /ENGINEPID=<pid> /LOG="..."
+;   Onset-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE /ENGINEPID=<pid> /LOG="..."
 ; after which the engine exits on its own. /UPDATE waits for that pid, installs, and starts onset.exe
 ; again whether or not the install succeeded (DeinitializeSetup); the engine skips re-applying the
 ; same version for 24 h, so a setup that keeps failing can't loop. Without /UPDATE (an interactive
@@ -20,7 +20,7 @@
 #ifndef BuildDir
   #define BuildDir AddBackslash(SourcePath) + "..\build\Release"
 #endif
-; The add-ons that ship with Ombra, one folder each (scripts\build-bundled-addons.ps1).
+; The add-ons that ship with Onset, one folder each (scripts\build-bundled-addons.ps1).
 #ifndef AddonsDir
   #define AddonsDir AddBackslash(SourcePath) + "..\build\bundled-addons"
 #endif
@@ -78,7 +78,7 @@ WizardImageFileDynamicDark={#SourcePath}\wizard-164.png,{#SourcePath}\wizard-328
 WizardSmallImageFile=
 WizardSmallImageFileDynamicDark=
 SetupLogging=yes
-; [Code] closes Ombra's own processes first; Restart Manager is the fallback for anything still
+; [Code] closes Onset's own processes first; Restart Manager is the fallback for anything still
 ; holding a file (an `onset.exe export` child, say). onset-ui doesn't handle WM_ENDSESSION, so a
 ; graceful close would only time out: force it. Nothing is restarted by Restart Manager; the engine
 ; is started by DeinitializeSetup or the finished page.
@@ -462,7 +462,7 @@ begin
   end;
 end;
 
-// The config files Ombra put in Counter-Strike 2's folder for its add-ons (cs2_data.cpp): CS2 would
+// The config files Onset put in Counter-Strike 2's folder for its add-ons (cs2_data.cpp): CS2 would
 // go on posting its state to a port nothing listens on. The record is JSON in UTF-8, one field a line.
 procedure DeleteCs2Configs(RecordFile: String);
 var
@@ -501,7 +501,7 @@ begin
   Result := True;
 end;
 
-// The AppContainer profiles of Ombra's add-ons (AddonContainerName, addon_launch.cpp), with the data
+// The AppContainer profiles of Onset's add-ons (AddonContainerName, addon_launch.cpp), with the data
 // the add-ons kept in them. Windows lists every profile of the user under Mappings.
 procedure DeleteAddonSandboxes;
 var
@@ -550,7 +550,7 @@ begin
 
   // Caches that can be large: downloaded updates and a file-backed replay buffer at its default path.
   DelTree(AddBackslash(DataDir) + 'updates', True, True, True);
-  // Copies of the add-ons that come with Ombra (AddonRunSlot).
+  // Copies of the add-ons that come with Onset (AddonRunSlot).
   DelTree(AddBackslash(DataDir) + 'addon-run', True, True, True);
   DeleteRingFiles(DataDir);
   DeleteCs2Configs(AddBackslash(DataDir) + 'addons\cs2-data.json');
