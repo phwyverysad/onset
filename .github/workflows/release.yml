@@ -65,7 +65,7 @@ jobs:
       - name: Archive PDBs
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: Ombra-PDBs-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: Onset-PDBs-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_attempt }}
           path: build/Release/*.pdb
           if-no-files-found: error
           retention-days: 90
@@ -76,7 +76,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $assets = @('out/installer/Ombra-Setup.exe', 'out/installer/Ombra-Portable.zip', 'out/installer/install.ps1',
+          $assets = @('out/installer/Onset-Setup.exe', 'out/installer/Onset-Portable.zip', 'out/installer/install.ps1',
                       'LICENSE', 'THIRD-PARTY-NOTICES.txt')
           foreach ($asset in $assets) {
               if (-not (Test-Path -LiteralPath $asset -PathType Leaf) -or (Get-Item -LiteralPath $asset).Length -eq 0) {
@@ -89,7 +89,7 @@ jobs:
           }
           [IO.File]::WriteAllText("$PWD/out/installer/SHA256SUMS.txt", (($sums -join "`n") + "`n"))
           $assets += 'out/installer/SHA256SUMS.txt'
-          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --notes-file "$env:RUNNER_TEMP/notes.md" --title "Ombra $($env:GITHUB_REF_NAME.Substring(1))"
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --notes-file "$env:RUNNER_TEMP/notes.md" --title "Onset $($env:GITHUB_REF_NAME.Substring(1))"
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed ($LASTEXITCODE)" }
 
       # After publishing, so a Sentry outage can't hold back a release; a failure here is retried

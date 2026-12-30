@@ -40,20 +40,20 @@ jobs:
           $dir = "$env:RUNNER_TEMP/symbols"
           New-Item -ItemType Directory -Force "$dir/pdb", "$dir/exe" | Out-Null
 
-          # Newest unexpired artifact named Ombra-PDBs-<tag>-<sha>-<attempt>: "<run id> <name>".
+          # Newest unexpired artifact named Onset-PDBs-<tag>-<sha>-<attempt>: "<run id> <name>".
           $rows = @(gh api --paginate "repos/$env:GH_REPO/actions/artifacts?per_page=100" `
               --jq '.artifacts | sort_by(.created_at) | reverse | .[] | select(.expired | not) | "\(.workflow_run.id) \(.name)"')
           if ($LASTEXITCODE -ne 0) { throw "Artifact lookup failed ($LASTEXITCODE)" }
-          $row = $rows | Where-Object { $_.Split(' ')[1].StartsWith("Ombra-PDBs-$env:TAG-") } | Select-Object -First 1
+          $row = $rows | Where-Object { $_.Split(' ')[1].StartsWith("Onset-PDBs-$env:TAG-") } | Select-Object -First 1
           if (-not $row) { throw "No unexpired PDB artifact for $env:TAG" }
           $runId, $name = $row.Split(' ')
           "PDBs: $name (run $runId)"
           gh run download $runId -n $name -D "$dir/pdb"
           if ($LASTEXITCODE -ne 0) { throw "Artifact download failed ($LASTEXITCODE)" }
 
-          gh release download $env:TAG -p Ombra-Portable.zip -D $dir
+          gh release download $env:TAG -p Onset-Portable.zip -D $dir
           if ($LASTEXITCODE -ne 0) { throw "Release download failed ($LASTEXITCODE)" }
-          Expand-Archive "$dir/Ombra-Portable.zip" "$dir/exe"
+          Expand-Archive "$dir/Onset-Portable.zip" "$dir/exe"
 
       - name: Upload symbols to Sentry
         env:

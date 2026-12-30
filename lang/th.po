@@ -5272,4 +5272,3 @@ msgstr "เมื่อวาน {0}"
 msgctxt "date: month, day, time or year"
 msgid "{0} {1} {2}"
 msgstr "{1} {0} {2}"
-
