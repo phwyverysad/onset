@@ -1,5 +1,5 @@
 // A clip made from another by something other than a save: an add-on's output now, the frame pass
-// in `ombra.exe export` later (spec-addons "Scopes", "Build order"). It is written to a hidden
+// in `onset.exe export` later (spec-addons "Scopes", "Build order"). It is written to a hidden
 // temporary file beside its source and becomes a clip only once it is finished, read back as a clip
 // (ReadClipInfo) and renamed to "<source> (<label>).mp4" beside it; until then the Clips screen
 // never lists it (not an .mp4), and anything that ends early deletes it.

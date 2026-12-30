@@ -1,4 +1,4 @@
-// File operations on saved clips shared by ombra-ui's Clips screen and `ombra.exe export`: the
+// File operations on saved clips shared by onset-ui's Clips screen and `onset.exe export`: the
 // Recycle Bin, replacing an original with its edit, and the lock an export holds on its source.
 #pragma once
 
@@ -29,7 +29,7 @@ std::wstring ClipRenameTarget(const std::wstring& clip, const std::wstring& name
 // (as above) when it couldn't. Nothing may hold `clip` open.
 bool RenameClip(const std::wstring& clip, const std::wstring& target, std::wstring* why = nullptr);
 
-// Held by `ombra.exe export` for as long as it works on a clip, so an overlay opened meanwhile
+// Held by `onset.exe export` for as long as it works on a clip, so an overlay opened meanwhile
 // leaves that clip alone (no player holding it open, no second edit, no delete). Per instance
 // (OMBRA_HOME) and per normalised path.
 class ClipBusyLock {

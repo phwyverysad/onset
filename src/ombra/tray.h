@@ -1,7 +1,7 @@
 // Tray icon for the resident engine.
 //
-// Lives entirely in ombra.exe: the tray is the engine's own affordance for
-// launching/focusing the settings UI and exiting, not something ombra-ui owns. Hosted on
+// Lives entirely in onset.exe: the tray is the engine's own affordance for
+// launching/focusing the settings UI and exiting, not something onset-ui owns. Hosted on
 // The hidden EngineWndProc window — Shell_NotifyIconW's callback and TrackPopupMenu's
 // WM_COMMAND both need an HWND to route through, and the window already exists.
 //
@@ -86,9 +86,9 @@ public:
     void SetAccent(const std::string& accent_key, const std::string& theme_key);
 
     // Shows a balloon notification on this same icon (NIF_INFO / NIIF_INFO) — non-blocking, no
-    // focus stolen. Silent-first-run decision: ombra-ui has no tray icon of
+    // focus stolen. Silent-first-run decision: onset-ui has no tray icon of
     // its own, so it asks the engine (over the pipe's new "notify" message) to show this on the
-    // one persistent icon rather than ombra-ui standing up a second, throwaway icon just to
+    // one persistent icon rather than onset-ui standing up a second, throwaway icon just to
     // balloon once.
     void ShowBalloon(const std::wstring& title, const std::wstring& text);
 

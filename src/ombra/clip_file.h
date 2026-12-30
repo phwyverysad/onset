@@ -1,6 +1,6 @@
 // Reading and trimming saved clips: the MP4s MuxWriteMp4 writes (and ffmpeg stream copies of
 // them). Not a general MP4 demuxer: one video track (avc1/hvc1/hev1/av01), AAC audio tracks, no B-frames,
-// no fragments. Used by ombra-ui's Clips screen, off the UI thread.
+// no fragments. Used by onset-ui's Clips screen, off the UI thread.
 #pragma once
 
 #include <cstdint>

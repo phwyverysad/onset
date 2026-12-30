@@ -978,7 +978,7 @@ bool IsCliCommand(const wchar_t* arg) {
 }
 
 int PrintCliUsage(bool error) {
-    // Only the help text needs the language: loading the catalog maps ombra-ui.exe and parses
+    // Only the help text needs the language: loading the catalog maps onset-ui.exe and parses
     // its .po, which every other command would pay for and never use.
     SetUiLanguage(CliConfiguredLanguage());
     // Each block is one Tr() literal: the command syntax stays as written (scripts type it),

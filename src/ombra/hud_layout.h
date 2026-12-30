@@ -31,7 +31,7 @@ struct HudPanel {
     bool                  hidden   = false;
     bool                  always   = false;  // also outside games. Only the layout for all games decides it
     HudSize               size     = HudSize::kMedium;
-    std::optional<double> opacity;          // of its card, 0..1; absent: the add-on's choice, or Ombra's
+    std::optional<double> opacity;          // of its card, 0..1; absent: the add-on's choice, or Onset's
     std::optional<double> content_opacity;  // of what it holds, kHudContentOpacityMin..1; absent: the add-on's choice
     std::string           display;          // ActiveDisplay::id of the one it was put on; empty: the game's
     bool                  display_alike = false;  // another of its model was on then: only the very one will do

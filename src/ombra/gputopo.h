@@ -5,9 +5,9 @@
 // including "no NVIDIA adapter" or "NVENC session failed to open" as data, not as a fatal error.
 // Every probe function returns a status/result struct instead.
 //
-// Three call sites share this implementation: `ombra.exe gputest` (RunGpuTest), the
+// Three call sites share this implementation: `onset.exe gputest` (RunGpuTest), the
 // engine's own startup log block (LogGpuTopologyStartup, called once per run and again on
-// foreground change once game-mode arming exists), and eventually ombra-ui.
+// foreground change once game-mode arming exists), and eventually onset-ui.
 #pragma once
 
 #include "ombra/amf_probe.h"
@@ -107,15 +107,15 @@ Topology ClassifyTopology(bool encoder_present, bool display_on_encoder, bool ga
 const char* TopologyLabel(Topology t);   // "T2", ...
 const char* TopologyDescription(Topology t);   // "hybrid, display on integrated GPU", ...
 
-// Full `ombra.exe gputest [--pid <n>]` implementation: runs every probe above, prints a
+// Full `onset.exe gputest [--pid <n>]` implementation: runs every probe above, prints a
 // report to `out` and mirrors it to Log::Info, and returns a process exit code
 // (always 0 — a topology this module can't fully resolve, e.g. no NVIDIA adapter, is data to
 // report, not a tool failure).
 int RunGpuTest(FILE* out, DWORD pid, const QsvProbeResult& quick_sync);
 
 // The subset of a startup topology probe worth handing back to a caller instead of just logging
-// it — get_status wants this so ombra-ui's first-run screen and the engine's
-// own log agree, rather than ombra-ui recomputing topology itself (a second machine-state probe
+// it — get_status wants this so onset-ui's first-run screen and the engine's
+// own log agree, rather than onset-ui recomputing topology itself (a second machine-state probe
 // that disagreed with the engine's own gputest run across sessions on
 // a test machine — T1 one run, T2 another). `game_found` is always false here (no game pid known
 // at startup), so only T1/T2/T5/T6 are reachable; T3/T4 need a real gputest --pid call.

@@ -2,7 +2,7 @@
 // lines before the crash. Also sends error events (ReportError): failures that don't crash, queued
 // by the engine as files and sent by the same child.
 //
-// The network side runs in a short-lived child, `ombra.exe crash-upload`, so WinHTTP and schannel
+// The network side runs in a short-lived child, `onset.exe crash-upload`, so WinHTTP and schannel
 // never stay loaded in the resident engine (update.h's pattern). Only the engine starts it, and it
 // covers the overlay's dumps too, so a dump is sent by exactly one process.
 //
@@ -336,7 +336,7 @@ std::string LogTailOf(const std::string& log, const std::string& tag, size_t max
 
 // ---- Send logs: the user's own upload of the diagnostics bundle (diagnostics.h) ----
 //
-// `ombra.exe send-logs <zip> <event id>`, started by the overlay when the user presses Send. The
+// `onset.exe send-logs <zip> <event id>`, started by the overlay when the user presses Send. The
 // press is the consent, so it ignores diagnostics.sharing and setup, but never sends without a DSN.
 // A Sentry user feedback (its own category, not the error quota) with the zip attached; the event id
 // is the reference the user pastes into a GitHub issue. The record lists the zip's files.
@@ -402,7 +402,7 @@ std::vector<std::wstring> PendingSessions();
 // `upload_soon`, after the user answered Send to a crash ask). No-op without a Worker.
 void UploadSoon();
 
-// `ombra.exe crash-upload`. 0 when nothing is left to retry, 1 otherwise.
+// `onset.exe crash-upload`. 0 when nothing is left to retry, 1 otherwise.
 int RunUploadChild();
 
 // The engine's side: runs the child a minute after start, then every few hours, if a dump or an

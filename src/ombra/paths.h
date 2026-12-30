@@ -1,13 +1,13 @@
 // Where one Onset instance keeps its files, and the names other processes reach it by.
 //
-// OMBRA_HOME unset: the installed layout. Config under %APPDATA%\Ombra; logs, telemetry, thumbs,
-// autotune_result.json and the default ring.dat under %LOCALAPPDATA%\Ombra; pipe
+// OMBRA_HOME unset: the installed layout. Config under %APPDATA%\Onset; logs, telemetry, thumbs,
+// autotune_result.json and the default ring.dat under %LOCALAPPDATA%\Onset; pipe
 // \\.\pipe\OmbraEngine. OMBRA_HOME set to a folder (tests): all of it lives in that folder, and the
 // pipe and single-instance mutex names get a suffix derived from the folder, so an isolated engine
 // and its UI never meet the real ones. One variable on purpose: separate overrides allow a
 // half-isolated instance (own config, real pipe) that fights the real engine.
 //
-// Child processes inherit the environment, so a self-restart, ombra-ui spawning an engine, and
+// Child processes inherit the environment, so a self-restart, onset-ui spawning an engine, and
 // toasts all stay inside the same instance without forwarding anything.
 #pragma once
 
@@ -33,7 +33,7 @@ InstancePaths ResolveInstancePaths(const std::wstring& home);
 const InstancePaths& Instance();
 
 // The engine's last preview grab of a monitor (`device` as MonitorSpec carries it) or a window, in
-// data_dir	humbs. Stable names, overwritten by each grab, so a freshly spawned ombra-ui can draw the
+// data_dir	humbs. Stable names, overwritten by each grab, so a freshly spawned onset-ui can draw the
 // previous grab the moment Settings opens instead of a placeholder. Empty if data_dir is unresolvable.
 // Where a clip goes when its output folder can't take it (a removed drive, a full disk): the default
 // output folder, or inside OMBRA_HOME for an isolated instance. Empty if unresolvable.

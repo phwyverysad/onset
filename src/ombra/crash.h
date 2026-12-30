@@ -1,4 +1,4 @@
-// The one fatal path for ombra.exe and ombra-ui.exe.
+// The one fatal path for onset.exe and onset-ui.exe.
 //
 // die(), an unhandled SEH exception, std::terminate, abort(), an invalid CRT parameter and a pure
 // virtual call all end here: one ERROR line in the log, a minidump (thread stacks and the memory
@@ -23,7 +23,7 @@
 
 namespace ombra::crash {
 
-// `exe` names the dumps and the pending marker: "ombra" or "ombra-ui". A string literal.
+// `exe` names the dumps and the pending marker: "onset" or "onset-ui". A string literal.
 // Creates the crashes directory and loads dbghelp now, so the crash path has nothing to set up.
 // Returns false (and installs nothing) under a debugger, ASan, or when no data_dir is resolvable.
 bool Install(const char* exe);

@@ -2,8 +2,8 @@
 
 // "Mod+Mod+Key" hotkey strings (config's hotkeys.*): parsing, the one canonical spelling, and the
 // rule for what may be bound at all. Shared by the engine (registration, set_config validation) and
-// ombra-ui (the capture control, conflict checks) so the two can never disagree on what a string
-// means. No engine or UI dependencies: it builds into ombra_core and the ombra-ui exe alike.
+// onset-ui (the capture control, conflict checks) so the two can never disagree on what a string
+// means. No engine or UI dependencies: it builds into ombra_core and the onset-ui exe alike.
 
 #include <windows.h>
 

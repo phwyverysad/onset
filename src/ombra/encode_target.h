@@ -180,7 +180,7 @@ struct QsvReprobe : AdapterReprobe<QsvProbeResult> {
 };
 // The resident engine's, after its startup probes: from here ResolveEncodeAdapter runs both
 // reprobes, which can hold its caller for a probe's timeout (a few seconds). Off by default: the
-// probes start this executable again (amf_probe.h, qsv_probe.h), which only ombra.exe answers.
+// probes start this executable again (amf_probe.h, qsv_probe.h), which only onset.exe answers.
 void EnableEncoderReprobe();
 
 // An AMD driver replaced while the engine runs leaves the old amfrt64.dll loaded (LoadAmfRuntime

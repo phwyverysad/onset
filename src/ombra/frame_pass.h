@@ -3,7 +3,7 @@
 // the source's. Motion blur blends a window of frames and keeps one in N; a watermark changes each
 // one. The output starts at the time of the frame its first one answered.
 //
-// AddonFramePass is the one `ombra.exe export --frame-pass` runs: the frames go to an add-on
+// AddonFramePass is the one `onset.exe export --frame-pass` runs: the frames go to an add-on
 // through two shared textures, and the two talk over a pipe the engine made for them
 // (protocol.h "frame_pass" has the messages the add-on sees).
 #pragma once

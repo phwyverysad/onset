@@ -28,7 +28,7 @@ std::wstring FormatFilename(const std::string& template_str, const std::wstring&
 bool SetWindowsAutostart(bool enable);
 
 // The file path a file-backed ring maps, derived from buffer.file_path (or a
-// default when that's empty — %LOCALAPPDATA%\Ombra\ring.dat, matching where autotune_result.json
+// default when that's empty — %LOCALAPPDATA%\Onset\ring.dat, matching where autotune_result.json
 // already lives) with `suffix` (a MonitorSpec::suffix, e.g. " - DISPLAY2") inserted before the
 // extension so N>1 file-backed pipelines don't memory-map the same file. `suffix` is "" for the
 // sole/first pipeline, byte-identical to the base path.

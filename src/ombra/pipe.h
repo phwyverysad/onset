@@ -3,7 +3,7 @@
 // One accept thread, one worker thread per connected client, newline-delimited compact JSON
 // framing (json.h's WriteJsonCompact on the way out; a line is read up to '\n' and handed to
 // ParseJson on the way in). The transport owns the hello (protocol.h): it picks the surface
-// (internal for ombra-ui, the public API for apps) or closes the connection with an error first,
+// (internal for onset-ui, the public API for apps) or closes the connection with an error first,
 // so a Handler never sees an unversioned, wrong-version or ungated client.
 //
 // THREADING: Handler is invoked on the connected client's own worker thread, never the accept
@@ -39,13 +39,13 @@
 namespace ombra {
 
 // The pipe name and the single-instance mutex name are paths.h's Instance().pipe_name and
-// .instance_mutex: the installed names by default, per-folder names under OMBRA_HOME. ombra-ui
+// .instance_mutex: the installed names by default, per-folder names under OMBRA_HOME. onset-ui
 // reads them from there too (it probes the mutex with OpenMutexW before connecting or spawning).
 
 // Acquires the single-instance mutex and returns it held, or nullptr if another instance already
 // owns it (a Log::Error already named the reason). This used to happen only inside
 // PipeServer::Start(), which wmain calls after the whole pipeline (GPU/capture/audio,
-// several seconds) is already up — a second `ombra.exe` launched in that window would build a
+// several seconds) is already up — a second `onset.exe` launched in that window would build a
 // full second pipeline (second NVENC session, second WGC session, a 300MB+ ring) before dying on
 // this same check. Callers should call this immediately after argument/config parsing, before any
 // GPU/capture/audio setup, and pass the result to PipeServer::Start() below.
@@ -117,7 +117,7 @@ public:
     // before this step.
     //
     // Returns false if the pipe name/mutex is already taken (another PipeServer — in this process
-    // or another ombra.exe instance — already owns it, or any other process created the pipe name
+    // or another onset.exe instance — already owns it, or any other process created the pipe name
     // first) or DACL/pipe setup fails; either way a
     // Log::Error already named the reason.
     bool Start(HANDLE external_lock = nullptr);

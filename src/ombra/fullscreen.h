@@ -20,7 +20,7 @@ std::wstring WithoutNoFullscreenOptimizations(const std::wstring& layers);
 
 enum class FullscreenFlag {
     None,
-    User,     // ticked for this user: Ombra can untick it
+    User,     // ticked for this user: Onset can untick it
     Machine,  // ticked for all users (whatever the user's own value says): only an administrator can
 };
 const char* FullscreenFlagName(FullscreenFlag flag);  // "none", "user", "machine"

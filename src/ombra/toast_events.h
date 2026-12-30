@@ -1,6 +1,6 @@
 // Which Settings row (Appearance > Notifications) a toast event belongs to, which sound it makes,
 // and whether that row's popup and sound are on. One table for the engine (every spawn site asks
-// it) and ombra-ui (the toast's sound, Settings' table). Header-only: ombra_core and ombra_ui_core
+// it) and onset-ui (the toast's sound, Settings' table). Header-only: ombra_core and ombra_ui_core
 // both use it.
 #pragma once
 
@@ -16,7 +16,7 @@ enum class ToastRow { kClipSaved, kRecording, kScreenshots, kBookmarks, kBuffer,
 // clip that starts being held, whose result makes the sound.
 enum class ToastSound { kNone, kSuccess, kProblem, kNeutral };
 
-// Every event ombra-ui's LookupToastInfo knows (a ui test checks both ways). The rule: a failure,
+// Every event onset-ui's LookupToastInfo knows (a ui test checks both ways). The rule: a failure,
 // or a result that isn't what was asked (a fallback folder, an original kept, a disk running out),
 // is a Problem; "nothing new" / "nothing to record" answer the press itself, so stay on their row
 // with the neutral sound, as the buffer's on and off do.

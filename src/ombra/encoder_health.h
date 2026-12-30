@@ -1,4 +1,4 @@
-// Can this GPU encode again after one of its encoders hung? Asked in a child (`ombra.exe encprobe`),
+// Can this GPU encode again after one of its encoders hung? Asked in a child (`onset.exe encprobe`),
 // because the question is exactly what may hang: an encoder that never returns a frame, or a driver
 // still recovering from a reset. In the engine every such hang leaks a session (encoder.h,
 // NoteEncoderLeaked); in a child it costs a process.
@@ -63,7 +63,7 @@ EncoderHealthResult FinishEncoderHealth(const ChildRun& run);
 // ~20 s when the child hangs. Not on any thread that must stay responsive without `stop`.
 EncoderHealthResult CheckEncoderHealth(const EncoderHealthRequest& req, HANDLE stop);
 
-// Child side (`ombra.exe encprobe ...`): prints "key=value" lines, exit code 0 only on a pass. Runs
+// Child side (`onset.exe encprobe ...`): prints "key=value" lines, exit code 0 only on a pass. Runs
 // before Log::Init, the instance lock and crash::Install, like the vendor probes.
 int RunEncoderHealthChild(const std::wstring& args);
 

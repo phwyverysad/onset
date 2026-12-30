@@ -46,7 +46,7 @@ struct BundleDone {
 };
 
 // Ring RGB per accent key, mirroring ui/theme.cpp's AccentPickedRgb by hand (that table lives in
-// ombra-ui, which the engine doesn't link). The disc doesn't vary by accent.
+// onset-ui, which the engine doesn't link). The disc doesn't vary by accent.
 struct AccentRgb { float r, g, b; };
 
 AccentRgb RingColorForAccent(const std::string& accent_key, const std::string& theme_key) {
@@ -257,7 +257,7 @@ Tray::Tray(HWND hwnd, UINT callback_msg, std::function<void()> on_exit,
 
 void Tray::AddIcon() {
     // No tray presence by design: the engine runs invisibly (its hotkeys and the overlay hotkey
-    // are the way in; ending ombra.exe is the way out). The Tray object stays -- the pipe handler
+    // are the way in; ending onset.exe is the way out). The Tray object stays -- the pipe handler
     // reads it as "this is the resident engine" and the hotkey paths call through it -- but
     // Explorer never gets an icon to show. With added_ staying false, the tooltip/accent/balloon
     // updates below are already no-ops, so nothing else needs gating.

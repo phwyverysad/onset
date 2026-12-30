@@ -1,4 +1,4 @@
-// Runs the process that draws the on-screen panels (ombra-ui --panels) while there are any to show
+// Runs the process that draws the on-screen panels (onset-ui --panels) while there are any to show
 // and a few seconds more, and tells it what they are (panel_feed.h).
 #pragma once
 

@@ -1,6 +1,6 @@
 // Updates: is there a newer release, fetch it, and install it when nobody is using the PC.
 //
-// The network side runs in a short-lived child, `ombra.exe update-check [--download]`, so WinHTTP,
+// The network side runs in a short-lived child, `onset.exe update-check [--download]`, so WinHTTP,
 // schannel and the certificate stack never stay loaded in the resident engine (the AMF probe's
 // pattern, amf_probe.h). The child reads the release feed (GitHub's list of recent releases), takes
 // the newest stable one and the notes of every release newer than this build, and with --download
@@ -8,7 +8,7 @@
 // asset. It reports key=value lines on stdout; the engine's Updater parses them.
 //
 // What an update does depends on how this copy was installed (DetectInstallKind):
-//   Installer  setup.exe put it here (its uninstaller sits beside ombra.exe) and the folder is
+//   Installer  setup.exe put it here (its uninstaller sits beside onset.exe) and the folder is
 //              writable without elevation: download, then run the new setup silently. winget
 //              installs run the same setup, so they land here too, and winget sees the new version
 //              in Apps & features.
@@ -106,7 +106,7 @@ struct ApplyGate {
     bool     busy_fullscreen       = false;  // SHQueryUserNotificationState: fullscreen, D3D, presenting
     bool     game_running          = false;  // armed for a game from the Games list
     bool     save_in_flight        = false;
-    bool     other_ombra_processes = false;  // ombra-ui (overlay, toast) or another ombra.exe (export)
+    bool     other_ombra_processes = false;  // onset-ui (overlay, toast) or another onset.exe (export)
 };
 inline constexpr uint32_t kApplyIdleMs = 10 * 60 * 1000;
 bool SafeToApplyNow(const ApplyGate& gate);
@@ -136,7 +136,7 @@ inline constexpr const wchar_t* kDefaultUpdateFeed =
 
 // ---- Process side ----
 
-// Child (`ombra.exe update-check [--download]`): never touches the log, the config or the lock.
+// Child (`onset.exe update-check [--download]`): never touches the log, the config or the lock.
 int RunUpdateCheckChild(int argc, wchar_t** argv);
 
 // Lowercase hex SHA-256 of a file, empty on any read error.

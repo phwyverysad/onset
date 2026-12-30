@@ -5,7 +5,7 @@
 //                         overlay process, the foreground app, ring fill, pacer latency
 //   events-YYYYMMDD.csv   one row per notable event: start/stop, saves, settings changes, restarts,
 //                         arm/disarm, game changes, pipeline rebuilds, audio source resolution
-// Location: <Instance().data_dir>\telemetry, normally %LOCALAPPDATA%\Ombra\telemetry. Files are
+// Location: <Instance().data_dir>\telemetry, normally %LOCALAPPDATA%\Onset\telemetry. Files are
 // flushed per row and the directory is pruned oldest-first past 50 MB. A same-day file written with
 // other columns (an older build) is renamed to <prefix>-YYYYMMDD-N.csv first.
 //

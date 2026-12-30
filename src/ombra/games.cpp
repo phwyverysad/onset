@@ -8,7 +8,7 @@ namespace ombra {
 
 namespace {
 
-// Kept local: ombra-ui links this file without util.cpp.
+// Kept local: onset-ui links this file without util.cpp.
 std::wstring Widen(const std::string& s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);

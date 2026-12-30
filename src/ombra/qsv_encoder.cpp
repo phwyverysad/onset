@@ -327,7 +327,7 @@ bool QsvSession::Open(ID3D11Device* device, std::string& what, mfxStatus& sts) {
     const mfxConfig cfg = loader ? MFXCreateConfig(loader) : nullptr;
     if (!cfg) return failed("MFXLoad");
     // With exactly these filters the dispatcher loads the runtime from the driver's own folder. Any
-    // other one, the adapter's LUID included, also makes it search Ombra's folder and PATH, and takes
+    // other one, the adapter's LUID included, also makes it search Onset's folder and PATH, and takes
     // five times as long.
     static char name[] = "mfx-gen";
     mfxVariant  impl_name{};

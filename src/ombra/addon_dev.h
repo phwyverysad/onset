@@ -45,7 +45,7 @@ bool                      SaveAddonDevLinks(const std::vector<AddonDevLink>& lin
 enum class AddonFolderSource {
     kDeveloper,  // a developer's own folder: a linked file is copied from what it points to, a linked folder skipped
     kInstall,    // a folder the user installs from: any link or hard-linked file refuses the copy
-    kBundled,    // an add-on that comes with Ombra (AddonRunSlot): links as for a developer's
+    kBundled,    // an add-on that comes with Onset (AddonRunSlot): links as for a developer's
 };
 
 // Replaces what is in `slot` with a copy of `from`'s files and folders, links handled as `source`

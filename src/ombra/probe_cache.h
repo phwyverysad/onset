@@ -1,5 +1,5 @@
 // Keeps a passed encoder probe (amf_probe.h, qsv_probe.h) so later starts skip it: a probe that
-// passed for this GPU, driver and Ombra build answers the same way again, and a PC busy starting up
+// passed for this GPU, driver and Onset build answers the same way again, and a PC busy starting up
 // can run out of a probe's deadline (an Intel UHD once took ~3.4 s to reach its first encoder open).
 // Only passes are kept, as the child's own report lines, so a kept answer goes through the same
 // parser as a fresh one. File: data_dir\encoder_probes.txt, one line per GPU and probe.

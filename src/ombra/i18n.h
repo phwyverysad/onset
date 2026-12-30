@@ -13,7 +13,7 @@
 // A few UI helpers translate their own arguments (screens.cpp's row_of and AppearanceRow, the
 // memory card's legend): scripts/i18n.py KEYWORDS lists them, so their literals need no N_.
 //
-// Every language ships inside ombra-ui.exe as a "PO" resource named by its code; the engine reads
+// Every language ships inside onset-ui.exe as a "PO" resource named by its code; the engine reads
 // them from there for the tray. Only the active language is parsed. OMBRA_LANG_DIR (a folder of
 // <code>.po files) overrides the built-in ones, so a translator sees a change without building.
 // OMBRA_UI_LANG overrides ui.language (tests, --drive); "qps-ploc" is the pseudo-locale, which

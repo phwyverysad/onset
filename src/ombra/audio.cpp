@@ -979,7 +979,7 @@ std::vector<AudioSessionInfo> ListActiveAudioSessions() {
             info.display_name = friendly.empty() ? info.exe_name : Utf8FromWideLocal(friendly);
         }
         // Same self-exclusion ListRunningProcessesUtf8 (main.cpp) applies to the "Add app" picker --
-        // ombra-ui.exe's own toast/UI sounds otherwise show up as a "Live now" draggable card, and
+        // onset-ui.exe's own toast/UI sounds otherwise show up as a "Live now" draggable card, and
         // dropping it onto another card synthesizes a real output_loopback/mode:only source that
         // records Onset's own audio session.
         if (_stricmp(info.exe_name.c_str(), OMBRA_ENGINE_EXE) == 0 ||

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Windows compatibility for every Ombra executable (merged into its manifest at link time
+<!-- Windows compatibility for every Onset executable (merged into its manifest at link time
      with /MANIFESTINPUT; the linker's own trustInfo block rides along).
      supportedOS declares Windows 10 (build 19041 and later) and Windows 11, so the OS versions
      this app by its real build instead of a pre-Windows-8 compatibility shim (some APIs and

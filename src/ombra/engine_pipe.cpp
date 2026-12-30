@@ -177,7 +177,7 @@ const char* SelfRestartReason() { return g_self_restart_reason.load(); }
 // runtime: the same area of this codebase already produced one real concurrent-access crash (a
 // concurrent audio-ring pin) once pipelines started being touched from more than one
 // thread. A full self-restart is the safe alternative --
-// relaunch a fresh ombra.exe (which re-reads config.json, including the just-persisted
+// relaunch a fresh onset.exe (which re-reads config.json, including the just-persisted
 // capture.monitors), then shut this instance down through the exact same path Ctrl+C/tray-Exit
 // already use, so nothing about shutdown itself is new or under-tested.
 bool EngineSelfRestart(const char* reason) {
@@ -740,7 +740,7 @@ JsonValue PipeRequest::OnSetConfig() {
         // thread so this response reaches the client before the pipe server goes down.
         //
         // Gated on `tray` being non-null (below): only the real resident engine has one; a test
-        // harness calling HandlePipeRequest directly must not spawn a second ombra.exe.
+        // harness calling HandlePipeRequest directly must not spawn a second onset.exe.
         audio_sources_written =
             std::find(raw_written.begin(), raw_written.end(), "audio.sources") != raw_written.end();
         restart_needed =
@@ -764,7 +764,7 @@ JsonValue PipeRequest::OnSetConfig() {
                 return resp;
             }
             // capturebench draws a window on the desktop; an isolated instance (OMBRA_HOME:
-            // tests, ombra-ui --drive) puts nothing on the user's screen.
+            // tests, onset-ui --drive) puts nothing on the user's screen.
             if (Instance().isolated) {
                 resp.Set("ok", JsonValue::MakeBool(false));
                 resp.Set("error", JsonValue::MakeStr("autotune is not run by an isolated instance"));
@@ -1539,7 +1539,7 @@ JsonValue PipeRequest::OnGetStatus() {
     // prefers this once the engine is actually buffering.
     resp.Set("buffer_live_bytes", JsonValue::MakeNum(live_bytes));
     // The engine's own LogGpuTopologyStartup() classification, cached at
-    // startup and reported here rather than ombra-ui probing topology a second time — see
+    // startup and reported here rather than onset-ui probing topology a second time — see
     // gputopo.h's StartupGpuSummary comment for why (two independent probes have already been
     // observed disagreeing across sessions on a test machine).
     // Classified against the adapter the pipeline is actually on, not the startup guess:
@@ -1618,7 +1618,7 @@ JsonValue PipeRequest::OnGetStatus() {
         resp.Set("autotune_result", autotune_ctx->last_result);
     }
     // Additive per-pipeline array. Every field above stays sourced from
-    // pipeline[0] and keeps meaning what it means today — ombra-ui's existing 2 Hz get_status
+    // pipeline[0] and keeps meaning what it means today — onset-ui's existing 2 Hz get_status
     // poll parses this response unmodified against an N-monitor engine. No panel row reads
     // this yet (Advanced-tier surfacing is a later UI change, out of scope here).
     if (all_pipelines) {
@@ -1916,7 +1916,7 @@ const char* AddonSettingKindName(AddonSettingKind k) {
     return "info";
 }
 
-// A declared setting as the page draws it: the manifest's own fields, its text in Ombra's language.
+// A declared setting as the page draws it: the manifest's own fields, its text in Onset's language.
 JsonValue AddonSettingJson(const AddonSetting& s) {
     JsonValue out = JsonValue::MakeObject();
     out.Set("id", JsonValue::MakeStr(s.id));
@@ -2241,7 +2241,7 @@ JsonValue PipeRequest::OnAddonInstall() {
     return resp;
 }
 
-// The catalog's add-ons, the newest version of each this Ombra runs, its text in Ombra's language;
+// The catalog's add-ons, the newest version of each this Onset runs, its text in Onset's language;
 // {"refresh": true} fetches it first (seconds), {"icons": true} the pictures an earlier reply's
 // "icons_missing" said aren't here yet. "missing": nothing is published at its address.
 JsonValue PipeRequest::OnAddonCatalog() {
@@ -2265,7 +2265,7 @@ JsonValue PipeRequest::OnAddonCatalog() {
         for (const AddonCatalogEntry& e : catalog.entries) {
             if (std::find(seen.begin(), seen.end(), e.id) != seen.end()) continue;
             seen.push_back(e.id);
-            // One this Ombra can't run is listed all the same, with why.
+            // One this Onset can't run is listed all the same, with why.
             const auto [newest, fit] = BrowseAddonEntry(catalog, e.id);
             const AddonCatalogText text = LocalizedCatalogText(*newest, language);
             JsonValue              item = JsonValue::MakeObject();
@@ -2911,7 +2911,7 @@ std::wstring TrimSlashes(std::wstring path) {
 
 // Whether this process can write clips under `root`, written as output.root holds it, asked by
 // the setup before it settles on a folder. Here and not in the UI: Controlled Folder Access and
-// anti-ransomware tools allow or block per executable, and ombra.exe is the one that writes.
+// anti-ransomware tools allow or block per executable, and onset.exe is the one that writes.
 // The folders the check had to create are removed again while they are empty. A refused root
 // also answers `instead`: where a save would go, in the order the save path tries (the default
 // folder, then a drive's last-resort folder); absent when none of them takes a file either.

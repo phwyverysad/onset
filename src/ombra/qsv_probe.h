@@ -1,5 +1,5 @@
 // Does Intel Quick Sync work on this machine, for which codecs, and how fast? Asked in a child process
-// (`ombra.exe qsvprobe`), as for AMF (amf_probe.h): opening the runtime loads driver code, which can
+// (`onset.exe qsvprobe`), as for AMF (amf_probe.h): opening the runtime loads driver code, which can
 // hang or crash. The child runs the real QsvEncoder on known frames, decodes what it wrote and compares.
 #pragma once
 
@@ -77,8 +77,8 @@ QsvProbeResult ProbeQsvOutOfProcess(bool use_kept);
 // The child's lines for one adapter's answer, as FinishQsvProbe reads them back.
 std::vector<std::string> FormatQsvAdapter(const QsvAdapterCaps& caps);
 
-// Child side (`ombra.exe qsvprobe`): writes "key=value" lines to stdout and exits. Must run before
-// Log::Init and the instance lock. Also a command to run by hand: `ombra.exe qsvprobe | more`.
+// Child side (`onset.exe qsvprobe`): writes "key=value" lines to stdout and exits. Must run before
+// Log::Init and the instance lock. Also a command to run by hand: `onset.exe qsvprobe | more`.
 int RunQsvProbeChild();
 
 // Pure, for headless tests.

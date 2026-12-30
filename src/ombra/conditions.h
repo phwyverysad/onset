@@ -18,7 +18,7 @@ struct FrameCounts {
 
 enum class ConditionSeverity { Warning, Danger };
 
-// The one frame condition, or None. Drops win over a slow source: they're Ombra's own, and two
+// The one frame condition, or None. Drops win over a slow source: they're Onset's own, and two
 // entries for one stutter would count twice.
 struct FrameCondition {
     enum class Kind { None, FramesDropped, SourceFps, PresetSlow } kind = Kind::None;

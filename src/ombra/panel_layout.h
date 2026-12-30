@@ -5,7 +5,7 @@
 //   {"panel":"stats","layout":{"row":[{"icon":"gauge"},{"text":"143","weight":"bold"},{"text":"fps","color":"muted"}]}}
 //
 // Around the layout, all optional: "background" and "radius" and "pad" (its card's, in place of
-// Ombra's look), "opacity" (of the card, 0..1; Ombra's own is see-through, a colour of its own as given), "font" (a family every text uses unless it names its own).
+// Onset's look), "opacity" (of the card, 0..1; Onset's own is see-through, a colour of its own as given), "font" (a family every text uses unless it names its own).
 #pragma once
 
 #include "ombra/json.h"
@@ -26,9 +26,9 @@ inline constexpr size_t kPanelMaxButtons     = 8;
 inline constexpr size_t kPanelMaxGraphPoints = 120;
 inline constexpr double kPanelMaxWidth       = 480;
 inline constexpr double kPanelMaxHeight      = 480;
-inline constexpr double kPanelCardOpacity    = 0.72;  // Ombra's own card, unless the panel says
+inline constexpr double kPanelCardOpacity    = 0.72;  // Onset's own card, unless the panel says
 
-// A colour of its own, or one of Ombra's, which follows the user's theme.
+// A colour of its own, or one of Onset's, which follows the user's theme.
 struct PanelColor {
     enum class Kind : uint8_t { kText, kMuted, kAccent, kSuccess, kWarning, kDanger, kOwn };
     Kind     kind = Kind::kText;
@@ -83,10 +83,10 @@ struct PanelNode {
 struct PanelLayout {
     std::string id;  // "panel": the add-on's own name for it
     PanelNode   root;
-    std::optional<PanelColor> background;  // absent: Ombra's card
+    std::optional<PanelColor> background;  // absent: Onset's card
     std::optional<double>     radius, pad;
     double                    opacity = kPanelCardOpacity;  // 1 with a background of its own
-    std::string               font;        // empty: Ombra's
+    std::string               font;        // empty: Onset's
 };
 
 // The icons a panel can name.

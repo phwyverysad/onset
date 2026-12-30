@@ -1,7 +1,7 @@
 // The Notifications panel's Earlier list: every Problems-row event (toast_events.h), kept whatever
 // the toast settings say, in data_dir\notices.json across restarts. At most kMaxNotices entries,
 // none older than kNoticeMaxAgeDays. Nothing resident: each call reads and rewrites the small file
-// under a named mutex, so the export process (its own ombra.exe) records into the same list.
+// under a named mutex, so the export process (its own onset.exe) records into the same list.
 // An entry keeps the event's name and its parameters, not text: the UI words it with the toast's
 // own table, in the language it shows.
 #pragma once

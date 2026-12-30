@@ -354,7 +354,7 @@ struct AddonHost::RunState {
     ULONGLONG                   wanted_again_at = 0;  // when they wanted one again after that; 0: not since (same mutex)
     DerivedClip                 derived;
     std::wstring                written;  // the clip it finished
-    // A frame pass's `ombra.exe export` (FramePass): its process, and the job that ends it with the run.
+    // A frame pass's `onset.exe export` (FramePass): its process, and the job that ends it with the run.
     HANDLE                      exporter = nullptr;
     HANDLE                      exporter_job = nullptr;
     // Its own lock, so the overlay's poll (Runs) never waits behind a clip request's disk work.

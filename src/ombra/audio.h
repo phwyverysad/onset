@@ -165,7 +165,7 @@ private:
 // Whether the audio target watcher should hold every capture closed so the machine can sleep.
 // An open WASAPI stream (mic or loopback) counts as an audio stream to Windows: it keeps the USB
 // audio endpoint powered, exempts the process from Desktop Activity Moderation and stops Modern
-// Standby reaching low-power idle (powercfg /sleepstudy: "Audio Streams: ombra.exe", 99% of a night).
+// Standby reaching low-power idle (powercfg /sleepstudy: "Audio Streams: onset.exe", 99% of a night).
 // Closing on display-off alone would lose audio still wanted (a Discord call with the
 // screen locked, then Alt+F10), so captures close only once the display has been off AND every
 // output device silent for `kHoldPolls` consecutive polls (1 s each), and reopen on the first poll

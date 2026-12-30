@@ -3,7 +3,7 @@
 //
 // Scrubbing happens here, on export, never on write:
 //   - every «...» span (log.h: window titles, device names) becomes «redacted»;
-//   - an absolute path keeps only its last part: C:\Users\Ana\Videos\Ombra\Game 2026.mp4 ->
+//   - an absolute path keeps only its last part: C:\Users\Ana\Videos\Onset\Game 2026.mp4 ->
 //     <path>\Game 2026.mp4, so exe and clip names survive and folders don't;
 //   - the Windows user name and the computer name become <user> and <computer> wherever they appear.
 // Crash dumps are memory snapshots and can't be scrubbed; the bundle's README says so.
@@ -55,7 +55,7 @@ struct BundleResult {
     std::string error;
 };
 
-// <Downloads>\Ombra logs YYYY-MM-DD HH-MM.zip ("-2", "-3" ... if taken); empty if there's no
+// <Downloads>\Onset logs YYYY-MM-DD HH-MM.zip ("-2", "-3" ... if taken); empty if there's no
 // Downloads folder.
 std::wstring DefaultBundlePath();
 

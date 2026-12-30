@@ -357,7 +357,7 @@ public:
                 if (pe.th32ProcessID == self_pid) self_threads = pe.cntThreads;
                 if (_wcsicmp(pe.szExeFile, L"" OMBRA_UI_EXE) != 0) continue;
                 ++ui_processes;
-                // Toasts spawn short-lived ombra-ui instances; report the largest one, which is the
+                // Toasts spawn short-lived onset-ui instances; report the largest one, which is the
                 // resident overlay process whenever it's running.
                 if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE,
                                            pe.th32ProcessID)) {

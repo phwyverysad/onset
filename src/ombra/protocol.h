@@ -48,7 +48,7 @@
 //                      "path" (null unless saved), "fell_back", "seconds"}] once the files are
 //                      written. A waiting connection answers nothing else until then.
 //                      Errors: bad_request, not_allowed (only Onset's command line,
-//                      ombra.com/ombra.exe beside the engine, until consent exists), replay_off,
+//                      ombra.com/onset.exe beside the engine, until consent exists), replay_off,
 //                      nothing_new, busy (the buffer is being resized: retry), failed (also while
 //                      the engine exits). A request while the same app's clip is still taking
 //                      footage joins that clip ("extended", same id, one file): the clip runs to
@@ -243,8 +243,8 @@
 //                      Errors: bad_request (neither, too big, couldn't be kept), not_allowed (not a game's
 //                      or a desktop run). A message over 64 KB ends the connection, as any does.
 //
-// Internal (ombra-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
-// ombra-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,
+// Internal (onset-ui only): {"type":"hello","id":1,"v":kProtocolVersion}, accepted only from
+// onset-ui.exe beside the engine (PipeServer's internal gate), so apps can't reach set_config,
 // shutdown or update_install around the public API. Exact version match: both ship together.
 //
 //   -> {"type":"hello","id":1,"v":2}
@@ -534,10 +534,10 @@ enum class PipeSurface { kInternal, kApi };
 
 // The pipe's name is per instance: paths.h's Instance().pipe_name.
 
-// Win32 window class of ombra-ui's overlay window (overlay_window.cpp). Shared here, not
+// Win32 window class of onset-ui's overlay window (overlay_window.cpp). Shared here, not
 // file-local to overlay_window.cpp, because the engine needs it too: FindWindowW(...) is how a
-// hotkey handler in ombra.exe (main.cpp) discovers whether an overlay is already on screen before
-// deciding to spawn a new ombra-ui.exe or close the existing one — see Tray::ToggleOverlay.
+// hotkey handler in onset.exe (main.cpp) discovers whether an overlay is already on screen before
+// deciding to spawn a new onset-ui.exe or close the existing one — see Tray::ToggleOverlay.
 inline constexpr const wchar_t* kOverlayWindowClassW = L"OnsetOverlayWindowClass";
 
 }  // namespace ombra

@@ -194,7 +194,7 @@ bool MakeConnection(Handle& server, Handle& client, std::string& error) {
     return true;
 }
 
-// The desktop confined add-ons run on: Ombra's own, on a window station with no screen. On the
+// The desktop confined add-ons run on: Onset's own, on a window station with no screen. On the
 // user's desktop an AppContainer can copy the whole screen (GDI), which neither its missing
 // capabilities nor the job's UI limits stop; and from a second desktop on the user's own window
 // station it can switch back.

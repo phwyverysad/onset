@@ -1,4 +1,4 @@
-// What the engine tells the process that draws the on-screen panels (ombra-ui --panels): everything
+// What the engine tells the process that draws the on-screen panels (onset-ui --panels): everything
 // that is up, whole, one JSON line each time something changes. The pipe's end means take it all down.
 #pragma once
 

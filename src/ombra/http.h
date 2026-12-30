@@ -1,4 +1,4 @@
-// HTTPS downloads and the short-lived `ombra.exe <verb>` children that make them.
+// HTTPS downloads and the short-lived `onset.exe <verb>` children that make them.
 //
 // The network runs only in a child (the update check, the add-on catalog), so WinHTTP, schannel
 // and the certificate stack never stay loaded in the resident engine (the AMF probe's pattern,
@@ -19,7 +19,7 @@ namespace ombra {
 bool HttpGet(const std::wstring& url, const wchar_t* accept, uint64_t max_bytes,
              const std::function<bool(const char*, size_t)>& sink, std::string* error, DWORD* status = nullptr);
 
-// Runs `ombra.exe <args>` (this exe) hidden at below-normal priority and returns its stdout and
+// Runs `onset.exe <args>` (this exe) hidden at below-normal priority and returns its stdout and
 // stderr, capped at 256 KB. Gives up after `timeout_ms` or when `stop` (may be null) is signalled,
 // ending the child; then "" with *error set.
 std::string RunOmbraChild(const std::wstring& args, HANDLE stop, DWORD timeout_ms, std::string* error);

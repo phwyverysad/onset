@@ -84,7 +84,7 @@ public:
 
     // Per-track ring sizing for `buffer_seconds` at `bitrate_kbps` (1.3x for container jitter, 2 s
     // of pin headroom), shared with ComputeRingSizing so startup, preview and live apply agree.
-    // Inline because config.cpp (linked into ombra-ui too) calls it; the hub itself is engine-only.
+    // Inline because config.cpp (linked into onset-ui too) calls it; the hub itself is engine-only.
     // Sized for the MFT's top rate whatever was asked: it picks the nearest rate it offers, which
     // can be above the request, and a ring sized below its real rate evicts by bytes before age —
     // a save's audio then starts late with no error. 320 kbps for 120 s is 6.2 MB a track.

@@ -1,5 +1,5 @@
 // Tier B on-device benchmark. Draws on screen, so it is NOT run
-// automatically by anything: it exists only as `ombra.exe capturebench`, invoked by a person who
+// automatically by anything: it exists only as `onset.exe capturebench`, invoked by a person who
 // is at the keyboard and expecting a window to appear. See capturebench.cpp's top
 // comment for the full safety contract before touching this file.
 #pragma once
@@ -22,7 +22,7 @@ struct Config;
 int RunCaptureBench(const Config& cfg, const std::string& monitor_device);
 
 // Path to the JSON result file RunCaptureBench writes on every exit path (refusal excepted —
-// nothing ran) — currently "%LOCALAPPDATA%\Ombra\autotune_result.json". Shared so the engine's
+// nothing ran) — currently "%LOCALAPPDATA%\Onset\autotune_result.json". Shared so the engine's
 // autotune-completion watcher (main.cpp) reads the exact path this writes, with no second
 // hardcoded constant to drift out of sync.
 std::wstring AutotuneResultFilePath();

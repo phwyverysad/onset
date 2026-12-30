@@ -1,4 +1,4 @@
-// Is AMD's AMF usable on this machine? Asked in a child process (`ombra.exe amfprobe`), because AMF
+// Is AMD's AMF usable on this machine? Asked in a child process (`onset.exe amfprobe`), because AMF
 // init can hang or crash on a bad driver and the engine must survive that. Same approach as OBS's
 // obs-amf-test.exe (plugins/obs-ffmpeg/obs-amf-test, tag 30.2.3), which the engine's own binary
 // stands in for here.
@@ -40,7 +40,7 @@ AmfProbeResult ProbeAmfOutOfProcess(bool use_kept);
 // The child's lines for one adapter's answer, as FinishAmfProbe reads them back.
 std::vector<std::string> FormatAmfAdapter(const AmfAdapterCaps& caps, const std::string& runtime_version);
 
-// Child side (`ombra.exe amfprobe`): writes "key=value" lines to stdout and exits. Terminates
+// Child side (`onset.exe amfprobe`): writes "key=value" lines to stdout and exits. Terminates
 // itself when a step of AMF init stalls 2.5 s. Must run before Log::Init and the instance lock. Log lines
 // from shared code (LoadAmfRuntime) still reach the pipe, since an uninitialised Log writes to
 // stdout only; the parser skips anything that isn't key=value.

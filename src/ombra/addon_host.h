@@ -103,7 +103,7 @@ struct AddonApproval {
     // A developer's add-on (addon_dev.h): bound to scopes and access only. Never allows an
     // installed add-on of the same id, nor the reverse.
     bool        dev = false;
-    // The switch of an add-on that comes with Ombra, once the user or a crash used it: `off` and
+    // The switch of an add-on that comes with Onset, once the user or a crash used it: `off` and
     // `disabled` only. It needs no permission (AddonApprovalOf fills in the rest).
     bool        bundled = false;
     std::string crashed_version;  // the bundled version `disabled` is about: a new one runs again
@@ -191,7 +191,7 @@ struct AddonRunInfo {
 // is checked only at launch).
 enum class AddonActionsState {
     kReady,
-    kOutdated,      // made for an API version this Ombra no longer speaks
+    kOutdated,      // made for an API version this Onset no longer speaks
     kCrashed,       // turned off after crashing
     kOff,           // the user turned it off
     kNotAllowed,    // never allowed, or it asks for more than was
@@ -202,8 +202,8 @@ enum class AddonActionsState {
 // this order.
 enum class AddonListState {
     kReady,
-    kTooNew,        // needs a newer Ombra (AddonTooNew): only what ScanAddons reads of it is known
-    kOutdated,      // made for an API version this Ombra no longer speaks (AddonOutdated)
+    kTooNew,        // needs a newer Onset (AddonTooNew): only what ScanAddons reads of it is known
+    kOutdated,      // made for an API version this Onset no longer speaks (AddonOutdated)
     kNotAllowed,    // never allowed, or it asks for more than was
     kCrashed,       // turned off after crashing
     kTurnedOff,     // the user turned it off
@@ -213,12 +213,12 @@ enum class AddonListState {
 
 // An installed or linked add-on as the Add-ons page lists it.
 struct AddonListing {
-    AddonManifest  manifest;    // its text in Ombra's language; a kBroken link: only its id
+    AddonManifest  manifest;    // its text in Onset's language; a kBroken link: only its id
     bool           dev = false;  // a developer's linked add-on
     std::wstring   dev_folder;   // its folder
     std::wstring   dir;          // where its files are: dev_folder, or where it is installed
     std::wstring   icon;         // AddonIconPath
-    bool           bundled = false;  // comes with Ombra: a switch, no update or uninstall of its own
+    bool           bundled = false;  // comes with Onset: a switch, no update or uninstall of its own
     AddonListState state = AddonListState::kReady;
     std::string    missing_setting;  // kNeedsSetting: that setting's title
     std::string    error;            // kBroken, a developer's kOutdated: why (one sentence)
@@ -233,7 +233,7 @@ struct AddonListing {
 struct AddonPanelList {
     struct Item {
         std::string  addon, id;
-        std::string  name;   // the add-on's, in Ombra's language, as `title`
+        std::string  name;   // the add-on's, in Onset's language, as `title`
         std::string  title;  // empty: its manifest doesn't list this panel
         std::wstring dir;    // where its pictures are
         bool         up = false;
@@ -246,7 +246,7 @@ struct AddonPanelList {
     std::vector<Item> panels;     // by add-on and id, as ArrangeHud is given the ones that are up
 };
 
-// An add-on's clip actions as the clip menu lists them, its text in Ombra's language.
+// An add-on's clip actions as the clip menu lists them, its text in Onset's language.
 struct AddonClipActions {
     std::string                  id;
     std::string                  name;
@@ -260,7 +260,7 @@ struct AddonClipActions {
 // shows. Installing takes this copy, never the folder again, so what was shown is what installs.
 struct AddonInstallOffer {
     std::string                 token;     // names it to Install and DropOffer
-    AddonManifest               manifest;  // its text in Ombra's language
+    AddonManifest               manifest;  // its text in Onset's language
     std::wstring                icon;      // AddonIconPath, in the waiting copy
     std::optional<AddonVersion> replaces;  // the installed version it updates
     // What it asks for beyond what the installed version was allowed (everything when none was).
@@ -303,15 +303,15 @@ public:
     AddonHost(const AddonHost&)            = delete;
     AddonHost& operator=(const AddonHost&) = delete;
 
-    // Reads the manifests of the add-ons that come with Ombra and of the installed ones, and the
+    // Reads the manifests of the add-ons that come with Onset and of the installed ones, and the
     // developer's links (engine start). A bundled add-on owns its id: a link with it is left out,
     // and an installed add-on with it is removed (turned off, the bundled one is off too).
     void Scan();
-    // The folder of the add-ons that come with Ombra (BundledAddonsRoot); none until set. Before Scan.
+    // The folder of the add-ons that come with Onset (BundledAddonsRoot); none until set. Before Scan.
     void SetBundledRoot(std::wstring root) { bundled_root_ = std::move(root); }
     std::vector<InstalledAddon> Installed() const;  // and the bundled ones
 
-    // What add-ons are checked against: this Ombra unless a test sets another, before Scan.
+    // What add-ons are checked against: this Onset unless a test sets another, before Scan.
     void SetPlatform(const AddonPlatform& platform) { platform_ = platform; }
     const AddonPlatform& Platform() const { return platform_; }
 
@@ -331,13 +331,13 @@ public:
     bool UnlinkDev(const std::string& id, std::string& error);
     // Install from a folder (spec-addons "Package", "Consent"). Copies the add-on in `folder`
     // (absolute; no links in it) aside and reads the copy: its manifest, its entry's hash. Refused
-    // with `error` (one sentence) when it isn't an add-on this Ombra runs, a developer's linked
-    // add-on has its id, one that comes with Ombra has it, or it isn't newer than the installed version.
+    // with `error` (one sentence) when it isn't an add-on this Onset runs, a developer's linked
+    // add-on has its id, one that comes with Onset has it, or it isn't newer than the installed version.
     // `source` (the catalog or list it was downloaded from) and `link` (the repo its releases come
     // from) are kept with its approval; both empty for a folder.
     std::optional<AddonInstallOffer> OfferInstall(const std::wstring& folder, std::string& error,
                                                   const std::string& source = {}, const std::string& link = {});
-    // Ombra's language, as SetLanguage gives it ("en" without one).
+    // Onset's language, as SetLanguage gives it ("en" without one).
     std::string Language() const { return language_ ? language_() : std::string("en"); }
     // The user said yes to offer `token`: its copy becomes `<root>\<id>\<version>`, allowed with
     // the entry hashed at the offer, its scopes and access; the version it replaces is removed.
@@ -348,7 +348,7 @@ public:
     void DropOffer(const std::string& token);
     // Removes installed add-on `id`: its folder, its permission, its sandbox (AppContainer profile,
     // with the data it kept there). Its stored settings are the caller's (config). Refused while it
-    // starts or runs, when a file of it is in use, or when it comes with Ombra.
+    // starts or runs, when a file of it is in use, or when it comes with Onset.
     bool Uninstall(const std::string& id, std::string& error);
 
     // Add-on `id`'s last run, if it is a linked developer's add-on that ran or failed to start;
@@ -371,7 +371,7 @@ public:
     // The game that has the focus now (its exe's full path, its shown name, its process), or an
     // empty `exe` when what has it is no game. Its add-ons start on a thread-pool thread. Any thread.
     void SetGame(const std::wstring& exe, const std::string& name, DWORD pid);
-    // Ombra saved these clips, wherever it put them (maybe outside the clips folder): each add-on
+    // Onset saved these clips, wherever it put them (maybe outside the clips folder): each add-on
     // with the trigger gets one run per file, started on a thread-pool thread. Any thread.
     void ClipSaved(const std::vector<std::wstring>& clips);
     // Runs still to start for saved clips.
@@ -393,7 +393,7 @@ public:
     // kBroken listing has no switch (its id may be an installed add-on's).
     bool SetEnabled(const std::string& id, bool enabled, std::string& error);
     // Whether installed add-on `id` updates by itself from the catalog while `updates.addons` is
-    // on. False with `error` (one sentence) when it isn't installed, has no approval or comes with Ombra.
+    // on. False with `error` (one sentence) when it isn't installed, has no approval or comes with Onset.
     bool SetUpdates(const std::string& id, bool on, std::string& error);
     // Whether add-on `id` is starting or running so that Install refuses it. A run for a panel that is always
     // up doesn't count: Install ends it, and it starts again after.
@@ -423,7 +423,7 @@ public:
     JsonValue ClipWriteFinish(uint64_t run_id, const JsonValue& req);
     // progress {"fraction", "text"}: what the run's toast shows.
     JsonValue Progress(uint64_t run_id, const JsonValue& req);
-    // frame_pass {"label", "fps"}: starts `ombra.exe export` on the clip, writing the run's derived
+    // frame_pass {"label", "fps"}: starts `onset.exe export` on the clip, writing the run's derived
     // clip with the add-on changing its frames (frame_pass.h); the reply's handle is the add-on's
     // end of the pipe to it. clip_write_finish then waits for the export to end.
     JsonValue FramePass(uint64_t run_id, const JsonValue& req);
@@ -477,7 +477,7 @@ public:
     bool HasPanels() const;
     // A setting that `prepare` reads changed.
     void RefreshPanels();
-    // The frames Ombra's clips lost over the last kDroppedSeconds. Before the first run.
+    // The frames Onset's clips lost over the last kDroppedSeconds. Before the first run.
     void SetDroppedFrames(PerfFeed::Dropped dropped) { dropped_frames_ = std::move(dropped); }
     // Windows' counters, read once a second, by default; tests answer themselves. Before the first run.
     void SetPerfSource(std::function<std::unique_ptr<PerfSource>()> make, DWORD period_ms) {
@@ -485,7 +485,7 @@ public:
         perf_period_ms_   = period_ms;
     }
 
-    // The exe that runs frame passes (`export`): this process's own by default (ombra.exe); tests
+    // The exe that runs frame passes (`export`): this process's own by default (onset.exe); tests
     // point it at the one built beside them.
     void SetExporter(std::wstring exe) { exporter_ = std::move(exe); }
     // kCs2RetryMs by default; tests don't wait that long. Before Scan.
@@ -559,7 +559,7 @@ private:
     // Asks a game run to end ("stopping"), and ends it kAddonStopGraceMs later (under mutex_).
     void EndGameRunLocked(Run& run);
     void ArmTimerLocked();  // for the first run to end or start to try again
-    // Ends the run of `id` that lasts as long as Ombra does, and keeps it from starting, while its files change:
+    // Ends the run of `id` that lasts as long as Onset does, and keeps it from starting, while its files change:
     // the user has no way to wait for its end. Not under mutex_ or sync_mutex_.
     class PauseDesktop;
     void ForgetTriesLocked(const std::string& id);  // it may start again

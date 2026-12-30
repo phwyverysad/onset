@@ -218,7 +218,7 @@ void TakeInheritedHangStrikes() {
 // A real (not message-only) hidden top-level window on the pump thread. Needed
 // now, because Shell_NotifyIconW's callback and a tray context menu's WM_COMMAND
 // both route to an HWND, so the tray shares this window rather than creating a second one. Never shown (no WS_VISIBLE) — this process has
-// no UI surface of its own until ombra-ui connects over the pipe.
+// no UI surface of its own until onset-ui connects over the pipe.
 constexpr wchar_t kEngineWindowClassName[] = L"OnsetEngineWindow";
 
 // The tray is constructed after the window (it needs the HWND to attach
@@ -335,7 +335,7 @@ LRESULT CALLBACK EngineWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-// Another Onset process besides this engine: the overlay or a toast (ombra-ui), or an ombra.exe
+// Another Onset process besides this engine: the overlay or a toast (onset-ui), or an onset.exe
 // child such as a trim export. An update waits for them, since setup would close them.
 bool OtherOmbraProcessRunning() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -658,7 +658,7 @@ std::shared_ptr<SaveToastSignal> SpawnSaveToast(const std::vector<std::wstring>&
     return sig;
 }
 
-// A one-shot toast for an API app's action (`event` as ombra-ui's LookupToastInfo knows it), naming
+// A one-shot toast for an API app's action (`event` as onset-ui's LookupToastInfo knows it), naming
 // the app through the same inheritable SaveToastInfo mapping a save toast reads: the name is
 // untrusted text, kept off the command line. `seconds`: the length the title names, if it names one.
 // `reason`: an add-on's failure in its own words, shown under its name. `last_resort`: the folder
@@ -753,8 +753,8 @@ std::vector<ProcessEntry> SnapshotProcesses() {
     return out;
 }
 
-// `ombra.exe export SRC DST START END [--tracks 1,0,...]`: a frame-exact trim (clip_reencode.h),
-// run by ombra-ui as a child so it outlives the overlay and a failure can't take the engine's
+// `onset.exe export SRC DST START END [--tracks 1,0,...]`: a frame-exact trim (clip_reencode.h),
+// run by onset-ui as a child so it outlives the overlay and a failure can't take the engine's
 // buffer with it. Takes no instance lock, tray or hotkeys. Reports on stdout, one line each,
 // flushed: "progress DONE TOTAL", then "done START END" or "error MESSAGE". Exit code 0 on success.
 // `--overlay HANDLE` is the overlay's process: if it has exited by the end, nobody saw the result,
@@ -1021,7 +1021,7 @@ int RunEngine(int argc, wchar_t** argv) {
     const uint32_t     fps            = EngineFps(cfg, ResolveCaptureMonitors(cfg_result.raw.at("capture.monitors")).front().device);
     uint32_t           bitrate_kbps   = static_cast<uint32_t>(cfg.encode_bitrate_kbps);  // re-derived below
 
-    // The single-instance mutex, before anything a second `ombra.exe` must not do: take the last
+    // The single-instance mutex, before anything a second `onset.exe` must not do: take the last
     // run's crash, prune dumps, probe encoders (seconds, in children), re-save the bitrate, or set
     // up a GPU, capture or audio. Held from here, it also tells a UI launched during this startup
     // that an engine is coming (IsEngineInstanceRunning), so it waits instead of spawning another.
@@ -2099,7 +2099,7 @@ int RunEngine(int argc, wchar_t** argv) {
 
     // Started only now, after supervisor/controller are up: an earlier get_status request would
     // have been answered against a PipelineSupervisor that doesn't exist yet. A client that races
-    // ombra.exe startup (ombra-ui spawning it) already has to retry ERROR_FILE_NOT_FOUND —
+    // onset.exe startup (onset-ui spawning it) already has to retry ERROR_FILE_NOT_FOUND —
     // pipetest proved that path — so starting the pipe later doesn't add a new failure mode, only
     // narrows the "listening but pipeline not ready" window to nothing.
     if (resident) {
@@ -2193,7 +2193,7 @@ int RunEngine(int argc, wchar_t** argv) {
         pipe_api.addons = addon_host.get();
         addon_catalog   = std::make_unique<AddonCatalogService>(*addon_host);
         pipe_api.addon_catalog = addon_catalog.get();
-        // A failed Start() here means another ombra.exe instance already owns the pipe's single-
+        // A failed Start() here means another onset.exe instance already owns the pipe's single-
         // instance mutex (pipe.cpp) — i.e. this IS the "Onset is already running" case, not merely
         // "no pipe available". The message says so explicitly rather than the more generic wording
         // a first read might expect.
@@ -2263,7 +2263,7 @@ int RunEngine(int argc, wchar_t** argv) {
                 return 0;
             });
             // The menu is built right after, in this language. Loaded only when the setting
-            // changed: a switch maps ombra-ui.exe for a moment and parses one file.
+            // changed: a switch maps onset-ui.exe for a moment and parses one file.
             if (language != menu_language) {
                 SetUiLanguage(language);
                 menu_language = language;
@@ -2376,7 +2376,7 @@ int RunEngine(int argc, wchar_t** argv) {
             const DWORD tid = g_pump_thread_id_for_ctrl_handler.load();
             if (!tid || !PostThreadMessageW(tid, WM_QUIT, 0, 0)) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         };
-        // Add-on updates, only as often as Ombra's own: catalog add-ons that may update by
+        // Add-on updates, only as often as Onset's own: catalog add-ons that may update by
         // themselves do, and link add-ons' latest releases are looked up (the Add-ons tab's "Update").
         if (AddonCatalogService* catalog = addon_catalog.get())
             hooks.after_check = [catalog, &cfg] {
@@ -2423,7 +2423,7 @@ int RunEngine(int argc, wchar_t** argv) {
         const ToastShow show = ReadLiveConfig(cfg, [event](const Config& c) { return ToastShowFor(c, event); });
         if (show != ToastShow::kNothing) SpawnToast(event, show);
     }});
-    // Opens ombra-ui's overlay (spawning ombra-ui.exe if it isn't running) or closes it.
+    // Opens onset-ui's overlay (spawning onset-ui.exe if it isn't running) or closes it.
     hotkey_actions.push_back({4, "hotkeys.overlay", "Alt+Z", [&] {
         if (tray) tray->ToggleOverlay();
     }});
@@ -2473,7 +2473,7 @@ int RunEngine(int argc, wchar_t** argv) {
     if (timedtest) SetTimer(nullptr, 0, 250, nullptr);
 
     MSG msg;
-    // A new install: the setup is how anyone learns this is running. ombra-ui writes the marker.
+    // A new install: the setup is how anyone learns this is running. onset-ui writes the marker.
     if (tray && !Instance().isolated && !Instance().config_dir.empty() &&
         GetFileAttributesW((Instance().config_dir + L"\\first_run_done").c_str()) == INVALID_FILE_ATTRIBUTES) {
         tray->OpenOverlay();

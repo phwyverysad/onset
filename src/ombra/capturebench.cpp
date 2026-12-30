@@ -2,9 +2,9 @@
 //
 // SAFETY CONTRACT: an automatically launched fullscreen media player plausibly crashed
 // a test machine mid-game.
-//   1. Never runs except as `ombra.exe capturebench`, started deliberately: from a command line
+//   1. Never runs except as `onset.exe capturebench`, started deliberately: from a command line
 //      (typed, or a benchmark script someone chose to run), or by main.cpp's set_config handler on
-//      {"engine.autotune":"run"}, which ombra-ui sends only from the "confirm" branch of the
+//      {"engine.autotune":"run"}, which onset-ui sends only from the "confirm" branch of the
 //      Settings "Run" button's modal warning that a window is about to appear. The engine never
 //      spawns it on a timer, on startup, on a config change, or on any path with no confirming
 //      click in front of it. Checks 2-7 below hold for every caller.

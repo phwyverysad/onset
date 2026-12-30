@@ -1,4 +1,4 @@
-// Runs this executable again as a short-lived child (`ombra.exe <verb>`) and reads what it prints.
+// Runs this executable again as a short-lived child (`onset.exe <verb>`) and reads what it prints.
 // For work the engine must survive or must not load: a graphics driver's encoder that may hang or
 // crash (amf_probe.h, qsv_probe.h), the network (http.h).
 #pragma once

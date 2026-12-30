@@ -1,5 +1,5 @@
 // The performance numbers an add-on can ask for (protocol.h "numbers"): the game's frame rate, its
-// GPU's load, temperature, power and memory clock, and the frames Ombra's clips lose.
+// GPU's load, temperature, power and memory clock, and the frames Onset's clips lose.
 //
 // Costs nothing unless used: no read, thread or handle until a running add-on asks, only the numbers
 // asked for, once a second for everyone together, and the timer rests once the last one is gone.
@@ -28,7 +28,7 @@ enum class PerfNumber : uint32_t {
     kGpuTemp        = 1u << 2,  // Celsius
     kGpuPower       = 1u << 3,  // percent of what the GPU may draw, as Windows reports it
     kGpuMemoryClock = 1u << 4,  // MHz
-    kDropped        = 1u << 5,  // frames Ombra's clips lost over the last kDroppedSeconds
+    kDropped        = 1u << 5,  // frames Onset's clips lost over the last kDroppedSeconds
 };
 using PerfNumbers = uint32_t;  // PerfNumber bits
 inline constexpr PerfNumbers kGamePerfNumbers = 0x1f;  // read from the game or its GPU

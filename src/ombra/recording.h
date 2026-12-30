@@ -175,7 +175,7 @@ struct RecordingResults {
     double Seconds() const;  // the longest monitor's
 };
 
-// The toast for a recording's end, as ombra-ui's LookupToastInfo knows it: record_saved,
+// The toast for a recording's end, as onset-ui's LookupToastInfo knows it: record_saved,
 // record_ended_* (saved, but an engine restart cut it: RestartCut),
 // record_nothing (no footage), record_disk_low or record_write_failed (stopped early, files kept),
 // record_failed (a monitor wrote nothing it should have).

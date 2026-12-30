@@ -1,12 +1,12 @@
 // The add-on catalog (spec-addons "Catalog"): a JSON file listing each published version of each
-// add-on, with the release zip's URL, size and SHA-256. Ombra never runs a repo's files: it
+// add-on, with the release zip's URL, size and SHA-256. Onset never runs a repo's files: it
 // downloads the zip an entry names, refuses it unless the hash matches, unpacks it, and hands the
 // folder to the same install offer as "Install from a folder" (AddonHost::OfferInstall), so the
 // access card shows what the downloaded manifest asks for, never what the catalog claims.
 //
 //   {"catalog": 1, "addons": [{"id": "motion-blur", "version": "1.0.0", "api": 1, "type": "addon",
 //     "url": "https://github.com/.../motion-blur-1.0.0.zip", "size": 123456, "sha256": "<hex>",
-//     "min_ombra": "0.4.2", "published": "2026-12-20T12:00:00Z", "group": "playing", "name": "Motion blur", "author": "Ombra",
+//     "min_ombra": "0.4.2", "published": "2026-12-20T12:00:00Z", "group": "playing", "name": "Motion blur", "author": "Onset",
 //     "description": "...", "access": "confined", "l10n": {"pt-BR": {"name": "...", "description": "..."}},
 //     "icon": {"url": "https://....png", "sha256": "<hex>"}}]}
 //
@@ -19,10 +19,10 @@
 // release's zip (`addon-fetch link`, through GitHub's REST API: 60 unauthenticated requests an hour
 // per address), and a shared list in the catalog format (plus optional top-level "name" and
 // "author") is kept beside the catalog (`addon-lists.json`, copies in `addon-lists\`). Neither is
-// checked by Ombra: the access card and the sandbox stand between them and the user. A link add-on
+// checked by Onset: the access card and the sandbox stand between them and the user. A link add-on
 // updates only when the user presses Update; one from the catalog may update by itself (CheckUpdates).
 //
-// The network runs in a child (`ombra.exe addon-fetch`, http.h). Nothing is fetched from an
+// The network runs in a child (`onset.exe addon-fetch`, http.h). Nothing is fetched from an
 // isolated instance (OMBRA_HOME) or before the first-run setup has finished, unless
 // OMBRA_ADDON_CATALOG names a source (a URL, or a local file whose entries may then name local
 // zips) or OMBRA_ADDON_GITHUB names a local folder standing in for GitHub (`<owner>\<repo>.json`,
@@ -82,7 +82,7 @@ struct AddonCatalog {
     std::vector<std::string>       warnings;  // entries left out, and why
 };
 
-// nullopt with `error` (one sentence) when the text isn't a catalog this Ombra reads.
+// nullopt with `error` (one sentence) when the text isn't a catalog this Onset reads.
 std::optional<AddonCatalog> ParseAddonCatalog(const std::string& text, std::string& error);
 
 // The highest version of `id` that `platform` runs (neither too new nor outdated), or null.
@@ -91,7 +91,7 @@ const AddonCatalogEntry* NewestAddonEntry(const AddonCatalog& catalog, const std
 
 enum class AddonFit { kRuns, kTooNew, kOutdated };
 // The version of `id` Browse lists and how it fits `platform`: NewestAddonEntry's; else, of the too
-// new ones, the one the smallest Ombra update reaches, as far as they say which; else the newest
+// new ones, the one the smallest Onset update reaches, as far as they say which; else the newest
 // outdated one. Null: no such id.
 struct AddonBrowseEntry {
     const AddonCatalogEntry* entry = nullptr;
@@ -102,9 +102,9 @@ AddonBrowseEntry BrowseAddonEntry(const AddonCatalog& catalog, const std::string
 
 // What is out beyond an installed version. All empty: nothing known.
 struct AddonNewer {
-    std::string version;      // one this Ombra runs
-    std::string blocked;      // with no such one: one that needs a newer Ombra
-    std::string needs_ombra;  // blocked: the Ombra version it needs, "" when only its API says so
+    std::string version;      // one this Onset runs
+    std::string blocked;      // with no such one: one that needs a newer Onset
+    std::string needs_ombra;  // blocked: the Onset version it needs, "" when only its API says so
 };
 
 // `entry`'s browsing text in `language`: exact code, then its base language, then its own.
@@ -139,17 +139,17 @@ bool IsAddonListLink(const std::string& link);
 
 // ---- Child side ----
 
-// `ombra.exe addon-fetch catalog`: the catalog into AddonCatalogCachePath.
-// `ombra.exe addon-fetch icons`: the pictures the cached catalog's Browse rows name and
+// `onset.exe addon-fetch catalog`: the catalog into AddonCatalogCachePath.
+// `onset.exe addon-fetch icons`: the pictures the cached catalog's Browse rows name and
 // AddonCatalogIconPath doesn't hold yet, each checked; drops those no entry names any more. One
 // that fails adds failed=<id>: <why>, and doesn't stop the rest.
-// `ombra.exe addon-fetch list <url> <file>`: a shared list into <file>, kept only when it parses.
-// `ombra.exe addon-fetch package <url> <sha256> <size> <folder>`: the zip, checked, unpacked into
+// `onset.exe addon-fetch list <url> <file>`: a shared list into <file>, kept only when it parses.
+// `onset.exe addon-fetch package <url> <sha256> <size> <folder>`: the zip, checked, unpacked into
 // <folder> (created; must not exist).
-// `ombra.exe addon-fetch link <owner> <repo> <id|-> <folder>`: the repo's latest release's add-on
+// `onset.exe addon-fetch link <owner> <repo> <id|-> <folder>`: the repo's latest release's add-on
 // zip (PickAddonReleaseZip), checked against GitHub's digest (or hashed here when it lists none),
 // unpacked into <folder>; adds tag=, url=, sha256= and asset= (GitHub's id of it).
-// `ombra.exe addon-fetch latest <owner/repo>...`: one latest=<owner/repo> <tag> line for each repo
+// `onset.exe addon-fetch latest <owner/repo>...`: one latest=<owner/repo> <tag> line for each repo
 // whose latest release could be read, then asset=<id> and asset=<sha256> (if listed) for each file.
 // All print ok=1, or ok=0 and error=<sentence>; a source that isn't there (HTTP 404) adds missing=1.
 int RunAddonFetchChild(int argc, wchar_t** argv);
@@ -238,7 +238,7 @@ public:
     bool RemoveList(const std::string& id, std::string& error);
     // Looks up the latest release of every installed link add-on (one child), for NewerRelease.
     // Nothing runs without one. `unless_within_s`: skipped when the last lookup is that recent
-    // (Browse refreshes on every open; the 60 requests an hour are shared with Ombra's update check).
+    // (Browse refreshes on every open; the 60 requests an hour are shared with Onset's update check).
     void CheckLinkReleases(int64_t unless_within_s = 0);
     // The same on a thread of its own, for a reply that shouldn't wait on GitHub; at most one runs.
     void CheckLinkReleasesInBackground(int64_t unless_within_s);
@@ -253,7 +253,7 @@ public:
         std::vector<std::string> installed;  // "id version", installed by themselves
     };
     // With an add-on installed from the catalog: fetches the catalog and installs the updates
-    // AddonAutoUpdateRefusal and AddonAutoUpdateOfferRefusal allow (Ombra's scheduled update
+    // AddonAutoUpdateRefusal and AddonAutoUpdateOfferRefusal allow (Onset's scheduled update
     // check, and the Add-ons page's "Check for updates"). The others show as `newer` on their rows.
     // `updates_on`: `updates.addons`. Blocks for the downloads.
     UpdateCheck CheckUpdates(bool updates_on);

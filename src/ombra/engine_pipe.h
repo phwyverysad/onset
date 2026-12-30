@@ -111,7 +111,7 @@ struct ScreenshotContext {
 };
 
 // engine.autotune's result path: the pipe's
-// set_config spawns ombra.exe capturebench detached and returns immediately (ApplySettingChange's
+// set_config spawns onset.exe capturebench detached and returns immediately (ApplySettingChange's
 // 3s Request timeout can't wait out an ~14s bench run), so completion has to be surfaced through
 // get_status instead of the set_config response. state is the only field the UI polls each Show();
 // last_result mirrors capturebench.cpp's AutotuneResultFilePath() JSON once the watcher thread below
@@ -184,7 +184,7 @@ private:
 };
 
 std::map<std::string, std::string> HotkeySpecsFromConfig(const Config& cfg);
-// Spawns a fresh resident ombra.exe, then quits this one through the normal shutdown path. Only the
+// Spawns a fresh resident onset.exe, then quits this one through the normal shutdown path. Only the
 // first call in a process does anything. `reason` goes to telemetry. Resident engine only. True
 // when this call started the successor.
 bool EngineSelfRestart(const char* reason);

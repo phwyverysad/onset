@@ -3,7 +3,7 @@
 // CS2 reads every game\csgo\cfg\gamestate_integration_*.cfg when it starts and posts its state as
 // JSON to the address each one names. So each such add-on has one small file there while it is
 // installed, on and not switched off for CS2 in its own settings, naming a port on this PC and a
-// token CS2 repeats in every post. Ombra writes it: what goes in is fixed here, and an add-on never
+// token CS2 repeats in every post. Onset writes it: what goes in is fixed here, and an add-on never
 // gets a say in, or a way into, a game's folder.
 // Sync writes and removes the files; what was written is recorded, so a file is removed even once
 // its add-on or CS2 is gone.
@@ -39,7 +39,7 @@ public:
     // The Steam installs to look for CS2 in, asked at each Sync.
     using SteamRoots = std::function<std::vector<std::wstring>()>;
     // `record_file` keeps what was written where. `any_port`: ports the system picks, so an
-    // isolated instance never takes the one the user's own Ombra listens on.
+    // isolated instance never takes the one the user's own Onset listens on.
     Cs2Data(std::wstring record_file, SteamRoots steam_roots, bool any_port);
     Cs2Data(const Cs2Data&)            = delete;
     Cs2Data& operator=(const Cs2Data&) = delete;

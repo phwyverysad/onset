@@ -31,8 +31,8 @@ bool WriteBgraPng(const std::wstring& path, uint32_t width, uint32_t height, uin
 
 // Decodes `path` back to tightly-packed BGRA8, converting to GUID_WICPixelFormat32bppBGRA
 // regardless of the file's stored format. Plays two roles: capture_gpu_tests (fill a known
-// colour, screenshot it, decode and compare) and the Clips screen's poster reader in ombra-ui
-// (which links this file -- see CMakeLists.txt's ombra-ui sources).
+// colour, screenshot it, decode and compare) and the Clips screen's poster reader in onset-ui
+// (which links this file -- see CMakeLists.txt's onset-ui sources).
 bool ReadPngAsBgra(const std::wstring& path, uint32_t& out_width, uint32_t& out_height,
                     std::vector<uint8_t>& out_bgra);
 

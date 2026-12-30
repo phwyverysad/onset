@@ -1,6 +1,6 @@
 // Config schema.
 //
-// %APPDATA%\Ombra\config.json, loaded once at startup, with live apply. Defaults
+// %APPDATA%\Onset\config.json, loaded once at startup, with live apply. Defaults
 // for every key; the file is written back only if it was absent, so an unrecognized key from a future
 // version is never silently deleted by an older binary loading it.
 //
