@@ -1403,7 +1403,7 @@ TEST_CASE("addons host: a game add-on's panels stay up until its game ends, and 
     for (int i = 0; i < 1000 && launches < 3; ++i) Sleep(10);
     REQUIRE(launches == 3);
     // Hidden in this game alone: nothing is drawn, nor the screen looked at.
-    arrange("[" + everywhere + R"(,{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-panels","id":"stats","hidden":true}]}])");
+    arrange("[" + everywhere + R"(,{"game":"onset-test-game.exe","panels":[{"addon":"stub-panels","id":"stats","hidden":true}]}])");
     REQUIRE(wait_text("unseen"));
     CHECK(ended_by_itself());
     Sleep(50);  // a look under way ends
@@ -1754,7 +1754,7 @@ TEST_CASE("addons host: the panels to arrange are listed with what they hold, or
         CHECK(list.panels[1].title == "Desempenho");
         // Of the layouts, this game's counts and another's doesn't.
         rig.host.SetHudLayout(ParseHudLayout(ParseJson(
-            R"([{"game":"OMBRA-test-game.exe","panels":[{"addon":"stub-list-panels","id":"here"}]},)"
+            R"([{"game":"onset-test-game.exe","panels":[{"addon":"stub-list-panels","id":"here"}]},)"
             R"({"game":"ombra-next-game.exe","panels":[{"addon":"stub-list-panels","id":"there"}]}])")));
         CHECK(names(rig.host.ListPanels()) ==
               Names{"stub-list-panels:alone", "stub-list-panels:here", "stub-list-panels:stats:up"});
